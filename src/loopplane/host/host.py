@@ -253,23 +253,24 @@ class LoopPlaneHost:
             self._config, permission_mode
         )
         self._enter_run()
-        try:
-            await self._assembled.capability_manager.activate_principal(principal_id)
-        except BaseException:
-            self._active = False
-            raise
         controller = self._assembled.controller
         sink = self._assembled.sink
-        session_id = controller.create_session(
-            working_scope=working_scope or self._working_scope,
-            principal_id=principal_id,
-            model=self._effective_model(model, principal_id),
-        )
-        self._bind(sink, controller, session_id, on_event, on_approval)
-        # Worktree isolation (spec 051): a per-session manager from the working scope
-        # (no task group — synchronous git ops); cleaned up in the finally below.
-        # ``None`` when worktrees are disabled.
-        worktree_manager = controller.make_worktree_manager(session_id)
+        try:
+            await self._assembled.capability_manager.activate_principal(principal_id)
+            session_id = controller.create_session(
+                working_scope=working_scope or self._working_scope,
+                principal_id=principal_id,
+                model=self._effective_model(model, principal_id),
+            )
+            self._bind(sink, controller, session_id, on_event, on_approval)
+            # Worktree isolation (spec 051): a per-session manager from the working
+            # scope (no task group — synchronous git ops); cleaned up in the finally
+            # below. ``None`` when worktrees are disabled.
+            worktree_manager = controller.make_worktree_manager(session_id)
+        except BaseException:
+            sink.unbind()
+            self._active = False
+            raise
         try:
             if (
                 controller.max_background_tasks >= 1
@@ -342,26 +343,26 @@ class LoopPlaneHost:
         questions, and cancel — over the Phase-1 controller (US3)."""
 
         self._enter_run()
-        try:
-            await self._assembled.capability_manager.activate_principal(principal_id)
-        except BaseException:
-            self._active = False
-            raise
         controller = self._assembled.controller
         sink = self._assembled.sink
-        session_id = controller.create_session(
-            working_scope=working_scope or self._working_scope,
-            principal_id=principal_id,
-            model=self._effective_model(model, principal_id),
-        )
-        controller.attach_reviewer(session_id)
-        self._bind(sink, controller, session_id, on_event, on_approval)
-        session = Session(controller, session_id, sink, self._config)
 
         def cleanup() -> None:
             sink.unbind()
             self._active = False
 
+        try:
+            await self._assembled.capability_manager.activate_principal(principal_id)
+            session_id = controller.create_session(
+                working_scope=working_scope or self._working_scope,
+                principal_id=principal_id,
+                model=self._effective_model(model, principal_id),
+            )
+            controller.attach_reviewer(session_id)
+            self._bind(sink, controller, session_id, on_event, on_approval)
+            session = Session(controller, session_id, sink, self._config)
+        except BaseException:
+            cleanup()
+            raise
         session._cleanup = cleanup
         try:
             yield session

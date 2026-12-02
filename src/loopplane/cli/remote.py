@@ -162,7 +162,9 @@ def parse_frame(frame: str) -> tuple[int | None, RuntimeEvent | None]:
 
     sequence: int | None = None
     data: list[str] = []
-    for raw in frame.splitlines():
+    # SSE terminates lines on \n (a trailing \r is part of CRLF) only; str.splitlines()
+    # also splits on U+2028/U+2029/U+0085, which would cut a JSON payload holding one.
+    for raw in (line.removesuffix("\r") for line in frame.split("\n")):
         if raw.startswith("id:"):
             try:
                 sequence = int(raw[3:].strip())
@@ -178,6 +180,25 @@ def parse_frame(frame: str) -> tuple[int | None, RuntimeEvent | None]:
         return sequence, None
     # Multiple `data:` lines in one frame are joined with newlines, per SSE.
     return sequence, deserialize_event("\n".join(data))
+
+
+async def lines_from_text(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
+    """SSE lines from decoded text chunks, split on ``\\n`` only.
+
+    ``response.aiter_lines()`` also splits on U+2028/U+2029/U+0085, which are not
+    SSE line terminators, so it cuts a JSON payload that holds one. A trailing
+    ``\\r`` (CRLF) is dropped from each line; a trailing partial line at the end
+    of the stream is yielded as a line of its own, as ``aiter_lines`` does.
+    """
+
+    pending = ""
+    async for chunk in chunks:
+        pending += chunk
+        *complete, pending = pending.split("\n")
+        for line in complete:
+            yield line.removesuffix("\r")
+    if pending:
+        yield pending.removesuffix("\r")
 
 
 async def frames_from_lines(lines: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -378,7 +399,10 @@ class RemoteClient:
                 ),
             ) as response:
                 self._checked(response)
-                async for frame in frames_from_lines(response.aiter_lines()):
+                # `aiter_text` decodes incrementally, so a multi-byte character
+                # split across two network chunks is not corrupted.
+                lines = lines_from_text(response.aiter_text())
+                async for frame in frames_from_lines(lines):
                     yield parse_frame(frame)
         except httpx.HTTPError as exc:
             raise RemoteUnavailable(_UNREACHABLE) from exc

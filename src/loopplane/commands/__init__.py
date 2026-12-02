@@ -135,7 +135,7 @@ def _readable_session(ctx: CommandContext) -> bool:
     """Whether this caller may read this conversation's metadata (079).
 
     This is the **second** layer. A host with principals gates ownership before
-    dispatch ever runs — `webapi/app.py` does, using
+    dispatch ever runs — `webapi/routers/misc.py` does, using
     `CommandRegistry.session_scoped_names()`. This check exists so that a host
     which forgets that gate degrades to "not found" rather than leaking, which
     is the failure this unit shipped once and must not ship twice.

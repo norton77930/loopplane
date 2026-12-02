@@ -17,8 +17,8 @@
   tools, parallel executor, swarm peer messaging, background tasks, scheduling, STT/TTS,
   model proxy + billing, 3 sandbox modes, 4 MCP transports + OAuth, multi-level budgets,
   Postgres).
-- **LoopPlane** — its own specs (001–084; 001–083 released through v0.5.0, 084 implemented
-  in the current worktree and awaiting its final board gate) verified against
+- **LoopPlane** — its own specs (001–084; 001–083 released through v0.5.0, 084 Verified on
+  the board and not yet released) verified against
   `src/loopplane/` and `apps/`. The v0.4.0 line (044–063) closed the large majority of the
   gaps below and the later line closed most of what remained; this document reflects the
   implemented capability surface through unit 084.

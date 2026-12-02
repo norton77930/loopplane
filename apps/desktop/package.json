@@ -16,9 +16,9 @@
     "test": "vitest run",
     "dev": "vite",
     "build": "tsc --noEmit && vite build && tsc -p tsconfig.main.json && tsc -p tsconfig.preload.json",
-    "build:sidecar": "pwsh -NoProfile -File ../../../scripts/build-desktop-sidecar.ps1",
+    "build:sidecar": "pwsh -NoProfile -File ../../scripts/build-desktop-sidecar.ps1",
     "dist": "electron-builder",
-    "package": "pwsh -NoProfile -File ../../../scripts/build-desktop-package.ps1"
+    "package": "pwsh -NoProfile -File ../../scripts/build-desktop-package.ps1"
   },
   "dependencies": {
     "@loopplane/cowork-presentation": "*",

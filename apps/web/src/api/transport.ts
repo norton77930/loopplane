@@ -17,7 +17,8 @@ export interface SubmitOptions {
 export interface SessionTransport {
   readonly mode: "rest_sse" | "live";
   openSession(model?: string): Promise<{ session_id: string }>;
-  streamSession(sessionId: string): AsyncGenerator<RawEvent>;
+  /** `signal` aborts the underlying stream; transports without one may ignore it. */
+  streamSession(sessionId: string, signal?: AbortSignal): AsyncGenerator<RawEvent>;
   submit(sessionId: string, prompt: string, options?: SubmitOptions): Promise<unknown>;
   answerApproval(
     sessionId: string,

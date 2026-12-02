@@ -12,10 +12,29 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import time
+import uuid
 from decimal import Decimal
 from pathlib import Path
 
 import anyio
+
+_REPLACE_ATTEMPTS = 6
+
+
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace`` that rides out a transient Windows sharing violation: a
+    scanner or indexer holding the target open makes the rename fail with
+    ``PermissionError`` for a few milliseconds."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.01 * (attempt + 1))
 
 
 class FileUsdLedger:
@@ -39,16 +58,25 @@ class FileUsdLedger:
             path = self._file(principal_id, month)
             new_total = self._read(path) + usd
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("w", encoding="utf-8", newline="\n") as handle:
-                json.dump(
-                    {
-                        "principal_id": principal_id,
-                        "month": month,
-                        "usd_total": str(new_total),
-                    },
-                    handle,
-                )
-                handle.flush()
+            # Write beside the target, fsync, then replace: a crash mid-write leaves
+            # the previous total intact instead of an empty file `_read` cannot parse.
+            temp = path.with_name(f".{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                with temp.open("x", encoding="utf-8", newline="\n") as handle:
+                    json.dump(
+                        {
+                            "principal_id": principal_id,
+                            "month": month,
+                            "usd_total": str(new_total),
+                        },
+                        handle,
+                    )
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                _replace(temp, path)
+            except BaseException:
+                temp.unlink(missing_ok=True)
+                raise
             return new_total
 
     def get(self, principal_id: str, month: str) -> Decimal:

@@ -22,6 +22,14 @@ DEFAULT_KEEP_LAST = 4
 
 
 def _digest(entries: tuple[HistoryEntry, ...]) -> SummaryDigest:
+    # A prior summary marker inside the span (a second compaction) is folded in:
+    # its turns and tool names add up, and its excerpts come first (earliest).
+    prior = [
+        block.digest
+        for entry in entries
+        for block in entry.blocks
+        if isinstance(block, SummaryMarkerBlock)
+    ]
     tool_names = sorted(
         {
             block.tool_name
@@ -29,9 +37,16 @@ def _digest(entries: tuple[HistoryEntry, ...]) -> SummaryDigest:
             for block in entry.blocks
             if isinstance(block, ToolCallBlock)
         }
+        | {name for digest in prior for name in digest.tool_names}
     )
     excerpts: list[str] = []
     for entry in entries:
+        if len(excerpts) >= _EXCERPT_COUNT:
+            break
+        for block in entry.blocks:
+            if isinstance(block, SummaryMarkerBlock):
+                excerpts.extend(block.digest.excerpts)
+        del excerpts[_EXCERPT_COUNT:]
         if len(excerpts) >= _EXCERPT_COUNT:
             break
         if entry.role != "user" or is_tool_results_entry(entry):
@@ -42,7 +57,8 @@ def _digest(entries: tuple[HistoryEntry, ...]) -> SummaryDigest:
         if text:
             excerpts.append(text[:_EXCERPT_CHARS])
     return SummaryDigest(
-        turn_count=sum(1 for entry in entries if entry.role == "assistant"),
+        turn_count=sum(1 for entry in entries if entry.role == "assistant")
+        + sum(digest.turn_count for digest in prior),
         tool_names=tool_names,
         excerpts=excerpts,
     )

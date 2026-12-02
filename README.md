@@ -50,6 +50,7 @@ else is an optional extra:
 | `oauth` | PyJWT + httpx | OAuth / JWT / JWKS principal verification |
 | `postgres` | psycopg | Postgres checkpoint, ledger, and event-replay backends |
 | `otel` | OpenTelemetry API | OpenTelemetry observability export |
+| `docker` | Docker SDK | the opt-in container command sandbox for `run_command` |
 | `all` | every extra above | trying LoopPlane out, or a deployment that genuinely wants the lot |
 
 `all` is a convenience alias, not a recommendation — it pulls in every SDK above, including
@@ -61,9 +62,6 @@ pip install ".[web,openai]"                       # single-node web service
 pip install ".[web,anthropic,postgres,oauth]"     # multi-tenant deployment
 pip install ".[web,anthropic,mcp,net,postgres,oauth,otel]"   # everything server-side
 ```
-
-There is no `all` convenience extra yet — adding one is a maintainer decision
-(see [Governance](GOVERNANCE.md)).
 
 ## Quickstart
 

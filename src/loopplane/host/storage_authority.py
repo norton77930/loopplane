@@ -81,7 +81,8 @@ class DesktopStorageAuthorityFactory:
                 return
             opened: list[int] = []
             try:
-                opened = [_windows_open_directory(path) for path in paths]
+                for path in paths:
+                    opened.append(_windows_open_directory(path))
                 self._windows_ancestor_handles = opened
                 self._windows_ancestor_paths = paths
                 self._windows_ancestor_identities = identities

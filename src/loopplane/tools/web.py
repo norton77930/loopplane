@@ -134,6 +134,18 @@ async def _httpx_fetch(url: str) -> tuple[int, str]:
     return (response.status_code, response.text)
 
 
+def _is_httpx_timeout(exc: BaseException) -> bool:
+    """Whether ``exc`` is an httpx timeout (``httpx.TimeoutException`` does not
+    subclass the builtin ``TimeoutError``). httpx is the optional extra, so it is
+    imported lazily here; an absent httpx means the exception cannot be one."""
+
+    try:
+        import httpx  # noqa: PLC0415 - lazy: the optional `net` extra
+    except ImportError:
+        return False
+    return isinstance(exc, httpx.TimeoutException)
+
+
 class WebToolAdapter:
     def __init__(
         self,
@@ -193,16 +205,15 @@ class WebToolAdapter:
                 ),
             )
             return
-        except TimeoutError:
+        except Exception as exc:  # noqa: BLE001 - normalize any transport fault, no leak
+            timed_out = isinstance(exc, TimeoutError) or _is_httpx_timeout(exc)
             yield ErrorOutput(
                 category=ErrorCategory.EXECUTION,
-                message=f"web_fetch timed out fetching {safe_url}",
-            )
-            return
-        except Exception:  # noqa: BLE001 - normalize any transport fault, no leak
-            yield ErrorOutput(
-                category=ErrorCategory.EXECUTION,
-                message=f"web_fetch could not reach {safe_url}",
+                message=(
+                    f"web_fetch timed out fetching {safe_url}"
+                    if timed_out
+                    else f"web_fetch could not reach {safe_url}"
+                ),
             )
             return
 

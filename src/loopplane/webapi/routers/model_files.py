@@ -50,7 +50,14 @@ def build_router(state: RouterState) -> APIRouter:
     ) -> UploadResult:
         if uploads is None:
             raise HTTPException(status_code=404, detail="uploads not configured")
-        data = await request.body()
+        # Read incrementally and stop once the limit is crossed, so an oversize
+        # upload is never buffered whole before the store's own size check.
+        received = bytearray()
+        async for chunk in request.stream():
+            received.extend(chunk)
+            if len(received) > uploads.max_bytes:
+                raise HTTPException(status_code=413, detail="upload too large")
+        data = bytes(received)
         try:
             stored = uploads.save(principal.id, name, data)
         except UploadTooLarge as exc:
