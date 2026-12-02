@@ -78,7 +78,9 @@ export class ApiClient {
       "content-type": "application/json",
       ...(opts.authHeader ? { authorization: opts.authHeader } : {}),
     };
-    this.fetchFn = opts.fetch ?? fetch;
+    // Never store the global `fetch` as a property: browsers reject it when it is
+    // called with the client as its receiver ("Illegal invocation").
+    this.fetchFn = opts.fetch ?? ((input, init) => fetch(input, init));
   }
 
   async *streamRun(prompt: string): AsyncGenerator<RawEvent> {
@@ -113,9 +115,10 @@ export class ApiClient {
     return (await res.json()) as UploadResult;
   }
 
-  async *streamSession(id: string): AsyncGenerator<RawEvent> {
+  async *streamSession(id: string, signal?: AbortSignal): AsyncGenerator<RawEvent> {
     const res = await this.fetchFn(`${this.base}/v1/sessions/${id}/events`, {
       headers: this.headers,
+      ...(signal ? { signal } : {}),
     });
     if (!res.ok || !res.body) throw new ApiError(res.status);
     yield* streamEvents(res.body);

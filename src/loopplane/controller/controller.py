@@ -129,6 +129,10 @@ class _Session:
     context_name: str | None = None
     context_workspace_label: str | None = None
     context_status: str | None = None
+    # The session's record writer (None without a checkpoint store). Metadata
+    # writes for a loaded session go through it so they share its sequence
+    # allocator with the turn records.
+    recorder: SessionRecorder | None = None
     # Ephemeral 077 display metadata. These fields are deliberately absent from
     # checkpoint records: host rebuilds therefore cannot reconstruct them.
     active_permission_mode: str | None = None
@@ -390,6 +394,7 @@ class RuntimeController:
 
         sink: EventSink = self._event_sink
         hook: HistoryHook | None = None
+        recorder: SessionRecorder | None = None
         if self._checkpoint is not None:
             recorder = SessionRecorder(
                 store=self._checkpoint,
@@ -507,6 +512,7 @@ class RuntimeController:
             context_name=context_name,
             context_workspace_label=context_workspace_label,
             context_status=context_status,
+            recorder=recorder,
         )
 
     def _make_history_hook(
@@ -867,17 +873,21 @@ class RuntimeController:
     async def set_session_title(self, session_id: str, title: str) -> None:
         """Persist a new title (030): append a fresh session-meta when a
         checkpoint store is configured, and update a loaded session's label."""
-        if self._checkpoint is not None:
-            await self._checkpoint.set_title(session_id, title)
         session = self._sessions.get(session_id)
+        if session is not None and session.recorder is not None:
+            await session.recorder.update_metadata(label=title)
+        elif self._checkpoint is not None:
+            await self._checkpoint.set_title(session_id, title)
         if session is not None:
             session.label = title
 
     async def set_session_starred(self, session_id: str, starred: bool) -> None:
         """Persist a session's starred flag and update any loaded session."""
-        if self._checkpoint is not None:
-            await self._checkpoint.update_session_metadata(session_id, starred=starred)
         session = self._sessions.get(session_id)
+        if session is not None and session.recorder is not None:
+            await session.recorder.update_metadata(starred=starred)
+        elif self._checkpoint is not None:
+            await self._checkpoint.update_session_metadata(session_id, starred=starred)
         if session is not None:
             session.starred = starred
 
@@ -903,16 +913,16 @@ class RuntimeController:
                 raise KeyError(f"unknown session: {session_id}")
         elif session is None or session.principal_id != principal_id:
             raise KeyError(f"unknown session: {session_id}")
-        elif self._checkpoint is not None:
-            await self._checkpoint.create_session_metadata(
-                session_id,
-                created_at=session.created_at,
-                label=session.label,
-                principal_id=session.principal_id,
-                model=session.model,
-            )
 
-        if self._checkpoint is not None:
+        if session is not None and session.recorder is not None:
+            await session.recorder.update_metadata(
+                create=True,
+                context_id=context_id,
+                context_name=context_name,
+                context_workspace_label=context_workspace_label,
+                context_status=context_status,
+            )
+        elif self._checkpoint is not None:
             await self._checkpoint.update_session_metadata(
                 session_id,
                 context_id=context_id,

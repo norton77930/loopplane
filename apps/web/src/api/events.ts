@@ -29,17 +29,22 @@ export async function* streamEvents(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      const frame = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      yield* parseSSE(frame);
-      boundary = buffer.indexOf("\n\n");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        yield* parseSSE(frame);
+        boundary = buffer.indexOf("\n\n");
+      }
     }
+    if (buffer.trim()) yield* parseSSE(buffer);
+  } finally {
+    // Release the connection when the consumer stops early, errors or aborts.
+    reader.cancel().catch(() => undefined);
   }
-  if (buffer.trim()) yield* parseSSE(buffer);
 }

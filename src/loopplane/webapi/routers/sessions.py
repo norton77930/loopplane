@@ -35,6 +35,10 @@ def build_router(state: RouterState) -> APIRouter:
     sessions = state.sessions
     event_replay_store = state.event_replay_store
     _owned_or_404 = state.owned_or_404
+    # The host that holds the session (live entry, then routed run, else the
+    # default host). Metadata writes go through it so they share the owning
+    # controller's record sequence; ownership is still decided by _owned_or_404.
+    _owning_host = state.agent_control_host_or_404
 
     # --- US4: inspection (read-only, metadata-only) -------------------------
 
@@ -77,7 +81,8 @@ def build_router(state: RouterState) -> APIRouter:
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
         _owned_or_404(session_id, principal)
-        await host.set_session_starred(session_id, True)
+        owning_host = _owning_host(session_id, principal)
+        await owning_host.set_session_starred(session_id, True)
         return Resolved(resolved=True)
 
     @router.delete("/sessions/{session_id}/star")
@@ -85,7 +90,8 @@ def build_router(state: RouterState) -> APIRouter:
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
         _owned_or_404(session_id, principal)
-        await host.set_session_starred(session_id, False)
+        owning_host = _owning_host(session_id, principal)
+        await owning_host.set_session_starred(session_id, False)
         return Resolved(resolved=True)
 
     @router.post("/sessions/{session_id}/context")
@@ -130,8 +136,9 @@ def build_router(state: RouterState) -> APIRouter:
     ) -> Resolved:
         # Rename a session the caller owns (030); non-owner / unknown -> 404.
         _owned_or_404(session_id, principal)
+        owning_host = _owning_host(session_id, principal)
         try:
-            await host.set_session_title(session_id, body.title)
+            await owning_host.set_session_title(session_id, body.title)
         except (KeyError, RuntimeError):
             raise HTTPException(status_code=404, detail="not found") from None
         return Resolved(resolved=True)

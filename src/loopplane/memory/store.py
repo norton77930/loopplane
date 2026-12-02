@@ -5,7 +5,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import time
+import uuid
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -18,6 +21,23 @@ class MemoryEntry(BaseModel):
     name: str
     description: str
     body: str = ""
+
+
+_REPLACE_ATTEMPTS = 6
+
+
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace`` that rides out a transient Windows sharing violation: a
+    scanner or indexer holding the target open makes the rename fail with
+    ``PermissionError`` for a few milliseconds."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.01 * (attempt + 1))
 
 
 class MemoryStore:
@@ -58,7 +78,18 @@ class MemoryStore:
         """
         self._base.mkdir(parents=True, exist_ok=True)
         path = self._base / self._filename(entry.name)
-        path.write_text(entry.model_dump_json(), encoding="utf-8")
+        # Write beside the target, fsync, then replace: a crash mid-write leaves the
+        # previous entry intact (the temp name never matches the `*.json` scan).
+        temp = path.with_name(f".{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            with temp.open("x", encoding="utf-8") as handle:
+                handle.write(entry.model_dump_json())
+                handle.flush()
+                os.fsync(handle.fileno())
+            _replace(temp, path)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
 
     def delete(self, name: str) -> bool:
         path = self._base / self._filename(name)

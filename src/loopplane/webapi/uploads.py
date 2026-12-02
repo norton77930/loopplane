@@ -77,6 +77,11 @@ class UploadStore:
         self._max_bytes = max_bytes
         self._root.mkdir(parents=True, exist_ok=True)
 
+    @property
+    def max_bytes(self) -> int:
+        """The largest upload ``save`` accepts, so a caller can stop reading early."""
+        return self._max_bytes
+
     def save(self, owner: str, name: str, data: bytes) -> StoredUpload:
         if len(data) > self._max_bytes:
             raise UploadTooLarge("upload exceeds the size limit")

@@ -10,8 +10,8 @@ export class RestSessionTransport implements SessionTransport {
     return this.client.openSession(model);
   }
 
-  streamSession(sessionId: string) {
-    return this.client.streamSession(sessionId);
+  streamSession(sessionId: string, signal?: AbortSignal) {
+    return this.client.streamSession(sessionId, signal);
   }
 
   submit(sessionId: string, prompt: string, options?: SubmitOptions): Promise<unknown> {

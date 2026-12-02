@@ -102,17 +102,24 @@ const I18nContext = createContext<Translation>({
   setLocale: () => undefined,
 });
 
+/** True inside any PresentationI18nProvider; lets an `inherit` provider defer to its ancestor. */
+const HasProviderContext = createContext(false);
+
 export function PresentationI18nProvider({
   children,
   messages = fallbackMessages,
   defaultLocale = "en",
   storageKey,
+  inherit = false,
 }: {
   children: ReactNode;
   messages?: TranslationMessages;
   defaultLocale?: string;
   storageKey?: string;
+  /** Reuse an ancestor provider's locale state when there is one, so nested wrappers stay in sync. */
+  inherit?: boolean;
 }) {
+  const hasAncestor = useContext(HasProviderContext);
   const [locale, setLocaleState] = useState(() => {
     try {
       const stored = storageKey ? localStorage.getItem(storageKey) : null;
@@ -122,9 +129,12 @@ export function PresentationI18nProvider({
     }
   });
 
+  const inheriting = inherit && hasAncestor;
+
   useEffect(() => {
+    if (inheriting) return;
     document.documentElement.lang = locale;
-  }, [locale]);
+  }, [locale, inheriting]);
 
   const value = useMemo<Translation>(
     () => ({
@@ -143,7 +153,13 @@ export function PresentationI18nProvider({
     [locale, messages, storageKey],
   );
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  if (inheriting) return <>{children}</>;
+
+  return (
+    <HasProviderContext.Provider value={true}>
+      <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+    </HasProviderContext.Provider>
+  );
 }
 
 export function useTranslation(): Translation {

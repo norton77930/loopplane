@@ -15,7 +15,7 @@ export function t(key: string, locale: Locale): string {
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  return <PresentationI18nProvider messages={MAPS} storageKey={KEY}>{children}</PresentationI18nProvider>;
+  return <PresentationI18nProvider messages={MAPS} storageKey={KEY} inherit>{children}</PresentationI18nProvider>;
 }
 
 export interface WebTranslation {

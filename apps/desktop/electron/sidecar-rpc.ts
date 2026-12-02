@@ -1013,7 +1013,13 @@ export class SidecarRpcClient {
    * wait up to deadline, then kill. No request replay.
    */
   async shutdown(): Promise<void> {
-    if (this.state === "closed" || this.state === "failed") {
+    if (this.state === "failed") {
+      // A protocol failure (malformed line, oversized frame) leaves the child
+      // alive and holding the profile lock; an exited child ignores the kill.
+      this.killChild();
+      return;
+    }
+    if (this.state === "closed") {
       return;
     }
     if (this.state === "draining") {
@@ -1352,6 +1358,7 @@ export class SidecarRpcClient {
       this.cancelSchedule(this.shutdownTimer);
       this.shutdownTimer = null;
     }
+    // State flips before any kill so a synchronous exit cannot re-enter drain.
     this.setState("failed");
     const err = new SidecarRpcClientError(FAILED_PUBLIC, "failed");
     for (const [, pending] of this.pending) {
@@ -1359,6 +1366,22 @@ export class SidecarRpcClient {
     }
     this.pending.clear();
     this.scanner.reset();
+    // A failure inside the drain window cancelled the kill deadline: kill now
+    // and settle every shutdown() waiter instead of leaving them hanging.
+    const resolveShutdown = this.shutdownResolve;
+    if (resolveShutdown !== null) {
+      this.shutdownResolve = null;
+      this.killChild();
+      resolveShutdown();
+    }
+  }
+
+  private killChild(): void {
+    try {
+      this.child.kill();
+    } catch {
+      /* already exited */
+    }
   }
 
   private finishClosed(): void {
