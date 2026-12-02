@@ -23,4 +23,19 @@ describe("AppShell characterization", () => {
     expect(screen.getByText("Prompt composer")).toBeInTheDocument();
     expect(screen.getByText("Inspection")).toBeInTheDocument();
   });
+
+  it("marks an empty conversation so the stage can center", () => {
+    const { container } = render(
+      <AppShell
+        sidebar={<div>Sessions</div>}
+        header={<header>Conversation header</header>}
+        composer={<div>Prompt composer</div>}
+        chatStage="empty"
+      >
+        <main>Messages</main>
+      </AppShell>,
+    );
+
+    expect(container.querySelector(".shell")).toHaveAttribute("data-chat-stage", "empty");
+  });
 });

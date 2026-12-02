@@ -17,10 +17,13 @@ import { Composer } from "./components/Composer";
 import { ErrorBanner } from "./components/ErrorBanner";
 import { FollowUpSuggestions } from "./components/FollowUpSuggestions";
 import { InspectionPanel } from "./components/InspectionPanel";
+import { LanguageSwitcher } from "./components/LanguageSwitcher";
 import { MessageList } from "./components/MessageList";
 import { ModelSelector } from "./components/ModelSelector";
 import { QuestionDialog } from "./components/QuestionDialog";
 import { Sidebar } from "./components/Sidebar";
+import { ThemeToggle } from "./components/ThemeToggle";
+import { SettingsIcon } from "./components/icons/Icons";
 import { useToast } from "./components/Toast";
 import {
   deriveFollowUpSuggestions,
@@ -503,6 +506,29 @@ export function App({
           onSearch={(query) => void searchSessions(query)}
           onBulkDelete={(ids) => void bulkDeleteSessions(ids)}
           loading={loadingSessions}
+          footer={
+            <>
+              <button
+                type="button"
+                ref={settingsButtonRef}
+                className={showSettings ? "active" : ""}
+                aria-pressed={showSettings}
+                onClick={() => {
+                  const next = !showSettings;
+                  setShowSettings(next);
+                  if (next) {
+                    void refreshAgentControls();
+                    refreshCosts();
+                  }
+                }}
+              >
+                <SettingsIcon />
+                <span className="action-label">{t("header.settings")}</span>
+              </button>
+              <LanguageSwitcher />
+              <ThemeToggle />
+            </>
+          }
         />
       }
       header={
@@ -513,19 +539,8 @@ export function App({
           onStop={() => void stop()}
           inspectOpen={showInspect}
           onToggleInspect={() => setShowInspect((value) => !value)}
-          settingsOpen={showSettings}
-          onToggleSettings={() => {
-            const next = !showSettings;
-            setShowSettings(next);
-            if (next) {
-              void refreshAgentControls();
-              refreshCosts();
-            }
-          }}
-          settingsButtonRef={settingsButtonRef}
           inspectButtonRef={inspectButtonRef}
           contextName={activeSession?.context_name ?? undefined}
-          modelName={activeModel}
           onToggleNavigation={() => setMobileSidebarOpen((open) => !open)}
           navigationOpen={mobileSidebarOpen}
         />
@@ -535,6 +550,7 @@ export function App({
       onDismissPanel={() => setShowInspect(false)}
       panelReturnFocusRef={inspectButtonRef}
       composerHidden={showSettings}
+      chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
       composer={
         <>
           <FollowUpSuggestions
@@ -562,6 +578,9 @@ export function App({
             loadMentions={loadMentions}
             extras={
               <>
+                {activeModel ? (
+                  <span className="active-model">Active model: {activeModel}</span>
+                ) : null}
                 <ModelSelector
                   client={host.webClient}
                   value={selectedModel}

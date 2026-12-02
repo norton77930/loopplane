@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { SessionSummary } from "../api/types";
 import { useTranslation } from "../i18n/i18n";
@@ -19,6 +19,7 @@ interface Props {
   onSearch?: (query: string) => void;
   onBulkDelete?: (ids: string[]) => void;
   loading?: boolean;
+  footer?: ReactNode;
 }
 
 const GROUP_LABEL: Record<GroupKey, string> = {
@@ -38,6 +39,7 @@ export function Sidebar({
   onSearch,
   onBulkDelete,
   loading,
+  footer,
 }: Props) {
   const { t } = useTranslation();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -64,7 +66,15 @@ export function Sidebar({
 
   return (
     <nav className="sidebar-content" aria-label="Sessions">
-      <div className="sidebar-title">LoopPlane</div>
+      {onSearch && (
+        <input
+          className="session-search"
+          aria-label="search sessions"
+          type="search"
+          placeholder={t("sidebar.search")}
+          onChange={(event) => onSearch(event.target.value)}
+        />
+      )}
       <button
         type="button"
         className="new-chat"
@@ -74,14 +84,6 @@ export function Sidebar({
         <PlusIcon />
         <span>{newChatLabel}</span>
       </button>
-      {onSearch && (
-        <input
-          className="session-search"
-          aria-label="search sessions"
-          type="search"
-          onChange={(event) => onSearch(event.target.value)}
-        />
-      )}
       {onBulkDelete && selectedIds.size > 0 && (
         <button type="button" className="bulk-delete" onClick={bulkDelete}>
           Delete selected
@@ -116,6 +118,7 @@ export function Sidebar({
           ))}
         </div>
       )}
+      {footer ? <div className="sidebar-footer">{footer}</div> : null}
     </nav>
   );
 }
@@ -189,6 +192,7 @@ function SessionRow({
         <button
           type="button"
           className="session-star"
+          data-starred={session.starred ? "true" : "false"}
           aria-label={`${session.starred ? "unstar" : "star"} session ${title}`}
           onClick={() => onToggleStar(session.session_id, !session.starred)}
         >

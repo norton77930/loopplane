@@ -20,13 +20,13 @@ describe("MessageList", () => {
       .toHaveAttribute("aria-atomic", "false");
     expect(screen.getByRole("log", { name: "Conversation" }))
       .toHaveAttribute("aria-relevant", "additions");
-    expect(screen.getByRole("article", { name: "You message" })).toHaveAttribute(
-      "data-kind",
-      "user",
-    );
-    expect(
-      screen.getByRole("article", { name: "LoopPlane message" }),
-    ).toHaveAttribute("data-kind", "assistant");
+    const you = screen.getByRole("article", { name: "You message" });
+    expect(you).toHaveAttribute("data-kind", "user");
+    expect(you.querySelector(".message-role")).toBeNull();
+    const loopplane = screen.getByRole("article", { name: "LoopPlane message" });
+    expect(loopplane).toHaveAttribute("data-kind", "assistant");
+    expect(loopplane.querySelector(".message-role")).toBeNull();
+    expect(screen.queryByText("You")).toBeNull();
     expect(screen.getByText(/Run ended/)).toHaveTextContent("done");
     expect(screen.queryByRole("status")).toBeNull();
   });

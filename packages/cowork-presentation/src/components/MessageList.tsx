@@ -13,8 +13,6 @@ const EXAMPLES = [
   "Explain what this project does",
   "List the available tools",
 ];
-const EMPTY_HINT =
-  "Ask about your workspace, attach a file, or choose a starting point.";
 
 export interface MessageListProps {
   entries: ConversationEntry[];
@@ -30,7 +28,7 @@ export interface MessageListProps {
    * rather than showing a chip for something the user cannot do.
    */
   examples?: readonly string[];
-  /** The line under the empty-state title. Defaults to Web's copy. */
+  /** Accepted for existing hosts. The empty page no longer shows an instruction line. */
   emptyHint?: string;
 }
 
@@ -43,7 +41,6 @@ export function MessageList({
   onAttachReference,
   loading,
   examples = EXAMPLES,
-  emptyHint = EMPTY_HINT,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -75,7 +72,7 @@ export function MessageList({
       onScroll={onScroll}
     >
       {loading && entries.length === 0 ? <Skeleton /> : entries.length === 0 ? (
-        <EmptyState onExample={onExample} examples={examples} hint={emptyHint} />
+        <EmptyState onExample={onExample} examples={examples} />
       ) : (
         entries.map((entry, index) => (
           <Entry
@@ -108,26 +105,23 @@ export function MessageList({
 function EmptyState({
   onExample,
   examples,
-  hint,
 }: {
   onExample?: (prompt: string) => void;
   examples: readonly string[];
-  hint: string;
 }) {
   const { t } = useTranslation();
   return (
     <div className="empty-state">
       <h2 className="empty-title">{t("empty.title")}</h2>
-      <p className="empty-description">{hint}</p>
-      {/* A chip with no handler is a button that does nothing, so a host that
-          does not wire `onExample` gets no chips rather than dead ones. */}
+      {/* A prompt with no handler is a button that does nothing, so a host that
+          does not wire `onExample` gets no prompts rather than dead ones. */}
       {onExample && (
         <div className="empty-examples">
           {examples.map((example) => (
             <button
               key={example}
               type="button"
-              className="example-chip"
+              className="example-line"
               onClick={() => onExample(example)}
             >
               {example}
@@ -154,11 +148,11 @@ function Entry({
 }) {
   switch (entry.kind) {
     case "user":
-      return <article className="message message-user" data-kind="user" aria-label="You message"><div className="message-role">You</div><div className="bubble">{entry.text}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
+      return <article className="message message-user" data-kind="user" aria-label="You message"><div className="bubble">{entry.text}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
     case "reasoning":
       return <ReasoningBlock text={entry.text} />;
     case "assistant":
-      return <article className="message message-assistant" data-kind="assistant" aria-label="LoopPlane message"><div className="message-role">LoopPlane</div><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
+      return <article className="message message-assistant" data-kind="assistant" aria-label="LoopPlane message"><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
       return <ToolCard entry={entry} onAttachReference={onAttachReference} />;
     case "terminated":
@@ -176,7 +170,7 @@ function MessageActions({ text, onRegenerate, canRegenerate, onFork }: { text: s
 }
 
 function ReasoningBlock({ text }: { text: string }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const detailId = useId();
   if (!text) return null;
   return <div className="reasoning-block" data-testid="reasoning" data-open={open}>

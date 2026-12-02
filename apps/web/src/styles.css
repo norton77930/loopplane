@@ -1,1 +1,88 @@
 @import "@loopplane/cowork-presentation/styles.css";
+
+/* Chat stage aligned with the desktop app's main window: the column stays
+   quiet, and an empty conversation centers the greeting with the composer. */
+.chat-header {
+  background: transparent;
+  border-bottom: 0;
+  min-height: 44px;
+}
+
+.chat-header .brand,
+.chat-header .action-label,
+.chat-header .status[data-status="idle"],
+.chat-header .status[data-status="terminated"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell[data-chat-stage="empty"] .chat-column {
+  justify-content: center;
+}
+
+.shell[data-chat-stage="empty"] .chat-content,
+.shell[data-chat-stage="empty"] .messages {
+  flex: 0 1 auto;
+  overflow: visible;
+}
+
+.shell[data-chat-stage="empty"] .composer-slot {
+  width: min(var(--conversation-max-width), 100%);
+  margin-inline: auto;
+}
+
+.shell[data-chat-stage="empty"] .empty-title {
+  font-size: clamp(28px, 4vw, 40px);
+  font-weight: 500;
+}
+
+.session-group-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+
+.session-search {
+  width: auto;
+  margin: 0;
+}
+
+.session-star,
+.session-menu > button {
+  opacity: 0;
+}
+
+.session-item:hover .session-star,
+.session-item:focus-within .session-star,
+.session-item:hover .session-menu > button,
+.session-item:focus-within .session-menu > button,
+.session-star[data-starred="true"] {
+  opacity: 1;
+}
+
+.shell[data-chat-stage="empty"] .empty-state {
+  padding-bottom: 0;
+}
+
+.shell[data-chat-stage="empty"] .composer-area {
+  background: none;
+  padding-top: 0;
+}
+
+.composer-surface .model-selector {
+  border: 0;
+  background: transparent;
+  padding-inline: 4px;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}

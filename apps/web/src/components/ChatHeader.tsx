@@ -2,14 +2,10 @@ import type { Ref } from "react";
 
 import { useTranslation } from "../i18n/i18n";
 import type { ChatState, UsageState } from "../state/chat";
-import { LanguageSwitcher } from "./LanguageSwitcher";
-import { ThemeToggle } from "./ThemeToggle";
 import { UsageIndicator } from "./UsageIndicator";
-import { MenuIcon, PanelRightIcon, SettingsIcon } from "./icons/Icons";
+import { MenuIcon, PanelRightIcon } from "./icons/Icons";
 
-// The sticky chat header: a localized status indicator (FR-009; 029 i18n), the token-usage +
-// authoritative server-cost indicator (026/064/077), an Inspect toggle (027), a Stop control while running, the
-// language switcher (029), and the theme toggle.
+// Conversation status for the open chat. Account controls live in the sidebar footer.
 const LABEL_KEY: Record<ChatState["status"], string> = {
   idle: "header.idle",
   running: "header.running",
@@ -24,13 +20,10 @@ interface Props {
   onStop: () => void;
   inspectOpen: boolean;
   onToggleInspect: () => void;
-  settingsOpen?: boolean;
-  onToggleSettings?: () => void;
   contextName?: string | null;
   onToggleNavigation?: () => void;
   modelName?: string | null;
   navigationOpen?: boolean;
-  settingsButtonRef?: Ref<HTMLButtonElement>;
   inspectButtonRef?: Ref<HTMLButtonElement>;
 }
 
@@ -41,13 +34,10 @@ export function ChatHeader({
   onStop,
   inspectOpen,
   onToggleInspect,
-  settingsOpen = false,
-  onToggleSettings,
   contextName,
   onToggleNavigation,
   modelName,
   navigationOpen = false,
-  settingsButtonRef,
   inspectButtonRef,
 }: Props) {
   const { t } = useTranslation();
@@ -91,16 +81,6 @@ export function ChatHeader({
         )}
         <button
           type="button"
-          ref={settingsButtonRef}
-          className={settingsOpen ? "active" : ""}
-          aria-pressed={settingsOpen}
-          onClick={onToggleSettings}
-        >
-          <SettingsIcon />
-          <span className="action-label">{t("header.settings")}</span>
-        </button>
-        <button
-          type="button"
           ref={inspectButtonRef}
           className={inspectOpen ? "active" : ""}
           aria-pressed={inspectOpen}
@@ -109,8 +89,6 @@ export function ChatHeader({
           <PanelRightIcon />
           <span className="action-label">{t("header.inspect")}</span>
         </button>
-        <LanguageSwitcher />
-        <ThemeToggle />
       </div>
     </header>
   );
