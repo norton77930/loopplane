@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 
 import { useTranslation } from "../i18n/i18n";
 import type { ConversationEntry } from "../state/chat";
+import { terminationReasonLabel } from "../vocabulary";
 
 const BOTTOM_THRESHOLD = 40;
 /** Web's starter prompts; a host with different affordances passes its own. */
@@ -156,15 +157,21 @@ function Entry({
     case "tool":
       return <ToolCard entry={entry} onAttachReference={onAttachReference} />;
     case "terminated":
-      return <div className="terminated-marker">Run ended &mdash; <span className="reason">{entry.reason}</span> ({entry.turns} turn{entry.turns === 1 ? "" : "s"})</div>;
+      return <RunEnded reason={entry.reason} turns={entry.turns} />;
   }
+}
+
+function RunEnded({ reason, turns }: { reason: string; turns: number }) {
+  const { t } = useTranslation();
+  const count = t(turns === 1 ? "terminated.turn.one" : "terminated.turn.other").replace("{n}", String(turns));
+  return <div className="terminated-marker">{t("terminated.label")} &mdash; <span className="reason">{t(terminationReasonLabel(reason))}</span> ({count})</div>;
 }
 
 function MessageActions({ text, onRegenerate, canRegenerate, onFork }: { text: string; onRegenerate?: () => void; canRegenerate?: boolean; onFork?: () => void }) {
   const { t } = useTranslation();
   return <div className="message-actions">
     <button type="button" onClick={() => void copyText(text)}>{t("action.copy")}</button>
-    {onFork ? <button type="button" onClick={onFork}>Fork</button> : null}
+    {onFork ? <button type="button" onClick={onFork}>{t("action.fork")}</button> : null}
     {onRegenerate ? <button type="button" disabled={canRegenerate === false} onClick={onRegenerate}>{t("action.regenerate")}</button> : null}
   </div>;
 }

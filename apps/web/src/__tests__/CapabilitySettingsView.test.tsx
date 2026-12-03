@@ -41,6 +41,22 @@ describe("CapabilitySettingsView", () => {
     expect(within(screen.getByRole("banner")).queryByText("Read only")).toBeNull();
   });
 
+  it("says editing is turned off, not read only, when mutations are disabled but the form is shown", async () => {
+    const client = createCapabilitySettingsClient({
+      getCapabilitySettings: async () => ({
+        ...structuredClone(capabilitySettingsFixtures.settings),
+        mutations_enabled: false,
+      }),
+    });
+    render(<CapabilitySettingsView client={client} />);
+
+    const banner = within(screen.getByRole("banner"));
+    expect(await banner.findByText("Editing is turned off")).toBeInTheDocument();
+    expect(banner.queryByText("Read only")).toBeNull();
+    expect(screen.getByLabelText("Memory name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save memory" })).toBeDisabled();
+  });
+
   it("renders an independent settings workspace with section tabs", async () => {
     render(
       <CapabilitySettingsView client={createCapabilitySettingsClient()} />,

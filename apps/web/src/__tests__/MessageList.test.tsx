@@ -45,7 +45,9 @@ describe("MessageList", () => {
     expect(screen.getByText("hello")).toBeInTheDocument();
     expect(screen.getByText("hi").tagName).toBe("STRONG"); // assistant rendered as markdown
     expect(screen.getByText("echo")).toBeInTheDocument(); // tool card
-    expect(screen.getByText(/natural-completion/)).toBeInTheDocument(); // terminal marker
+    // terminal marker: the known reason code is shown as a label, not the raw code
+    expect(screen.getByText("completed")).toBeInTheDocument();
+    expect(screen.queryByText(/natural-completion/)).toBeNull();
   });
 
   it("offers jump-to-latest only when scrolled up", () => {

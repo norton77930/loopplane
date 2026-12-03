@@ -109,6 +109,24 @@ export function paneReadOnlyReason(
   return otherPaneHoldsLease ? "pane.otherRunning" : "pane.noneRunning";
 }
 
+/**
+ * Why a run ended, as a translation key. The codes are the runtime's closed
+ * `TerminationReason` set. An unrecognized code returns itself, not a guess:
+ * the lookup passes an unknown key through unchanged, so the raw code is what
+ * appears — a new reason is shown honestly rather than mislabelled.
+ */
+const TERMINATION_REASON: Record<string, string> = {
+  "natural-completion": "terminated.reason.natural-completion",
+  "turn-budget-exhausted": "terminated.reason.turn-budget-exhausted",
+  cancelled: "terminated.reason.cancelled",
+  "unrecoverable-error": "terminated.reason.unrecoverable-error",
+  "budget-exceeded": "terminated.reason.budget-exceeded",
+};
+
+export function terminationReasonLabel(reason: string): string {
+  return TERMINATION_REASON[reason] ?? reason;
+}
+
 /** English for every key above; hosts merge their own locales over this. */
 export const VOCABULARY_EN: Record<string, string> = {
   "posture.asksFirst": "Asks before acting",
@@ -165,4 +183,14 @@ export const VOCABULARY_EN: Record<string, string> = {
   "tool.glob_files": "This lists files in your workspace.",
   "tool.search_files": "This searches your workspace for a file.",
   "tool.grep": "This searches the contents of files in your workspace.",
+
+  "action.fork": "Fork",
+  "terminated.label": "Run ended",
+  "terminated.turn.one": "{n} turn",
+  "terminated.turn.other": "{n} turns",
+  "terminated.reason.natural-completion": "completed",
+  "terminated.reason.turn-budget-exhausted": "turn limit reached",
+  "terminated.reason.cancelled": "cancelled",
+  "terminated.reason.unrecoverable-error": "stopped after an error",
+  "terminated.reason.budget-exceeded": "budget exceeded",
 };

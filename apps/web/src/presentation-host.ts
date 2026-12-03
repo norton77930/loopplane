@@ -186,6 +186,16 @@ export class WebPresentationHost {
   isUnauthorized(error: unknown): boolean {
     return error instanceof ApiError && error.status === 401;
   }
+
+  /** The server's run slot is taken (409 on open). */
+  isConflict(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 409;
+  }
+
+  /** The session is not live on the server (ended, released or never opened here). */
+  isNotFound(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 404;
+  }
 }
 
 export function createWebPresentationHost(

@@ -27,7 +27,7 @@ export function CapabilitySettingsView({ client, host, sessionId, sessionOwned =
   if (!source) return null;
   const resolvedClient: ApiClient = source;
   const canMutate = Boolean(status?.storage_available && status.mutations_enabled);
-  const sharedStatus = statusFailed ? <span className="settings-state settings-state-error" role="alert">{t("settings.statusUnavailable")}</span> : !status ? <span className="settings-state" role="status">{t("settings.loading")}</span> : !status.mutations_enabled ? <span className="settings-state">{t("settings.readOnly")}</span> : undefined;
+  const sharedStatus = statusFailed ? <span className="settings-state settings-state-error" role="alert">{t("settings.statusUnavailable")}</span> : !status ? <span className="settings-state" role="status">{t("settings.loading")}</span> : !status.mutations_enabled ? <span className="settings-state">{t("settings.editingOff")}</span> : undefined;
   function renderTab(tab: string) {
     switch (tab as SettingsTab) {
       case "agent-controls": return <AgentControlsSettings client={resolvedClient} sessionId={sessionId} sessionOwned={sessionOwned} sessionContext={sessionContext} onContextBound={onContextBound} projection={agentControls} loading={agentControlsLoading} failed={agentControlsFailed} permissionModeDraft={permissionModeDraft} onPermissionModeChange={onPermissionModeChange} onRefresh={onAgentControlsRefresh} sessionCost={sessionCost} monthlyCost={monthlyCost} sessionCostLoading={sessionCostLoading} monthlyCostLoading={monthlyCostLoading} sessionCostFailed={sessionCostFailed} monthlyCostFailed={monthlyCostFailed} />;

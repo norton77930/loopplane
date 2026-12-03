@@ -86,7 +86,7 @@ export function Sidebar({
       </button>
       {onBulkDelete && selectedIds.size > 0 && (
         <button type="button" className="bulk-delete" onClick={bulkDelete}>
-          Delete selected
+          {t("sidebar.deleteSelected")}
         </button>
       )}
       {loading && sessions.length === 0 ? (

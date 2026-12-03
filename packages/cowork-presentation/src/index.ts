@@ -40,6 +40,7 @@ export {
   paneReadOnlyReason,
   paneStateLabel,
   permissionPostureLabel,
+  terminationReasonLabel,
   toolConsequence,
 } from "./vocabulary";
 export {

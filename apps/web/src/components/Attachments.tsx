@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
+import { useTranslation } from "../i18n/i18n";
 import { PaperclipIcon, XIcon } from "./icons/Icons";
 
 // File attachments for the composer (028, FR-005): upload one or more files (picker/drop) with a
@@ -20,6 +21,7 @@ interface Props {
 }
 
 export function Attachments({ client, value, onChange }: Props) {
+  const { t } = useTranslation();
   const [items, setItems] = useState<Attachment[]>(value ?? []);
   const itemsRef = useRef<Attachment[]>(value ?? []);
 
@@ -71,7 +73,7 @@ export function Attachments({ client, value, onChange }: Props) {
     <div className="attachments">
       <label className="attach-button">
         <PaperclipIcon />
-        <span>Attach</span>
+        <span>{t("composer.attach")}</span>
         <input
           type="file"
           multiple
@@ -85,7 +87,7 @@ export function Attachments({ client, value, onChange }: Props) {
           {items.map((item, index) => (
             <li key={index} className={`attachment attachment-${item.status}`}>
               <span className="attachment-name">{item.name}</span>
-              <span className="attach-status">{item.status}</span>
+              <span className="attach-status">{t(`attachment.${item.status}`)}</span>
               <button
                 type="button"
                 className="attachment-remove"

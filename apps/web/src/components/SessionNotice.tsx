@@ -1,0 +1,40 @@
+import { useTranslation } from "../i18n/i18n";
+
+// Session states that are not a lost connection (web UI fixes F1/F4), so they never say
+// "Disconnected" and never offer a Retry that cannot work:
+// - conflict: opening a session answered 409; the action ends the user's other session and sends.
+// - busy: nothing of the user's could be ended, or the slot is still taken; no action.
+// - ended: the conversation is not live any more; the action starts a new chat with the draft.
+export type SessionNoticeKind = "conflict" | "busy" | "ended";
+
+const ACTION_KEY: Record<SessionNoticeKind, string | null> = {
+  conflict: "notice.endAndSend",
+  busy: null,
+  ended: "notice.newChat",
+};
+
+export function SessionNotice({
+  kind,
+  onAction,
+}: {
+  kind: SessionNoticeKind;
+  onAction?: () => void;
+}) {
+  const { t } = useTranslation();
+  const neutral = kind === "ended";
+  const actionKey = ACTION_KEY[kind];
+  return (
+    <div
+      className="error-banner session-notice"
+      data-tone={neutral ? "neutral" : "alert"}
+      role={neutral ? "note" : "alert"}
+    >
+      <span>{t(`notice.${kind}`)}</span>
+      {actionKey && onAction ? (
+        <button type="button" className="retry" onClick={onAction}>
+          {t(actionKey)}
+        </button>
+      ) : null}
+    </div>
+  );
+}
