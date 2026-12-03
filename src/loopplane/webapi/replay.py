@@ -7,8 +7,11 @@ transport boundary, not a Runtime Event Bus owner.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
+import time
+import uuid
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -142,6 +145,23 @@ def _require_psycopg() -> Any:
     return psycopg
 
 
+_REPLACE_ATTEMPTS = 6
+
+
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace`` that rides out a transient Windows sharing violation: a
+    scanner or indexer holding the target open makes the rename fail with
+    ``PermissionError`` for a few milliseconds."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+
+
 class FileEventReplayStore:
     def __init__(self, base_dir: Path, *, max_events_per_session: int) -> None:
         if max_events_per_session <= 0:
@@ -216,9 +236,19 @@ class FileEventReplayStore:
         retained = [record for _, record in sorted(deduped.items())][
             -self._max_events :
         ]
-        with path.open("w", encoding="utf-8", newline="\n") as handle:
-            for record in retained:
-                handle.write(_encode(record) + "\n")
+        # Write beside the target, fsync, then replace: a crash mid-compaction leaves
+        # the previous records intact instead of a truncated file.
+        temp = path.with_name(f".{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            with temp.open("x", encoding="utf-8", newline="\n") as handle:
+                for record in retained:
+                    handle.write(_encode(record) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            _replace(temp, path)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
 
 
 class SqliteEventReplayStore:

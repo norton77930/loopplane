@@ -1,17 +1,19 @@
 name: web
 
 # The isolated JS gate for the web frontend (unit 018). It runs only on changes to
-# apps/web and does not touch the Python CI gate.
+# apps/web or the shared presentation package it imports, and does not touch the Python CI gate.
 on:
   push:
     paths:
       - "apps/web/**"
+      - "packages/cowork-presentation/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/web.yml"
   pull_request:
     paths:
       - "apps/web/**"
+      - "packages/cowork-presentation/**"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/web.yml"

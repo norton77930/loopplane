@@ -3,10 +3,15 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+const desktopDir = fileURLToPath(new URL("../../", import.meta.url));
+const rootScriptsDir = fileURLToPath(
+  new URL("../../../../scripts/", import.meta.url),
+);
 const desktopPackagePath = fileURLToPath(
   new URL("../../package.json", import.meta.url),
 );
@@ -53,6 +58,18 @@ describe("accepted Desktop package metadata", () => {
     expect(manifest.scripts["build:sidecar"]).toContain(
       "scripts/build-desktop-sidecar.ps1",
     );
+    // npm runs workspace scripts with cwd = apps/desktop: the -File target must
+    // resolve from there to the real repo-root wrapper.
+    for (const [name, wrapper] of [
+      ["package", resolve(rootScriptsDir, "build-desktop-package.ps1")],
+      ["build:sidecar", resolve(rootScriptsDir, "build-desktop-sidecar.ps1")],
+    ] as const) {
+      const target = /-File\s+(\S+)/.exec(manifest.scripts[name] ?? "")?.[1];
+      expect(target, name).toBeDefined();
+      const resolved = resolve(desktopDir, target!);
+      expect(resolved, name).toBe(wrapper);
+      expect(existsSync(resolved), name).toBe(true);
+    }
     expect(manifest.scripts.build).toContain("tsconfig.main.json");
     expect(manifest.scripts.build).toContain("tsconfig.preload.json");
     expect(existsSync(rootLockPath)).toBe(true);

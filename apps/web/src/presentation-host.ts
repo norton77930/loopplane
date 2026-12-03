@@ -68,15 +68,18 @@ export class WebPresentationHost {
     onComplete: () => void = () => undefined,
   ): () => void {
     let active = true;
+    const controller = new AbortController();
     const unsubscribe = () => {
       active = false;
+      // Close the stream now instead of when the next event happens to arrive.
+      controller.abort();
       this.subscriptions.delete(unsubscribe);
     };
     this.subscriptions.add(unsubscribe);
 
     void (async () => {
       try {
-        for await (const event of this.transport.streamSession(sessionId)) {
+        for await (const event of this.transport.streamSession(sessionId, controller.signal)) {
           if (!active) return;
           onEvent(event);
         }
