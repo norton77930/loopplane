@@ -32,6 +32,29 @@ describe("ApiClient", () => {
     await expect(client.listSessions()).rejects.toBeInstanceOf(ApiError);
   });
 
+  it("keeps the body of a rejected upload so the reason can be shown", async () => {
+    const fetchFn: typeof fetch = async () =>
+      jsonResponse({ detail: "upload too large", max_bytes: 200000 }, 413);
+    const client = new ApiClient({ fetch: fetchFn });
+
+    const error = await client.uploadFile(new File(["x"], "big.csv")).catch((caught) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(413);
+    expect(error.body).toEqual({ detail: "upload too large", max_bytes: 200000 });
+  });
+
+  it("rejects an upload with no readable body all the same", async () => {
+    const fetchFn: typeof fetch = async () => new Response("<html>", { status: 502 });
+    const client = new ApiClient({ fetch: fetchFn });
+
+    const error = await client.uploadFile(new File(["x"], "a.txt")).catch((caught) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(502);
+    expect(error.body).toBeUndefined();
+  });
+
   it("calls session parity endpoints", async () => {
     const requests: Array<{ url: string; method?: string; body?: string }> = [];
     const fetchFn: typeof fetch = async (url, init) => {

@@ -11,10 +11,13 @@ export function FollowUpSuggestions({
   suggestions,
   onSelect,
   onDismiss,
+  disabled = false,
 }: {
   suggestions: FollowUpSuggestionView[];
   onSelect: (suggestion: FollowUpSuggestionView) => void;
   onDismiss: (id: string) => void;
+  /** The conversation cannot take a message, so a proposal has nowhere to go. */
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   if (suggestions.length === 0) return null;
@@ -25,12 +28,14 @@ export function FollowUpSuggestions({
       aria-label={t("suggestions.label")}
     >
       <div className="follow-up-heading">{t("suggestions.optionalInput")}</div>
+      <div className="follow-up-hint">{t("suggestions.hint")}</div>
       <div className="follow-up-list">
         {suggestions.map((suggestion) => (
           <div className="follow-up-item" key={suggestion.id}>
             <button
               type="button"
               className="follow-up-select"
+              disabled={disabled}
               onClick={() => onSelect(suggestion)}
             >
               {suggestion.text}

@@ -6,6 +6,8 @@ import {
   CapabilityDetail,
   type CapabilityDetailField,
 } from "./CapabilityDetail";
+import { useConfirmDelete } from "./ConfirmDelete";
+import { DisabledReason, useEditingReason } from "./DisabledReason";
 import { EmptySection } from "./EmptySection";
 
 // Moved from apps/web in 083 Wave 3 behind a narrow service port (FR-020);
@@ -70,6 +72,9 @@ export function McpSettings({
   canMutate: boolean;
 }) {
   const { t } = useTranslation();
+  const { askToDelete, confirmDialog } = useConfirmDelete();
+  const editingReason = useEditingReason(canMutate);
+  const reasonId = "mcp-editing-reason";
   const [configurations, setConfigurations] = useState<
     readonly McpRecord[] | null
   >(null);
@@ -172,8 +177,11 @@ export function McpSettings({
     }
   }
 
-  async function remove(id: string) {
-    if (!window.confirm(t("settings.mcp.deleteConfirm"))) return;
+  function remove(id: string, name: string) {
+    askToDelete({ title: t("settings.mcp.deleteConfirm"), name, onConfirm: () => void doRemove(id) });
+  }
+
+  async function doRemove(id: string) {
     setBusy(true);
     try {
       const result = await service.remove(id);
@@ -268,9 +276,11 @@ export function McpSettings({
           type="submit"
           className="primary"
           disabled={!canMutate || busy}
+          aria-describedby={editingReason ? reasonId : undefined}
         >
           {t("settings.mcp.save")}
         </button>
+        <DisabledReason id={reasonId} message={editingReason} />
       </form>
       {problem && <div className="capability-problem">{problem}</div>}
       {configurations === null ? (
@@ -343,7 +353,7 @@ export function McpSettings({
                     type="button"
                     className="danger"
                     disabled={busy}
-                    onClick={() => void remove(configuration.id)}
+                    onClick={() => remove(configuration.id, configuration.name)}
                   >
                     {t("settings.action.delete")}
                   </button>
@@ -360,6 +370,7 @@ export function McpSettings({
           onClose={() => setDetail(null)}
         />
       )}
+      {confirmDialog}
     </section>
   );
 }

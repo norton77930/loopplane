@@ -72,6 +72,10 @@ class RouterState:
     require_session: RequireSession
     owned_or_404: OwnedOr404
     agent_control_host_or_404: AgentControlHostOr404
+    session_host_or_404: AgentControlHostOr404
+    # The default host first, then each distinct catalog host: every host a
+    # session can live on. ``(host,)`` when no catalog is configured.
+    session_store_hosts: tuple[LoopPlaneHost, ...]
 
     def drive_bound(
         self,

@@ -1,4 +1,5 @@
 import type { TokenUsage } from "../api/types";
+import { useTranslation } from "../i18n/i18n";
 import type { UsageState } from "../state/chat";
 
 // A compact token-usage indicator (026) plus optional authoritative server cost (064/077).
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export function UsageIndicator({ usage, cost }: Props) {
+  const { t } = useTranslation();
   const usageIsZero = isZero(usage.total);
   if (usageIsZero && cost == null) return null;
   const { last, total } = usage;
@@ -27,14 +29,18 @@ export function UsageIndicator({ usage, cost }: Props) {
     <span className="usage" data-testid="usage">
       {!usageIsZero && last && !isZero(last) && (
         <span className="usage-turn">
-          turn {last.input_tokens} in / {last.output_tokens} out
+          {t("usage.turn")
+            .replace("{in}", String(last.input_tokens))
+            .replace("{out}", String(last.output_tokens))}
         </span>
       )}
       {!usageIsZero && (
         <span className="usage-total">
-          session {total.input_tokens} in / {total.output_tokens} out
-          {total.cached_tokens > 0 ? ` / ${total.cached_tokens} cached` : ""}
-          {total.reasoning_tokens > 0 ? ` / ${total.reasoning_tokens} reasoning` : ""}
+          {t("usage.session")
+            .replace("{in}", String(total.input_tokens))
+            .replace("{out}", String(total.output_tokens))}
+          {total.cached_tokens > 0 ? ` / ${t("usage.cached").replace("{n}", String(total.cached_tokens))}` : ""}
+          {total.reasoning_tokens > 0 ? ` / ${t("usage.reasoning").replace("{n}", String(total.reasoning_tokens))}` : ""}
         </span>
       )}
       {cost != null && <span className="usage-cost">${cost}</span>}

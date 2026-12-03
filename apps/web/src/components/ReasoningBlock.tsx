@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 // as pre-wrapped text, visually separate from the markdown answer. Nothing renders for empty text
 // (graceful — a turn with no reasoning shows no block).
 export function ReasoningBlock({ text }: { text: string }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const detailId = useId();
   if (!text) return null;
 

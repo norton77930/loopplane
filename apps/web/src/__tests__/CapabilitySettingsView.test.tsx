@@ -14,6 +14,12 @@ import {
   createCapabilitySettingsClient,
 } from "./capabilitySettingsHelpers";
 
+/** Settings ask in the product's own dialog; a native confirm is never raised. */
+function confirmDelete() {
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+}
+
 describe("CapabilitySettingsView", () => {
   it("distinguishes settings-status loading and failure from policy read only", async () => {
     const loadingClient = {
@@ -39,6 +45,62 @@ describe("CapabilitySettingsView", () => {
       "Settings status is unavailable",
     );
     expect(within(screen.getByRole("banner")).queryByText("Read only")).toBeNull();
+  });
+
+  it("says editing is turned off, not read only, when mutations are disabled but the form is shown", async () => {
+    const client = createCapabilitySettingsClient({
+      getCapabilitySettings: async () => ({
+        ...structuredClone(capabilitySettingsFixtures.settings),
+        mutations_enabled: false,
+      }),
+    });
+    render(<CapabilitySettingsView client={client} />);
+
+    const banner = within(screen.getByRole("banner"));
+    expect(await banner.findByText("Editing is turned off")).toBeInTheDocument();
+    expect(banner.queryByText("Read only")).toBeNull();
+    expect(screen.getByLabelText("Memory name")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save memory" })).toBeDisabled();
+  });
+
+  it("says why a save button is dimmed, and why the schedule toggle is greyed, when editing is off", async () => {
+    const client = createCapabilitySettingsClient({
+      getCapabilitySettings: async () => ({
+        ...structuredClone(capabilitySettingsFixtures.settings),
+        mutations_enabled: false,
+      }),
+    });
+    render(<CapabilitySettingsView client={client} />);
+    const reason = "Editing is unavailable on this server, so changes cannot be saved.";
+
+    for (const tab of ["Memory", "Skills", "MCP", "Workspace", "Schedules", "Model default"]) {
+      fireEvent.click(await screen.findByRole("tab", { name: tab }));
+      const panel = within(screen.getByRole("tabpanel", { name: tab }));
+      const save = panel.getAllByRole("button", { name: /^Save/ })[0];
+      expect(save, tab).toBeDisabled();
+      await waitFor(() => expect(save, tab).toHaveAccessibleDescription(reason));
+      expect(panel.getByText(reason), tab).toBeVisible();
+      if (tab === "Schedules") {
+        const toggle = panel.getByRole("checkbox", { name: "Schedule enabled" });
+        expect(toggle).toBeDisabled();
+        expect(toggle).toHaveAccessibleDescription(reason);
+      }
+    }
+  });
+
+  it("says what a model-default save needs when editing is on but nothing is chosen", async () => {
+    const client = createCapabilitySettingsClient({
+      getModelDefault: async () => ({
+        ...structuredClone(capabilitySettingsFixtures.modelDefault),
+        model_id: null,
+      }),
+    });
+    render(<CapabilitySettingsView client={client} />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Model default" }));
+    const save = await screen.findByRole("button", { name: "Save default model" });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription("Choose a model to save it as the default.");
   });
 
   it("renders an independent settings workspace with section tabs", async () => {
@@ -109,9 +171,10 @@ describe("CapabilitySettingsView", () => {
     expect(listManagedSkills).not.toHaveBeenCalled();
 
     fireEvent.click(owned.getByRole("button", { name: "Delete" }));
+    confirmDelete();
     await waitFor(() => expect(deleteMemoryEntry).toHaveBeenCalledWith("pref"));
     await waitFor(() => expect(listMemoryEntries).toHaveBeenCalledTimes(3));
-    expect(confirm).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 
@@ -243,6 +306,7 @@ describe("CapabilitySettingsView", () => {
     render(<CapabilitySettingsView client={client} />);
     const owned = within(await screen.findByTestId("memory-pref"));
     fireEvent.click(owned.getByRole("button", { name: "Delete" }));
+    confirmDelete();
 
     expect(
       await screen.findByText("Capability mutations are disabled."),
@@ -300,9 +364,10 @@ describe("CapabilitySettingsView", () => {
       }),
     );
     fireEvent.click(owned.getByRole("button", { name: "Delete" }));
+    confirmDelete();
     await waitFor(() => expect(deleteManagedSkill).toHaveBeenCalledWith("writer"));
     await waitFor(() => expect(listManagedSkills).toHaveBeenCalledTimes(4));
-    expect(confirm).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 
@@ -326,6 +391,7 @@ describe("CapabilitySettingsView", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Skills" }));
     const owned = within(await screen.findByTestId("skill-writer"));
     fireEvent.click(owned.getByRole("button", { name: "Delete" }));
+    confirmDelete();
 
     expect(
       await screen.findByText("Capability mutations are disabled."),
@@ -386,9 +452,10 @@ describe("CapabilitySettingsView", () => {
     await waitFor(() => expect(listMcpConfigurations).toHaveBeenCalledTimes(3));
 
     fireEvent.click(owned.getByRole("button", { name: "Delete" }));
+    confirmDelete();
     await waitFor(() => expect(deleteMcpConfiguration).toHaveBeenCalledWith("docs"));
     await waitFor(() => expect(listMcpConfigurations).toHaveBeenCalledTimes(4));
-    expect(confirm).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 
@@ -442,11 +509,12 @@ describe("CapabilitySettingsView", () => {
     await waitFor(() => expect(listWorkspaceContexts).toHaveBeenCalledTimes(3));
 
     fireEvent.click(owned.getByRole("button", { name: "Delete" }));
+    confirmDelete();
     await waitFor(() =>
       expect(deleteWorkspaceContext).toHaveBeenCalledWith("Docs"),
     );
     await waitFor(() => expect(listWorkspaceContexts).toHaveBeenCalledTimes(4));
-    expect(confirm).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 
@@ -531,11 +599,12 @@ describe("CapabilitySettingsView", () => {
     await waitFor(() => expect(listSchedules).toHaveBeenCalledTimes(5));
 
     fireEvent.click(enabled.getByRole("button", { name: "Delete" }));
+    confirmDelete();
     await waitFor(() =>
       expect(deleteSchedule).toHaveBeenCalledWith("daily-notes"),
     );
     await waitFor(() => expect(listSchedules).toHaveBeenCalledTimes(6));
-    expect(confirm).toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
 

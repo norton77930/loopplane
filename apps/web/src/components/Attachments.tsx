@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { ApiClient } from "../api/client";
+import { useTranslation } from "../i18n/i18n";
+import { uploadFailure, type UploadFailure } from "../lib/uploadFailure";
 import { PaperclipIcon, XIcon } from "./icons/Icons";
 
 // File attachments for the composer (028, FR-005): upload one or more files (picker/drop) with a
@@ -11,15 +13,24 @@ export interface Attachment {
   reference?: string;
   mediaType?: string;
   status: "uploading" | "done" | "error";
+  /** Why the upload was rejected, when it was. */
+  failure?: UploadFailure;
 }
 
 interface Props {
   client: ApiClient;
   value?: Attachment[];
   onChange: (items: Attachment[]) => void;
+  /** The conversation cannot take a message: no new file can be attached. */
+  disabled?: boolean;
 }
 
-export function Attachments({ client, value, onChange }: Props) {
+function fill(sentence: string, values: Record<string, string>): string {
+  return Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value), sentence);
+}
+
+export function Attachments({ client, value, onChange, disabled = false }: Props) {
+  const { t } = useTranslation();
   const [items, setItems] = useState<Attachment[]>(value ?? []);
   const itemsRef = useRef<Attachment[]>(value ?? []);
 
@@ -58,10 +69,11 @@ export function Attachments({ client, value, onChange }: Props) {
               }
             : item,
         ));
-      } catch {
+      } catch (error) {
         if (!itemsRef.current.includes(pending)) continue;
+        const failure = uploadFailure(error);
         commit(itemsRef.current.map((item) =>
-          item === pending ? { ...item, status: "error" as const } : item,
+          item === pending ? { ...item, status: "error" as const, failure } : item,
         ));
       }
     }
@@ -69,13 +81,14 @@ export function Attachments({ client, value, onChange }: Props) {
 
   return (
     <div className="attachments">
-      <label className="attach-button">
+      <label className="attach-button" aria-disabled={disabled || undefined}>
         <PaperclipIcon />
-        <span>Attach</span>
+        <span>{t("composer.attach")}</span>
         <input
           type="file"
           multiple
-          aria-label="attach files"
+          disabled={disabled}
+          aria-label={t("attachment.attachLabel")}
           style={{ display: "none" }}
           onChange={(event) => void add(event.target.files)}
         />
@@ -85,11 +98,19 @@ export function Attachments({ client, value, onChange }: Props) {
           {items.map((item, index) => (
             <li key={index} className={`attachment attachment-${item.status}`}>
               <span className="attachment-name">{item.name}</span>
-              <span className="attach-status">{item.status}</span>
+              {/* A failure reads as one phrase with its reason: "Failed: too large". */}
+              <span className="attach-status">
+                {t(item.failure ? "attachment.errorWithReason" : `attachment.${item.status}`)}
+              </span>
+              {item.failure ? (
+                <span className="attach-reason" data-testid="attachment-reason">
+                  {fill(t(item.failure.key), item.failure.values)}
+                </span>
+              ) : null}
               <button
                 type="button"
                 className="attachment-remove"
-                aria-label={`Remove ${item.name}`}
+                aria-label={t("attachment.removeLabel").replace("{name}", item.name)}
                 onClick={() => commit(items.filter((_, itemIndex) => itemIndex !== index))}
               >
                 <XIcon />

@@ -9,13 +9,20 @@ export type TokenUsage = {
 
 type OutputPayload = { text: string };
 type ReasoningPayload = { text: string };
-type ToolStartedPayload = { call_id: string; tool_name: string };
+type ToolStartedPayload = { call_id: string; tool_name: string; input?: Record<string, unknown> };
 type ToolCompletedPayload = {
   call_id: string;
   outcome: "success" | "failure";
-  artifact_reference?: string;
+  artifact_reference?: string | null;
+  outputs?: Array<{ kind?: string; text?: string }>;
+  error?: { reason?: unknown } | null;
 };
-type ApprovalPayload = { request_id: string; tool_name: string };
+type ApprovalPayload = {
+  request_id: string;
+  tool_name: string;
+  call_id?: string;
+  input_summary?: unknown;
+};
 type QuestionPayload = { request_id: string; questions: Array<{ text: string; options: string[] }> };
 type TurnCompletedPayload = { usage: TokenUsage };
 type TerminatedPayload = { reason: string; turns_taken: number };
@@ -30,8 +37,33 @@ export type ConversationEntry =
       name: string;
       outcome?: "success" | "failure";
       artifactReference?: string;
+      /** What the call was given, as the started event carried it. */
+      input?: Record<string, unknown>;
+      /** The text the call returned, or the reason it failed when it returned none. */
+      result?: string;
+      /**
+       * The user denied the approval request for this call. The runtime reports a
+       * denial as an ordinary failure, so this is recorded from the decision the
+       * client itself sent.
+       */
+      denied?: true;
+      /** What the user answered when this call asked a question. */
+      answer?: string[];
     }
-  | { kind: "terminated"; reason: string; turns: number };
+  | {
+      kind: "terminated";
+      reason: string;
+      /** Absent while the client knows the run ended but not how many turns it took. */
+      turns?: number;
+      /**
+       * Set when the client inferred the ending instead of receiving `run-terminated`
+       * on the stream: from its own confirmed Stop, or from the submit's outcome.
+       * A later `run-terminated` for the same run replaces such a line.
+       */
+      source?: "stop" | "outcome";
+      /** The user's own Stop ended the run. */
+      byUser?: true;
+    };
 
 export interface UsageState {
   last?: TokenUsage;
@@ -40,8 +72,23 @@ export interface UsageState {
 
 export interface ChatState {
   entries: ConversationEntry[];
-  pendingApproval?: { requestId: string; toolName: string };
-  pendingQuestion?: { requestId: string; prompt: string; options: string[] };
+  pendingApproval?: {
+    requestId: string;
+    toolName: string;
+    callId?: string;
+    /**
+     * The tool input for the dialog to list: the whole input the call started with when
+     * the client has it, else the approval event's one-line summary (which the runtime cuts).
+     */
+    inputSummary?: unknown;
+  };
+  pendingQuestion?: {
+    requestId: string;
+    prompt: string;
+    options: string[];
+    /** The tool that was running when it asked; the question event names no call. */
+    callId?: string;
+  };
   usage: UsageState;
   status: "idle" | "running" | "terminated" | "error";
 }
@@ -67,15 +114,103 @@ export function errored(state: ChatState): ChatState {
   return { ...state, status: "error" };
 }
 
+/** How a run ended, when the client learns it some other way than `run-terminated`. */
+export interface RunSettlement {
+  reason: string;
+  turns?: number;
+  source: "stop" | "outcome";
+  byUser?: boolean;
+}
+
+/**
+ * Close a running run whose terminal event never reached the stream: the host
+ * confirmed the user's Stop, or the submit answered with the run's outcome. It
+ * applies only while the run is still shown as running, so a run the stream
+ * already ended, or a connection error the user is retrying, is left as it is.
+ * A second settlement for the same run only fills in a turn count still missing.
+ */
+export function runSettled(state: ChatState, settlement: RunSettlement): ChatState {
+  if (state.status !== "running") {
+    const inferred = inferredEnding(state);
+    if (inferred && inferred.turns === undefined && settlement.turns !== undefined && inferred.reason === settlement.reason) {
+      return { ...state, entries: [...state.entries.slice(0, -1), { ...inferred, turns: settlement.turns }] };
+    }
+    return state;
+  }
+  return {
+    ...state,
+    status: "terminated",
+    pendingApproval: undefined,
+    pendingQuestion: undefined,
+    entries: [
+      ...state.entries,
+      {
+        kind: "terminated",
+        reason: settlement.reason,
+        ...(settlement.turns !== undefined ? { turns: settlement.turns } : {}),
+        source: settlement.source,
+        ...(settlement.byUser ? { byUser: true as const } : {}),
+      },
+    ],
+  };
+}
+
+/** The run-ended line the client inferred for the run just shown, if it is the last entry. */
+function inferredEnding(state: ChatState): Extract<ConversationEntry, { kind: "terminated" }> | undefined {
+  if (state.status !== "terminated") return undefined;
+  const last = state.entries[state.entries.length - 1];
+  return last?.kind === "terminated" && last.source ? last : undefined;
+}
+
+/**
+ * The oldest run-ended line the client inferred that the stream has not confirmed yet, or -1.
+ * The submit can answer before the stream has delivered the run's frames, so until the
+ * stream's own `run-terminated` arrives, what it delivers belongs to that run: before the line.
+ */
+function unconfirmedEnding(entries: ConversationEntry[]): number {
+  return entries.findIndex((entry) => entry.kind === "terminated" && entry.source !== undefined);
+}
+
+/** Add the stream's output to the run it belongs to: before that run's inferred line, if any. */
+function placeOutput(state: ChatState, add: (entries: ConversationEntry[]) => ConversationEntry[]): ChatState {
+  const at = unconfirmedEnding(state.entries);
+  if (at < 0) return { ...state, entries: add(state.entries) };
+  return { ...state, entries: [...add(state.entries.slice(0, at)), ...state.entries.slice(at)] };
+}
+
+/**
+ * A newly opened stream carries only what happens from now on, so the endings inferred
+ * before it are final: none of them waits for its `run-terminated` any more.
+ */
+export function streamOpened(state: ChatState): ChatState {
+  if (unconfirmedEnding(state.entries) < 0) return state;
+  return {
+    ...state,
+    entries: state.entries.map((entry) => {
+      if (entry.kind !== "terminated" || entry.source === undefined) return entry;
+      const { source: _source, ...ended } = entry;
+      return ended;
+    }),
+  };
+}
+
 export function reduce(state: ChatState, event: RawEvent): ChatState {
   switch (event.type) {
     case "assistant-output-increment":
-      return appendText(state, "assistant", (event.payload as OutputPayload).text);
+      return placeOutput(state, (entries) => appendText(entries, "assistant", (event.payload as OutputPayload).text));
     case "assistant-reasoning-increment":
-      return appendText(state, "reasoning", (event.payload as ReasoningPayload).text);
+      return placeOutput(state, (entries) => appendText(entries, "reasoning", (event.payload as ReasoningPayload).text));
     case "tool-call-started": {
       const payload = event.payload as ToolStartedPayload;
-      return { ...state, entries: [...state.entries, { kind: "tool", callId: payload.call_id, name: payload.tool_name }] };
+      return placeOutput(state, (entries) => [
+        ...entries,
+        {
+          kind: "tool",
+          callId: payload.call_id,
+          name: payload.tool_name,
+          ...(payload.input ? { input: payload.input } : {}),
+        },
+      ]);
     }
     case "tool-call-completed": {
       const payload = event.payload as ToolCompletedPayload;
@@ -83,24 +218,44 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
         ...state,
         entries: state.entries.map((entry) =>
           entry.kind === "tool" && entry.callId === payload.call_id && entry.outcome === undefined
-            ? { ...entry, outcome: payload.outcome, ...(payload.artifact_reference ? { artifactReference: payload.artifact_reference } : {}) }
+            ? {
+                ...entry,
+                outcome: payload.outcome,
+                ...(payload.artifact_reference ? { artifactReference: payload.artifact_reference } : {}),
+                ...resultOf(payload),
+              }
             : entry,
         ),
       };
     }
     case "approval-requested": {
       const payload = event.payload as ApprovalPayload;
-      return { ...state, pendingApproval: { requestId: payload.request_id, toolName: payload.tool_name } };
+      const callId = payload.call_id ?? lastToolCall(state, (entry) => entry.name === payload.tool_name);
+      // The runtime's one-line summary is cut at a fixed length, so a long input arrives
+      // short. The call's own started event carried the whole input: prefer it.
+      const startedInput = callId ? toolInputOf(state, callId) : undefined;
+      const summary = startedInput ?? payload.input_summary;
+      return {
+        ...state,
+        pendingApproval: {
+          requestId: payload.request_id,
+          toolName: payload.tool_name,
+          ...(callId ? { callId } : {}),
+          ...(summary !== undefined && summary !== "" ? { inputSummary: summary } : {}),
+        },
+      };
     }
     case "question-asked": {
       const payload = event.payload as QuestionPayload;
       const question = payload.questions[0];
+      const askingCall = lastToolCall(state, (entry) => entry.outcome === undefined);
       return {
         ...state,
         pendingQuestion: {
           requestId: payload.request_id,
           prompt: question?.text ?? "",
           options: question?.options ?? [],
+          ...(askingCall ? { callId: askingCall } : {}),
         },
       };
     }
@@ -110,12 +265,28 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
     }
     case "run-terminated": {
       const payload = event.payload as TerminatedPayload;
+      const ended: ConversationEntry = { kind: "terminated", reason: payload.reason, turns: payload.turns_taken };
+      const at = unconfirmedEnding(state.entries);
+      if (at >= 0) {
+        // The stream's own word on a run the client already closed: replace, never repeat.
+        // A newer run may already be under way after it; its status is left alone.
+        const inferred = state.entries[at] as Extract<ConversationEntry, { kind: "terminated" }>;
+        const byUser = inferred.byUser && payload.reason === "cancelled";
+        return {
+          ...state,
+          entries: [
+            ...state.entries.slice(0, at),
+            byUser ? { ...ended, byUser: true } : ended,
+            ...state.entries.slice(at + 1),
+          ],
+        };
+      }
       return {
         ...state,
         status: "terminated",
         pendingApproval: undefined,
         pendingQuestion: undefined,
-        entries: [...state.entries, { kind: "terminated", reason: payload.reason, turns: payload.turns_taken }],
+        entries: [...state.entries, ended],
       };
     }
     default:
@@ -123,11 +294,81 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
   }
 }
 
-function appendText(state: ChatState, kind: "assistant" | "reasoning", text: string): ChatState {
-  const last = state.entries[state.entries.length - 1];
+function resultOf(payload: ToolCompletedPayload): { result?: string } {
+  const texts = (payload.outputs ?? []).flatMap((block) =>
+    block.kind === "text" && typeof block.text === "string" && block.text ? [block.text] : [],
+  );
+  if (texts.length > 0) return { result: texts.join("\n") };
+  const reason = payload.error?.reason;
+  return typeof reason === "string" && reason ? { result: reason } : {};
+}
+
+/**
+ * Clear the approval prompt after the user chose. A denial is remembered on the
+ * tool row: the runtime reports it as a plain failure, and the row has to say
+ * "you denied this" without being opened.
+ */
+export function approvalDecided(state: ChatState, decision: { allow: boolean }, decidedCallId?: string): ChatState {
+  // The server's events can overtake the answer to the decision request, and the run's
+  // end clears the prompt. The caller therefore passes the call the prompt was for, so
+  // the decision is still recorded when the prompt is already gone.
+  const callId = decidedCallId ?? state.pendingApproval?.callId;
+  const cleared = state.pendingApproval ? { ...state, pendingApproval: undefined } : state;
+  if (decision.allow || callId === undefined) return cleared;
+  return {
+    ...cleared,
+    // The runtime may already have reported the failure by the time the decision is
+    // recorded, so the row is found by its call, whatever its outcome.
+    entries: cleared.entries.map((entry) =>
+      entry.kind === "tool" && entry.callId === callId ? { ...entry, denied: true as const } : entry,
+    ),
+  };
+}
+
+/**
+ * Clear the question prompt after the user answered and keep the answer on the
+ * tool row that asked (the call that was running when the question arrived).
+ */
+export function questionAnswered(state: ChatState, answers: string[], askingCallId?: string): ChatState {
+  // As with approvals: the run can end, and clear the prompt, before the answer is recorded.
+  const callId = askingCallId ?? state.pendingQuestion?.callId;
+  const cleared = state.pendingQuestion ? { ...state, pendingQuestion: undefined } : state;
+  if (callId === undefined) return cleared;
+  return {
+    ...cleared,
+    entries: cleared.entries.map((entry) =>
+      entry.kind === "tool" && entry.callId === callId ? { ...entry, answer: answers } : entry,
+    ),
+  };
+}
+
+/** The call id of the most recent tool row matching `test`. */
+function toolInputOf(state: ChatState, callId: string): Record<string, unknown> | undefined {
+  for (let index = state.entries.length - 1; index >= 0; index--) {
+    const entry = state.entries[index];
+    if (entry?.kind === "tool" && entry.callId === callId) {
+      return entry.input && Object.keys(entry.input).length > 0 ? entry.input : undefined;
+    }
+  }
+  return undefined;
+}
+
+function lastToolCall(
+  state: ChatState,
+  test: (entry: Extract<ConversationEntry, { kind: "tool" }>) => boolean,
+): string | undefined {
+  for (let index = state.entries.length - 1; index >= 0; index--) {
+    const entry = state.entries[index];
+    if (entry?.kind === "tool" && test(entry)) return entry.callId;
+  }
+  return undefined;
+}
+
+function appendText(entries: ConversationEntry[], kind: "assistant" | "reasoning", text: string): ConversationEntry[] {
+  const last = entries[entries.length - 1];
   return last?.kind === kind
-    ? { ...state, entries: [...state.entries.slice(0, -1), { kind, text: last.text + text }] }
-    : { ...state, entries: [...state.entries, { kind, text }] };
+    ? [...entries.slice(0, -1), { kind, text: last.text + text }]
+    : [...entries, { kind, text }];
 }
 
 function sumUsage(a: TokenUsage, b: TokenUsage): TokenUsage {

@@ -59,7 +59,9 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.getByText("hi there")).toBeInTheDocument());
     expect(screen.getByText("hello")).toBeInTheDocument();
-    expect(screen.getByText("let me think")).toBeInTheDocument(); // reasoning block
+    expect(screen.queryByText("let me think")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Thinking/ }));
+    expect(screen.getByText("let me think")).toBeInTheDocument();
     expect(screen.getByTestId("usage")).toHaveTextContent("12 in"); // usage indicator
   });
 

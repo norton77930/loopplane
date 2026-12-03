@@ -86,6 +86,8 @@ export interface AppShellProps {
   onDismissPanel?: () => void;
   panelReturnFocusRef?: RefObject<HTMLElement>;
   composerHidden?: boolean;
+  /** `empty` centers the conversation stage; omitted leaves the existing column. */
+  chatStage?: "empty" | "thread";
   children: ReactNode;
 }
 
@@ -102,6 +104,7 @@ export function AppShell({
   onDismissPanel,
   panelReturnFocusRef,
   composerHidden = false,
+  chatStage,
   children,
 }: AppShellProps) {
   const { t } = useTranslation();
@@ -129,6 +132,7 @@ export function AppShell({
       data-sidebar-collapsed={sidebarCollapsed}
       data-mobile-sidebar-open={mobileSidebarOpen}
       data-panel-open={panelOpen}
+      data-chat-stage={chatStage}
     >
       {mobileSidebarOpen ? (
         <button

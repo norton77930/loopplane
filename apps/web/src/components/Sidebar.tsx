@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import type { SessionSummary } from "../api/types";
 import { useTranslation } from "../i18n/i18n";
 import { groupSessions, type GroupKey } from "../lib/sessionGroups";
+import { Modal } from "./Modal";
 import { Skeleton } from "./Skeleton";
 import { MoreHorizontalIcon, PlusIcon, StarIcon } from "./icons/Icons";
 
@@ -19,6 +21,7 @@ interface Props {
   onSearch?: (query: string) => void;
   onBulkDelete?: (ids: string[]) => void;
   loading?: boolean;
+  footer?: ReactNode;
 }
 
 const GROUP_LABEL: Record<GroupKey, string> = {
@@ -26,6 +29,14 @@ const GROUP_LABEL: Record<GroupKey, string> = {
   yesterday: "sidebar.yesterday",
   earlier: "sidebar.earlier",
 };
+
+/** What the delete dialog is asking about: one named conversation, or several. */
+type PendingDelete =
+  | { kind: "one"; id: string; title: string }
+  /** `title` is set when exactly one conversation is selected, so the dialog can name it. */
+  | { kind: "many"; ids: string[]; title?: string };
+
+const titleOf = (session: SessionSummary) => session.label ?? session.session_id.slice(0, 8);
 
 export function Sidebar({
   sessions,
@@ -38,10 +49,53 @@ export function Sidebar({
   onSearch,
   onBulkDelete,
   loading,
+  footer,
 }: Props) {
   const { t } = useTranslation();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const groups = groupSessions(sessions);
+  const navRef = useRef<HTMLElement>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searching = query.trim() !== "";
+  // Where focus goes when the dialog closes: the control that opened it.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  // The host replaces the list with the matches while searching, which can leave the open
+  // conversation out. Its row, as last listed, is then shown on its own above the matches.
+  const lastCurrent = useRef<SessionSummary | null>(null);
+  const listedCurrent = sessions.find((session) => session.session_id === activeId);
+  if (listedCurrent) lastCurrent.current = listedCurrent;
+  const pinnedCurrent =
+    searching && activeId && !listedCurrent && lastCurrent.current?.session_id === activeId
+      ? lastCurrent.current
+      : null;
+  const currentLabelId = useId();
+
+  useEffect(() => {
+    if (pendingDelete !== null || !returnFocusRef.current) return;
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    // The opener can be gone (its row was just deleted); the new-chat button is the next stop.
+    (target.isConnected ? target : navRef.current?.querySelector<HTMLElement>(".new-chat"))?.focus();
+  }, [pendingDelete]);
+
+  function askToDelete(request: PendingDelete, opener: HTMLElement | null) {
+    returnFocusRef.current = opener;
+    setPendingDelete(request);
+  }
+
+  function confirmDelete() {
+    const request = pendingDelete;
+    setPendingDelete(null);
+    if (!request) return;
+    if (request.kind === "one") {
+      onDelete?.(request.id);
+    } else {
+      onBulkDelete?.(request.ids);
+      setSelectedIds(new Set());
+    }
+  }
 
   function toggleSelected(id: string, selected: boolean) {
     setSelectedIds((current) => {
@@ -52,19 +106,77 @@ export function Sidebar({
     });
   }
 
-  function bulkDelete() {
+  function bulkDelete(event: { currentTarget: HTMLElement }) {
     const ids = [...selectedIds];
     if (ids.length === 0) return;
-    if (window.confirm(t("sidebar.deleteConfirm"))) {
-      onBulkDelete?.(ids);
-      setSelectedIds(new Set());
-    }
+    const only = ids.length === 1 ? sessions.find((session) => session.session_id === ids[0]) : undefined;
+    askToDelete(
+      { kind: "many", ids, ...(only ? { title: titleOf(only) } : {}) },
+      event.currentTarget,
+    );
   }
+
+  function clearSearch() {
+    setQuery("");
+    onSearch?.("");
+    searchRef.current?.focus();
+  }
+
+  function renderRow(session: SessionSummary) {
+    return (
+      <SessionRow
+        key={session.session_id}
+        session={session}
+        active={session.session_id === activeId}
+        onOpen={onOpen}
+        onRename={onRename}
+        canDelete={Boolean(onDelete)}
+        onAskDelete={askToDelete}
+        onToggleStar={onToggleStar}
+        selectable={Boolean(onBulkDelete)}
+        selected={selectedIds.has(session.session_id)}
+        onSelect={toggleSelected}
+      />
+    );
+  }
+
   const newChatLabel = t("sidebar.newChat").replace(/^\+\s*/, "");
 
   return (
-    <nav className="sidebar-content" aria-label="Sessions">
-      <div className="sidebar-title">LoopPlane</div>
+    <nav className="sidebar-content" aria-label={t("sidebar.navLabel")} ref={navRef}>
+      {onSearch && (
+        <>
+          <input
+            ref={searchRef}
+            className="session-search"
+            aria-label={t("sidebar.searchLabel")}
+            type="search"
+            placeholder={t("sidebar.search")}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              onSearch(event.target.value);
+            }}
+          />
+          {/* Always mounted so a screen reader hears the count change; the open conversation may be
+              absent from the matches, and this line says why. */}
+          <div className="session-search-status" data-testid="search-status" aria-live="polite">
+            {searching ? (
+              <>
+                <span>
+                  {t(sessions.length === 1 ? "sidebar.results.one" : "sidebar.results.other").replace(
+                    "{n}",
+                    String(sessions.length),
+                  )}
+                </span>
+                <button type="button" className="session-search-clear" onClick={clearSearch}>
+                  {t("sidebar.clearSearch")}
+                </button>
+              </>
+            ) : null}
+          </div>
+        </>
+      )}
       <button
         type="button"
         className="new-chat"
@@ -74,50 +186,97 @@ export function Sidebar({
         <PlusIcon />
         <span>{newChatLabel}</span>
       </button>
-      {onSearch && (
-        <input
-          className="session-search"
-          aria-label="search sessions"
-          type="search"
-          onChange={(event) => onSearch(event.target.value)}
-        />
-      )}
-      {onBulkDelete && selectedIds.size > 0 && (
-        <button type="button" className="bulk-delete" onClick={bulkDelete}>
-          Delete selected
-        </button>
-      )}
+      {pinnedCurrent ? (
+        // Not one of the matches, so not counted in "N results".
+        <div className="session-group session-current" role="group" aria-labelledby={currentLabelId}>
+          <div className="session-group-title" id={currentLabelId}>
+            {t("sidebar.currentConversation")}
+          </div>
+          <ul>{renderRow(pinnedCurrent)}</ul>
+        </div>
+      ) : null}
       {loading && sessions.length === 0 ? (
         <Skeleton rows={4} />
       ) : sessions.length === 0 ? (
-        <div className="sidebar-empty">{t("sidebar.empty")}</div>
+        // While searching, "0 results" above already says it; "No sessions yet" would be untrue.
+        searching ? null : <div className="sidebar-empty">{t("sidebar.empty")}</div>
       ) : (
         <div className="session-list" data-testid="sessions">
           {groups.map((group) => (
             <div key={group.key} className="session-group">
               <div className="session-group-title">{t(GROUP_LABEL[group.key])}</div>
-              <ul>
-                {group.sessions.map((session) => (
-                  <SessionRow
-                    key={session.session_id}
-                    session={session}
-                    active={session.session_id === activeId}
-                    onOpen={onOpen}
-                    onRename={onRename}
-                    onDelete={onDelete}
-                    onToggleStar={onToggleStar}
-                    selectable={Boolean(onBulkDelete)}
-                    selected={selectedIds.has(session.session_id)}
-                    onSelect={toggleSelected}
-                  />
-                ))}
-              </ul>
+              <ul>{group.sessions.map(renderRow)}</ul>
             </div>
           ))}
         </div>
       )}
+      {/* After the list, so showing it never moves the rows above; it sticks to the bottom of a long list. */}
+      {onBulkDelete && selectedIds.size > 0 && (
+        <div className="bulk-delete-bar">
+          <button type="button" className="bulk-delete" onClick={bulkDelete}>
+            {t("sidebar.deleteSelectedCount").replace("{n}", String(selectedIds.size))}
+          </button>
+        </div>
+      )}
+      {footer ? <div className="sidebar-footer">{footer}</div> : null}
+      {/* Portalled out of the sidebar: on a phone the sidebar is a transformed drawer, which would trap and clip a fixed backdrop. */}
+      {pendingDelete
+        ? createPortal(
+            <DeleteDialog
+              request={pendingDelete}
+              onCancel={() => setPendingDelete(null)}
+              onConfirm={confirmDelete}
+            />,
+            document.body,
+          )
+        : null}
     </nav>
   );
+}
+
+/** The product's own confirmation for deleting: themed, names what goes, Escape cancels. */
+function DeleteDialog({
+  request,
+  onCancel,
+  onConfirm,
+}: {
+  request: PendingDelete;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  const named = request.title;
+  const title =
+    named !== undefined
+      ? t("sidebar.deleteConfirm")
+      : t("sidebar.deleteManyTitle").replace("{n}", String(request.kind === "many" ? request.ids.length : 1));
+  const body = named !== undefined ? t("sidebar.deleteBody").replace("{title}", named) : t("sidebar.deleteManyBody");
+  return (
+    <Modal onClose={onCancel} label={title}>
+      <div className="dialog confirm-dialog">
+        <h2 className="confirm-dialog-title">{title}</h2>
+        <p className="confirm-dialog-body">{body}</p>
+        <div className="dialog-actions">
+          <button type="button" onClick={onCancel}>
+            {t("common.cancel")}
+          </button>
+          <button type="button" className="danger-button" onClick={onConfirm}>
+            {t("sidebar.delete")}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Select the whole title with the caret at its start. A plain select() leaves the caret at
+ * the end, which scrolls a long title so that only its tail shows.
+ */
+function selectTitleFromStart(input: HTMLInputElement | null) {
+  if (!input) return;
+  input.setSelectionRange(0, input.value.length, "backward");
+  input.scrollLeft = 0;
 }
 
 interface RowProps {
@@ -125,7 +284,8 @@ interface RowProps {
   active: boolean;
   onOpen: (id: string) => void;
   onRename?: (id: string, title: string) => void;
-  onDelete?: (id: string) => void;
+  canDelete?: boolean;
+  onAskDelete?: (request: PendingDelete, opener: HTMLElement | null) => void;
   onToggleStar?: (id: string, next: boolean) => void;
   selectable?: boolean;
   selected?: boolean;
@@ -137,7 +297,8 @@ function SessionRow({
   active,
   onOpen,
   onRename,
-  onDelete,
+  canDelete,
+  onAskDelete,
   onToggleStar,
   selectable,
   selected,
@@ -147,7 +308,8 @@ function SessionRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState("");
-  const title = session.label ?? session.session_id.slice(0, 8);
+  const title = titleOf(session);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   // Enter saves; Escape or blur (click away) cancels.
   function save() {
@@ -156,13 +318,38 @@ function SessionRow({
     setRenaming(false);
   }
 
-  if (renaming) {
-    return (
-      <li className="session-item">
+  return (
+    <li className="session-item">
+      {selectable && (
+        <input
+          type="checkbox"
+          aria-label={t("sidebar.selectLabel").replace("{title}", title)}
+          checked={Boolean(selected)}
+          onChange={(event) => onSelect?.(session.session_id, event.target.checked)}
+        />
+      )}
+      {onToggleStar && !renaming && (
+        <button
+          type="button"
+          className="session-star"
+          data-starred={session.starred ? "true" : "false"}
+          aria-label={t(session.starred ? "sidebar.unstarLabel" : "sidebar.starLabel").replace("{title}", title)}
+          onClick={() => onToggleStar(session.session_id, !session.starred)}
+        >
+          <StarIcon fill={session.starred ? "currentColor" : "none"} />
+        </button>
+      )}
+      {/* While renaming, the star and the menu step aside so the input has the row's whole width.
+          The input takes the title's place in the row. It must be a new element there: had it
+          replaced the whole row, React would reuse the row's checkbox <input> for it, and
+          autoFocus (applied only on mount) would leave the focus — and Escape — elsewhere. */}
+      {renaming ? (
         <input
           className="session-rename"
-          aria-label="rename session"
+          aria-label={t("sidebar.renameLabel")}
+          aria-current={active}
           autoFocus
+          ref={selectTitleFromStart}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -171,43 +358,22 @@ function SessionRow({
           }}
           onBlur={() => setRenaming(false)}
         />
-      </li>
-    );
-  }
-
-  return (
-    <li className="session-item">
-      {selectable && (
-        <input
-          type="checkbox"
-          aria-label={`select ${title}`}
-          checked={Boolean(selected)}
-          onChange={(event) => onSelect?.(session.session_id, event.target.checked)}
-        />
-      )}
-      {onToggleStar && (
+      ) : (
         <button
           type="button"
-          className="session-star"
-          aria-label={`${session.starred ? "unstar" : "star"} session ${title}`}
-          onClick={() => onToggleStar(session.session_id, !session.starred)}
+          className="session-open"
+          aria-current={active}
+          onClick={() => onOpen(session.session_id)}
         >
-          <StarIcon fill={session.starred ? "currentColor" : "none"} />
+          {title}
         </button>
       )}
-      <button
-        type="button"
-        className="session-open"
-        aria-current={active}
-        onClick={() => onOpen(session.session_id)}
-      >
-        {title}
-      </button>
-      {(onRename || onDelete) && (
+      {!renaming && (onRename || canDelete) && (
         <div className="session-menu">
           <button
             type="button"
-            aria-label="session menu"
+            ref={menuButtonRef}
+            aria-label={t("sidebar.menuLabel")}
             onClick={() => setMenuOpen((open) => !open)}
           >
             <MoreHorizontalIcon />
@@ -228,15 +394,16 @@ function SessionRow({
                   </button>
                 </li>
               )}
-              {onDelete && (
+              {canDelete && (
                 <li>
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      if (window.confirm(t("sidebar.deleteConfirm"))) {
-                        onDelete(session.session_id);
-                      }
+                      onAskDelete?.(
+                        { kind: "one", id: session.session_id, title },
+                        menuButtonRef.current,
+                      );
                     }}
                   >
                     {t("sidebar.delete")}

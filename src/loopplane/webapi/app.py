@@ -7,6 +7,7 @@ handlers are mounted from :mod:`loopplane.webapi.routers` in their original orde
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
@@ -46,6 +47,8 @@ from loopplane.webapi.routers.model_files import build_router as model_files_rou
 from loopplane.webapi.routers.sessions import build_router as sessions_router
 from loopplane.webapi.sessions import SessionEntry
 from loopplane.webapi.uploads import UploadStore
+
+_log = logging.getLogger(__name__)
 
 
 def create_app(
@@ -177,18 +180,43 @@ def create_app(
             raise HTTPException(status_code=404, detail="not found")
         return entry
 
+    # Every distinct host a session can live on: the default host, then each
+    # catalog host once (an entry may reuse the default host object). With no
+    # catalog this is just ``[host]``, so every lookup below is unchanged.
+    session_store_hosts: list[LoopPlaneHost] = [host]
+    for catalog_entry in catalog.values():
+        if not any(catalog_entry.host is known for known in session_store_hosts):
+            session_store_hosts.append(catalog_entry.host)
+
+    def _durable_host_of(session_id: str, principal: Principal) -> LoopPlaneHost:
+        for candidate in session_store_hosts:
+            if len(session_store_hosts) == 1:
+                summaries = candidate.list_sessions()
+            else:
+                # Several hosts: one that fails is "not found here" so it cannot
+                # break the lookup for sessions that live elsewhere.
+                try:
+                    summaries = candidate.list_sessions()
+                except Exception as exc:
+                    _log.warning(
+                        "session lookup skipped a failing host (%s)",
+                        type(exc).__name__,
+                    )
+                    continue
+            for summary in summaries:
+                if summary.session_id == session_id:
+                    if summary.principal_id != principal.id:
+                        raise HTTPException(status_code=404, detail="not found")
+                    return candidate
+        raise HTTPException(status_code=404, detail="not found")
+
     def _owned_or_404(session_id: str, principal: Principal) -> None:
         entry = sessions.get(session_id)
         if entry is not None:
             if entry.owner != principal.id:
                 raise HTTPException(status_code=404, detail="not found")
             return
-        for summary in host.list_sessions():
-            if summary.session_id == session_id:
-                if summary.principal_id != principal.id:
-                    raise HTTPException(status_code=404, detail="not found")
-                return
-        raise HTTPException(status_code=404, detail="not found")
+        _durable_host_of(session_id, principal)
 
     def _agent_control_host_or_404(
         session_id: str, principal: Principal
@@ -204,8 +232,17 @@ def create_app(
             if owner != principal.id:
                 raise HTTPException(status_code=404, detail="not found")
             return owning_host
-        _owned_or_404(session_id, principal)
-        return host
+        return _durable_host_of(session_id, principal)
+
+    def _session_host_or_404(session_id: str, principal: Principal) -> LoopPlaneHost:
+        # The host that holds an owned session, for routes that read or delete it.
+        # Without a catalog every session is the default host's (as before);
+        # with one, resolve it like agent-controls: live entry, routed run, then
+        # the catalog host whose store lists it.
+        if len(session_store_hosts) == 1:
+            _owned_or_404(session_id, principal)
+            return host
+        return _agent_control_host_or_404(session_id, principal)
 
     state = RouterState(
         api_prefix=api_prefix,
@@ -233,6 +270,8 @@ def create_app(
         require_session=_require,
         owned_or_404=_owned_or_404,
         agent_control_host_or_404=_agent_control_host_or_404,
+        session_host_or_404=_session_host_or_404,
+        session_store_hosts=tuple(session_store_hosts),
     )
 
     app.include_router(interaction_router(state, app))

@@ -42,12 +42,7 @@ export function AppRoot({
     return <Login onSubmit={login} />;
   }
 
-  return (
-    <div className="authed">
-      <button type="button" className="logout" onClick={logout}>
-        Log out
-      </button>
-      <App client={client} onUnauthorized={logout} />
-    </div>
-  );
+  // Log out lives in the app's own sidebar footer, inside the shell, so it never sits
+  // above the layout and pushes it past the viewport.
+  return <App client={client} onUnauthorized={logout} onLogout={logout} />;
 }

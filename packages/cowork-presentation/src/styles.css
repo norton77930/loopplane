@@ -9,6 +9,7 @@
   --bg-code: #f0f0ed;
   --text: #1f1e1d;
   --text-muted: #6b6a67;
+  --text-placeholder: #6b6a67;
   --border: #e2e0db;
   --border-strong: #cfcdc7;
   --accent: #b15c2e;
@@ -17,6 +18,7 @@
   --success: #2f7d4f;
   --danger: #b3261e;
   --running: #b8860b;
+  --denied: #6b4fb0;
   --radius: 10px;
   --radius-sm: 6px;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.04);
@@ -41,6 +43,7 @@
   --bg-code: #14130f;
   --text: #f2f0ea;
   --text-muted: #a8a59d;
+  --text-placeholder: #a8a59d;
   --border: #393734;
   --border-strong: #4a4845;
   --accent: #cc7a4d;
@@ -49,10 +52,14 @@
   --success: #5fb37e;
   --danger: #e0695f;
   --running: #d8a84b;
+  --denied: #b9a2ec;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.25);
 }
 
 * { box-sizing: border-box; }
+
+/* The browser default placeholder grey is #757575 in both themes: 3.2:1 on the dark input surface. */
+input::placeholder, textarea::placeholder { color: var(--text-placeholder); opacity: 1; }
 
 html, body, #root { min-width: 0; height: 100%; margin: 0; }
 
@@ -147,6 +154,10 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 
 /* ---- Messages ---- */
 .messages { flex: 1; min-height: 0; overflow-y: auto; padding: 24px var(--shell-gutter) 18px; display: flex; flex-direction: column; gap: 18px; position: relative; }
+/* Entries keep their natural height; a long conversation scrolls. Without this an entry with
+   `overflow: hidden` (the tool row) has a flex minimum of 0 and is squashed once the
+   transcript is taller than this box. */
+.messages > * { flex-shrink: 0; }
 .message { max-width: var(--conversation-max-width); width: 100%; margin: 0 auto; }
 .message-role { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
 .message-user { display: flex; flex-direction: column; align-items: flex-end; }
@@ -179,16 +190,50 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .markdown blockquote { border-left: 3px solid var(--border-strong); margin: 0.5em 0; padding-left: 12px; color: var(--text-muted); }
 
 /* ---- Tool card ---- */
-.tool-card { max-width: var(--conversation-max-width); width: 100%; margin: 0 auto; border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--bg-elev) 88%, var(--bg-sidebar)); overflow: hidden; }
+.tool-card { max-width: var(--conversation-max-width); width: 100%; margin: 0 auto; border: 0; border-radius: 0; background: transparent; overflow: hidden; }
+.tool-card[data-open="true"] { border: 1px solid var(--border); border-radius: var(--radius); background: color-mix(in srgb, var(--bg-elev) 88%, var(--bg-sidebar)); }
 .tool-card-header { display: flex; align-items: center; gap: 8px; width: 100%; border: none; background: none; padding: 10px 14px; border-radius: 0; }
 .tool-card-header:hover { background: var(--accent-soft); }
 .tool-card .tool-name { font-family: var(--mono); font-size: 13px; }
 .tool-card .tool-status { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.tool-card .tool-status { min-width: 0; max-width: min(60%, 30rem); }
+.tool-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-status[data-state="denied"] { color: var(--denied); background: color-mix(in srgb, var(--denied) 14%, transparent); }
+.tool-status[data-state="answered"] { color: var(--text); background: color-mix(in srgb, var(--success) 14%, transparent); }
 .tool-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .tool-status[data-state="running"] { color: var(--running); background: color-mix(in srgb, var(--running) 14%, transparent); }
 .tool-status[data-state="success"] { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
 .tool-status[data-state="failure"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .tool-card .tool-detail { padding: 0 14px 12px; color: var(--text-muted); font-size: 13px; border-top: 1px solid var(--border); }
+.tool-card .tool-io { padding-top: 10px; }
+.tool-card .tool-io-label { margin: 0 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 600; }
+.tool-card .tool-io-rows, .tool-card .tool-io-value { margin: 0; font-family: var(--mono); font-size: 12px; color: var(--text); }
+.tool-card .tool-io-rows, .tool-card .tool-io-value { max-height: 14rem; overflow: auto; overflow-wrap: anywhere; }
+/* Scroll cue (CSS only): the `local` cover layers repeat the opened row's own colour and move with
+   the content, so they hide the fixed `scroll` shadows at the ends; a shadow shows only on a side
+   with more content. No padding or size change. The phone's overlay scrollbar is invisible. */
+.tool-card .tool-io-rows, .tool-card .tool-io-value {
+  --cue-bg: color-mix(in srgb, var(--bg-elev) 88%, var(--bg-sidebar));
+  --cue-shadow: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  background-image:
+    linear-gradient(var(--cue-bg) 50%, transparent),
+    linear-gradient(transparent, var(--cue-bg) 50%),
+    radial-gradient(farthest-side at 50% 0, var(--cue-shadow), transparent),
+    radial-gradient(farthest-side at 50% 100%, var(--cue-shadow), transparent);
+  /* The covers sit 1px past each edge: a block with a fractional height otherwise leaves the
+     shadow's outermost pixel row uncovered, which shows as a hairline under content that fits. */
+  background-position: left 0 top -1px, left 0 bottom -1px, center top, center bottom;
+  background-size: 100% 1.5rem, 100% 1.5rem, 100% 0.6rem, 100% 0.6rem;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
+}
+.tool-card .tool-io-value { white-space: pre-wrap; }
+.tool-card .tool-io-value[data-empty="true"] { color: var(--text-muted); font-family: var(--font); }
+.tool-card .tool-io-row { display: grid; grid-template-columns: minmax(4rem, max-content) minmax(0, 1fr); gap: 2px 12px; padding: 2px 0; }
+.tool-card .tool-io-row dt { color: var(--text-muted); }
+.tool-card .tool-io-row dd { margin: 0; white-space: pre-wrap; }
+.tool-card .tool-io-omitted { display: block; color: var(--text-muted); font-style: italic; }
+@media (max-width: 40rem) { .tool-card .tool-io-row { grid-template-columns: minmax(0, 1fr); } }
 .tool-card .caret { color: var(--text-muted); transition: transform 0.12s ease; }
 .tool-card[data-open="true"] .caret { transform: rotate(90deg); }
 .tool-reference { display: flex; align-items: center; gap: 8px; padding: 8px 14px 12px; border-top: 1px solid var(--border); }
@@ -204,18 +249,26 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 /* ---- Composer ---- */
 .composer-area { flex: none; padding: 10px var(--shell-gutter) 14px; background: linear-gradient(to bottom, transparent, var(--bg) 28%); }
 .follow-up-suggestions { width: min(var(--conversation-max-width), calc(100% - (2 * var(--shell-gutter)))); margin: 0 auto -4px; padding: 8px 10px 0; }
-.follow-up-heading { color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
-.follow-up-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.follow-up-item { display: inline-flex; min-width: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-elev); }
-.follow-up-select { min-width: 0; max-width: 100%; border: 0; background: transparent; overflow-wrap: anywhere; text-align: left; }
-.follow-up-dismiss { flex: none; border: 0; border-left: 1px solid var(--border); border-radius: 0 999px 999px 0; background: transparent; }
+.follow-up-heading { color: var(--text-muted); font-size: 12px; margin-bottom: 2px; }
+.follow-up-hint { color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
+.follow-up-list { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.follow-up-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; border: 0; border-radius: 0; background: none; }
+.follow-up-select { min-width: 0; max-width: 100%; border: 0; background: none; color: var(--text-muted); padding: 2px 0; overflow-wrap: anywhere; text-align: left; }
+.follow-up-dismiss { flex: none; border: 0; border-radius: 0; background: none; color: var(--text-muted); }
 .composer-surface { width: min(var(--conversation-max-width), 100%); margin: 0 auto; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-elev); box-shadow: var(--shadow); }
 .composer-extras { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 10px 9px; }
 .composer { display: flex; gap: 8px; align-items: flex-end; padding: 8px; }
+/* An ended conversation takes no more messages: the surface itself reads as unavailable, so it is
+   not mistaken for an empty box that is only waiting for text. */
+.composer-surface[data-unavailable="true"] { background: var(--bg-sidebar); border-style: dashed; box-shadow: none; }
+.composer-surface[data-unavailable="true"] textarea { cursor: not-allowed; }
+.composer-surface[data-unavailable="true"] textarea::placeholder { opacity: 0.55; }
 .model-selector { padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font-size: 13px; }
 .attachments { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .attach-button { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px; border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer; }
 .attach-button:hover { color: var(--text); background: var(--accent-soft); }
+.attach-button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.attach-button[aria-disabled="true"]:hover { color: var(--text-muted); background: none; }
 .attachment-list { list-style: none; display: flex; gap: 6px; margin: 0; padding: 0; flex-wrap: wrap; }
 .attachment { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); }
 .attachment-error { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
@@ -231,6 +284,8 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .palette { list-style: none; margin: 0 16px 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); box-shadow: var(--shadow); max-height: 220px; overflow-y: auto; }
 .palette li button { width: 100%; text-align: left; border: none; background: none; padding: 6px 10px; border-radius: var(--radius-sm); }
 .palette li button:hover { background: var(--accent-soft); }
+.palette li { display: flex; flex-direction: column; }
+.palette-description { padding: 0 10px 6px; font-size: 12px; color: var(--text-muted); }
 /* rehype-highlight tokens, bound to the theme tokens (light/dark) */
 .markdown .hljs { color: var(--text); background: var(--bg-code); }
 .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-name { color: var(--accent); }
@@ -245,7 +300,13 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .session-group-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding: 8px 12px 2px; }
 .session-group ul { list-style: none; margin: 0; padding: 0; }
 .session-search { width: calc(100% - 24px); margin: 8px 12px 4px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font-size: 13px; }
-.bulk-delete { margin: 4px 12px 6px; font-size: 12px; padding: 5px 8px; border: 1px solid var(--danger); color: var(--danger); background: transparent; border-radius: var(--radius-sm); }
+.bulk-delete { width: 100%; margin: 0; font-size: 12px; padding: 5px 8px; border: 1px solid var(--danger); color: var(--danger); background: transparent; border-radius: var(--radius-sm); }
+/* Sits after the list, so appearing never pushes the rows down; sticks to the bottom of a long list. */
+.bulk-delete-bar { position: sticky; bottom: 0; z-index: 2; padding: 4px 12px; background: var(--bg-sidebar); }
+/* Always mounted (a live region); it takes no room until something is typed. */
+.session-search-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; font-size: 12px; color: var(--text-muted); }
+.session-search-status:empty { margin-bottom: -8px; padding: 0; }
+.session-search-clear { border: none; background: none; padding: 2px 4px; font-size: 12px; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .session-item { display: flex; flex-direction: row; align-items: center; width: 100%; gap: 4px; }
 .session-item .session-open { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-star { width: 24px; height: 24px; border: none; background: none; color: var(--text-muted); border-radius: var(--radius-sm); cursor: pointer; }
@@ -256,7 +317,9 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .menu-popup { position: absolute; right: 0; top: 100%; z-index: 10; list-style: none; margin: 2px 0 0; padding: 4px; min-width: 120px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); box-shadow: var(--shadow); }
 .menu-popup li button { width: 100%; text-align: left; border: none; background: none; padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; color: var(--text); }
 .menu-popup li button:hover { background: var(--accent-soft); }
-.session-rename { width: 100%; padding: 6px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font-size: 13px; }
+/* Replaces the title button in its row: the same font, the same height (1px border + 6px
+   padding + one line, as the button is) so nothing below moves, and the row's whole width. */
+.session-rename { flex: 1 1 auto; min-width: 0; width: 100%; box-sizing: border-box; height: calc(1.55em + 14px); padding: 6px 10px; text-overflow: ellipsis; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font: inherit; }
 
 /* ---- Message actions + code-block copy (031) ---- */
 .message-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.12s ease; margin-top: 2px; }
@@ -281,9 +344,9 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .empty-state { width: min(620px, 100%); margin: auto; text-align: center; color: var(--text-muted); display: flex; flex-direction: column; gap: 12px; padding: 32px; }
 .empty-title { margin: 0; font-size: clamp(22px, 3vw, 30px); line-height: 1.2; color: var(--text); }
 .empty-description { max-width: 480px; margin: 0 auto; font-size: 14px; }
-.empty-examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.example-chip { font-size: 13px; color: var(--text); border: 1px solid var(--border-strong); background: var(--bg-elev); padding: 6px 12px; border-radius: 999px; cursor: pointer; }
-.example-chip:hover { background: var(--accent-soft); }
+.empty-examples { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.example-line { border: 0; background: none; color: var(--text-muted); font-size: 14px; padding: 2px 0; cursor: pointer; }
+.example-line:hover { color: var(--text); }
 .error-banner .retry { margin-left: 10px; font-size: 13px; color: var(--danger); border: 1px solid var(--danger); background: transparent; padding: 2px 10px; border-radius: var(--radius-sm); cursor: pointer; }
 
 .composer textarea { flex: 1; min-height: 38px; resize: none; font: inherit; padding: 8px 10px; border: 0; border-radius: 12px; background: transparent; color: var(--text); max-height: 200px; }
@@ -340,7 +403,7 @@ input:focus { border-color: var(--accent); }
   .navigation-toggle { display: inline-grid; }
   .chat-header { gap: 8px; padding-inline: 10px; }
   .chat-header-main { flex: 1; gap: 8px; }
-  .chat-header-main .brand, .chat-header-main .usage, .session-context, .active-model { display: none; }
+  .chat-header-main .brand, .chat-header-main .usage, .session-context, .chat-header-main .active-model { display: none; }
   .chat-header-actions { gap: 4px; }
   .chat-header-actions .action-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .chat-header-actions button { width: 38px; height: 38px; justify-content: center; padding: 0; }
@@ -348,7 +411,8 @@ input:focus { border-color: var(--accent); }
 }
 
 /* ---- Reasoning block (026) ---- */
-.reasoning-block { max-width: var(--conversation-max-width); width: 100%; margin: 0 auto; border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-sidebar) 64%, transparent); }
+.reasoning-block { max-width: var(--conversation-max-width); width: 100%; margin: 0 auto; border: 0; border-radius: 0; background: transparent; }
+.reasoning-block[data-open="true"] { border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-sidebar) 64%, transparent); }
 .reasoning-toggle { border: none; background: none; color: var(--text-muted); font-size: 13px; padding: 6px 12px; width: 100%; text-align: left; }
 .reasoning-block .caret { display: inline-block; transition: transform 0.12s ease; }
 .reasoning-block[data-open="true"] .caret { transform: rotate(90deg); }
@@ -356,7 +420,7 @@ input:focus { border-color: var(--accent); }
 
 /* ---- Usage indicator (026) ---- */
 .usage { display: inline-flex; gap: 10px; font-size: 12px; color: var(--text-muted); }
-.usage-turn { opacity: 0.8; }
+.usage-turn { color: var(--text-muted); }
 
 /* ---- Question options (026) ---- */
 .dialog-options { display: flex; flex-direction: column; gap: 6px; }
@@ -460,6 +524,8 @@ input:focus { border-color: var(--accent); }
 .capability-form .capability-checkbox { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
 .capability-form .capability-checkbox input { width: auto; margin: 0; }
 .capability-form-actions, .capability-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Why the controls above are dimmed; sits right under the buttons it explains. */
+.capability-reason { margin: 0; font-size: 13px; color: var(--text-muted); }
 .capability-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .capability-item { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); }
 .capability-item-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -851,7 +917,9 @@ body {
 }
 
 .cowork-approval-question code {
-  padding: 1px 5px;
+  /* Narrow sides: the chip barely shows on the dialog tint, so wider padding read as a
+     space before the question mark ("publish_note ?"). */
+  padding: 1px 2px;
   border-radius: var(--radius-sm);
   background: var(--bg-code);
   font-family: var(--mono);
@@ -865,4 +933,132 @@ body {
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.5;
+}
+
+/* The tool's input, listed above the approval buttons. Only this block scrolls,
+   so a long input never pushes Allow / Deny out of the viewport. */
+.cowork-approval-dialog {
+  max-height: calc(100dvh - 32px);
+}
+
+.cowork-approval-input {
+  max-height: min(40vh, 16rem);
+  max-height: min(40dvh, 16rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-code);
+  /* Scroll cue (CSS only): `local` covers in the block's own colour hide the fixed shadows at the
+     ends, so a shadow shows only on a side with more content. Size is unchanged. */
+  --cue-shadow: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  background-image:
+    linear-gradient(var(--bg-code) 50%, transparent),
+    linear-gradient(transparent, var(--bg-code) 50%),
+    radial-gradient(farthest-side at 50% 0, var(--cue-shadow), transparent),
+    radial-gradient(farthest-side at 50% 100%, var(--cue-shadow), transparent);
+  /* The covers sit 1px past each edge: a block with a fractional height otherwise leaves the
+     shadow's outermost pixel row uncovered, which shows as a hairline under content that fits. */
+  background-position: left 0 top -1px, left 0 bottom -1px, center top, center bottom;
+  background-size: 100% 1.5rem, 100% 1.5rem, 100% 0.6rem, 100% 0.6rem;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
+  font-size: 13px;
+}
+
+.cowork-approval-input dl,
+.cowork-approval-input p {
+  margin: 0;
+}
+
+.cowork-approval-input-row {
+  display: grid;
+  grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 3px 0;
+}
+
+.cowork-approval-input-row + .cowork-approval-input-row {
+  border-top: 1px solid var(--border);
+}
+
+.cowork-approval-input dt {
+  color: var(--text-muted);
+  font-family: var(--mono);
+}
+
+.cowork-approval-input dd {
+  margin: 0;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cowork-approval-input p {
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cowork-approval-input-omitted {
+  display: block;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+@media (max-width: 40rem) {
+  .cowork-approval-input-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Question dialog */
+.cowork-question-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.cowork-question-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cowork-question-field label {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.cowork-dialog button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Confirmation dialog (delete). Sits on the elevated surface, not the accent tint
+   of a decision the agent is waiting on. */
+.confirm-dialog { background: var(--bg-elev); border-color: var(--border-strong); max-width: none; }
+.confirm-dialog-title { margin: 0; font-size: 16px; }
+.confirm-dialog-body { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.confirm-dialog .dialog-actions { justify-content: flex-end; }
+.danger-button { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+/* ---- Run that ended in an error (N5, web-ui-states-fixes) ----
+   Set apart from a normal run-ended line by the failure colour, an icon and a Retry
+   action. --danger is defined for both themes, so no per-theme rule is needed. */
+.terminated-marker.run-failed { color: var(--danger); }
+.terminated-marker.run-failed::before, .terminated-marker.run-failed::after { background: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.run-failed-text { min-width: 0; display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px 12px; padding: 4px 10px; border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.terminated-marker.run-failed .reason { color: var(--danger); }
+.run-failed-message { min-width: 0; display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px 6px; }
+.run-failed-icon { flex: none; }
+.run-failed-detail { color: var(--text); }
+.run-failed-count { color: var(--text-muted); }
+.run-failed-retry { flex: none; font-size: 12px; color: var(--danger); border: 1px solid var(--danger); background: transparent; padding: 2px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+/* Retry lives inside the box, after its text; when the box is narrow it wraps to its own
+   line there. At narrow widths the side rules shrink to lone dots, so the box takes the row. */
+@media (max-width: 40rem) {
+  .terminated-marker.run-failed { flex-direction: column; align-items: stretch; gap: 6px; }
+  .terminated-marker.run-failed::before, .terminated-marker.run-failed::after { display: none; }
 }

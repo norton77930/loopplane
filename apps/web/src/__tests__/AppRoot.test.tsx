@@ -73,6 +73,17 @@ describe("AppRoot", () => {
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
   });
 
+  it("renders Log out inside the app shell, not above it", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    await screen.findByLabelText("prompt");
+    const logout = screen.getByRole("button", { name: "Log out" });
+
+    expect(logout.closest(".sidebar")).not.toBeNull();
+    expect(logout.closest(".shell")).not.toBeNull();
+  });
+
   it("returns to login on a 401 without leaking the token", async () => {
     sessionStorage.setItem(TOKEN_KEY, "tok-secret");
     render(

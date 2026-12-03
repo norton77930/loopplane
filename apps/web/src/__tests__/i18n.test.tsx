@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import { I18nProvider, t, useTranslation } from "../i18n/i18n";
+import { zhTW } from "../i18n/strings";
 
 describe("i18n", () => {
   beforeEach(() => localStorage.clear());
@@ -68,6 +69,42 @@ describe("i18n", () => {
     }
   });
 
+  it("translates the web fixes F3/F7 keys in both locales, with zh-TW not left in English", () => {
+    const keys = [
+      "sidebar.logout",
+      "sidebar.deleteSelected",
+      "composer.attach",
+      "composer.activeModel",
+      "composer.toggleInspect",
+      "attachment.uploading",
+      "attachment.done",
+      "attachment.error",
+      "empty.example.summarize",
+      "empty.example.explain",
+      "empty.example.tools",
+      "action.fork",
+      "terminated.label",
+      "terminated.turn.one",
+      "terminated.turn.other",
+      "terminated.reason.natural-completion",
+      "terminated.reason.turn-budget-exhausted",
+      "terminated.reason.cancelled",
+      "terminated.reason.unrecoverable-error",
+      "terminated.reason.budget-exceeded",
+      "settings.editingOff",
+    ] as const;
+
+    for (const key of keys) {
+      const en = t(key, "en");
+      const zh = t(key, "zh-TW");
+      expect(en.trim(), `en:${key}`).not.toBe("");
+      expect(en, `en:${key}`).not.toBe(key);
+      expect(zh, `zh-TW:${key}`).not.toBe(key);
+      expect(zh, `zh-TW:${key}`).not.toBe(en);
+      expect(zh, `zh-TW:${key}`).toMatch(/[㐀-鿿]/);
+    }
+  });
+
   it("synchronizes the document language with the selected locale", () => {
     function Probe() {
       const { setLocale } = useTranslation();
@@ -85,5 +122,11 @@ describe("i18n", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "switch language" }));
     expect(document.documentElement.lang).toBe("zh-TW");
+  });
+
+  it("ends Chinese sentences with a full-width stop, never an ASCII one", () => {
+    const ascii = Object.entries(zhTW).filter(([, value]) => /[^.]\.$/.test(value) || /[^?]\?$/.test(value));
+    // "..." (an ellipsis on a loading line) is fine; a single trailing "." or "?" is not.
+    expect(ascii.map(([key]) => key)).toEqual([]);
   });
 });

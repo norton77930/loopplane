@@ -80,7 +80,7 @@ export function CoworkShell({
         <div
           className="pane-tabs"
           role="tablist"
-          aria-label="Open sessions"
+          aria-label={t("shell.openSessions")}
         >
           {workspace.order.map((paneId) => {
             const pane = workspace.panes.find((p) => p.paneId === paneId);
@@ -115,7 +115,7 @@ export function CoworkShell({
                 </button>
                 <button
                   type="button"
-                  aria-label={`Close ${pane.title}`}
+                  aria-label={t("shell.closePane").replace("{title}", pane.title)}
                   onClick={() => {
                     if (
                       pane.leaseOwner &&

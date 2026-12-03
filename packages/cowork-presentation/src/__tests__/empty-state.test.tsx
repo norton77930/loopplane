@@ -7,11 +7,13 @@ describe("MessageList empty state", () => {
   it("keeps Web's starter prompts when the host asks for nothing else", () => {
     render(<MessageList entries={[]} onExample={() => undefined} />);
 
-    expect(screen.getByText("Summarize the attached file")).toBeInTheDocument();
-    expect(screen.getByText(/attach a file/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Summarize the attached file" })).toHaveClass(
+      "example-line",
+    );
+    expect(screen.queryByText(/attach a file/i)).not.toBeInTheDocument();
   });
 
-  it("lets a host replace the prompts and the hint", () => {
+  it("lets a host replace the prompts", () => {
     render(
       <MessageList
         entries={[]}
@@ -22,6 +24,9 @@ describe("MessageList empty state", () => {
     );
 
     expect(screen.getByText("What does this project do?")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Ask about loopplane, or choose a starting point."),
+    ).not.toBeInTheDocument();
     // A host without an attach control must not advertise one.
     expect(screen.queryByText(/attach a file/i)).not.toBeInTheDocument();
     expect(

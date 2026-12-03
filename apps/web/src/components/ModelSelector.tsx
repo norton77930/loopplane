@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { ApiClient } from "../api/client";
+import { useTranslation } from "../i18n/i18n";
 import type { ModelInfo } from "../api/types";
 
 // The session's model selector (028, FR-002): lists the host's model catalog and reports the
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export function ModelSelector({ client, value, onChange, scope = "current" }: Props) {
+  const { t } = useTranslation();
   const [models, setModels] = useState<ModelInfo[]>([]);
   useEffect(() => {
     let live = true;
@@ -29,11 +31,11 @@ export function ModelSelector({ client, value, onChange, scope = "current" }: Pr
   return (
     <select
       className="model-selector"
-      aria-label={scope === "next" ? "Next chat model" : "model"}
+      aria-label={t(scope === "next" ? "modelSelector.next" : "modelSelector.current")}
       value={value ?? ""}
       onChange={(event) => onChange(event.target.value || null)}
     >
-      <option value="">Default model</option>
+      <option value="">{t("settings.model.label")}</option>
       {models.map((model) => (
         <option key={model.id} value={model.id}>
           {model.label}

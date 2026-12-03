@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { SessionSummary } from "../api/types";
 import { Sidebar } from "../components/Sidebar";
+import { I18nProvider } from "../i18n/i18n";
 
 const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   session_id: "s1",
@@ -70,21 +71,293 @@ describe("Sidebar", () => {
     expect(onRename).toHaveBeenCalledWith("s1", "New Name");
   });
 
-  it("deletes a session via the overflow menu after a confirm", () => {
-    const onDelete = vi.fn();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    render(
-      <Sidebar
-        sessions={[session()]}
-        activeId={null}
-        onOpen={() => undefined}
-        onNew={() => undefined}
-        onDelete={onDelete}
-      />,
-    );
-    fireEvent.click(screen.getByLabelText("session menu"));
-    fireEvent.click(screen.getByText("Delete"));
-    expect(onDelete).toHaveBeenCalledWith("s1");
-    confirm.mockRestore();
+  describe("searching", () => {
+    function renderSearch(onSearch = vi.fn(), sessions: SessionSummary[] = [session({ label: "Alpha" })]) {
+      render(
+        <Sidebar
+          sessions={sessions}
+          activeId="s9"
+          onOpen={() => undefined}
+          onNew={() => undefined}
+          onSearch={onSearch}
+        />,
+      );
+      return onSearch;
+    }
+
+    it("says nothing about results until something is typed", () => {
+      renderSearch();
+      expect(screen.getByTestId("search-status")).toHaveTextContent("");
+      expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+    });
+
+    it("states how many conversations match in a live region, so a missing open one is explained", () => {
+      renderSearch(vi.fn(), [session({ session_id: "a", label: "Alpha" }), session({ session_id: "b", label: "Alps" })]);
+      fireEvent.change(screen.getByLabelText("search sessions"), { target: { value: "alp" } });
+
+      const status = screen.getByTestId("search-status");
+      expect(status).toHaveAttribute("aria-live", "polite");
+      expect(status).toHaveTextContent("2 results");
+    });
+
+    it("uses the singular and the empty wording", () => {
+      const { rerender } = render(
+        <Sidebar sessions={[session()]} activeId={null} onOpen={() => undefined} onNew={() => undefined} onSearch={() => undefined} />,
+      );
+      fireEvent.change(screen.getByLabelText("search sessions"), { target: { value: "x" } });
+      expect(screen.getByTestId("search-status")).toHaveTextContent("1 result");
+      rerender(
+        <Sidebar sessions={[]} activeId={null} onOpen={() => undefined} onNew={() => undefined} onSearch={() => undefined} />,
+      );
+      expect(screen.getByTestId("search-status")).toHaveTextContent("0 results");
+      expect(screen.queryByText("No sessions yet.")).toBeNull();
+    });
+
+    it("reads in Chinese", () => {
+      localStorage.setItem("loopplane-locale", "zh-TW");
+      render(
+        <I18nProvider>
+          <Sidebar
+            sessions={[session({ session_id: "a", label: "A1" }), session({ session_id: "b", label: "B2" })]}
+            activeId={null}
+            onOpen={() => undefined}
+            onNew={() => undefined}
+            onSearch={() => undefined}
+            onBulkDelete={() => undefined}
+          />
+        </I18nProvider>,
+      );
+      fireEvent.change(screen.getByLabelText("搜尋工作階段"), { target: { value: "x" } });
+      expect(screen.getByTestId("search-status")).toHaveTextContent("2 個結果");
+      expect(screen.getByRole("button", { name: "清除搜尋" })).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText("選取 A1"));
+      expect(screen.getByRole("button", { name: "刪除所選（1）" })).toBeInTheDocument();
+      localStorage.clear();
+    });
+
+    it("keeps the open conversation findable, apart from the results, when the search leaves it out", () => {
+      const onOpen = vi.fn();
+      const open = session({ session_id: "s9", label: "The open one" });
+      const other = session({ session_id: "a", label: "Alpha" });
+      const props = { activeId: "s9", onOpen, onNew: () => undefined, onSearch: () => undefined };
+      const { rerender } = render(<Sidebar sessions={[open, other]} {...props} />);
+      fireEvent.change(screen.getByLabelText("search sessions"), { target: { value: "alp" } });
+      // The host replaces the list with the matches, which leave the open conversation out.
+      rerender(<Sidebar sessions={[other]} {...props} />);
+
+      const current = screen.getByRole("group", { name: "Current conversation" });
+      const row = within(current).getByRole("button", { name: "The open one" });
+      expect(row).toHaveAttribute("aria-current", "true");
+      expect(current.compareDocumentPosition(screen.getByTestId("sessions")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.getByTestId("search-status")).toHaveTextContent("1 result");
+      expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
+      fireEvent.click(row);
+      expect(onOpen).toHaveBeenCalledWith("s9");
+
+      // Among the matches, or with no search at all, it is not shown twice.
+      rerender(<Sidebar sessions={[open, other]} {...props} />);
+      expect(screen.queryByRole("group", { name: "Current conversation" })).toBeNull();
+    });
+
+    it("keeps the open conversation when nothing matches, and names it in Chinese", () => {
+      localStorage.setItem("loopplane-locale", "zh-TW");
+      const open = session({ session_id: "s9", label: "開著的" });
+      const props = { activeId: "s9", onOpen: () => undefined, onNew: () => undefined, onSearch: () => undefined };
+      const { rerender } = render(<I18nProvider><Sidebar sessions={[open]} {...props} /></I18nProvider>);
+      fireEvent.change(screen.getByLabelText("搜尋工作階段"), { target: { value: "zzz" } });
+      rerender(<I18nProvider><Sidebar sessions={[]} {...props} /></I18nProvider>);
+
+      const current = screen.getByRole("group", { name: "目前的對話" });
+      expect(within(current).getByRole("button", { name: "開著的" })).toHaveAttribute("aria-current", "true");
+      expect(screen.getByTestId("search-status")).toHaveTextContent("0 個結果");
+      localStorage.clear();
+    });
+
+    it("clears the query and reloads the full list from a Clear button", () => {
+      const onSearch = renderSearch();
+      const input = screen.getByLabelText("search sessions") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "alp" } });
+      fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+
+      expect(input.value).toBe("");
+      expect(onSearch).toHaveBeenLastCalledWith("");
+      expect(screen.queryByRole("button", { name: "Clear search" })).toBeNull();
+      expect(document.activeElement).toBe(input);
+    });
+  });
+
+  describe("renaming in a row that can be selected", () => {
+    // The Web app passes onBulkDelete, so every row starts with a checkbox <input>.
+    function renderRenamable(onRename = vi.fn()) {
+      render(
+        <Sidebar
+          sessions={[session({ session_id: "s1", label: "Old" }), session({ session_id: "s2", label: "Other" })]}
+          activeId="s1"
+          onOpen={() => undefined}
+          onNew={() => undefined}
+          onRename={onRename}
+          onDelete={() => undefined}
+          onBulkDelete={() => undefined}
+          onToggleStar={() => undefined}
+        />,
+      );
+      fireEvent.click(screen.getAllByLabelText("session menu")[0]);
+      fireEvent.click(screen.getByText("Rename"));
+      return onRename;
+    }
+
+    it("puts the input in place of the title, in the same row, with the focus in it", () => {
+      renderRenamable();
+      const input = screen.getByLabelText("rename session");
+      const row = input.closest("li") as HTMLElement;
+      expect(within(row).getByRole("checkbox", { name: "select Old" })).toBeInTheDocument();
+      expect(screen.getAllByRole("listitem").filter((item) => item.classList.contains("session-item"))).toHaveLength(2);
+      expect(document.activeElement).toBe(input);
+    });
+
+    it("uses the whole row for the title: only the checkbox stays beside the input", () => {
+      renderRenamable();
+      const input = screen.getByLabelText("rename session");
+      const row = input.closest("li") as HTMLElement;
+      expect(Array.from(row.children)).toEqual([within(row).getByRole("checkbox"), input]);
+      expect(within(row).queryByRole("button")).toBeNull();
+    });
+
+    it("selects the whole title but leaves the caret at its start, so the start stays in view", () => {
+      renderRenamable();
+      const input = screen.getByLabelText("rename session") as HTMLInputElement;
+      expect(input.value).toBe("Old");
+      expect(input.selectionStart).toBe(0);
+      expect(input.selectionEnd).toBe(3);
+      expect(input.selectionDirection).toBe("backward");
+      expect(input.scrollLeft).toBe(0);
+    });
+
+    it("brings the star and the menu back when the rename ends", () => {
+      renderRenamable();
+      fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+      const row = screen.getByRole("button", { name: "Old" }).closest("li") as HTMLElement;
+      expect(within(row).getByRole("button", { name: "session menu" })).toBeInTheDocument();
+    });
+
+    it("cancels on Escape pressed where the focus is", () => {
+      const onRename = renderRenamable();
+      fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+      expect(screen.queryByLabelText("rename session")).toBeNull();
+      expect(screen.getByRole("button", { name: "Old" })).toBeInTheDocument();
+      expect(onRename).not.toHaveBeenCalled();
+    });
+
+    it("saves on Enter, and closes when the focus moves to anything else", () => {
+      const onRename = renderRenamable();
+      fireEvent.change(screen.getByLabelText("rename session"), { target: { value: "New Name" } });
+      fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
+      expect(onRename).toHaveBeenCalledWith("s1", "New Name");
+      expect(screen.queryByLabelText("rename session")).toBeNull();
+
+      fireEvent.click(screen.getAllByLabelText("session menu")[0]);
+      fireEvent.click(screen.getByText("Rename"));
+      // Opening the other row's menu (the renaming row hides its own) moves the focus there;
+      // the rename is dropped, not saved.
+      act(() => screen.getByLabelText("session menu").focus());
+      expect(screen.queryByLabelText("rename session")).toBeNull();
+      expect(onRename).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("selecting several", () => {
+    it("names how many are selected, and sits after the list so it cannot push the rows down", () => {
+      render(
+        <Sidebar
+          sessions={[session({ session_id: "a", label: "A1" }), session({ session_id: "b", label: "B2" })]}
+          activeId={null}
+          onOpen={() => undefined}
+          onNew={() => undefined}
+          onBulkDelete={() => undefined}
+        />,
+      );
+      expect(screen.queryByRole("button", { name: /Delete selected/ })).toBeNull();
+
+      fireEvent.click(screen.getByLabelText("select A1"));
+      fireEvent.click(screen.getByLabelText("select B2"));
+      const button = screen.getByRole("button", { name: "Delete selected (2)" });
+      const list = screen.getByTestId("sessions");
+      expect(list.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+  });
+
+  describe("deleting a conversation", () => {
+    function renderDeletable(extra: { onDelete?: (id: string) => void } = {}) {
+      const onDelete = extra.onDelete ?? vi.fn();
+      render(
+        <Sidebar
+          sessions={[session({ label: "Alpha" })]}
+          activeId={null}
+          onOpen={() => undefined}
+          onNew={() => undefined}
+          onDelete={onDelete}
+        />,
+      );
+      fireEvent.click(screen.getByLabelText("session menu"));
+      fireEvent.click(screen.getByText("Delete"));
+      return onDelete;
+    }
+
+    it("asks in the product's own dialog, naming the conversation, and raises no native dialog", () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      const onDelete = renderDeletable();
+
+      const dialog = screen.getByRole("dialog", { name: "Delete this conversation?" });
+      expect(dialog).toHaveTextContent("Alpha");
+      expect(confirm).not.toHaveBeenCalled();
+      expect(onDelete).not.toHaveBeenCalled();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      expect(onDelete).toHaveBeenCalledWith("s1");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      confirm.mockRestore();
+    });
+
+    it("starts on Cancel, so a stray Enter does not delete", () => {
+      renderDeletable();
+
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    });
+
+    it("cancels with the button or Escape, and gives focus back to the row's menu", () => {
+      const onDelete = renderDeletable();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByLabelText("session menu"));
+
+      fireEvent.click(screen.getByLabelText("session menu"));
+      fireEvent.click(screen.getByText("Delete"));
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByLabelText("session menu"));
+      expect(onDelete).not.toHaveBeenCalled();
+    });
+
+    it("reads in Chinese", () => {
+      localStorage.setItem("loopplane-locale", "zh-TW");
+      render(
+        <I18nProvider>
+          <Sidebar
+            sessions={[session({ label: "Alpha" })]}
+            activeId={null}
+            onOpen={() => undefined}
+            onNew={() => undefined}
+            onDelete={() => undefined}
+          />
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByLabelText("工作階段選單"));
+      fireEvent.click(screen.getByText("刪除"));
+
+      const dialog = screen.getByRole("dialog", { name: "確定刪除這個對話？" });
+      expect(dialog).toHaveTextContent("「Alpha」將被刪除，無法復原。");
+      expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument();
+      localStorage.clear();
+    });
   });
 });
