@@ -22,6 +22,20 @@ from loopplane.model.content import OutputBlock, TextBlock
 
 _ARTIFACT_DIR = "artifacts"
 _DELETION_DIR = ".d"
+_REFERENCE_LENGTH = 32
+_REFERENCE_CHARS = frozenset("0123456789abcdef")
+
+
+def _is_artifact_reference(reference: str) -> bool:
+    """Whether ``reference`` has the one form ``offload`` issues (``uuid4().hex``).
+
+    Anything else is a caller-supplied path fragment that could leave the
+    session directory, so the readers treat it as a normal not-found.
+    """
+
+    return len(reference) == _REFERENCE_LENGTH and _REFERENCE_CHARS.issuperset(
+        reference
+    )
 
 
 def _windows_ctypes() -> Any:
@@ -213,14 +227,20 @@ class ArtifactStore:
         """Content by reference; unknown references are a normal not-found,
         never a crash (FR-093).
         """
-        path = self._directory(session_id) / f"{reference}.txt"
+        directory = self._directory(session_id)
+        if not _is_artifact_reference(reference):
+            return None
+        path = directory / f"{reference}.txt"
         try:
             return path.read_bytes().decode("utf-8")
         except FileNotFoundError:
             return None
 
     def metadata(self, session_id: str, reference: str) -> ArtifactMeta | None:
-        path = self._directory(session_id) / f"{reference}.meta.json"
+        directory = self._directory(session_id)
+        if not _is_artifact_reference(reference):
+            return None
+        path = directory / f"{reference}.meta.json"
         try:
             document = json.loads(path.read_text("utf-8"))
         except FileNotFoundError:

@@ -57,6 +57,8 @@ class _JwksResolver:
     legitimate path is preserved: a known cached ``kid`` is byte-identical (no fetch);
     a TTL-expiry / cold-start refresh always runs (never throttled); a real new ``kid``
     after a key rotation is resolved by the first refresh the throttle permits.
+    While the cache is fresh, a failed or cancelled refresh also counts toward the
+    minimum refresh interval; the cold-start / expired-cache path stays unthrottled.
     """
 
     def __init__(
@@ -105,7 +107,14 @@ class _JwksResolver:
                 cache_expired
                 or (now - self._last_refresh) >= self._refresh_min_interval
             ):
-                await self._refresh()
+                try:
+                    await self._refresh()
+                except BaseException:
+                    # A failed (or cancelled) attempt counts for the throttle too:
+                    # otherwise an unreachable IdP is fetched once per unknown-kid
+                    # token, each holding the single-flight lock up to the timeout.
+                    self._last_refresh = self._now()
+                    raise
                 if kid in self._keys:
                     return self._keys[kid]
                 # Confirmed absent by this refresh. A throttled miss (no refresh)
@@ -184,7 +193,9 @@ def jwt_authenticator(
     ``refresh_min_interval`` (default 60s, **default-safe**) bounds the unknown-``kid``
     JWKS refresh so a random-kid spray cannot amplify upstream IdP fetches — at most one
     such refresh per interval (the legitimate path is unaffected); set it very large to
-    effectively disable the throttle.
+    effectively disable the throttle. While the cache is fresh, a failed or cancelled
+    refresh also counts toward that interval; a cold or expired cache always refreshes
+    (unthrottled).
 
     Requires the ``oauth`` extra; raises ``RuntimeError`` if it is not installed.
     """
