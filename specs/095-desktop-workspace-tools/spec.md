@@ -169,7 +169,7 @@ A person changes their mind while an approval or question dialog is open and can
 
 - The fixes in pull request 12 (follow-up messages, cancel during a run, the request limit) are in place; this feature builds on them.
 - The existing approval and question dialogs of the desktop window are reused; this feature does not redesign them beyond the content named in FR-009.
-- The explanation for a conversation with no bound folder (FR-018) adds something to the window. Its placement and wording are settled with the maintainer from at least two prototypes before planning, and the usability statements for it are: the person can tell that tools are off, why, and what to do next.
+- The explanation for a conversation with no bound folder (FR-018) adds something to the window. The usability statements for it are: the person can tell that tools are off, why, and what to do next. On 2026-12-04 the maintainer picked, from three prototypes, one line directly above the composer that states that file tools are off, that binding a folder turns them on, and offers the bind action; the line is absent when a folder is bound. The picked states are `mockups/no-folder-line-unbound.png` and `mockups/no-folder-line-bound.png`. They are static mocks that fix placement and wording, not pixel-exact targets.
 - "Inside the bound folder" follows the existing workspace validation rules of the desktop profile; this feature adds no second definition.
 - Limits on file size and on how much of a change a dialog shows use the existing limits of the built-in tools where they exist.
 - Existing conversations keep their bound folder or their lack of one; there is nothing to migrate.

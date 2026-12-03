@@ -32,5 +32,5 @@
 ## Notes
 
 - FR-021 to FR-025 name existing project boundaries (083 FR-016, the runtime loop, the event format). They are constraints the maintainer set, not a design; the design belongs in the plan and the architecture decision record.
-- Open before planning: the placement and wording of the no-folder explanation (FR-018) needs the maintainer's pick from at least two prototypes.
+- The placement and wording of the no-folder explanation (FR-018) was picked by the maintainer on 2026-12-04; see `mockups/`.
 - SC-006 is judged by the maintainer on the running app; it has no automated measure.
