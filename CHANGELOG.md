@@ -56,6 +56,58 @@ Semantic Versioning.
   child hosts they start share this run's counter. No event, checkpoint field,
   route, extra, or existing default.
 
+### Changed
+
+- **091–094** Web conversation presentation (`apps/web`,
+  `packages/cowork-presentation`) — the empty conversation is a centred stage,
+  a started one keeps the composer at the foot of a reading column, the
+  sidebar is quieter, and tool calls, reasoning and run endings render as
+  lines instead of pills and cards. No runtime, route, or event change.
+- Web approval dialog shows the tool input above its buttons; a long input
+  scrolls inside its own block and the buttons stay visible.
+- Web tool rows record what the person did: a denied call reads "Denied by
+  you" (distinct from a failure), an answered question shows the answer, and
+  an opened row shows input and result.
+- Web: after Stop the conversation leaves the running state at once and the
+  composer is disabled, with a "Start a new chat" action.
+- `POST /v1/uploads` — the 413 response gains an additive `max_bytes` field
+  with the store limit; `detail` is unchanged.
+
+### Fixed
+
+- Repo-wide defect sweep (runtime, storage, tools, CLI, webapi, desktop,
+  web): session metadata writes on a loaded session no longer collide with
+  the next turn's records; a failed host start no longer leaves the host
+  marked active; the file ledger, event-replay store and memory store write
+  through a temp file and replace; httpx timeouts report as timeouts; the
+  remote CLI splits SSE frames on newlines only; uploads are read
+  incrementally and rejected past the store limit; the desktop sidecar is
+  killed on shutdown after a protocol failure.
+- Web client called the global `fetch` as a method, so a real browser sent no
+  `/v1` request at all.
+- Web: starting a new chat, reloading, or opening another conversation ends
+  the session the page holds, so the next message can open one; a 409 names
+  the cause and offers one action; a conversation is named from its first
+  message.
+- Web: catalog and session routes answer for the selected model host; a
+  rejected upload says why and names the limit; delete uses a themed dialog;
+  search keeps the open conversation findable; settings explain a disabled
+  Save; a model error is one line with Retry; remaining English strings in
+  the zh-TW interface are translated.
+- Local jail limit test asserted a Windows-only error on every platform.
+
+### Security
+
+- Artifact retrieve and metadata return not-found unless the reference is
+  the store's own generated form, so a reference with separators cannot
+  reach another session's files.
+- Upload info and read accept only the generator's alphabet, which also
+  closes a drive-relative reference on Windows that escaped the store root.
+- A failed or cancelled JWKS refresh counts toward the minimum refresh
+  interval while the cache is fresh.
+- MCP OAuth state comparison works on UTF-8 bytes, so a non-ASCII state is
+  rejected with the public-safe authorization error.
+
 ## [0.5.0] - 2026-08-22
 
 Twenty additive, presentation, and remediation units (064–083) extend the
