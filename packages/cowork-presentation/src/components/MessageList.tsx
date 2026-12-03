@@ -5,15 +5,12 @@ import remarkGfm from "remark-gfm";
 
 import { useTranslation } from "../i18n/i18n";
 import type { ConversationEntry } from "../state/chat";
+import { describeToolInput } from "../toolInput";
 import { terminationReasonLabel } from "../vocabulary";
 
 const BOTTOM_THRESHOLD = 40;
-/** Web's starter prompts; a host with different affordances passes its own. */
-const EXAMPLES = [
-  "Summarize the attached file",
-  "Explain what this project does",
-  "List the available tools",
-];
+/** Web's starter prompts (translation keys); a host with different affordances passes its own. */
+const EXAMPLE_KEYS = ["empty.example.summarize", "empty.example.explain", "empty.example.tools"];
 
 export interface MessageListProps {
   entries: ConversationEntry[];
@@ -22,6 +19,8 @@ export interface MessageListProps {
   onExample?: (prompt: string) => void;
   onFork?: (sequence: number) => void;
   onAttachReference?: (reference: string) => void;
+  /** Send the last message again; offered on the run-ended line of a run that ended in an error. */
+  onRetry?: () => void;
   loading?: boolean;
   /**
    * Starter prompts for the empty state. Defaults to Web's set, which offers to
@@ -40,9 +39,11 @@ export function MessageList({
   onExample,
   onFork,
   onAttachReference,
+  onRetry,
   loading,
-  examples = EXAMPLES,
+  examples,
 }: MessageListProps) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
   let lastAssistant = -1;
@@ -65,7 +66,7 @@ export function MessageList({
       className="messages"
       data-testid="messages"
       role="log"
-      aria-label="Conversation"
+      aria-label={t("conversation.label")}
       aria-live="polite"
       aria-atomic="false"
       aria-relevant="additions"
@@ -83,6 +84,7 @@ export function MessageList({
             canRegenerate={canRegenerate}
             onFork={onFork ? () => onFork(index + 1) : undefined}
             onAttachReference={onAttachReference}
+            onRetry={index === entries.length - 1 ? onRetry : undefined}
           />
         ))
       )}
@@ -96,7 +98,7 @@ export function MessageList({
             setPinned(true);
           }}
         >
-          Jump to latest
+          {t("jump.latest")}
         </button>
       ) : null}
     </div>
@@ -108,9 +110,10 @@ function EmptyState({
   examples,
 }: {
   onExample?: (prompt: string) => void;
-  examples: readonly string[];
+  examples?: readonly string[];
 }) {
   const { t } = useTranslation();
+  const prompts = examples ?? EXAMPLE_KEYS.map((key) => t(key));
   return (
     <div className="empty-state">
       <h2 className="empty-title">{t("empty.title")}</h2>
@@ -118,7 +121,7 @@ function EmptyState({
           does not wire `onExample` gets no prompts rather than dead ones. */}
       {onExample && (
         <div className="empty-examples">
-          {examples.map((example) => (
+          {prompts.map((example) => (
             <button
               key={example}
               type="button"
@@ -140,31 +143,51 @@ function Entry({
   canRegenerate,
   onFork,
   onAttachReference,
+  onRetry,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
   onFork?: () => void;
   onAttachReference?: (reference: string) => void;
+  onRetry?: () => void;
 }) {
+  const { t } = useTranslation();
   switch (entry.kind) {
     case "user":
-      return <article className="message message-user" data-kind="user" aria-label="You message"><div className="bubble">{entry.text}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
+      return <article className="message message-user" data-kind="user" aria-label={t("message.you")}><div className="bubble">{entry.text}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
     case "reasoning":
       return <ReasoningBlock text={entry.text} />;
     case "assistant":
-      return <article className="message message-assistant" data-kind="assistant" aria-label="LoopPlane message"><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
+      return <article className="message message-assistant" data-kind="assistant" aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
       return <ToolCard entry={entry} onAttachReference={onAttachReference} />;
     case "terminated":
-      return <RunEnded reason={entry.reason} turns={entry.turns} />;
+      return <RunEnded entry={entry} onRetry={onRetry} />;
   }
 }
 
-function RunEnded({ reason, turns }: { reason: string; turns: number }) {
+function RunEnded({ entry, onRetry }: { entry: Extract<ConversationEntry, { kind: "terminated" }>; onRetry?: () => void }) {
   const { t } = useTranslation();
-  const count = t(turns === 1 ? "terminated.turn.one" : "terminated.turn.other").replace("{n}", String(turns));
-  return <div className="terminated-marker">{t("terminated.label")} &mdash; <span className="reason">{t(terminationReasonLabel(reason))}</span> ({count})</div>;
+  const { reason, turns } = entry;
+  const count = turns === undefined ? null : t(turns === 1 ? "terminated.turn.one" : "terminated.turn.other").replace("{n}", String(turns));
+  if (reason === "unrecoverable-error") {
+    // An error ending is not a normal ending: it says the reply is incomplete and offers to
+    // send the same message again. The event carries no cause, so none is named.
+    return <div className="terminated-marker run-failed" data-reason={reason}>
+      <span className="run-failed-text">
+        <span className="run-failed-message">
+          <svg className="run-failed-icon" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="M8 1.5 15 14H1L8 1.5Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /><path d="M8 6v3.5M8 11.5v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+          <span className="reason">{t("terminated.failed.title")}</span>
+          <span className="run-failed-detail">{t("terminated.failed.detail")}</span>
+          {count ? <span className="run-failed-count">({count})</span> : null}
+        </span>
+        {onRetry ? <button type="button" className="run-failed-retry" onClick={onRetry}>{t("terminated.failed.retry")}</button> : null}
+      </span>
+    </div>;
+  }
+  const label = entry.byUser ? "terminated.reason.stoppedByUser" : terminationReasonLabel(reason);
+  return <div className="terminated-marker" data-reason={reason}>{t("terminated.label")} &mdash; <span className="reason">{t(label)}</span>{count ? <> ({count})</> : null}</div>;
 }
 
 function MessageActions({ text, onRegenerate, canRegenerate, onFork }: { text: string; onRegenerate?: () => void; canRegenerate?: boolean; onFork?: () => void }) {
@@ -177,24 +200,43 @@ function MessageActions({ text, onRegenerate, canRegenerate, onFork }: { text: s
 }
 
 function ReasoningBlock({ text }: { text: string }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const detailId = useId();
   if (!text) return null;
   return <div className="reasoning-block" data-testid="reasoning" data-open={open}>
-    <button type="button" className="reasoning-toggle" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}><span className="caret" aria-hidden="true">▶</span> Thinking</button>
-    {open ? <div id={detailId} className="reasoning-text" role="region" aria-label="Reasoning details">{text}</div> : null}
+    <button type="button" className="reasoning-toggle" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}><span className="caret" aria-hidden="true">▶</span> {t("reasoning.label")}</button>
+    {open ? <div id={detailId} className="reasoning-text" role="region" aria-label={t("reasoning.details")}>{text}</div> : null}
   </div>;
 }
 
 function ToolCard({ entry, onAttachReference }: { entry: Extract<ConversationEntry, { kind: "tool" }>; onAttachReference?: (reference: string) => void }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const detailId = useId();
-  const state = entry.outcome ?? "running";
+  const state = toolRowState(entry);
+  const answerText = entry.answer ? t("toolRow.answered").replace("{answer}", entry.answer.join(", ")) : "";
+  const label = state === "answered" ? answerText : t(`toolRow.state.${state}`);
+  const input = describeToolInput(entry.input);
+  const hasResult = entry.result !== undefined;
+  const finished = entry.outcome !== undefined;
   return <div className="tool-card" data-open={open} data-testid="tool-card">
-    <button type="button" className="tool-card-header" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}><span className="caret" aria-hidden="true">▶</span><span className="tool-name">{entry.name}</span><span className="tool-status" data-state={state}><span className="tool-status-dot" aria-hidden="true" />{state}</span></button>
-    {entry.artifactReference ? <div className="tool-reference" aria-label="Artifact reference"><code>{entry.artifactReference}</code>{onAttachReference ? <button type="button" onClick={() => onAttachReference(entry.artifactReference as string)}>Attach reference</button> : null}</div> : null}
-    {open ? <div id={detailId} className="tool-detail" role="region" aria-label={`${entry.name} tool details`}>Call <code>{entry.callId}</code> &mdash; {state}</div> : null}
+    <button type="button" className="tool-card-header" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}><span className="caret" aria-hidden="true">▶</span><span className="tool-name">{entry.name}</span><span className="tool-status" data-state={state} title={state === "answered" ? label : undefined}><span className="tool-status-dot" aria-hidden="true" /><span className="tool-status-text">{label}</span></span></button>
+    {entry.artifactReference ? <div className="tool-reference" aria-label={t("toolRow.reference")}><code>{entry.artifactReference}</code>{onAttachReference ? <button type="button" onClick={() => onAttachReference(entry.artifactReference as string)}>{t("toolRow.attachReference")}</button> : null}</div> : null}
+    {open ? <div id={detailId} className="tool-detail" role="region" aria-label={t("toolRow.details").replace("{name}", entry.name)}>
+      {input ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.input")}</h4>{input.kind === "rows" ? <dl className="tool-io-rows" role="group" aria-label={t("toolRow.input")} tabIndex={0}>{input.rows.map(({ key, value, omitted }, index) => <div key={`${key}-${index}`} className="tool-io-row"><dt>{key}</dt><dd>{value}{omitted > 0 ? <span className="tool-io-omitted">{t("toolInput.omitted").replace("{count}", String(omitted))}</span> : null}</dd></div>)}</dl> : <p className="tool-io-value" role="group" aria-label={t("toolRow.input")} tabIndex={0}>{input.text}{input.omitted > 0 ? <span className="tool-io-omitted">{t("toolInput.omitted").replace("{count}", String(input.omitted))}</span> : null}</p>}</section> : null}
+      {finished ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.result")}</h4><p className="tool-io-value" data-empty={hasResult ? undefined : "true"} {...(hasResult ? { role: "group", "aria-label": t("toolRow.result"), tabIndex: 0 } : {})}>{hasResult ? entry.result : t("toolRow.noResult")}</p></section> : null}
+      {!input && !finished ? <p className="tool-io-value">{t("toolRow.state.running")}</p> : null}
+    </div> : null}
   </div>;
+}
+
+/** What the row says it is. A denial or an answer is the user's own act, so it outranks "success". */
+function toolRowState(entry: Extract<ConversationEntry, { kind: "tool" }>): "running" | "success" | "failure" | "denied" | "answered" {
+  if (entry.denied) return "denied";
+  if (entry.outcome === "failure") return "failure";
+  if (entry.answer) return "answered";
+  return entry.outcome ?? "running";
 }
 
 function Markdown({ children }: { children: string }) {
@@ -202,8 +244,9 @@ function Markdown({ children }: { children: string }) {
 }
 
 function CodeBlock({ children, ...props }: ComponentPropsWithoutRef<"pre">) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLPreElement>(null);
-  return <div className="code-block"><button type="button" className="code-copy" aria-label="Copy code" onClick={() => void copyText(ref.current?.textContent ?? "")}>Copy</button><pre {...props} ref={ref}>{children}</pre></div>;
+  return <div className="code-block"><button type="button" className="code-copy" aria-label={t("action.copyCode")} onClick={() => void copyText(ref.current?.textContent ?? "")}>{t("action.copy")}</button><pre {...props} ref={ref}>{children}</pre></div>;
 }
 
 function Skeleton() {

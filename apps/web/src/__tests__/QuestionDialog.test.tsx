@@ -23,7 +23,7 @@ describe("QuestionDialog", () => {
   it("falls back to a free-text field when there are no options", () => {
     const onAnswer = vi.fn();
     render(<QuestionDialog prompt="Why?" options={[]} onAnswer={onAnswer} />);
-    fireEvent.change(screen.getByLabelText("answer"), { target: { value: "because" } });
+    fireEvent.change(screen.getByLabelText("Your answer"), { target: { value: "because" } });
     fireEvent.click(screen.getByText("Send"));
     expect(onAnswer).toHaveBeenCalledWith(["because"]);
   });

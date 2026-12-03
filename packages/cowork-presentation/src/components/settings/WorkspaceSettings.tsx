@@ -6,6 +6,8 @@ import {
   CapabilityDetail,
   type CapabilityDetailField,
 } from "./CapabilityDetail";
+import { useConfirmDelete } from "./ConfirmDelete";
+import { DisabledReason, useEditingReason } from "./DisabledReason";
 import { EmptySection } from "./EmptySection";
 import type { CapabilityActionResult } from "./McpSettings";
 
@@ -46,6 +48,9 @@ export function WorkspaceSettings({
   onContextBound?: () => void | Promise<void>;
 }) {
   const { t } = useTranslation();
+  const { askToDelete, confirmDialog } = useConfirmDelete();
+  const editingReason = useEditingReason(canMutate);
+  const reasonId = "workspace-editing-reason";
   const [contexts, setContexts] = useState<
     readonly WorkspaceContextRecord[] | null
   >(null);
@@ -141,8 +146,11 @@ export function WorkspaceSettings({
     }
   }
 
-  async function remove(id: string) {
-    if (!window.confirm(t("settings.workspace.deleteConfirm"))) return;
+  function remove(id: string, name: string) {
+    askToDelete({ title: t("settings.workspace.deleteConfirm"), name, onConfirm: () => void doRemove(id) });
+  }
+
+  async function doRemove(id: string) {
     setBusy(true);
     try {
       const result = await service.remove(id);
@@ -191,9 +199,11 @@ export function WorkspaceSettings({
           type="submit"
           className="primary"
           disabled={!canMutate || busy}
+          aria-describedby={editingReason ? reasonId : undefined}
         >
           {t("settings.workspace.save")}
         </button>
+        <DisabledReason id={reasonId} message={editingReason} />
       </form>
       {problem && <div className="capability-problem">{problem}</div>}
       {contexts === null ? (
@@ -235,7 +245,7 @@ export function WorkspaceSettings({
                     type="button"
                     className="danger"
                     disabled={busy}
-                    onClick={() => void remove(context.id)}
+                    onClick={() => remove(context.id, context.name)}
                   >
                     {t("settings.action.delete")}
                   </button>
@@ -264,6 +274,7 @@ export function WorkspaceSettings({
           onClose={() => setDetail(null)}
         />
       )}
+      {confirmDialog}
     </section>
   );
 }

@@ -106,7 +106,7 @@ describe("zh-TW is complete (F3)", () => {
       </I18nProvider>,
     );
 
-    fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "hello" } });
+    fireEvent.change(screen.getByLabelText(/^(prompt|輸入訊息)$/), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: /傳送/ }));
 
     await screen.findByText("an answer");
@@ -127,7 +127,7 @@ describe("empty state (F6)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Explain what this project does" }));
 
     await waitFor(() =>
-      expect(screen.getByLabelText("prompt")).toHaveValue("Explain what this project does"),
+      expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("Explain what this project does"),
     );
     expect(openSession).not.toHaveBeenCalled();
   });

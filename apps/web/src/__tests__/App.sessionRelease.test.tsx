@@ -63,7 +63,7 @@ function submitted(client: ApiClient): unknown[][] {
 }
 
 function sendPrompt(text: string) {
-  const prompt = screen.getByLabelText("prompt");
+  const prompt = screen.getByLabelText(/^(prompt|輸入訊息)$/);
   fireEvent.change(prompt, { target: { value: text } });
   // Submit the form rather than click the labelled button so the helper works in any locale.
   const form = prompt.closest("form");
@@ -210,14 +210,14 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
       await screen.findByText("This conversation has ended and cannot take new messages."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Disconnected/)).toBeNull();
-    expect(screen.getByLabelText("prompt")).toHaveValue("carry me");
+    expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("carry me");
     expect(screen.getByTestId("messages")).not.toHaveTextContent("carry me");
 
     fireEvent.click(screen.getByRole("button", { name: "Start a new chat" }));
     expect(
       screen.queryByText("This conversation has ended and cannot take new messages."),
     ).toBeNull();
-    expect(screen.getByLabelText("prompt")).toHaveValue("carry me");
+    expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("carry me");
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(submitted(client)).toContainEqual(["s1", "carry me"]));
@@ -282,7 +282,7 @@ describe("App busy-session state (409 on open)", () => {
     expect(alert).toHaveTextContent("Another conversation of yours is still running.");
     expect(alert).not.toHaveTextContent("Disconnected");
     expect(document.querySelector(".status")).not.toHaveAttribute("data-status", "error");
-    expect(screen.getByLabelText("prompt")).toHaveValue("pending words");
+    expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("pending words");
     expect(screen.getByTestId("messages")).not.toHaveTextContent("pending words");
     expect(client.submit).not.toHaveBeenCalled();
 
@@ -292,7 +292,7 @@ describe("App busy-session state (409 on open)", () => {
     expect(client.cancel).toHaveBeenCalledWith("other-tab");
     expect(client.deleteSession).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByLabelText("prompt")).toHaveValue("");
+    expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("");
     expect(screen.getAllByText("pending words")).toHaveLength(1);
   });
 
@@ -331,7 +331,7 @@ describe("App busy-session state (409 on open)", () => {
     expect(client.openSession).toHaveBeenCalledTimes(1);
     expect(client.submit).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "End it and send" })).toBeNull();
-    expect(screen.getByLabelText("prompt")).toHaveValue("keep me");
+    expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("keep me");
     expect(screen.getByTestId("messages")).not.toHaveTextContent("keep me");
   });
 
@@ -353,7 +353,7 @@ describe("App busy-session state (409 on open)", () => {
     });
     expect(client.openSession).toHaveBeenCalledTimes(2);
     expect(client.submit).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("prompt")).toHaveValue("keep me");
+    expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("keep me");
     expect(screen.getByTestId("messages")).not.toHaveTextContent("keep me");
   });
 

@@ -74,7 +74,8 @@ A sharp line:
 - **Model catalog + uploads** (unit 028): `GET /v1/models` lists the operator's pre-configured
   single-model hosts (metadata-only — ids/labels, never api keys); a run carries an optional
   `model` id routed to the chosen host (one model per run, shared checkpoint). `POST /v1/uploads`
-  (auth-gated, per-principal, size-limited) stores a file and returns an unguessable reference;
+  (auth-gated, per-principal, size-limited; an oversize body is a `413` with
+  `{"detail": "upload too large", "max_bytes": <limit>}`) stores a file and returns an unguessable reference;
   the agent reads it on demand via the `read_upload` gateway tool — transient input, never
   embedded into the content model.
 - **The event stream** carries the run's own normalized content (assistant output, etc.) to the

@@ -12,7 +12,7 @@ import type {
 } from "../models";
 import { dismissOnEscape } from "../focus";
 import { useTranslation } from "../i18n/i18n";
-import { inspectionStatusLabel } from "../inspection-status";
+import { inspectionStatusKey } from "../inspection-status";
 import {
   paneReadOnlyReason,
   paneStateLabel,
@@ -63,7 +63,7 @@ export function InspectionSidebar({
   return (
     <aside
       className="inspection-sidebar"
-      aria-label="Inspection"
+      aria-label={t("inspection.heading")}
       data-testid="inspection-sidebar"
       tabIndex={onClose ? -1 : undefined}
       onKeyDown={(event) => {
@@ -104,10 +104,10 @@ export function InspectionSidebar({
           </div>
           )}
           {inspection ? <>
-            <div><dt>{t("inspection.cost")}</dt><dd>{inspectionStatusLabel(inspection.cost?.status)}</dd></div>
-            <div><dt>{t("inspection.context")}</dt><dd>{inspectionStatusLabel(inspection.context?.status)}</dd></div>
-            <div><dt>{t("inspection.uploads")}</dt><dd>{inspectionStatusLabel(inspection.uploads?.status)}</dd></div>
-            <div><dt>{t("inspection.artifacts")}</dt><dd>{inspectionStatusLabel(inspection.artifacts?.status)}</dd></div>
+            <div><dt>{t("inspection.cost")}</dt><dd>{t(inspectionStatusKey(inspection.cost?.status))}</dd></div>
+            <div><dt>{t("inspection.context")}</dt><dd>{t(inspectionStatusKey(inspection.context?.status))}</dd></div>
+            <div><dt>{t("inspection.uploads")}</dt><dd>{t(inspectionStatusKey(inspection.uploads?.status))}</dd></div>
+            <div><dt>{t("inspection.artifacts")}</dt><dd>{t(inspectionStatusKey(inspection.artifacts?.status))}</dd></div>
           </> : null}
           {agentControls ? <>
             <div>
@@ -130,10 +130,10 @@ export function InspectionSidebar({
                     })()}
               </dd>
             </div>
-            <div><dt>{t("inspection.pricing")}</dt><dd>{agentControls.budget.pricing === "unpriced" ? t("value.unpriced") : inspectionStatusLabel(agentControls.budget.pricing)}</dd></div>
+            <div><dt>{t("inspection.pricing")}</dt><dd>{agentControls.budget.pricing === "unpriced" ? t("value.unpriced") : t(inspectionStatusKey(agentControls.budget.pricing))}</dd></div>
           </> : null}
           {capabilities === null ? <div><dt>{t("inspection.capabilities")}</dt><dd>{t("value.unavailable")}</dd></div> : capabilities.map((capability) => (
-            <div key={capability.id}><dt>{capability.label}</dt><dd>{capability.available ? capability.status === "private_config" ? t("value.unavailable") : inspectionStatusLabel(capability.status) : t("value.unavailable")}</dd></div>
+            <div key={capability.id}><dt>{capability.label}</dt><dd>{capability.available ? capability.status === "private_config" ? t("value.unavailable") : t(inspectionStatusKey(capability.status)) : t("value.unavailable")}</dd></div>
           ))}
           {lines.map((line) => (
             <div key={line}>

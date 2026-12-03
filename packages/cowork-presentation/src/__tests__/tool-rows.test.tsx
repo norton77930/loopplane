@@ -1,0 +1,205 @@
+import { readFileSync } from "node:fs";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { MessageList } from "../components/MessageList";
+import { PresentationI18nProvider } from "../i18n/i18n";
+import type { ConversationEntry } from "../state/chat";
+
+const styles = readFileSync("src/styles.css", "utf8");
+
+type Tool = Extract<ConversationEntry, { kind: "tool" }>;
+const tool = (extra: Partial<Tool> = {}): ConversationEntry => ({
+  kind: "tool",
+  callId: "c1",
+  name: "publish_note",
+  ...extra,
+});
+
+function status() {
+  return document.querySelector(".tool-status") as HTMLElement;
+}
+
+function inZh(entries: ConversationEntry[], props: Record<string, unknown> = {}) {
+  return render(
+    <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
+      <MessageList entries={entries} {...props} />
+    </PresentationI18nProvider>,
+  );
+}
+
+describe("tool row states", () => {
+  it("reads a denial as the user's own, apart from a failure and without opening the row", () => {
+    const { rerender } = render(<MessageList entries={[tool({ outcome: "failure", denied: true })]} />);
+
+    expect(status()).toHaveTextContent("Denied by you");
+    expect(status()).toHaveAttribute("data-state", "denied");
+    expect(status()).not.toHaveTextContent("failure");
+
+    rerender(<MessageList entries={[tool({ outcome: "failure" })]} />);
+    expect(status()).toHaveTextContent("failure");
+    expect(status()).toHaveAttribute("data-state", "failure");
+  });
+
+  it("gives a denial its own colour", () => {
+    const failure = /\.tool-status\[data-state="failure"\]\s*\{([^}]*)\}/.exec(styles)?.[1] ?? "";
+    const denied = /\.tool-status\[data-state="denied"\]\s*\{([^}]*)\}/.exec(styles)?.[1] ?? "";
+
+    expect(denied).toMatch(/color:\s*var\(--denied\)/);
+    expect(denied).not.toBe("");
+    expect(denied).not.toBe(failure);
+    expect(styles).toMatch(/--denied:/);
+  });
+
+  it("shows what the user answered on the row, with the full answer on hover", () => {
+    const long = "A".repeat(200);
+    render(<MessageList entries={[tool({ name: "ask_user", outcome: "success", answer: [long] })]} />);
+
+    expect(status()).toHaveTextContent(`You answered: ${long}`);
+    expect(status()).toHaveAttribute("data-state", "answered");
+    expect(status()).toHaveAttribute("title", `You answered: ${long}`);
+    const text = status().querySelector(".tool-status-text")!;
+    const rule = /\.tool-status-text\s*\{([^}]*)\}/.exec(styles)?.[1] ?? "";
+    expect(text).toBeTruthy();
+    expect(rule).toMatch(/text-overflow:\s*ellipsis/);
+  });
+
+  it("joins several answers", () => {
+    render(<MessageList entries={[tool({ name: "ask_user", outcome: "success", answer: ["A", "B"] })]} />);
+
+    expect(status()).toHaveTextContent("You answered: A, B");
+  });
+
+  it("still shows a failure for a question that failed after it was answered", () => {
+    render(<MessageList entries={[tool({ name: "ask_user", outcome: "failure", answer: ["A"] })]} />);
+
+    expect(status()).toHaveTextContent("failure");
+  });
+});
+
+describe("opened tool row", () => {
+  it("shows the input and the result in place of the call id", () => {
+    render(
+      <MessageList
+        entries={[
+          tool({
+            name: "todo_write",
+            outcome: "success",
+            input: { todos: [1, 2, 3], note: "x" },
+            result: "Recorded 3 todos",
+          }),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /todo_write/ }));
+
+    const detail = screen.getByRole("region", { name: "todo_write tool details" });
+    expect(within(detail).getByText("Input")).toBeInTheDocument();
+    expect(within(detail).getByText("todos")).toBeInTheDocument();
+    expect(detail.querySelector(".tool-io-row:first-child dd")?.textContent).toBe(
+      JSON.stringify([1, 2, 3], null, 2),
+    );
+    expect(within(detail).getByText("Result")).toBeInTheDocument();
+    expect(within(detail).getByText("Recorded 3 todos")).toBeInTheDocument();
+    expect(detail).not.toHaveTextContent("c1");
+  });
+
+  it("shows every key and the whole of a long value, and says when a huge one is cut", () => {
+    const body = "word ".repeat(400);
+    render(
+      <MessageList
+        entries={[tool({ input: { title: "t", body, tags: ["a"], overwrite: true, blob: "q".repeat(20_003) } })]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
+
+    const rows = Array.from(document.querySelectorAll(".tool-io-row"));
+    expect(rows.map((row) => row.querySelector("dt")?.textContent)).toEqual([
+      "title",
+      "body",
+      "tags",
+      "overwrite",
+      "blob",
+    ]);
+    expect(rows[1]!.querySelector("dd")?.textContent).toBe(body);
+    expect(rows[4]!.querySelector(".tool-io-omitted")).toHaveTextContent("… 3 more characters not shown");
+    expect(rows[1]!.querySelector(".tool-io-omitted")).toBeNull();
+  });
+
+  it("makes the scrolling input and result blocks reachable by keyboard and named", () => {
+    const { rerender } = render(
+      <MessageList entries={[tool({ outcome: "success", input: { a: 1 }, result: "done" })]} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
+
+    const input = screen.getByRole("group", { name: "Input" });
+    expect(input).toHaveAttribute("tabindex", "0");
+    expect(input).toHaveClass("tool-io-rows");
+    const text = screen.getByRole("group", { name: "Result" });
+    expect(text).toHaveAttribute("tabindex", "0");
+    expect(text).toHaveClass("tool-io-value");
+
+    rerender(<MessageList entries={[tool({ outcome: "success", input: { a: 1 } })]} />);
+    expect(screen.queryByRole("group", { name: "Result" })).toBeNull();
+  });
+
+  it("omits the input section when the call had none, and says when a call returned nothing", () => {
+    render(<MessageList entries={[tool({ outcome: "success", input: {} })]} />);
+    fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
+
+    const detail = screen.getByRole("region", { name: "publish_note tool details" });
+    expect(within(detail).queryByText("Input")).toBeNull();
+    expect(within(detail).getByText("No output")).toBeInTheDocument();
+  });
+
+  it("does not claim a result while the call is still running", () => {
+    render(<MessageList entries={[tool({ input: { title: "t" } })]} />);
+    fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
+
+    const detail = screen.getByRole("region", { name: "publish_note tool details" });
+    expect(within(detail).queryByText("Result")).toBeNull();
+    expect(within(detail).getByText("title")).toBeInTheDocument();
+  });
+});
+
+describe("transcript in Traditional Chinese", () => {
+  it("has no English left in a tool row, a reasoning block or a message", () => {
+    inZh(
+      [
+        { kind: "user", text: "hi" },
+        { kind: "reasoning", text: "thinking text" },
+        tool({ name: "read_file", outcome: "success", artifactReference: "artifact://a", input: { path: "a" }, result: "ok" }),
+        tool({ callId: "c2", name: "publish_note", outcome: "failure", denied: true }),
+        tool({ callId: "c3", name: "ask_user", outcome: "success", answer: ["A"] }),
+        tool({ callId: "c4", name: "write_file" }),
+        tool({ callId: "c5", name: "edit_file", outcome: "failure" }),
+        { kind: "assistant", text: "hello" },
+      ],
+      { onAttachReference: () => undefined, onRegenerate: () => undefined },
+    );
+
+    expect(screen.getByText("思考過程")).toBeInTheDocument();
+    expect(screen.getByText("成功")).toBeInTheDocument();
+    expect(screen.getByText("失敗")).toBeInTheDocument();
+    expect(screen.getByText("執行中")).toBeInTheDocument();
+    expect(screen.getByText("你已拒絕")).toBeInTheDocument();
+    expect(screen.getByText("你回答：A")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "附加參照" })).toBeInTheDocument();
+    expect(screen.getByRole("log", { name: "對話" })).toBeInTheDocument();
+    expect(screen.getByLabelText("你的訊息")).toBeInTheDocument();
+    expect(screen.getByLabelText("LoopPlane 的訊息")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "複製" }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole("button", { name: /思考過程/ }));
+    expect(screen.getByRole("region", { name: "思考內容" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
+    expect(screen.getByRole("region", { name: "read_file 工具詳細資料" })).toHaveTextContent("輸入");
+    expect(screen.getByRole("region", { name: "read_file 工具詳細資料" })).toHaveTextContent("結果");
+  });
+
+  it("translates the starter prompts it supplies itself", () => {
+    inZh([], { onExample: () => undefined });
+
+    expect(screen.getByRole("button", { name: "摘要附加的檔案" })).toBeInTheDocument();
+  });
+});

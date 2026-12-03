@@ -30,6 +30,26 @@ describe("FollowUpSuggestions", () => {
     expect(onSelect).toHaveBeenCalledWith(suggestions[0]);
   });
 
+  it("disables the proposals when the conversation cannot take a message", () => {
+    const onSelect = vi.fn();
+    render(
+      <FollowUpSuggestions suggestions={suggestions} onSelect={onSelect} onDismiss={() => undefined} disabled />,
+    );
+
+    const button = screen.getByRole("button", { name: "Summarize the result and propose next steps." });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("says what clicking a proposal does", () => {
+    render(
+      <FollowUpSuggestions suggestions={suggestions} onSelect={() => undefined} onDismiss={() => undefined} />,
+    );
+
+    expect(screen.getByText("Click one to put it in the message box. Nothing is sent until you press Send.")).toBeInTheDocument();
+  });
+
   it("dismisses a proposal without selecting it", () => {
     const onSelect = vi.fn();
     const onDismiss = vi.fn();

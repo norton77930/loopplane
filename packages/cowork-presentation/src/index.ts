@@ -96,15 +96,20 @@ export type {
 export { PRESENTATION_CAPABILITY_MAP } from "./models";
 export {
   ZERO_USAGE,
+  approvalDecided,
   errored,
   initialState,
+  questionAnswered,
   reduce,
+  runSettled,
+  streamOpened,
   userPrompt,
 } from "./state/chat";
 export type {
   ChatState,
   ConversationEntry,
   RawEvent,
+  RunSettlement,
   TokenUsage,
   UsageState,
 } from "./state/chat";
@@ -181,5 +186,5 @@ export type {
   ModelDefaultSettingsService,
   ModelDefaultView,
 } from "./components/settings/ModelDefaultSettings";
-export { PresentationI18nProvider, useTranslation } from "./i18n/i18n";
+export { PresentationI18nProvider, statusLabel, useTranslation } from "./i18n/i18n";
 export type { Translation, TranslationMessages } from "./i18n/i18n";

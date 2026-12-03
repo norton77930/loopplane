@@ -6,6 +6,8 @@ import {
   CapabilityDetail,
   type CapabilityDetailField,
 } from "./CapabilityDetail";
+import { useConfirmDelete } from "./ConfirmDelete";
+import { DisabledReason, useEditingReason } from "./DisabledReason";
 import { EmptySection } from "./EmptySection";
 import type { CapabilityActionResult } from "./McpSettings";
 
@@ -48,6 +50,9 @@ export function SkillSettings({
   canMutate: boolean;
 }) {
   const { t } = useTranslation();
+  const { askToDelete, confirmDialog } = useConfirmDelete();
+  const editingReason = useEditingReason(canMutate);
+  const reasonId = "skills-editing-reason";
   const [skills, setSkills] = useState<readonly SkillRecord[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,8 +114,11 @@ export function SkillSettings({
     }
   }
 
-  async function remove(id: string) {
-    if (!window.confirm(t("settings.skills.deleteConfirm"))) return;
+  function remove(id: string, name: string) {
+    askToDelete({ title: t("settings.skills.deleteConfirm"), name, onConfirm: () => void doRemove(id) });
+  }
+
+  async function doRemove(id: string) {
     setBusy(true);
     try {
       const result = await service.remove(id);
@@ -179,6 +187,7 @@ export function SkillSettings({
             type="submit"
             className="primary"
             disabled={!canMutate || busy}
+            aria-describedby={editingReason ? reasonId : undefined}
           >
             {t("settings.skills.save")}
           </button>
@@ -190,6 +199,7 @@ export function SkillSettings({
             {t("settings.skills.import")}
           </button>
         </div>
+        <DisabledReason id={reasonId} message={editingReason} />
       </form>
       {problem && <div className="capability-problem">{problem}</div>}
       {skills === null ? (
@@ -222,7 +232,7 @@ export function SkillSettings({
                     type="button"
                     className="danger"
                     disabled={busy}
-                    onClick={() => void remove(skill.id)}
+                    onClick={() => remove(skill.id, skill.name)}
                   >
                     {t("settings.action.delete")}
                   </button>
@@ -239,6 +249,7 @@ export function SkillSettings({
           onClose={() => setDetail(null)}
         />
       )}
+      {confirmDialog}
     </section>
   );
 }

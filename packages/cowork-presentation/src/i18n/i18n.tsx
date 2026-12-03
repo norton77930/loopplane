@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { VOCABULARY_EN } from "../vocabulary";
+import { VOCABULARY, VOCABULARY_EN, statusKey } from "../vocabulary";
 
 export type TranslationMessages = Record<string, Record<string, string>>;
 
@@ -78,8 +78,6 @@ const fallbackMessages: TranslationMessages = {
     "agentControls.cost.notTracked": "Not tracked",
     "agentControls.cost.partial": "partially priced",
     "settings.workspace.sessionRequired": "Open a session to manage its workspace context.",
-    "action.copy": "Copy",
-    "action.regenerate": "Regenerate",
   },
 };
 
@@ -88,8 +86,13 @@ function lookup(messages: TranslationMessages, key: string, locale: string): str
   // that passes its own `messages` replaces the defaults entirely, and without
   // this a component like ApprovalDialog would render "approval.alwaysAllow" to
   // any host that had not copied those keys into its own dictionary.
+  //
+  // The shared translation for the active locale sits between the host's own
+  // locale map and the English fallbacks, so a host that never copied a key
+  // still reads its own language rather than English.
   return (
     messages[locale]?.[key] ??
+    VOCABULARY[locale]?.[key] ??
     messages.en?.[key] ??
     VOCABULARY_EN[key] ??
     key
@@ -164,4 +167,11 @@ export function PresentationI18nProvider({
 
 export function useTranslation(): Translation {
   return useContext(I18nContext);
+}
+
+/** A projected status enum in the reader's language; an unlisted value is shown as it is. */
+export function statusLabel(t: (key: string) => string, value: string): string {
+  const key = statusKey(value);
+  const label = t(key);
+  return label === key ? value : label;
 }

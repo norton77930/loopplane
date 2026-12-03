@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
-import { useTranslation } from "../../i18n/i18n";
+import { statusLabel, useTranslation } from "../../i18n/i18n";
+import { DisabledReason, useEditingReason } from "./DisabledReason";
 import { EmptySection } from "./EmptySection";
 import type { CapabilityActionResult } from "./McpSettings";
 
@@ -34,6 +35,8 @@ export function ModelDefaultSettings({
   canMutate: boolean;
 }) {
   const { t } = useTranslation();
+  const editingReason = useEditingReason(canMutate);
+  const reasonId = "model-default-reason";
   const [models, setModels] = useState<readonly ModelCatalogEntry[] | null>(
     null,
   );
@@ -109,6 +112,13 @@ export function ModelDefaultSettings({
     }
   }
 
+  // Editing off explains both buttons; otherwise the only thing missing is a chosen model.
+  const saveReason =
+    editingReason ??
+    (models !== null && models.length > 0 && !selected
+      ? t("settings.model.pickToSave")
+      : null);
+
   return (
     <section
       className="capability-section"
@@ -120,7 +130,7 @@ export function ModelDefaultSettings({
         </h2>
         {current && (
           <span className="settings-state">
-            {current.label ?? current.status}
+            {current.label ?? statusLabel(t, current.status)}
           </span>
         )}
       </div>
@@ -145,17 +155,20 @@ export function ModelDefaultSettings({
             type="submit"
             className="primary"
             disabled={!canMutate || busy || !selected}
+            aria-describedby={saveReason ? reasonId : undefined}
           >
             {t("settings.model.save")}
           </button>
           <button
             type="button"
             disabled={!canMutate || busy || !current?.model_id}
+            aria-describedby={editingReason ? reasonId : undefined}
             onClick={() => void clear()}
           >
             {t("settings.model.clear")}
           </button>
         </div>
+        <DisabledReason id={reasonId} message={saveReason} />
       </form>
       {problem && <div className="capability-problem">{problem}</div>}
       {models === null && (

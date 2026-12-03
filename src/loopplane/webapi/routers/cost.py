@@ -24,7 +24,7 @@ def build_router(state: RouterState) -> APIRouter:
     router = APIRouter(prefix=state.api_prefix)
     host = state.host
     require = state.require
-    _owned_or_404 = state.owned_or_404
+    _session_host_or_404 = state.session_host_or_404
 
     @router.get("/sessions/{session_id}/cost")
     async def session_cost(
@@ -32,9 +32,10 @@ def build_router(state: RouterState) -> APIRouter:
     ) -> SessionCostView:
         # 064: a session's accumulated USD (owner-only; 404 otherwise). null when no
         # budget is configured ("not tracked"). Read-only; mirrors inspection routes.
-        _owned_or_404(session_id, principal)
+        # Priced by the host that holds the session (a catalog host has its own).
+        owning_host = _session_host_or_404(session_id, principal)
         try:
-            spent = host.session_cost(session_id)
+            spent = owning_host.session_cost(session_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="not found") from None
         return SessionCostView.of(session_id, spent)

@@ -30,7 +30,9 @@ def build_router(state: RouterState) -> APIRouter:
     # 079: which commands read one conversation, declared by the registry itself
     # so this gate cannot drift from the command set (see POST /commands).
     session_scoped_commands = command_registry.session_scoped_names()
-    _owned_or_404 = state.owned_or_404
+    # The host that holds an owned session: the default host when no catalog
+    # is configured, else the catalog host that holds it.
+    _session_host_or_404 = state.session_host_or_404
 
     @router.post("/commands")
     async def run_command(
@@ -49,12 +51,13 @@ def build_router(state: RouterState) -> APIRouter:
         # leaking; this remains the authoritative check.
         line = body.command if body.command.startswith("/") else f"/{body.command}"
         name = line[1:].strip().split(" ", 1)[0].lower()
+        command_host = host
         if name in session_scoped_commands:
             if body.session_id is None:
                 raise HTTPException(status_code=400, detail="session_id required")
-            _owned_or_404(body.session_id, principal)
+            command_host = _session_host_or_404(body.session_id, principal)
         ctx = CommandContext(
-            host=host,
+            host=command_host,
             principal_id=principal.id,
             session_id=body.session_id,
             models=tuple(catalog),
@@ -66,9 +69,9 @@ def build_router(state: RouterState) -> APIRouter:
     async def resume_session(
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
-        _owned_or_404(session_id, principal)
+        owning_host = _session_host_or_404(session_id, principal)
         try:
-            await host.resume(session_id)
+            await owning_host.resume(session_id)
         except (KeyError, RuntimeError):
             raise HTTPException(status_code=404, detail="not found") from None
         return Resolved(resolved=True)
@@ -77,8 +80,8 @@ def build_router(state: RouterState) -> APIRouter:
     async def get_artifact(
         session_id: str, reference: str, principal: Principal = Depends(require)
     ) -> ArtifactContent:
-        _owned_or_404(session_id, principal)
-        content = host.retrieve_artifact(session_id, reference)
+        owning_host = _session_host_or_404(session_id, principal)
+        content = owning_host.retrieve_artifact(session_id, reference)
         if content is None:
             raise HTTPException(status_code=404, detail="not found")
         return ArtifactContent(reference=reference, content=content)

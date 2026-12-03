@@ -20,6 +20,35 @@ describe("CommandPalette", () => {
     expect(onRunCommand).toHaveBeenCalledWith("toggle-inspect");
   });
 
+  it("shows what each command does when its data carries a description", () => {
+    render(
+      <CommandPalette
+        text="/"
+        commands={[{ id: "other", label: "Other command", description: "Does the other thing." }]}
+        loadMentions={async () => []}
+        onRunCommand={() => undefined}
+        onInsertMention={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Other command" })).toHaveAccessibleDescription("Does the other thing.");
+    expect(screen.getByText("Does the other thing.")).toBeVisible();
+  });
+
+  it("describes the built-in inspect command from the vocabulary", () => {
+    render(
+      <CommandPalette
+        text="/"
+        commands={COMMANDS}
+        loadMentions={async () => []}
+        onRunCommand={() => undefined}
+        onInsertMention={() => undefined}
+      />,
+    );
+    expect(
+      screen.getByText("Show or hide the panel that lists skills, tools, MCP servers and memory."),
+    ).toBeVisible();
+  });
+
   it("autocompletes @-mentions from the inspection data", async () => {
     const onInsertMention = vi.fn();
     const loadMentions = vi.fn().mockResolvedValue(["writer", "search"]);

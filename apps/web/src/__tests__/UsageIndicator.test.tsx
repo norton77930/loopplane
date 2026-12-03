@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 
 import { UsageIndicator } from "../components/UsageIndicator";
+import { I18nProvider } from "../i18n/i18n";
 import { ZERO_USAGE } from "../state/chat";
 
 describe("UsageIndicator", () => {
@@ -27,6 +28,43 @@ describe("UsageIndicator", () => {
     const usage = screen.getByTestId("usage");
     expect(usage).toHaveTextContent("cached");
     expect(usage).toHaveTextContent("reasoning");
+  });
+
+  it("keeps the English wording exactly", () => {
+    render(
+      <UsageIndicator
+        usage={{
+          last: { input_tokens: 10, output_tokens: 5, cached_tokens: 0, reasoning_tokens: 0 },
+          total: { input_tokens: 30, output_tokens: 15, cached_tokens: 3, reasoning_tokens: 2 },
+        }}
+      />,
+    );
+
+    const usage = screen.getByTestId("usage");
+    expect(usage.querySelector(".usage-turn")).toHaveTextContent("turn 10 in / 5 out");
+    expect(usage.querySelector(".usage-total")).toHaveTextContent(
+      "session 30 in / 15 out / 3 cached / 2 reasoning",
+    );
+  });
+
+  it("reads in Chinese without English words", () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    render(
+      <I18nProvider>
+        <UsageIndicator
+          usage={{
+            last: { input_tokens: 10, output_tokens: 5, cached_tokens: 0, reasoning_tokens: 0 },
+            total: { input_tokens: 30, output_tokens: 15, cached_tokens: 3, reasoning_tokens: 2 },
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    const usage = screen.getByTestId("usage");
+    expect(usage).toHaveTextContent("本輪 輸入 10 / 輸出 5");
+    expect(usage).toHaveTextContent("整段對話 輸入 30 / 輸出 15 / 快取 3 / 推理 2");
+    expect(usage.textContent).not.toMatch(/[A-Za-z]/);
+    localStorage.clear();
   });
 
   it("renders nothing when the session total is all-zero", () => {

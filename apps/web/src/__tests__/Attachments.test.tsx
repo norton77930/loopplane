@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import type { ApiClient } from "../api/client";
+import { ApiError, type ApiClient } from "../api/client";
+import { I18nProvider } from "../i18n/i18n";
 import { Attachments } from "../components/Attachments";
 
 describe("Attachments", () => {
@@ -30,7 +31,50 @@ describe("Attachments", () => {
     render(<Attachments client={client} onChange={() => undefined} />);
     const file = new File(["x"], "bad.txt");
     fireEvent.change(screen.getByLabelText("attach files"), { target: { files: [file] } });
-    expect(await screen.findByText("error")).toBeInTheDocument();
+    // One phrase: "Failed: <reason>", not "error <reason>".
+    expect(await screen.findByText("Failed:")).toBeInTheDocument();
+    expect(screen.queryByText("error")).toBeNull();
+  });
+
+  async function rejectWith(error: unknown, locale?: string) {
+    if (locale) localStorage.setItem("loopplane-locale", locale);
+    const uploadFile = vi.fn().mockRejectedValue(error);
+    const client = { uploadFile } as unknown as ApiClient;
+    render(
+      <I18nProvider>
+        <Attachments client={client} onChange={() => undefined} />
+      </I18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText(locale ? "上傳檔案" : "attach files"), {
+      target: { files: [new File(["x"], "large-export.csv")] },
+    });
+    return screen.findByTestId("attachment-reason");
+  }
+
+  afterEach(() => localStorage.clear());
+
+  it("says a file is too large and what the limit is", async () => {
+    const reason = await rejectWith(new ApiError(413, { detail: "upload too large", max_bytes: 200000 }));
+
+    expect(reason).toHaveTextContent("too large (limit 200 KB)");
+    expect(screen.getByText("Failed:")).toBeInTheDocument();
+  });
+
+  it("does not make up a limit the server did not give", async () => {
+    const reason = await rejectWith(new ApiError(413, { detail: "upload too large" }));
+
+    expect(reason).toHaveTextContent(/^too large$/);
+  });
+
+  it("gives the status of any other rejection and says when the server was unreachable", async () => {
+    expect(await rejectWith(new ApiError(500))).toHaveTextContent(/^server responded with HTTP 500$/);
+  });
+
+  it("gives the reason in Chinese", async () => {
+    const reason = await rejectWith(new ApiError(413, { max_bytes: 200000 }), "zh-TW");
+
+    expect(reason).toHaveTextContent("檔案太大（上限 200 KB）");
+    expect(screen.getByText("失敗：")).toBeInTheDocument();
   });
 
   it("clears consumed attachments when the parent value is reset", async () => {

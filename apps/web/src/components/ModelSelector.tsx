@@ -31,7 +31,7 @@ export function ModelSelector({ client, value, onChange, scope = "current" }: Pr
   return (
     <select
       className="model-selector"
-      aria-label={scope === "next" ? "Next chat model" : "model"}
+      aria-label={t(scope === "next" ? "modelSelector.next" : "modelSelector.current")}
       value={value ?? ""}
       onChange={(event) => onChange(event.target.value || null)}
     >

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { ApiClient } from "../api/client";
 import type { SessionSummary } from "../api/types";
@@ -116,7 +116,9 @@ describe("App session parity wiring", () => {
     await waitFor(() => expect(starSession).toHaveBeenCalledWith("s1"));
 
     fireEvent.click(screen.getByLabelText("select Alpha"));
-    fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete selected \(\d+\)$/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this conversation?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(bulkDeleteSessions).toHaveBeenCalledWith(["s1"]));
 
     fireEvent.change(screen.getByLabelText("search sessions"), {

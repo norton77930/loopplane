@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { useTranslation } from "../i18n/i18n";
 import type { PresentationInspection } from "../models";
-import { inspectionStatusLabel } from "../inspection-status";
+import { inspectionStatusKey } from "../inspection-status";
 
 export type InspectionSkill = { name: string; description: string; approval_required: boolean };
 export type InspectionTool = { name: string; description: string; read_only: boolean };
@@ -31,14 +31,14 @@ export function InspectionPanel({ loaders, inspection = null }: { loaders?: Insp
 
   if (inspection || !loaders) {
     return <aside className="inspection" data-testid="inspection" aria-label={t("inspection.panel")}>
-      {inspection?.unavailable || !inspection ? <p role="status">Inspection unavailable.</p> : <dl className="inspection-projection">
-        <div><dt>Skills</dt><dd>{inspection.skills.length}</dd></div>
-        <div><dt>Tools</dt><dd>{inspection.tools.length}</dd></div>
-        <div><dt>MCP</dt><dd>{inspection.mcp.length}</dd></div>
-        <div><dt>Cost</dt><dd>{inspectionStatusLabel(inspection.cost?.status)}</dd></div>
-        <div><dt>Context</dt><dd>{inspectionStatusLabel(inspection.context?.status)}</dd></div>
-        <div><dt>Uploads</dt><dd>{inspectionStatusLabel(inspection.uploads?.status)}</dd></div>
-        <div><dt>Artifacts</dt><dd>{inspectionStatusLabel(inspection.artifacts?.status)}</dd></div>
+      {inspection?.unavailable || !inspection ? <p role="status">{t("inspection.unavailable")}</p> : <dl className="inspection-projection">
+        <div><dt>{t("inspection.tab.skills")}</dt><dd>{inspection.skills.length}</dd></div>
+        <div><dt>{t("inspection.tab.tools")}</dt><dd>{inspection.tools.length}</dd></div>
+        <div><dt>{t("inspection.tab.mcp")}</dt><dd>{inspection.mcp.length}</dd></div>
+        <div><dt>{t("inspection.cost")}</dt><dd>{t(inspectionStatusKey(inspection.cost?.status))}</dd></div>
+        <div><dt>{t("inspection.context")}</dt><dd>{t(inspectionStatusKey(inspection.context?.status))}</dd></div>
+        <div><dt>{t("inspection.uploads")}</dt><dd>{t(inspectionStatusKey(inspection.uploads?.status))}</dd></div>
+        <div><dt>{t("inspection.artifacts")}</dt><dd>{t(inspectionStatusKey(inspection.artifacts?.status))}</dd></div>
       </dl>}
     </aside>;
   }

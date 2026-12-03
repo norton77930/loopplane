@@ -1,6 +1,7 @@
 """POST /v1/uploads rejects an oversize body as soon as the accumulated size passes
 the store limit, instead of buffering the whole upload first; the response is the
-same 413 as before and a within-limit upload is stored unchanged.
+same 413 (plus the top-level ``max_bytes`` limit) and a within-limit upload is
+stored unchanged.
 """
 
 from __future__ import annotations
@@ -16,7 +17,11 @@ httpx = pytest.importorskip("httpx")
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig  # noqa: E402
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement  # noqa: E402
 from loopplane.webapi import create_app  # noqa: E402
-from loopplane.webapi.uploads import UploadStore  # noqa: E402
+from loopplane.webapi.uploads import (  # noqa: E402
+    StoredUpload,
+    UploadStore,
+    UploadTooLarge,
+)
 from tests.webapi_helpers import allow_all  # noqa: E402
 
 pytestmark = pytest.mark.anyio
@@ -63,10 +68,28 @@ async def test_oversize_upload_stops_reading_early_with_the_same_413(
     response = await _post(_app(tmp_path, store), body())
 
     assert response.status_code == 413
-    assert response.json() == {"detail": "upload too large"}
+    assert response.json() == {"detail": "upload too large", "max_bytes": _LIMIT}
     # The limit is crossed by the second 4-byte chunk; never read on past that.
     assert consumed * len(_CHUNK) <= _LIMIT + len(_CHUNK)
     assert not [p for p in (tmp_path / "uploads").iterdir()]
+
+
+async def test_store_level_rejection_carries_the_same_413_body(tmp_path: Path) -> None:
+    # The streaming check normally fires first, so force the store's own check: a
+    # store that reports a roomy limit but refuses to save.
+    class _RefusingStore(UploadStore):
+        def save(self, owner: str, name: str, data: bytes) -> StoredUpload:
+            raise UploadTooLarge("upload exceeds the size limit")
+
+    store = _RefusingStore(tmp_path / "uploads", max_bytes=1000)
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b"ab"
+
+    response = await _post(_app(tmp_path, store), body())
+
+    assert response.status_code == 413
+    assert response.json() == {"detail": "upload too large", "max_bytes": 1000}
 
 
 async def test_upload_at_the_limit_is_stored_unchanged(tmp_path: Path) -> None:
