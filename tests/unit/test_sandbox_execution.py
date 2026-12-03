@@ -7,7 +7,9 @@ POSIX jail (rlimit termination + env-scrub) is skipif(not POSIX)-gated for POSIX
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -105,6 +107,56 @@ def test_local_jail_raises_on_windows() -> None:
         LocalJailCommandExecutor()
 
 
+async def test_local_jail_does_not_run_when_limits_cannot_be_applied(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Where the jail is unsupported (Windows), requesting it is a configuration
+    # error and runs nothing. On POSIX construction succeeds; the check below matters.
+    from loopplane.host.config import ConfigError
+
+    if not _POSIX:
+        with pytest.raises(ConfigError):
+            LocalJailCommandExecutor()
+
+    probed = {"n": 0}
+    ran: list[str] = []
+
+    def failing_setrlimit(_which: int, _limits: tuple[int, int]) -> None:
+        probed["n"] += 1
+        raise OSError("rlimit refused")
+
+    monkeypatch.setattr(
+        "loopplane.tools.execution.resource",
+        SimpleNamespace(
+            setrlimit=failing_setrlimit,
+            RLIMIT_CPU=0,
+            RLIMIT_AS=1,
+            RLIMIT_FSIZE=2,
+            RLIMIT_NPROC=3,
+        ),
+    )
+    monkeypatch.setattr("loopplane.tools.execution._POSIX", True)
+
+    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        preexec = kwargs.get("preexec_fn")
+        if callable(preexec):
+            preexec()
+        command = str(args[0]) if args else ""
+        ran.append(command)
+        return subprocess.CompletedProcess(
+            args=command, returncode=0, stdout=b"ran", stderr=b""
+        )
+
+    monkeypatch.setattr("loopplane.tools.execution.subprocess.run", fake_run)
+    jail = LocalJailCommandExecutor()
+    try:
+        await jail.run("echo should-not-run", cwd=tmp_path)
+    except OSError:
+        pass
+    assert probed["n"] >= 1
+    assert ran == []
+
+
 @pytest.mark.skipif(not _POSIX, reason="POSIX local jail")
 def test_local_jail_scrubs_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", "/usr/bin")
@@ -126,10 +178,10 @@ async def test_local_jail_runs_normal_command(tmp_path: Path) -> None:
 async def test_local_jail_contains_over_limit_command(tmp_path: Path) -> None:
     # A tiny file-size rlimit: writing a large file is terminated (SIGXFSZ) -> non-zero,
     # contained (no hang, no raise-through).
-    from loopplane.tools.execution import _ResourceLimits  # noqa: PLC0415
+    from loopplane.tools.execution import ResourceLimits  # noqa: PLC0415
 
     jail = LocalJailCommandExecutor(
-        limits=_ResourceLimits(file_size_bytes=1024),
+        limits=ResourceLimits(file_size_bytes=1024),
     )
     result = await jail.run("head -c 5000000 /dev/zero > big.bin", cwd=tmp_path)
     assert result.returncode != 0  # terminated / failed, never a hang
@@ -139,9 +191,9 @@ async def test_local_jail_contains_over_limit_command(tmp_path: Path) -> None:
 async def test_local_jail_wall_clock_timeout(tmp_path: Path) -> None:
     # A sleeping command is NOT bounded by RLIMIT_CPU; the wall-clock timeout terminates
     # it -> a contained non-zero result, never a hang past the Gateway's call timeout.
-    from loopplane.tools.execution import _ResourceLimits  # noqa: PLC0415
+    from loopplane.tools.execution import ResourceLimits  # noqa: PLC0415
 
-    jail = LocalJailCommandExecutor(limits=_ResourceLimits(wall_seconds=1))
+    jail = LocalJailCommandExecutor(limits=ResourceLimits(wall_seconds=1))
     result = await jail.run("sleep 30", cwd=tmp_path)
     assert result.returncode != 0
     assert b"timed out" in result.stderr

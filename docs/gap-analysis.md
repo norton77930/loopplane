@@ -61,7 +61,7 @@ snapshots above.
 | Model-native structured output (json_schema) | ✅ | ✅ | ✅ (045) |
 | Worktree isolation | ✅ | ❌ | ✅ (051) |
 | Remote / cloud execution | ✅ | ◑ | ❌ |
-| Sandbox isolation (local / docker) | ✅ | ✅ | ◑ (POSIX jail 052; docker/Windows no) |
+| Sandbox isolation (local / docker) | ✅ | ✅ | ◑ (POSIX jail 052; opt-in container 089; Windows jail still raises) |
 | File-edit undo / rewind | ✅ | ✅ | ✅ (undo_file 054) |
 | Output styles | ✅ | ◑ | ❌ |
 | Backend-semantic slash commands | ✅ | ◑ | ✅ (065 `loopplane.commands`) |
@@ -127,11 +127,18 @@ worth stating rather than leaving a reader to infer it from silence.
 ### Partially closed
 
 - **G11 — Sandbox execution isolation** → **052** (a POSIX `LocalJailCommandExecutor`:
-  rlimits / env-scrub / `setsid`). Still open: Windows (raises) and docker / container
-  isolation.
+  rlimits / env-scrub / `setsid`) + **089** (opt-in `DockerCommandExecutor`, ADR 0022:
+  no network, no pull, no host fallback). Still open: Windows local jail (raises) and
+  isolation beyond this container slice (other network modes, seccomp/BPF, tools
+  other than `run_command`).
 - **G20 — Concurrent multi-user execution** → **061** (a per-principal `TenantHostPool`,
-  ADR 0009) + **072** (per-tenant fairness / quota above the pool, ADR 0013, in-process).
-  Still open: the in-process single-worker limit and the many-writer / distributed tail.
+  ADR 0009) + **072** (per-tenant fairness / quota above the pool, ADR 0013, in-process)
+  + **085** (cross-process admission grants so in-flight / outstanding caps stay
+  cluster-scoped across web/API workers, ADR 0020) + **086** (cluster-wide fair
+  *turn* interleaving for already-admitted work, ADR 0021, default-off)
+  + **087** (opt-in weighted model-start shares). Still open: live run migration.
+  Unit **088** takes only the between-run handoff when one worker drains; moving
+  an in-progress turn stays open.
 - **G21 — Model proxy / billing + server-side pricing** → **053** (a pure pricing table) +
   **064** (owner-scoped queryable spend endpoints) + **068** (a pre-turn predictive cost
   guard, ADR 0014). Still open: any model proxy / metering / billing layer.
@@ -189,12 +196,13 @@ particular is untouched — a packaged Desktop app is not an IDE integration. Th
 remains the authority for 084's final delivery status.
 
 **P1 — platform depth (the remaining distributed tail)**
-- **G20 distributed tail** — cross-process / multi-worker execution above the
-  per-principal host pool: many-writer durability and distributed pooling / scheduling
-  (071 made SSE replay durable and 072 added in-process fairness / quota; execution
-  itself is still in-process single-worker).
-- **Docker / container sandbox** for `run_command` (G11 tail; the POSIX jail shipped in
-  052; Windows still raises).
+- **G20 remaining** — live run migration of an in-progress turn. Unit 087
+  implements opt-in weighted tenant model-start shares. Unit 088 lets one worker
+  drain: it refuses new runs, finishes the run it already holds, and then another
+  worker can accept that person. That is not billing, CPU-time allocation, or a
+  guarantee that an in-progress turn moves to another process.
+- **G11 remaining** — the Windows local jail still raises. Unit 089 closed the
+  opt-in container slice for `run_command`.
 
 **P2 — tail & parity**
 - Remote / distributed agent execution (G9).
@@ -202,8 +210,9 @@ remains the authority for 084's final delivery status.
   are done).
 - File / SQLite ledger cross-process atomicity (document loudly or add a process lock;
   Postgres is the multi-process story today).
-- A subagent aggregate fan-out cap (today `max_subagent_depth` bounds depth, not total
-  count / aggregate budget across the tree).
+- An aggregate token budget across a subagent tree. Unit 090 caps how many
+  `spawn_subagent` children one root run may start. Depth, background, schedule,
+  and swarm caps stay separate, and there is no token budget.
 - `resume()` working-scope persistence (resume rebuilds with the current working directory,
   not the session's original scope).
 - Binary artifact durability (the 069 deferral) and document OCR / extraction workflows.

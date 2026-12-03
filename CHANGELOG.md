@@ -16,6 +16,45 @@ Semantic Versioning.
   portable profile; the renderer, backups, events, and public errors receive no token
   material. Static bearer tokens, Web, `stdio`, and `websocket` behavior are unchanged;
   there is no new dependency, migration, schema change, or default change.
+- **085** Distributed host-pool admission (`loopplane.webapi`) — opt-in cluster-scoped
+  principal grants so two web/API workers cannot run the same principal twice or
+  multiply in-flight / outstanding-work caps. Default `create_app(admission=None)` is
+  unchanged; fail-closed if the store cannot confirm a take; in-memory for tests,
+  optional Postgres via `loopplane[postgres]`. Existing 409/429 phrases; no Event Bus,
+  Gateway, `_active`, extra, or default change. Cluster-wide fair turn scheduling
+  remains deferred (ADR 0020).
+- **086** Cluster fair-turn (`loopplane.fairness`) — opt-in cluster-scoped model-turn
+  permits so already-admitted principals interleave starts across web/API workers.
+  `PlatformFairness(..., turn_permits=)` is default-off; store failure degrades to
+  the local 072 scheduler. Optional Postgres via `loopplane[postgres]`. No
+  `create_app` argument, extra, Event Bus, Gateway, or `_active` change. Weighted
+  tiers and live run migration remain deferred (ADR 0021).
+- **087** Weighted tenant turns (`loopplane.fairness_weighted`) — opt-in
+  model-start shares for continuously ready tenants, with hard active and
+  consecutive caps. In-process memory coordination; Postgres coordination is
+  isolated from the 086 permit store and degrades to local FIFO on outage.
+  No new extra, `create_app` argument, Event Bus, Gateway, or default change.
+  Moving an in-progress turn between workers remains deferred.
+- **088** Worker drain handoff (`loopplane.webapi`) — opt-in `begin_drain` /
+  `end_drain` on one admission coordinator. A draining worker refuses a new
+  hold with the existing capacity response and does not cancel a hold that
+  already started. A peer can accept that person after the grant is released.
+  No new phrase, route, event, checkpoint field, extra, or default.
+- **089** Container command sandbox (`loopplane.tools.container`) — opt-in
+  `DockerCommandExecutor` on the existing command seam. No network, a read-only
+  root, all capabilities dropped, no privilege escalation, an empty environment,
+  and only the working directory mounted. It needs `loopplane[docker]` and a
+  local image, and it does not pull or fall back to the host. The default
+  executor is unchanged. No event, checkpoint field, termination reason, route,
+  or `create_app` argument (ADR 0022).
+- **090** Subagent fan-out cap (`loopplane.host`, `loopplane.context`) —
+  opt-in `max_subagent_fanout` limits how many `spawn_subagent` children one
+  root run may start, including descendants. The next root run starts a new
+  count. Unset counts nothing, so a host that only sets `max_subagent_depth`
+  is unchanged. `0` denies every spawn. A denial uses one fixed sentence and
+  does not echo the task. Background, schedule, and swarm keep their own caps;
+  child hosts they start share this run's counter. No event, checkpoint field,
+  route, extra, or existing default.
 
 ## [0.5.0] - 2026-08-22
 

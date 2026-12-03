@@ -165,7 +165,34 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         notes="TARGET §1 / G2",
     ),
     "fairness": _entry(
-        runtime=(), type_checking=(), function_scoped=(), notes="TARGET §1"
+        runtime=("loopplane.fairness_permits",),
+        type_checking=(),
+        function_scoped=(),
+        notes="TARGET §1; 086 injects permit stores",
+    ),
+    "fairness_permits": _entry(
+        runtime=(),
+        type_checking=(),
+        function_scoped=(),
+        notes="086 turn-permit Protocol + in-memory store",
+    ),
+    "fairness_postgres": _entry(
+        runtime=("loopplane.fairness_permits",),
+        type_checking=(),
+        function_scoped=(),
+        notes="086 optional postgres turn permits; lazy psycopg",
+    ),
+    "fairness_weighted": _entry(
+        runtime=("loopplane.fairness", "loopplane.fairness_permits"),
+        type_checking=(),
+        function_scoped=(),
+        notes="087 opt-in weighted fairness; Phase-1 composition and permit state",
+    ),
+    "fairness_weighted_postgres": _entry(
+        runtime=("loopplane.fairness_permits", "loopplane.fairness_weighted"),
+        type_checking=(),
+        function_scoped=(),
+        notes="087 isolated weighted coordination; lazy existing postgres extra",
     ),
     "gateway": _entry(
         runtime=(
@@ -212,6 +239,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.checkpoint",
             "loopplane.context",
             "loopplane.controller",
+            "loopplane.errors",
             "loopplane.events",
             "loopplane.fairness",
             "loopplane.gateway",
@@ -233,7 +261,9 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.tools.subagent",
         ),
         function_scoped=(
+            "loopplane.engineering",
             "loopplane.host",
+            "loopplane.packs",
             "loopplane.tools.background",
             "loopplane.tools.messaging",
             "loopplane.tools.scheduling",

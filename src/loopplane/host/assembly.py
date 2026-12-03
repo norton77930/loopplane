@@ -11,7 +11,7 @@ components only through their declared interfaces and re-implements none of them
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,9 +23,17 @@ from loopplane.checkpoint import (
     FileCheckpointStore,
     SqliteCheckpointStore,
 )
+from loopplane.context import SubagentFanout
 from loopplane.controller.controller import RuntimeController
+from loopplane.errors import ErrorCategory
 from loopplane.events import RuntimeEvent
-from loopplane.gateway import PolicyDecider, ToolGateway
+from loopplane.gateway import (
+    AdapterOutput,
+    ErrorOutput,
+    PolicyDecider,
+    ToolAdapter,
+    ToolGateway,
+)
 from loopplane.governance import (
     PermissionRuleSet,
     all_of,
@@ -40,6 +48,7 @@ from loopplane.host.agent_controls import selectable_browser_modes
 from loopplane.host.capability_manager import CapabilityManager
 from loopplane.host.capability_store import CapabilitySettingsStore
 from loopplane.host.config import (
+    ConfigError,
     RuntimeConfig,
     approval_effects,
     collect_tool_names,
@@ -48,12 +57,13 @@ from loopplane.host.config import (
 from loopplane.host.sink import RunSink
 from loopplane.host.storage_authority import StorageAuthorityLease
 from loopplane.memory import MemoryStore
+from loopplane.model import ToolDescriptor
 from loopplane.observability import maybe_attach
 from loopplane.skills import SkillToolAdapter, load_skills, skill_profiles
 from loopplane.skills.loader import LoadedSkill
 
 if TYPE_CHECKING:
-    from loopplane.context import SwarmSupervisor
+    from loopplane.context import RunContext, SwarmSupervisor
     from loopplane.host.host import LoopPlaneHost
     from loopplane.tools.messaging import MemberHostFactory
     from loopplane.tools.subagent import ChildHostFactory
@@ -83,13 +93,20 @@ class AssembledRuntime:
     storage_lease: StorageAuthorityLease | None
 
 
-def assemble(config: RuntimeConfig, *, subagent_depth: int = 0) -> AssembledRuntime:
+def assemble(
+    config: RuntimeConfig,
+    *,
+    subagent_depth: int = 0,
+    subagent_fanout: object | None = None,
+) -> AssembledRuntime:
     """Validate and wire a runtime from a configuration (FR-020, FR-005).
 
     ``subagent_depth`` (spec 043) is this runtime's recursion depth, stamped onto each
     run's ``RunContext`` by the controller; ``0`` for a top-level host. A child host
     built to run a spawned subagent is assembled at ``parent + 1`` so its own
     ``spawn_subagent`` is capped one level deeper. Default ``0`` → unchanged.
+    ``subagent_fanout`` is a parent run's counter when this host is a child.
+    A root passes ``None``; ``drive`` creates that run's counter.
     """
 
     validate_config(config)
@@ -102,6 +119,7 @@ def assemble(config: RuntimeConfig, *, subagent_depth: int = 0) -> AssembledRunt
             config,
             subagent_depth=subagent_depth,
             storage_lease=storage_lease,
+            subagent_fanout=subagent_fanout,
         )
     except BaseException:
         if storage_lease is not None:
@@ -114,6 +132,7 @@ def _assemble_validated(
     *,
     subagent_depth: int,
     storage_lease: StorageAuthorityLease | None,
+    subagent_fanout: object | None = None,
 ) -> AssembledRuntime:
     # Durable backends — both or neither, wired together (FR-002).
     artifact_store: ArtifactStore | None = None
@@ -185,6 +204,7 @@ def _assemble_validated(
     # today). The child host is built lazily, at parent depth + 1, from this config.
     # Imported lazily here (not at module scope) to avoid an import cycle:
     # engineering → host → assembly → tools.subagent → engineering.
+    shared = _shared_fanout(subagent_fanout)
     if config.max_subagent_depth >= 1:
         from loopplane.tools.subagent import SpawnSubagentAdapter
 
@@ -280,7 +300,8 @@ def _assemble_validated(
         from loopplane.tools.background import make_supervisor_factory
 
         controller_kwargs["background_supervisor_factory"] = make_supervisor_factory(
-            _make_child_host_builder(config), config.max_background_tasks
+            _make_child_host_builder(config),
+            config.max_background_tasks,
         )
         controller_kwargs["max_background_tasks"] = config.max_background_tasks
     if config.max_schedules >= 1:
@@ -288,7 +309,8 @@ def _assemble_validated(
 
         controller_kwargs["schedule_supervisor_factory"] = (
             make_schedule_supervisor_factory(
-                _make_child_host_builder(config), config.max_schedules
+                _make_child_host_builder(config),
+                config.max_schedules,
             )
         )
         controller_kwargs["max_schedules"] = config.max_schedules
@@ -339,6 +361,8 @@ def _assemble_validated(
         event_sink=sink,
         plan_mode=effective_plan_mode,
         subagent_depth=subagent_depth,
+        max_subagent_fanout=config.max_subagent_fanout,
+        shared_fanout=shared,
         **controller_kwargs,
     )
     return AssembledRuntime(
@@ -392,12 +416,13 @@ def _build_decider(
     when ``config.plan_mode`` is on; it reads the per-run ``RunContext.plan_mode``
     holder at decide time, so it is a no-op for any run whose holder is absent/inactive
     (installing it never changes a non-plan-mode run's verdicts). The permission-rule
-    DSL (spec 039) adds one more decider when ``config.permission_rules`` carries any
-    rule; it allows/denies/asks each call by the host's declarative rules (deny-wins,
-    and ``ask`` reuses the existing approval round-trip). The ``None`` fast-path is
-    preserved only when there is no approval/skills *and* egress is enabled *and* plan
-    mode is off *and* no permission rules, so an existing non-network run's allow-all
-    posture is unchanged.
+    DSL (spec 039) adds one more decider when the effective rule set is not an empty
+    allow-all — a non-empty set, or an empty set whose default is ``deny`` or ``ask``.
+    It allows/denies/asks each call by those rules (deny-wins, and ``ask`` reuses the
+    existing approval round-trip). An unset set and an empty allow set do not. The
+    ``None`` fast-path is preserved only when there is no approval/skills *and* egress
+    is enabled *and* plan mode is off *and* no such permission rules, so an existing
+    non-network run's allow-all posture is unchanged.
     """
 
     # 066: a named permission_mode resolves to the effective rule set + plan-mode flag
@@ -412,7 +437,11 @@ def _build_decider(
     # the static host plan_mode remains off. The policy itself is a no-op for all
     # contexts without an active PlanModeState.
     plan_mode_needed = plan_mode or "plan" in browser_modes
-    rules_needed = permission_rules is not None and bool(permission_rules.rules)
+    # Empty + allow (and an unset set) stay allow-all. Empty + deny/ask still
+    # applies that default to every unmatched call.
+    rules_needed = permission_rules is not None and (
+        bool(permission_rules.rules) or permission_rules.default != "allow"
+    )
     browser_mode_needed = bool(browser_modes)
     if (
         not approval_needed
@@ -456,6 +485,16 @@ def _build_decider(
     return safe_failure(all_of(*deciders))
 
 
+def _shared_fanout(incoming: object | None) -> SubagentFanout | None:
+    """Reuse a parent counter. ``None`` counts nothing. Anything else fails closed."""
+
+    if incoming is None:
+        return None
+    if isinstance(incoming, SubagentFanout):
+        return incoming
+    raise ConfigError("max_subagent_fanout counter is not usable")
+
+
 def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
     """Build the closure the spawn tool uses to create a fresh child host (spec 043).
 
@@ -463,10 +502,15 @@ def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
     (same model + tools + storage), at ``subagent_depth = depth`` (parent + 1), with an
     optional ``allowed_tools`` restriction. Returning a fresh host per spawn means each
     child run is isolated and starts its own session — no cross-run state leakage.
+    ``fanout`` is the counter captured when the child was admitted (spec 090). This
+    builder does not create one.
     """
 
     def build_child_host(
-        depth: int, allowed_tools: tuple[str, ...] | None, working_scope: Path
+        depth: int,
+        allowed_tools: tuple[str, ...] | None,
+        working_scope: Path,
+        fanout: SubagentFanout | None,
     ) -> LoopPlaneHost:
         # Imported here (not at module scope) to break the
         # engineering → host → assembly import cycle.
@@ -474,7 +518,10 @@ def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
 
         child_config = _restrict_config(parent_config, allowed_tools)
         return LoopPlaneHost(
-            child_config, working_scope=working_scope, subagent_depth=depth
+            child_config,
+            working_scope=working_scope,
+            subagent_depth=depth,
+            subagent_fanout=fanout,
         )
 
     return build_child_host
@@ -486,6 +533,8 @@ def _make_member_host_builder(parent_config: RuntimeConfig) -> MemberHostFactory
     Like :func:`_make_child_host_builder`, but bakes the SHARED supervisor + the
     member id into the child host, so the member's run uses the same in-run message
     registry and resolves "self" (ADR 0003). The supervisor passes itself + the id.
+    ``fanout`` is the spawn counter captured when the member was dispatched
+    (spec 090). This builder does not create one.
     """
 
     def build_member_host(
@@ -494,6 +543,7 @@ def _make_member_host_builder(parent_config: RuntimeConfig) -> MemberHostFactory
         depth: int,
         allowed_tools: tuple[str, ...] | None,
         working_scope: Path,
+        fanout: SubagentFanout | None,
     ) -> LoopPlaneHost:
         from loopplane.host.host import LoopPlaneHost
 
@@ -504,9 +554,70 @@ def _make_member_host_builder(parent_config: RuntimeConfig) -> MemberHostFactory
             subagent_depth=depth,
             swarm_supervisor=supervisor,
             swarm_member_id=member_id,
+            subagent_fanout=fanout,
         )
 
     return build_member_host
+
+
+class _AllowlistedAdapter:
+    """A multi-tool adapter narrowed to the names in an allowlist.
+
+    ``describe`` returns that intersection. ``invoke`` refuses any other name
+    before forwarding, so a non-allowlisted tool cannot run. The gateway is the
+    caller of this adapter.
+    """
+
+    def __init__(self, adapter: ToolAdapter, allowed: frozenset[str]) -> None:
+        self._adapter = adapter
+        self._allowed = allowed
+        # Bound here so a refused name never reaches the inner adapter. The
+        # gateway calls ``invoke`` on this wrapper.
+        self._forward: Callable[
+            [str, dict[str, object], RunContext],
+            AsyncIterator[AdapterOutput],
+        ] = adapter.invoke
+
+    def describe(self) -> Sequence[ToolDescriptor]:
+        return tuple(
+            descriptor
+            for descriptor in self._adapter.describe()
+            if descriptor.name in self._allowed
+        )
+
+    def invoke(
+        self, name: str, call_input: dict[str, object], context: RunContext
+    ) -> AsyncIterator[AdapterOutput]:
+        if name not in self._allowed:
+            return self._refuse(name)
+        return self._forward(name, call_input, context)
+
+    async def _refuse(self, name: str) -> AsyncIterator[AdapterOutput]:
+        yield ErrorOutput(
+            category=ErrorCategory.POLICY_DENIAL,
+            message=f"tool {name!r} is outside the child allowlist",
+        )
+
+    async def shutdown(self) -> None:
+        await self._adapter.shutdown()
+
+
+def _restrict_adapters(
+    adapters: tuple[ToolAdapter, ...], allowed: set[str]
+) -> tuple[ToolAdapter, ...]:
+    """Keep each adapter's allowlisted tools; drop an adapter with none."""
+
+    restricted: list[ToolAdapter] = []
+    for adapter in adapters:
+        names = {descriptor.name for descriptor in adapter.describe()}
+        kept = names & allowed
+        if not kept:
+            continue
+        if kept == names:
+            restricted.append(adapter)
+        else:
+            restricted.append(_AllowlistedAdapter(adapter, frozenset(kept)))
+    return tuple(restricted)
 
 
 def _restrict_config(
@@ -518,23 +629,18 @@ def _restrict_config(
     (still subject to the depth cap on its own ``spawn_subagent``). Otherwise the
     child's tool set is the intersection of the parent's tools and the allowlist:
     host-declared ``ToolSpec`` tools are filtered by name, and a multi-tool
-    ``ToolAdapter`` is kept only when **every** tool it advertises is allowlisted (else
-    dropped whole — least privilege errs safe; the child never sees a tool outside its
-    allowlist). The Tool Gateway stays the single owner of tool dispatch (Constitution
-    V) — no out-of-gateway adapter wrapping. ``spawn_subagent`` is granted to the child
-    only when the allowlist names it (and then the depth cap still applies).
+    ``ToolAdapter`` is narrowed to the tools it advertises that are allowlisted (a
+    filtering wrapper; invoking a name outside the allowlist cannot run). An adapter
+    with no allowlisted tool is dropped. The Tool Gateway stays the single owner of
+    tool dispatch (Constitution V). ``spawn_subagent`` is granted to the child only
+    when the allowlist names it (and then the depth cap still applies).
     """
 
     if allowed_tools is None:
         return config
     allowed = set(allowed_tools)
     tools = tuple(spec for spec in config.tools if spec.descriptor.name in allowed)
-    adapters = tuple(
-        adapter
-        for adapter in config.tool_adapters
-        if adapter.describe()
-        and all(descriptor.name in allowed for descriptor in adapter.describe())
-    )
+    adapters = _restrict_adapters(config.tool_adapters, allowed)
     # The spawn tool is auto-registered by ``assemble`` from ``max_subagent_depth``;
     # drop it for the child unless explicitly allowlisted.
     max_depth = config.max_subagent_depth if "spawn_subagent" in allowed else 0

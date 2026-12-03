@@ -159,6 +159,8 @@ The internal, web, and subagent-spawn tool adapters.
 - `CommandResult` — a shell command's outcome (returncode, stdout, stderr; spec 052).
 - `HostCommandExecutor` — the default executor: the current host-shell call verbatim (spec 052).
 - `LocalJailCommandExecutor` — a POSIX local-subprocess jail (rlimits + env-scrub + confinement; spec 052).
+- `ResourceLimits` — CPU, wall-clock, address-space, file-size, and process limits shared by the POSIX jail and the container executor (specs 052 and 089).
+- `DockerCommandExecutor` — an opt-in container executor for `run_command` (no network, read-only root, dropped capabilities; spec 089, ADR 0022). Requires `loopplane[docker]` and a local image. The default remains `HostCommandExecutor`.
 
 ### `loopplane.pricing` (unit 053)
 
@@ -184,17 +186,58 @@ turn can be refused before the model call with the same `budget-exceeded` reason
 
 ### Platform fairness (unit 072)
 
-In-process platform fairness (gap G20 tail; ADR 0013): a host-supplied,
-default-off collaborator for tenant-scoped outstanding-work quota and fair
-model-turn starts. It is process-local only; distributed fairness and durable
-queues are deferred.
+In-process platform fairness (gap G20 tail; ADR 0013) plus an optional injected
+cluster turn-permit store (086, ADR 0021). Default `PlatformFairness(policy)` is
+process-local and byte-identical; `turn_permits=` is constructor injection, not a
+`RuntimeConfig` or `create_app` knob. Unit 087 adds a separate opt-in weighted
+entry point below; live migration remains deferred.
 
 - `PlatformFairnessPolicy` — positive local limits for per-tenant outstanding
   work, active model calls, and the consecutive-start fairness window.
-- `PlatformFairness` — the in-memory quota admission and model-turn permit gate.
+- `PlatformFairness` — the in-memory quota admission and model-turn permit gate;
+  optional `turn_permits=` shares those turn limits across workers.
 - `PlatformFairnessGate` — the Protocol accepted by `RuntimeConfig.platform_fairness`.
 - `PlatformFairnessRejected` — public-safe quota rejection; web/API maps it to
   `capacity exceeded`.
+- `TurnPermit` — an ephemeral model-turn lease (not a session or 085 grant).
+- `TurnPermitStore` — take / heartbeat / release Protocol for cluster turns.
+- `TurnPermitUnavailable` — store could not confirm a permit; `model_turn` degrades to local 072.
+- `InMemoryTurnPermitStore` — process-lifetime store; tests share one instance.
+
+### Weighted tenant turns (unit 087)
+
+Import the weighted policy, protocol, memory store and fairness entry point from
+`loopplane.fairness_weighted`; the optional durable store lives in
+`loopplane.fairness_weighted_postgres`. No top-level re-export or HTTP argument is added.
+
+- `WeightedTurnPolicy` — immutable copied tenant weights (integers 1..100, excluding
+  booleans), with required `active_cap` and `consecutive_cap`. Unlisted tenants get
+  weight 1 only in this explicitly selected mode. Representations hide the map.
+- `WeightedTurnPermitStore` — read-only `policy` plus the existing
+  `take` / `heartbeat` / `release` shapes; acquisition identities must be unique per
+  call and stable across retries. Request caps must match the store policy.
+- `WeightedInMemoryTurnPermitStore` — single-process weighted domain; share one
+  instance among workers simulated in that process. Optional clock injection.
+- `WeightedPlatformFairness` — accepts existing `PlatformFairnessPolicy` and required
+  `turn_permits=` with matching caps; provides `admit`, `model_turn` and
+  `max_outstanding_per_tenant` through the existing host fairness seam.
+- `WeightedPostgresTurnPermitStore` — `conninfo` plus required `policy=`; lazy
+  existing `loopplane[postgres]` dependency, dedicated atomic coordination state,
+  bounded connect/statement/lock waits and safe errors. Construct during host setup.
+
+Shares count model-start grants for continuously registered ready tenants, not tokens,
+cost or execution time. FIFO is preserved within a tenant. Hard active/consecutive
+limits take precedence: two contenders at consecutive cap 1 alternate even at 3:1
+weights. Idle tenants bank no credit. Coordination acquisition failure degrades to
+local FIFO/consecutive fairness; cluster capacity and weighted shares are then lost.
+Model-body exceptions propagate once and do not trigger fallback/replay.
+
+Activate by draining/stopping the worker group and restarting all workers with the
+same weighted policy and coordination database. Its state is isolated from 086;
+mixed legacy/weighted workers do not share a scheduling cap. Static policy mismatch
+fails explicitly; policy replacement is not performed automatically. Roll back by
+draining and restoring original fairness construction, leaving unused weighted state
+intact. See [the validation guide](../specs/087-weighted-tenant-turns/quickstart.md).
 
 ### `loopplane.ledger` (unit 062)
 
@@ -355,7 +398,7 @@ The Host Application Interface that exposes the runtime to host applications.
 
 - `AllowedWorkspaceContextProvider` — optional host-owned, principal-aware source of safe read-only workspace contexts.
 - `CapabilityManagementConfig` — default-off durable capability mutation, runtime activation, MCP endpoint policy, schedule-runner, and allowed-context-provider configuration.
-- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077.
+- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077.
 - `RuntimeConfig` — programmatic runtime configuration.
 - `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup.
 - `RunOutcome` — the terminal outcome of a run.
@@ -630,6 +673,13 @@ The web/API host transport over the Host Application Interface.
 - `token_authenticator` — a reference token→principal verifier (dev/tests).
 - `jwt_authenticator` — a host-supplied OAuth/JWT/OIDC verifier (JWKS, iss/aud/exp/nbf; 056).
 - `TenantHostPool` — a per-principal host pool for concurrent multi-tenant serving (061; ADR 0009).
+- `AdmissionStore` — protocol for cluster-scoped principal grants (085; ADR 0020).
+- `AdmissionGrant` — an ephemeral serving lease (not a session/checkpoint record).
+- `AdmissionRejected` — public-safe admit failure (`conflict` → 409, `capacity` → 429).
+- `AdmissionCoordinator` — take / heartbeat / release wrapper supplied to `create_app`; caps are passed to `hold`, not stored on the coordinator. `begin_drain` / `end_drain` are opt-in and per worker: a draining worker refuses a new hold with the existing capacity rejection and does not cancel a hold that already started.
+- `InMemoryAdmissionStore` — process-lifetime store; tests share one instance across workers.
+- `PostgresAdmissionStore` — cross-process-honest grants (`loopplane[postgres]`).
+- `bound_run` — cluster grant then local `TenantHostPool.in_flight` (either side optional). `hold_local` is the 061 path flag (`POST /runs` true; streaming/session false); cluster admission still takes local in-flight on every path.
 - `EventReplayRecord` — a replayable session SSE frame record.
 - `EventReplayStore` — the durable event replay store protocol.
 - `FileEventReplayStore` — a filesystem event replay store.

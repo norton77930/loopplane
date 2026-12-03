@@ -16,7 +16,12 @@ from loopplane.host.assembly import _make_member_host_builder, assemble
 from loopplane.host.config import RuntimeConfig
 from loopplane.model.boundary import ModelIncrement, ModelRequest
 from loopplane.model.content import TextBlock
-from loopplane.tools.messaging import Message, SwarmSupervisor, SwarmToolsAdapter
+from loopplane.tools.messaging import (
+    COORDINATOR,
+    Message,
+    SwarmSupervisor,
+    SwarmToolsAdapter,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -34,7 +39,9 @@ def _completing(text: str = "done"):
         allowed_tools: tuple[str, ...] | None,
         child_depth: int,
         working_scope: Path,
+        fanout: object = None,
     ) -> str:
+        del fanout
         return f"{text}:{instruction}"
 
     return run_member
@@ -47,7 +54,9 @@ async def _raising_member(
     allowed_tools: tuple[str, ...] | None,
     child_depth: int,
     working_scope: Path,
+    fanout: object = None,
 ) -> str:
+    del fanout
     raise RuntimeError("boom in the member run")
 
 
@@ -58,7 +67,9 @@ async def _hanging_member(
     allowed_tools: tuple[str, ...] | None,
     child_depth: int,
     working_scope: Path,
+    fanout: object = None,
 ) -> str:
+    del fanout
     await anyio.Event().wait()  # never returns until cancelled
     return ""
 
@@ -316,7 +327,7 @@ async def test_member_host_carries_shared_supervisor_and_id() -> None:
     )
     builder = _make_member_host_builder(config)
     sentinel = object()
-    host = builder(sentinel, "m1", 1, None, Path("."))  # type: ignore[arg-type]
+    host = builder(sentinel, "m1", 1, None, Path("."), None)  # type: ignore[arg-type]
     assert host._swarm_supervisor is sentinel  # noqa: SLF001
     assert host._swarm_member_id == "m1"  # noqa: SLF001
 
@@ -339,3 +350,28 @@ async def test_enabled_registers_the_five_tools() -> None:
         "message_send",
         "message_inbox",
     } <= names
+
+
+async def test_oversize_send_is_denied_and_delivers_nothing() -> None:
+    # 0 (the unset default) is no size cap: a message the count cap allows is delivered.
+    # A positive cap denies an oversize send and does not deliver any of it.
+    async with anyio.create_task_group() as tg:
+        uncapped = SwarmSupervisor(
+            task_group=tg, run_member=_completing(), max_members=1, max_messages=10
+        )
+        large = "x" * 50
+        assert uncapped.send(COORDINATOR, COORDINATOR, large) == "ok"
+        assert [message.content for message in uncapped.inbox(COORDINATOR)] == [large]
+
+        capped = SwarmSupervisor(
+            task_group=tg,
+            run_member=_completing(),
+            max_members=1,
+            max_messages=10,
+            max_message_size=4,
+        )
+        assert capped.send(COORDINATOR, COORDINATOR, "tiny") == "ok"
+        before = len(capped.inbox(COORDINATOR))
+        assert capped.send(COORDINATOR, COORDINATOR, "too-big") == "cap_reached"
+        assert [message.content for message in capped.inbox(COORDINATOR)] == ["tiny"]
+        assert len(capped.inbox(COORDINATOR)) == before
