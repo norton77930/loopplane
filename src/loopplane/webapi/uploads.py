@@ -29,6 +29,22 @@ class StoredUpload:
     size: int
 
 
+# The alphabet ``secrets.token_urlsafe`` draws from, which is all ``save`` issues.
+_REFERENCE_ALPHABET = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+)
+
+
+def _valid_reference(reference: str) -> bool:
+    """Whether ``reference`` could have been issued by ``save``: non-empty and made
+    only of the ASCII characters ``A-Z a-z 0-9 _ -`` (no length check). Anything
+    else — separators, dots, drive or stream colons, non-ASCII letters — is
+    rejected, so a reference can only name a file directly inside the store root.
+    The one check every reference-taking ``UploadStore`` method applies."""
+
+    return bool(reference) and all(char in _REFERENCE_ALPHABET for char in reference)
+
+
 def _safe_name(name: str) -> str:
     # Keep only the basename; drop anything path-like (public-safe).
     base = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
@@ -97,6 +113,8 @@ class UploadStore:
         return record
 
     def info(self, reference: str) -> StoredUpload | None:
+        if not _valid_reference(reference):
+            return None
         meta_path = self._root / f"{reference}.meta.json"
         if not meta_path.is_file():
             return None
@@ -112,13 +130,7 @@ class UploadStore:
         )
 
     def read(self, reference: str) -> bytes | None:
-        # Reject anything that is not a bare reference token (no path traversal).
-        if (
-            not reference
-            or "/" in reference
-            or "\\" in reference
-            or reference.startswith(".")
-        ):
+        if not _valid_reference(reference):
             return None
         blob = self._root / reference
         if not blob.is_file():

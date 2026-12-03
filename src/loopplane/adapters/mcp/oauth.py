@@ -339,7 +339,13 @@ async def build_oauth_auth(
         if (
             not result.code
             or result.state is None
-            or not secrets.compare_digest(result.state, expected_state)
+            # Bytes, not str: compare_digest raises TypeError on a non-ASCII str,
+            # which would escape this fixed failure. ``surrogatepass`` keeps a lone
+            # surrogate from raising during the encode for the same reason.
+            or not secrets.compare_digest(
+                result.state.encode("utf-8", "surrogatepass"),
+                expected_state.encode("utf-8", "surrogatepass"),
+            )
         ):
             # Fail before handing an empty code to the token endpoint, so the
             # failure reads as "the host returned nothing" rather than as a remote
