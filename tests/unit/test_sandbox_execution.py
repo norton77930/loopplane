@@ -110,11 +110,13 @@ def test_local_jail_raises_on_windows() -> None:
 async def test_local_jail_does_not_run_when_limits_cannot_be_applied(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # Requesting the jail on Windows is a configuration error and runs nothing.
+    # Where the jail is unsupported (Windows), requesting it is a configuration
+    # error and runs nothing. On POSIX construction succeeds; the check below matters.
     from loopplane.host.config import ConfigError
 
-    with pytest.raises(ConfigError):
-        LocalJailCommandExecutor()
+    if not _POSIX:
+        with pytest.raises(ConfigError):
+            LocalJailCommandExecutor()
 
     probed = {"n": 0}
     ran: list[str] = []
