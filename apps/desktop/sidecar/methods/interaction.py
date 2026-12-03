@@ -334,7 +334,10 @@ class InteractionMethods:
                 owner_pane_id=getattr(exc, "owner_pane_id", None),
                 owner_session_id=getattr(exc, "owner_session_id", None),
             ) from exc
-        sub.session.cancel()
+        # Host cancellation is one-shot and stays armed until a run consumes
+        # it, so a Cancel that lands after its run ended would stop the next one.
+        if sub.run_active:
+            sub.session.cancel()
         return {
             "cancelled": True,
             "subscription_id": subscription_id,

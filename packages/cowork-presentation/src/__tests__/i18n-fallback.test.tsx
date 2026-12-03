@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ApprovalDialog } from "../components/ApprovalDialog";
-import { PresentationI18nProvider } from "../i18n/i18n";
+import { PresentationI18nProvider, useTranslation } from "../i18n/i18n";
 
 describe("shared vocabulary fallback", () => {
   it("reaches a host that supplies its own messages", () => {
@@ -21,6 +21,24 @@ describe("shared vocabulary fallback", () => {
       screen.getByText(/runs a command on this computer/i),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/approval\.|tool\./);
+  });
+
+  it("reaches the package's default English map for a host with its own messages", () => {
+    // "empty.title" and "agentControls.*" live only in the default map, which a
+    // host that passes `messages` replaces; they rendered as the raw key.
+    function Probe() {
+      const { t } = useTranslation();
+      return <p>{`${t("empty.title")} | ${t("agentControls.title")}`}</p>;
+    }
+    render(
+      <PresentationI18nProvider messages={{ en: { "some.other.key": "x" } }}>
+        <Probe />
+      </PresentationI18nProvider>,
+    );
+
+    expect(
+      screen.getByText("Start a conversation | Agent controls"),
+    ).toBeInTheDocument();
   });
 
   it("lets a host override the shared wording for its own locale", () => {

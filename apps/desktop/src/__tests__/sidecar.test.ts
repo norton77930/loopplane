@@ -188,6 +188,78 @@ describe("SidecarTransport (typed Desktop API)", () => {
     await expect(completion).resolves.toEqual({ done: true, value: undefined });
   });
 
+  it("runs a follow-up prompt on a fresh subscription to the same session", async () => {
+    // Main ends a subscription's event stream at its runtime.outcome and fails
+    // the connection on any later event for it, so a second run cannot reuse it.
+    const { api, submits } = fakeApi();
+    const released: string[] = [];
+    const resumed: unknown[] = [];
+    api.sessions.releaseInteractive = async (subscriptionId) => {
+      released.push(subscriptionId);
+      return { released: true };
+    };
+    api.sessions.resumeInteractive = async (params) => {
+      resumed.push(params);
+      return { session_id: "sess-1", subscription_id: "sub-2" };
+    };
+    const transport = new SidecarTransport(api);
+    for await (const _ of transport.run("first", { workspaceId: "w1" })) {
+      /* drain */
+    }
+    for await (const _ of transport.run("second", { workspaceId: "w1" })) {
+      /* drain */
+    }
+
+    expect(submits).toEqual([
+      { subscriptionId: "sub-1", prompt: "first" },
+      { subscriptionId: "sub-2", prompt: "second" },
+    ]);
+    expect(released).toEqual(["sub-1"]);
+    expect(resumed).toEqual([{ sessionId: "sess-1", workspaceId: "w1" }]);
+    expect(transport.activeSessionId).toBe("sess-1");
+  });
+
+  it("keeps the subscription for the next run when submit was rejected", async () => {
+    // No runtime.outcome was delivered, so the subscription is still usable.
+    const { api, submits } = fakeApi();
+    const submit = api.interaction.submit;
+    api.interaction.submit = async () => {
+      throw new Error("Busy");
+    };
+    const released: string[] = [];
+    api.sessions.releaseInteractive = async (subscriptionId) => {
+      released.push(subscriptionId);
+      return { released: true };
+    };
+    const transport = new SidecarTransport(api);
+    await expect(transport.run("first").next()).rejects.toThrow("Busy");
+
+    api.interaction.submit = submit;
+    for await (const _ of transport.run("again")) {
+      /* drain */
+    }
+    expect(submits).toEqual([{ subscriptionId: "sub-1", prompt: "again" }]);
+    expect(released).toEqual([]);
+  });
+
+  it("reports a failed reopen without keeping the released subscription", async () => {
+    const { api, submits } = fakeApi();
+    api.sessions.resumeInteractive = async () => {
+      throw new Error("session unavailable");
+    };
+    const transport = new SidecarTransport(api);
+    for await (const _ of transport.run("first")) {
+      /* drain */
+    }
+
+    await expect(transport.run("second").next()).rejects.toThrow(
+      "session unavailable",
+    );
+    expect(submits).toEqual([{ subscriptionId: "sub-1", prompt: "first" }]);
+    expect(transport.activeSubscriptionId).toBeNull();
+    expect(transport.activeSessionId).toBeNull();
+  });
+
   it("rejects and unsubscribes when submit fails without an outcome", async () => {
     const { api } = fakeApi();
     const unsubscribe = vi.fn();

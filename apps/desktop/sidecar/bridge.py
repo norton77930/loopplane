@@ -96,6 +96,17 @@ async def _run(host: LoopPlaneHost, prompt: str, write_line: WriteLine) -> None:
     )
 
 
+def _frame_method(raw: bytes | bytearray | str) -> str | None:
+    """The request's method name for routing only; the dispatcher validates."""
+
+    try:
+        msg = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    method = msg.get("method") if isinstance(msg, dict) else None
+    return method if isinstance(method, str) else None
+
+
 async def serve_rpc(
     dispatcher: object,
     read_line: ReadLine,
@@ -115,18 +126,52 @@ async def serve_rpc(
         assert write_line is not None
         write_line(json.dumps(frame, separators=(",", ":")))
 
+    import math
+
+    import anyio
+    from anyio.abc import ObjectReceiveStream
+
     handle_frame = dispatcher.handle_frame  # type: ignore[attr-defined]
+    # Frames are answered one at a time in arrival order, except that a cancel
+    # for the run being driven cannot wait behind that run: ``interaction.submit``
+    # only returns when the run ends, so a queued cancel would land on the idle
+    # session afterwards and stop the next run instead.
+    submit_running = False
+
+    async def answer(raw: bytes | bytearray | str) -> None:
+        for msg in await handle_frame(raw):
+            emit(msg)
+
+    async def answer_in_order(
+        frames: ObjectReceiveStream[bytes | bytearray | str],
+    ) -> None:
+        nonlocal submit_running
+        async with frames:
+            async for raw in frames:
+                submit_running = _frame_method(raw) == "interaction.submit"
+                try:
+                    await answer(raw)
+                finally:
+                    submit_running = False
+
     try:
-        while True:
-            line = await read_line()
-            if line is None:
-                break
-            raw = line if isinstance(line, (bytes, bytearray)) else line
-            if isinstance(raw, str) and not raw.strip():
-                continue
-            responses = await handle_frame(raw)
-            for msg in responses:
-                emit(msg)
+        send, receive = anyio.create_memory_object_stream[bytes | bytearray | str](
+            math.inf
+        )
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(answer_in_order, receive)
+            async with send:
+                while True:
+                    line = await read_line()
+                    if line is None:
+                        break
+                    raw = line if isinstance(line, (bytes, bytearray)) else line
+                    if isinstance(raw, str) and not raw.strip():
+                        continue
+                    if submit_running and _frame_method(raw) == "interaction.cancel":
+                        tasks.start_soon(answer, raw)
+                        continue
+                    await send.send(raw)
     finally:
         teardown = getattr(dispatcher, "aclose", None)
         if callable(teardown):

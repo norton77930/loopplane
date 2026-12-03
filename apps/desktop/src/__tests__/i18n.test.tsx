@@ -1,8 +1,73 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { useTranslation as useSharedTranslation } from "@loopplane/cowork-presentation";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { SessionSidebar } from "../components/SessionSidebar";
-import { DesktopI18nProvider } from "../i18n";
+import { DesktopI18nProvider, useTranslation } from "../i18n";
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      return name === "__tests__" ? [] : sourceFiles(path);
+    }
+    return /\.tsx?$/.test(name) && !/\.d\.ts$/.test(name) ? [path] : [];
+  });
+}
+
+/** Every literal key a source tree passes to `t("…")` or hands on as a message key. */
+function literalKeys(dir: string): string[] {
+  const keys = new Set<string>();
+  for (const file of sourceFiles(dir)) {
+    for (const match of readFileSync(file, "utf8").matchAll(
+      /(?:\bt\(\s*|messageKey=|Key:\s*)"([A-Za-z0-9_.]+)"/g,
+    )) {
+      keys.add(match[1]!);
+    }
+  }
+  return [...keys].sort();
+}
+
+// Not `new URL("<path>", import.meta.url)`: Vite rewrites that into a data URL.
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHARED_KEYS = literalKeys(
+  join(HERE, "..", "..", "..", "..", "packages", "cowork-presentation", "src", "components"),
+);
+const DESKTOP_KEYS = literalKeys(join(HERE, ".."));
+
+/** Resolves a key the way a shared component does, and the way Desktop chrome does. */
+function Probe({ keys, own }: { keys: string[]; own: boolean }) {
+  const shared = useSharedTranslation();
+  const desktop = useTranslation();
+  const t = own ? desktop.t : shared.t;
+  return (
+    <ul>
+      {keys.map((key) => (
+        <li key={key} data-key={key}>
+          {t(key)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function unresolved(keys: string[], own: boolean, locale: string): string[] {
+  localStorage.setItem("loopplane-locale", locale);
+  const { container, unmount } = render(
+    <DesktopI18nProvider>
+      <Probe keys={keys} own={own} />
+    </DesktopI18nProvider>,
+  );
+  const missing = [...container.querySelectorAll("li")]
+    .filter((li) => li.textContent === li.getAttribute("data-key"))
+    .map((li) => li.getAttribute("data-key")!);
+  unmount();
+  return missing;
+}
 
 function sidebar() {
   return render(
@@ -94,6 +159,26 @@ describe("Desktop chrome localization", () => {
 
     expect(missing, `untranslated: ${missing.join(", ")}`).toEqual([]);
   });
+
+  it.each(["en", "zh-TW"])(
+    "resolves every key the shared components ask for in %s",
+    (locale) => {
+      // The empty-state heading rendered the literal "empty.title" and the
+      // Agent controls tab rendered "agentControls.title": the keys lived only
+      // in the shared package's default map, which a host that passes its own
+      // messages replaced entirely.
+      expect(SHARED_KEYS.length).toBeGreaterThan(50);
+      expect(unresolved(SHARED_KEYS, false, locale)).toEqual([]);
+    },
+  );
+
+  it.each(["en", "zh-TW"])(
+    "resolves every key the Desktop renderer asks for in %s",
+    (locale) => {
+      expect(DESKTOP_KEYS.length).toBeGreaterThan(50);
+      expect(unresolved(DESKTOP_KEYS, true, locale)).toEqual([]);
+    },
+  );
 
   it("remembers the choice under the key Web also uses", () => {
     sidebar();

@@ -78,6 +78,8 @@ function parseNotificationEvent(
 export class SidecarTransport {
   private subscriptionId: string | null = null;
   private sessionId: string | null = null;
+  /** The current subscription already delivered a run's runtime.outcome. */
+  private subscriptionSettled = false;
   private unsubscribePush: (() => void) | null = null;
   private disposed = false;
   /** Renderer-only unsent composer text — never persisted via API. */
@@ -213,6 +215,7 @@ export class SidecarTransport {
     });
     this.subscriptionId = handle.subscription_id;
     this.sessionId = handle.session_id;
+    this.subscriptionSettled = false;
   }
 
   async *run(
@@ -220,12 +223,19 @@ export class SidecarTransport {
     options: { workspaceId?: string; permissionMode?: string } = {},
   ): AsyncGenerator<RawEvent> {
     if (this.disposed) throw new Error("transport disposed");
+    if (this.subscriptionId && this.subscriptionSettled && this.sessionId) {
+      // Main ends a subscription's event stream at its runtime.outcome and
+      // fails the connection on any later event for it, so a follow-up run
+      // reopens the same session on a fresh subscription.
+      await this.resume(this.sessionId, options.workspaceId);
+    }
     if (!this.subscriptionId) {
       const handle = await this.api.sessions.createInteractive({
         workspaceId: options.workspaceId,
       });
       this.subscriptionId = handle.subscription_id;
       this.sessionId = handle.session_id;
+      this.subscriptionSettled = false;
     }
 
     const queue: RawEvent[] = [];
@@ -253,6 +263,7 @@ export class SidecarTransport {
           return;
         }
         if (push?.method === "runtime.outcome") {
+          this.subscriptionSettled = true;
           done = true;
           wakeUp();
         }
@@ -270,6 +281,8 @@ export class SidecarTransport {
 
       const submitDone = submitResult.then(
         (result) => {
+          // The sidecar emits runtime.outcome before it answers submit.
+          this.subscriptionSettled = true;
           done = true;
           if (
             result &&
@@ -329,6 +342,7 @@ export class SidecarTransport {
     const id = this.subscriptionId;
     this.subscriptionId = null;
     this.sessionId = null;
+    this.subscriptionSettled = false;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
     try {

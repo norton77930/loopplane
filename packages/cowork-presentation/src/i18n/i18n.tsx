@@ -90,11 +90,17 @@ function lookup(messages: TranslationMessages, key: string, locale: string): str
   // The shared translation for the active locale sits between the host's own
   // locale map and the English fallbacks, so a host that never copied a key
   // still reads its own language rather than English.
+  //
+  // The package's own default English map is the very last layer for the same
+  // reason as the vocabulary: components such as MessageList ("empty.title") and
+  // AgentControlsSettings ("agentControls.*") ask for keys that only live there,
+  // and a host that supplied its own `messages` rendered them as raw keys.
   return (
     messages[locale]?.[key] ??
     VOCABULARY[locale]?.[key] ??
     messages.en?.[key] ??
     VOCABULARY_EN[key] ??
+    fallbackMessages.en?.[key] ??
     key
   );
 }

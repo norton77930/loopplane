@@ -19,6 +19,7 @@ export type {
   PaneWorkspaceState,
 } from "./panes/types";
 export {
+  assignPaneSession,
   canSubmitFromPane,
   claimLease,
   closePane,

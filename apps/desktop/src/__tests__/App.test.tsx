@@ -15,6 +15,7 @@ import {
   narrowCostPart,
   sessionCostStripText,
 } from "../App";
+import { DesktopI18nProvider } from "../i18n";
 import type { SidecarTransport } from "../sidecar";
 
 function stubTransport(
@@ -332,6 +333,190 @@ describe("App (desktop single-session composition, T031)", () => {
     expect(modelDefault.model_id).toBe("model-a");
   });
 
+  // Like SidecarTransport: the first run opens a session, release() drops it,
+  // resume() reopens one. Each prompt is recorded with the session it reached.
+  function conversations() {
+    const prompts: string[] = [];
+    let sessionCount = 0;
+    let activeSessionId: string | null = null;
+    // While set, a run streams its reply and then waits here before ending.
+    let hold: Promise<void> | null = null;
+    const holdNextRun = () => {
+      let finish!: () => void;
+      hold = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return () => {
+        hold = null;
+        finish();
+      };
+    };
+    const transport = {
+      ...stubTransport([]),
+      get activeSessionId() {
+        return activeSessionId;
+      },
+      get activeSubscriptionId() {
+        return activeSessionId ? `sub-${activeSessionId}` : null;
+      },
+      release: async () => {
+        activeSessionId = null;
+      },
+      resume: async (sessionId: string) => {
+        activeSessionId = sessionId;
+      },
+      run: async function* (prompt: string) {
+        if (!activeSessionId) activeSessionId = `session-${++sessionCount}`;
+        prompts.push(`${activeSessionId}:${prompt}`);
+        yield {
+          type: "assistant-output-increment",
+          payload: { text: `reply to ${prompt}`, turn_index: 0 },
+        } as RawEvent;
+        if (hold) await hold;
+        yield {
+          type: "run-terminated",
+          payload: { reason: "natural-completion", turns_taken: 1 },
+        } as RawEvent;
+      },
+    } as unknown as SidecarTransport;
+    const say = async (prompt: string) => {
+      fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), {
+        target: { value: prompt },
+      });
+      fireEvent.click(screen.getByText("Send"));
+      await screen.findByText(`reply to ${prompt}`);
+      await waitFor(() =>
+        expect(screen.getByTestId("runtime-status")).toHaveTextContent(/finished/i),
+      );
+    };
+    // One tab per conversation; the focused one drives it, with no banner.
+    const expectTabs = (count: number) => {
+      const tabs = screen.getAllByRole("tab");
+      expect(tabs).toHaveLength(count);
+      const driving = tabs.filter((tab) => tab.getAttribute("data-lease-owner") === "true");
+      expect(driving).toHaveLength(1);
+      expect(driving[0]).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText(/read-only/i)).toBeNull();
+    };
+    const click = async (element: HTMLElement) => {
+      await act(async () => {
+        fireEvent.click(element);
+      });
+    };
+    const newSession = () => click(screen.getByLabelText("LoopPlane smoke new session"));
+    // Two conversations: session-1 in the first tab, session-2 in the second.
+    const startTwo = async () => {
+      render(<App transport={transport} />);
+      await say("first");
+      await say("second");
+      await newSession();
+      await say("third");
+      await say("fourth");
+      expect(prompts).toEqual([
+        "session-1:first",
+        "session-1:second",
+        "session-2:third",
+        "session-2:fourth",
+      ]);
+    };
+    return {
+      transport,
+      prompts,
+      say,
+      expectTabs,
+      click,
+      newSession,
+      startTwo,
+      holdNextRun,
+    };
+  }
+
+  it("keeps one interactive pane per conversation across follow-ups and New session", async () => {
+    const { say, expectTabs, newSession, prompts, transport } = conversations();
+    render(<App transport={transport} />);
+    await say("first");
+    expectTabs(1);
+    await say("second");
+    expect(prompts).toEqual(["session-1:first", "session-1:second"]);
+    expectTabs(1);
+
+    await newSession();
+    await say("third");
+    expectTabs(2);
+    await say("fourth");
+    expect(prompts.slice(2)).toEqual(["session-2:third", "session-2:fourth"]);
+    expectTabs(2);
+  });
+
+  it("starts another conversation after going back to the first one", async () => {
+    const { say, expectTabs, click, newSession, startTwo, prompts } = conversations();
+    await startTwo();
+    await click(screen.getAllByRole("tab")[0]!);
+    expectTabs(2);
+    await newSession();
+    await say("fifth");
+    expect(prompts.at(-1)).toBe("session-3:fifth");
+    expectTabs(3);
+  });
+
+  it("answers a follow-up in the first conversation after visiting the second", async () => {
+    const { say, expectTabs, click, startTwo, prompts } = conversations();
+    await startTwo();
+    await click(screen.getAllByRole("tab")[0]!);
+    await say("fifth");
+    expect(prompts.at(-1)).toBe("session-1:fifth");
+    expectTabs(2);
+    await click(screen.getAllByRole("tab")[1]!);
+    await say("sixth");
+    expect(prompts.at(-1)).toBe("session-2:sixth");
+    expectTabs(2);
+  });
+
+  it("continues the remaining conversation after closing the driving pane", async () => {
+    const { say, expectTabs, click, startTwo, prompts } = conversations();
+    await startTwo();
+    const driving = screen
+      .getAllByRole("tab")
+      .find((tab) => tab.getAttribute("data-lease-owner") === "true")!;
+    await click(
+      within(driving.parentElement!).getByRole("button", { name: /close/i }),
+    );
+    await click(screen.getByRole("button", { name: "Release and close" }));
+    expectTabs(1);
+    await say("fifth");
+    expect(prompts.at(-1)).toBe("session-1:fifth");
+    expectTabs(1);
+  });
+
+  it("keeps the lease on the pane driving a run until it ends", async () => {
+    const { say, expectTabs, click, startTwo, holdNextRun, prompts } = conversations();
+    await startTwo();
+    const finish = holdNextRun();
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), {
+      target: { value: "long" },
+    });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByText("reply to long");
+
+    // Another pane can be looked at but not driven while the run is on.
+    await click(screen.getAllByRole("tab")[0]!);
+    expect(screen.getAllByRole("tab")[1]).toHaveAttribute("data-lease-owner", "true");
+    expect(screen.getAllByText(/read-only/i)).not.toHaveLength(0);
+    await click(screen.getAllByRole("button", { name: "Take over" })[0]!);
+    expect(screen.getAllByRole("tab")[1]).toHaveAttribute("data-lease-owner", "true");
+    expect(await screen.findAllByText(/Busy: pane/)).not.toHaveLength(0);
+
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.getByTestId("runtime-status")).toHaveTextContent(/finished/i),
+    );
+    expect(prompts.at(-1)).toBe("session-2:long");
+    // Once it has ended, the conversation in front can be driven again.
+    await say("after");
+    expect(prompts.at(-1)).toBe("session-2:after");
+    expectTabs(2);
+  });
+
   it("accepts the generated shared web event fixture", async () => {
     const transport = stubTransport([
       generatedSessionEventFixtures.assistant_output_increment,
@@ -452,5 +637,90 @@ describe("host commands (083 Wave 6)", () => {
     expect(screen.getByText(/\/cost/)).toBeInTheDocument();
     fireEvent.change(prompt, { target: { value: "hello" } });
     expect(screen.queryByText(/\/cost/)).toBeNull();
+  });
+});
+
+describe("zh-TW chrome (hard-coded English routed through t)", () => {
+  beforeEach(() => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+  });
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function renderZh(transport: SidecarTransport) {
+    return render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  it("translates the empty state, the folder label and the settings view", async () => {
+    renderZh(stubTransport([]));
+
+    expect(await screen.findByText("開始一段對話")).toBeInTheDocument();
+    expect(screen.getByText("尚未綁定資料夾", { selector: ".session-context-item" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/empty\.title|agentControls\./);
+
+    fireEvent.click(screen.getByRole("button", { name: "設定" }));
+    expect(screen.getByRole("heading", { name: "功能設定" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /回到對話/ })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "設定分類" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "功能" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "代理控制" }));
+    expect(
+      await screen.findByText("請先開始或開啟工作階段以檢視代理控制。"),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/agentControls\./);
+  });
+
+  it("translates the delete-session dialog", async () => {
+    const transport = stubTransport([], {
+      listSessions: async () => [{ session_id: "s1", title: "Fix the CI failure" }],
+    } as never);
+    renderZh(transport);
+
+    fireEvent.click(await screen.findByRole("button", { name: "刪除這個工作階段" }));
+    const dialog = screen.getByRole("dialog", { name: "確認刪除" });
+    expect(
+      within(dialog).getByText("要刪除這個工作階段嗎？歷史紀錄將會被移除。"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "確認刪除" })).toBeInTheDocument();
+  });
+
+  it("words a failed run in plain language and keeps an unknown reason as it came", async () => {
+    const stopped = (reason: string) =>
+      stubTransport([
+        { type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent,
+      ]);
+    const status = () => screen.getByTestId("runtime-status");
+    const say = async () => {
+      fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), {
+        target: { value: "go" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    };
+
+    const zh = renderZh(stopped("unrecoverable-error"));
+    await say();
+    await waitFor(() => expect(status()).toHaveTextContent("因錯誤而停止"));
+    expect(status()).not.toHaveTextContent("unrecoverable-error");
+    zh.unmount();
+
+    localStorage.setItem("loopplane-locale", "en");
+    const en = renderZh(stopped("unrecoverable-error"));
+    await say();
+    await waitFor(() =>
+      expect(status()).toHaveTextContent("Stopped because of an error"),
+    );
+    en.unmount();
+
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    renderZh(stopped("brand-new-reason"));
+    await say();
+    await waitFor(() => expect(status()).toHaveTextContent("已停止：brand-new-reason"));
   });
 });

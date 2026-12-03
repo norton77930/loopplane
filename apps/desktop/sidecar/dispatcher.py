@@ -5,10 +5,14 @@ Zero Host/store/profile construction. Method providers are injected.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import anyio
 
 try:
     from .protocol import (
@@ -52,6 +56,9 @@ except ImportError:  # pragma: no cover - script-path load
 MethodHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 RequestId = str
 RequestIdentity = tuple[str, str]
+# Completed non-initialize responses kept for exact replay; the oldest is
+# evicted first. Same size the cache had when it was (wrongly) the busy limit,
+# so worst-case memory does not grow.
 MAX_CACHED_REQUESTS = 64
 _REQUEST_FIELDS = frozenset({"jsonrpc", "id", "method", "params"})
 
@@ -76,6 +83,22 @@ LIMITS = {
     "pending_requests": 64,
     "subscriptions": 8,
 }
+MAX_PENDING_REQUESTS = LIMITS["pending_requests"]
+
+_CONFLICT = RpcError(
+    code=-32003,
+    message="Conflict",
+    category="conflict",
+    retryable=False,
+    message_key="desktop.error.conflict",
+)
+_BUSY = RpcError(
+    code=-32004,
+    message="Busy",
+    category="busy",
+    retryable=False,
+    message_key="desktop.error.busy",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +107,27 @@ class CachedResponse:
     response: dict[str, Any]
 
 
+@dataclass(slots=True)
+class InFlightRequest:
+    """A request whose handler has started and not yet produced a response."""
+
+    identity: RequestIdentity
+    # Created lazily by the first duplicate that has to wait for this run.
+    done: anyio.Event | None = None
+
+
 @dataclass
 class DispatcherState:
     initialized: bool = False
     shutdown: bool = False
     notification_seq: int = 0
+    # Insertion-ordered: the first non-initialize entry is the oldest.
     cached_responses: dict[RequestId, CachedResponse] = field(default_factory=dict)
+    in_flight: dict[RequestId, InFlightRequest] = field(default_factory=dict)
+    # 64-bit digests of ids that ran but whose response is no longer cached
+    # (evicted, or the run was cancelled). Kept for the process lifetime so an
+    # id never runs twice; a digest collision only refuses a fresh id.
+    spent_ids: set[int] = field(default_factory=set)
 
 
 class Dispatcher:
@@ -138,42 +176,65 @@ class Dispatcher:
         if method == "initialize" and self.state.initialized:
             return [await self._initialize(req_id, params)]
 
+        replay = self._replay(req_id, identity)
+        if replay is not None:
+            return [replay]
+
+        running = self.state.in_flight.get(req_id)
+        if running is not None:
+            # Same id while its first run is still going: never start a second
+            # run. A matching request shares the first run's terminal response.
+            if running.identity != identity:
+                return [make_error(req_id, _CONFLICT)]
+            if running.done is None:
+                import anyio
+
+                running.done = anyio.Event()
+            await running.done.wait()
+            return [self._replay(req_id, identity) or make_error(req_id, _CONFLICT)]
+
+        in_flight_requests = sum(
+            pending.identity[0] != "initialize"
+            for pending in self.state.in_flight.values()
+        )
+        if method != "initialize" and in_flight_requests >= MAX_PENDING_REQUESTS:
+            return [make_error(req_id, _BUSY)]
+
+        entry = InFlightRequest(identity)
+        self.state.in_flight[req_id] = entry
+        try:
+            response = await self._execute(req_id, method, params)
+            return [self._cache(req_id, identity, response)]
+        finally:
+            # Runs on success, handler failure and cancellation alike, so the
+            # in-flight count always comes back down and a started id is spent.
+            del self.state.in_flight[req_id]
+            if req_id not in self.state.cached_responses:
+                self.state.spent_ids.add(self._id_digest(req_id))
+            if entry.done is not None:
+                entry.done.set()
+
+    def _replay(
+        self, req_id: RequestId, identity: RequestIdentity
+    ) -> dict[str, Any] | None:
+        """Answer an id that already ran, or ``None`` when it never ran."""
+
         cached = self.state.cached_responses.get(req_id)
         if cached is not None:
             if cached.identity == identity:
-                return [cached.response]
-            return [
-                make_error(
-                    req_id,
-                    RpcError(
-                        code=-32003,
-                        message="Conflict",
-                        category="conflict",
-                        retryable=False,
-                        message_key="desktop.error.conflict",
-                    ),
-                )
-            ]
-        cached_requests = sum(
-            cached.identity[0] != "initialize"
-            for cached in self.state.cached_responses.values()
-        )
-        if method != "initialize" and cached_requests >= MAX_CACHED_REQUESTS:
-            return [
-                make_error(
-                    req_id,
-                    RpcError(
-                        code=-32004,
-                        message="Busy",
-                        category="busy",
-                        retryable=False,
-                        message_key="desktop.error.busy",
-                    ),
-                )
-            ]
+                return cached.response
+            return make_error(req_id, _CONFLICT)
+        if self._id_digest(req_id) in self.state.spent_ids:
+            # The terminal response is gone; running it again could repeat a
+            # side effect, so the reused id is refused as a conflict.
+            return make_error(req_id, _CONFLICT)
+        return None
 
+    async def _execute(
+        self, req_id: RequestId, method: str, params: dict[str, Any]
+    ) -> dict[str, Any]:
         if self.state.shutdown:
-            response = make_error(
+            return make_error(
                 req_id,
                 RpcError(
                     code=-32005,
@@ -183,28 +244,24 @@ class Dispatcher:
                     message_key="desktop.error.shutting_down",
                 ),
             )
-            return [self._cache(req_id, identity, response)]
 
         if method == "initialize":
-            response = await self._initialize(req_id, params)
-            return [self._cache(req_id, identity, response)]
+            return await self._initialize(req_id, params)
 
         if method == "system.status":
             if not self.state.initialized:
-                response = self._not_initialized(req_id)
-            else:
-                response = make_result(
-                    req_id,
-                    {
-                        "ready": not self.state.shutdown,
-                        "initialized": self.state.initialized,
-                        "shutdown": self.state.shutdown,
-                    },
-                )
-            return [self._cache(req_id, identity, response)]
+                return self._not_initialized(req_id)
+            return make_result(
+                req_id,
+                {
+                    "ready": not self.state.shutdown,
+                    "initialized": self.state.initialized,
+                    "shutdown": self.state.shutdown,
+                },
+            )
 
         if not self.state.initialized:
-            return [self._cache(req_id, identity, self._not_initialized(req_id))]
+            return self._not_initialized(req_id)
 
         if method == "system.shutdown":
             handler = self._methods.get(method)
@@ -214,14 +271,12 @@ class Dispatcher:
                 response = make_result(req_id, {"ok": True})
             if "result" in response:
                 self.state.shutdown = True
-            return [self._cache(req_id, identity, response)]
+            return response
 
         handler = self._methods.get(method)
         if handler is None:
-            response = make_error(req_id, METHOD_NOT_FOUND)
-        else:
-            response = await self._invoke(handler, req_id, params)
-        return [self._cache(req_id, identity, response)]
+            return make_error(req_id, METHOD_NOT_FOUND)
+        return await self._invoke(handler, req_id, params)
 
     @staticmethod
     def _valid_request_id(value: Any) -> bool:
@@ -249,8 +304,20 @@ class Dispatcher:
         identity: RequestIdentity,
         response: dict[str, Any],
     ) -> dict[str, Any]:
-        self.state.cached_responses[req_id] = CachedResponse(identity, response)
+        cache = self.state.cached_responses
+        cache[req_id] = CachedResponse(identity, response)
+        completed = [
+            key for key, kept in cache.items() if kept.identity[0] != "initialize"
+        ]
+        for key in completed[: max(0, len(completed) - MAX_CACHED_REQUESTS)]:
+            del cache[key]
+            self.state.spent_ids.add(self._id_digest(key))
         return response
+
+    @staticmethod
+    def _id_digest(req_id: RequestId) -> int:
+        digest = hashlib.blake2b(req_id.encode("utf-8"), digest_size=8).digest()
+        return int.from_bytes(digest, "big")
 
     @staticmethod
     async def _invoke(

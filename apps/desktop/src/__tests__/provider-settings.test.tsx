@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ProviderSettings,
   type ProviderSettingsPort,
 } from "../components/ProviderSettings";
 import type { ProviderSaveResult, ProviderView } from "../global";
+import { DesktopI18nProvider } from "../i18n";
 
 const FAKE_KEY = "sk-ant-api03-abcdefghijklmnop4f2a";
 
@@ -368,5 +369,58 @@ describe("ProviderSettings one-step model switch (083 W2-A)", () => {
     const button = await screen.findByRole("button", { name: /save & restart/i });
     expect(button).toBeDisabled();
     expect(screen.getByText(/current run/i)).toBeInTheDocument();
+  });
+});
+
+describe("ProviderSettings in zh-TW", () => {
+  beforeEach(() => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+  });
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function renderZh(p: ProviderSettingsPort) {
+    return render(
+      <DesktopI18nProvider>
+        <ProviderSettings port={p} />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  it("translates the form, the options and the key-safety note", async () => {
+    renderZh(port());
+
+    expect(await screen.findByText(/尚未設定模型供應商/)).toBeInTheDocument();
+    expect(screen.getByLabelText("供應商")).toBeInTheDocument();
+    expect(screen.getByLabelText("模型")).toBeInTheDocument();
+    expect(screen.getByLabelText("API 金鑰")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "儲存" })).toBeInTheDocument();
+    // Product names stay; only the descriptive part of an option is translated.
+    expect(screen.getByRole("option", { name: "Anthropic (Claude)" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "Ollama（在這台電腦上執行）" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("provider-storage-note")).toHaveTextContent(
+      /這台電腦.*備份/,
+    );
+    expect(document.body.textContent).not.toMatch(/No provider is set up|API key/);
+  });
+
+  it("explains a failure in Chinese", async () => {
+    renderZh(
+      port({
+        save: async () => ({ ok: false, reason: "missing_key" }) as ProviderSaveResult,
+      }),
+    );
+
+    fireEvent.change(await screen.findByLabelText("模型"), {
+      target: { value: "claude-x" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "儲存" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "這個供應商需要 API 金鑰。",
+    );
   });
 });

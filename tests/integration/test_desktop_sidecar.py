@@ -355,6 +355,121 @@ async def test_serve_reports_a_malformed_request() -> None:
     assert any('"op": "error"' in line for line in out)
 
 
+async def test_serve_rpc_cancels_a_streaming_run_and_answers_the_follow_up(
+    tmp_path: Path,
+) -> None:
+    """Cancel reaches the run it was pressed for, not the next one.
+
+    The renderer sends ``interaction.cancel`` while ``interaction.submit`` is
+    still streaming. It must stop that run, and the follow-up prompt on the same
+    subscription must get a normal reply.
+    """
+
+    import anyio
+
+    from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
+    from loopplane.model import TextIncrement, TokenUsage, TurnEnd
+
+    sys.path.insert(0, str(_BRIDGE_PATH.parent))
+
+    class _SlowThenQuickModel:
+        """First turn streams for seconds; every later turn answers at once."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def context_capacity(self) -> int:
+            return 100_000
+
+        async def stream_turn(self, request: object):  # type: ignore[no-untyped-def]
+            self.calls += 1
+            usage = TokenUsage(input_tokens=1, output_tokens=1)
+            if self.calls == 1:
+                for index in range(100):
+                    yield TextIncrement(text=f"w{index} ")
+                    await anyio.sleep(0.05)
+            else:
+                yield TextIncrement(text="follow-up reply")
+            yield TurnEnd(stop_reason="end-turn", usage=usage)
+
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=_SlowThenQuickModel(),
+            storage=StorageConfig(checkpoint_backend="sqlite", root=tmp_path / "store"),
+        ),
+        working_scope=tmp_path,
+    )
+    frames: list[dict] = []
+    dispatcher = bridge.build_rpc_dispatcher(
+        host, working_scope=tmp_path, write_frame=frames.append
+    )
+
+    def request(req_id: str, method: str, params: dict) -> str:
+        return json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+        )
+
+    def response(req_id: str) -> dict:
+        return next(frame for frame in frames if frame.get("id") == req_id)
+
+    def answered(req_id: str) -> bool:
+        return any(frame.get("id") == req_id for frame in frames)
+
+    def streamed() -> int:
+        return sum(frame.get("method") == "runtime.event" for frame in frames)
+
+    async def read_line() -> str | None:
+        read_line.calls += 1  # type: ignore[attr-defined]
+        step = read_line.calls  # type: ignore[attr-defined]
+        if step == 1:
+            return request("init", "initialize", _initialize_params())
+        if step == 2:
+            return request("open", "session.createInteractive", {"mutation_id": "m1"})
+        while not answered("open"):  # the renderer awaits the open, then submits
+            await anyio.sleep(0.01)
+        subscription = response("open")["result"]["subscription_id"]
+        if step == 3:
+            return request(
+                "run",
+                "interaction.submit",
+                {"mutation_id": "m2", "subscription_id": subscription, "prompt": "go"},
+            )
+        if step == 4:
+            # The user presses Cancel once some of the reply is on screen.
+            while streamed() < 5 and not answered("run"):
+                await anyio.sleep(0.01)
+            return request(
+                "stop",
+                "interaction.cancel",
+                {"mutation_id": "m3", "subscription_id": subscription},
+            )
+        if step == 5:
+            while not answered("run"):
+                await anyio.sleep(0.01)
+            return request(
+                "again",
+                "interaction.submit",
+                {"mutation_id": "m4", "subscription_id": subscription, "prompt": "hi"},
+            )
+        return None
+
+    read_line.calls = 0  # type: ignore[attr-defined]
+    with anyio.fail_after(20):
+        await bridge.serve_rpc(dispatcher, read_line, write_frame=frames.append)
+
+    increments = sum(
+        frame.get("method") == "runtime.event"
+        and frame["params"]["event"].get("type") == "assistant-output-increment"
+        for frame in frames
+    )
+    assert response("stop")["result"]["cancelled"] is True
+    assert response("run")["result"]["termination_reason"] == "cancelled"
+    assert increments < 100  # the stream stopped instead of running to its end
+    assert response("again")["result"]["termination_reason"] == "natural-completion"
+    assert response("again")["result"]["turns_taken"] == 1
+    await host.aclose()
+
+
 def test_select_desktop_model_is_scripted_only_for_packaged_smoke() -> None:
     smoke = bridge.select_desktop_model({"LOOPPLANE_PACKAGED_SMOKE_SCENARIO": "happy"})
     normal = bridge.select_desktop_model({})

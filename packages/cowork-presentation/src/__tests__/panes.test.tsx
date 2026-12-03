@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  assignPaneSession,
   canSubmitFromPane,
   claimLease,
   closePane,
@@ -63,5 +64,24 @@ describe("pane workspace state (T049/T051)", () => {
     expect(ws.leaseOwnerPaneId).toBeNull();
     expect(ws.focusedPaneId).toBe("p2");
     expect(ws.order).toEqual(["p2"]);
+  });
+
+  it("binds a session to the sessionless lease owner without opening a pane", () => {
+    let ws = createEmptyWorkspace();
+    ws = openPane(ws, { paneId: "main", title: "Session" });
+    ws = claimLease(ws, "main").state;
+    ws = assignPaneSession(ws, "main", { sessionId: "s1", title: "One" });
+    expect(ws.order).toEqual(["main"]);
+    expect(ws.leaseOwnerPaneId).toBe("main");
+    expect(ws.panes[0]).toMatchObject({
+      sessionId: "s1",
+      title: "One",
+      mode: "interactive",
+      focused: true,
+    });
+    // A pane that already shows a session, or a session shown elsewhere, is refused.
+    expect(assignPaneSession(ws, "main", { sessionId: "s2" })).toBe(ws);
+    const other = openPane(ws, { paneId: "p2" });
+    expect(assignPaneSession(other, "p2", { sessionId: "s1" })).toBe(other);
   });
 });
