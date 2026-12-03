@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+import anyio
 import pytest
 
 SIDECAR = Path(__file__).resolve().parents[2] / "apps" / "desktop" / "sidecar"
@@ -140,14 +141,20 @@ async def test_dispatcher_rejects_malformed_notifications_and_params_exactly() -
 
 
 @pytest.mark.anyio
-async def test_dispatcher_caps_cached_request_identities() -> None:
+async def test_dispatcher_caps_in_flight_requests_not_completed_ones() -> None:
     calls = {"n": 0}
+    release = anyio.Event()
 
     async def ping(_params: dict[str, object]) -> dict[str, object]:
         calls["n"] += 1
         return {"pong": True}
 
-    d = Dispatcher(methods={"ping": ping})
+    async def hold(_params: dict[str, object]) -> dict[str, object]:
+        calls["n"] += 1
+        await release.wait()
+        return {"held": True}
+
+    d = Dispatcher(methods={"ping": ping, "hold": hold})
     await d.handle_frame(
         json.dumps(
             {
@@ -167,23 +174,37 @@ async def test_dispatcher_caps_cached_request_identities() -> None:
             }
         )
     )
-    for index in range(64):
-        response = await d.handle_frame(
-            json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": f"ping-{index}",
-                    "method": "ping",
-                    "params": {},
-                }
-            )
+
+    def frame(req_id: str, method: str) -> str:
+        return json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": {}}
         )
+
+    # Completed requests never count against pending_requests.
+    for index in range(200):
+        response = await d.handle_frame(frame(f"ping-{index}", "ping"))
         assert "result" in response[0]
-    busy = await d.handle_frame(
-        json.dumps({"jsonrpc": "2.0", "id": "ping-64", "method": "ping", "params": {}})
-    )
-    assert busy[0]["error"]["code"] == -32004
-    assert calls["n"] == 64
+    assert calls["n"] == 200
+
+    # A replayed id never repeats its side effect, even once its cached
+    # response has been evicted.
+    evicted = await d.handle_frame(frame("ping-0", "ping"))
+    assert evicted[0]["error"]["code"] == -32003
+    assert calls["n"] == 200
+
+    # pending_requests (64) bounds requests that are still in flight.
+    async with anyio.create_task_group() as tasks:
+        for index in range(64):
+            tasks.start_soon(d.handle_frame, frame(f"hold-{index}", "hold"))
+        with anyio.fail_after(5):
+            while calls["n"] < 264:
+                await anyio.sleep(0)
+        busy = await d.handle_frame(frame("ping-busy", "ping"))
+        assert busy[0]["error"]["code"] == -32004
+        release.set()
+    assert calls["n"] == 264
+    after = await d.handle_frame(frame("ping-busy", "ping"))
+    assert "result" in after[0]
 
 
 @pytest.mark.anyio
