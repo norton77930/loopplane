@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { dismissOnEscape, focusElement, restoreFocus } from "../focus";
 import { useTranslation } from "../i18n/i18n";
+import { describeToolInput } from "../toolInput";
 import { toolConsequence } from "../vocabulary";
 
 export type ApprovalDecision =
@@ -10,14 +11,29 @@ export type ApprovalDecision =
 
 export type ApprovalDialogProps = {
   toolName: string;
+  /**
+   * What the tool will be given: an object, or the runtime's one-line summary.
+   * Listed above the buttons so the decision is made on the content, not the name.
+   */
+  input?: unknown;
   onDecide: (decision: ApprovalDecision) => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
 };
 
+function OmittedNote({ count }: { count: number }) {
+  const { t } = useTranslation();
+  return (
+    <span className="cowork-approval-input-omitted">
+      {t("toolInput.omitted").replace("{count}", String(count))}
+    </span>
+  );
+}
+
 /** Transport-neutral approval dialog with an explicit safe Escape decision. */
 export function ApprovalDialog({
   toolName,
+  input,
   onDecide,
   returnFocus,
   fallbackFocus,
@@ -25,6 +41,7 @@ export function ApprovalDialog({
   const allowRef = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
   const consequenceKey = toolConsequence(toolName);
+  const inputView = describeToolInput(input);
 
   useEffect(() => {
     focusElement(allowRef.current);
@@ -42,7 +59,7 @@ export function ApprovalDialog({
         data-testid="approval"
         role="dialog"
         aria-modal="true"
-        aria-label="Approval request"
+        aria-label={t("approval.label")}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           dismissOnEscape(event, () => onDecide({ allow: false }), returnFocus, fallbackFocus);
@@ -52,10 +69,33 @@ export function ApprovalDialog({
             should not have to work out which tool this is — but it is no longer
             the whole question. */}
         <p className="cowork-approval-question">
-          {t("approval.question")} <code>{toolName}</code>?
+          {t("approval.question")} <code>{toolName}</code>
+          {t("approval.questionEnd")}
         </p>
         {consequenceKey && (
           <p className="cowork-approval-consequence">{t(consequenceKey)}</p>
+        )}
+        {inputView && (
+          <div className="cowork-approval-input" role="group" aria-label={t("approval.input")} tabIndex={0}>
+            {inputView.kind === "rows" ? (
+              <dl>
+                {inputView.rows.map(({ key, value, omitted }, index) => (
+                  <div key={`${key}-${index}`} className="cowork-approval-input-row">
+                    <dt>{key}</dt>
+                    <dd>
+                      {value}
+                      {omitted > 0 && <OmittedNote count={omitted} />}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p>
+                {inputView.text}
+                {inputView.omitted > 0 && <OmittedNote count={inputView.omitted} />}
+              </p>
+            )}
+          </div>
         )}
         <div className="cowork-dialog-actions">
           <button ref={allowRef} type="button" onClick={() => decide({ allow: true, scope: "once" })}>

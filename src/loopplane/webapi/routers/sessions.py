@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from contextlib import suppress
+from datetime import datetime
+from typing import Protocol, TypeVar
 
 from fastapi import (
     APIRouter,
@@ -10,6 +14,7 @@ from fastapi import (
     HTTPException,
 )
 
+from loopplane.host import LoopPlaneHost
 from loopplane.webapi.auth import (
     Principal,
 )
@@ -27,18 +32,69 @@ from loopplane.webapi.models import (
 )
 from loopplane.webapi.routers.context import RouterState
 
+_log = logging.getLogger(__name__)
+
+
+class _Mergeable(Protocol):
+    """What merging per-host session lists reads, declared structurally so the
+    layer does not import a runtime-internal summary type."""
+
+    @property
+    def session_id(self) -> str: ...
+
+    @property
+    def last_active_at(self) -> datetime: ...
+
+
+_Summary = TypeVar("_Summary", bound=_Mergeable)
+
 
 def build_router(state: RouterState) -> APIRouter:
     router = APIRouter(prefix=state.api_prefix)
     host = state.host
     require = state.require
     sessions = state.sessions
+    session_hosts = state.session_hosts
     event_replay_store = state.event_replay_store
     _owned_or_404 = state.owned_or_404
     # The host that holds the session (live entry, then routed run, else the
-    # default host). Metadata writes go through it so they share the owning
-    # controller's record sequence; ownership is still decided by _owned_or_404.
+    # host whose durable store lists it). Metadata writes go through it so they
+    # share the owning controller's record sequence; ownership is still decided
+    # by _owned_or_404.
     _owning_host = state.agent_control_host_or_404
+    # The host that holds an owned session for reads and deletes: the default
+    # host when no catalog is configured, else the catalog host that holds it.
+    _session_host_or_404 = state.session_host_or_404
+    store_hosts = state.session_store_hosts
+
+    def _across_hosts(
+        read: Callable[[LoopPlaneHost], list[_Summary]],
+    ) -> list[_Summary]:
+        # One host (no catalog): its list exactly as before. Several: merge them,
+        # keep the first summary per session id, newest activity first (the
+        # ordering every checkpoint store and the controller already use). A
+        # host whose read fails is skipped so it cannot hide the others.
+        if len(store_hosts) == 1:
+            return read(store_hosts[0])
+        merged: dict[str, _Summary] = {}
+        for store_host in store_hosts:
+            try:
+                summaries = read(store_host)
+            except Exception as exc:
+                _log.warning(
+                    "session listing skipped a failing host (%s)", type(exc).__name__
+                )
+                continue
+            for summary in summaries:
+                merged.setdefault(summary.session_id, summary)
+        return sorted(merged.values(), key=lambda s: s.last_active_at, reverse=True)
+
+    def _forget_route(session_id: str, principal: Principal) -> None:
+        # A deleted session must stop resolving as owned through the routed-run
+        # record that ``/runs`` keeps for catalog hosts.
+        routed = session_hosts.get(session_id)
+        if routed is not None and routed[0] == principal.id:
+            del session_hosts[session_id]
 
     # --- US4: inspection (read-only, metadata-only) -------------------------
 
@@ -48,7 +104,7 @@ def build_router(state: RouterState) -> APIRouter:
     ) -> list[SessionSummaryView]:
         return [
             SessionSummaryView.from_summary(summary)
-            for summary in host.list_sessions()
+            for summary in _across_hosts(lambda h: h.list_sessions())
             if summary.principal_id == principal.id
         ]
 
@@ -58,19 +114,42 @@ def build_router(state: RouterState) -> APIRouter:
     ) -> list[SessionSummaryView]:
         return [
             SessionSummaryView.from_summary(summary)
-            for summary in host.search_sessions(q, principal.id)
+            for summary in _across_hosts(lambda h: h.search_sessions(q, principal.id))
         ]
 
     @router.post("/sessions/bulk-delete")
     async def bulk_delete_sessions(
         body: BulkDeleteRequest, principal: Principal = Depends(require)
     ) -> BulkDeleteResult:
-        deleted = host.bulk_delete_sessions(body.session_ids, principal_id=principal.id)
+        if len(store_hosts) == 1:
+            deleted = host.bulk_delete_sessions(
+                body.session_ids, principal_id=principal.id
+            )
+        else:
+            # Each host deletes only the caller's own sessions it holds.
+            removed: set[str] = set()
+            for store_host in store_hosts:
+                remaining = [sid for sid in body.session_ids if sid not in removed]
+                if remaining:
+                    try:
+                        removed.update(
+                            store_host.bulk_delete_sessions(
+                                remaining, principal_id=principal.id
+                            )
+                        )
+                    except Exception as exc:
+                        _log.warning(
+                            "bulk delete skipped a failing host (%s)",
+                            type(exc).__name__,
+                        )
+            deleted = [sid for sid in dict.fromkeys(body.session_ids) if sid in removed]
         for session_id in deleted:
             entry = sessions.get(session_id)
-            if entry is not None:
+            if entry is not None and entry.owner == principal.id:
                 entry.session.cancel()
                 entry.close.set()
+            if len(store_hosts) > 1:
+                _forget_route(session_id, principal)
             if event_replay_store is not None:
                 with suppress(Exception):
                     event_replay_store.delete_session(session_id)
@@ -149,12 +228,14 @@ def build_router(state: RouterState) -> APIRouter:
     ) -> Resolved:
         # Delete a session the caller owns (030): cancel a live entry first, then
         # remove the durable records. Non-owner / unknown -> 404.
-        _owned_or_404(session_id, principal)
+        owning_host = _session_host_or_404(session_id, principal)
         entry = sessions.get(session_id)
         if entry is not None:
             entry.session.cancel()
             entry.close.set()
-        host.delete_session(session_id)
+        owning_host.delete_session(session_id)
+        if len(store_hosts) > 1:
+            _forget_route(session_id, principal)
         if event_replay_store is not None:
             with suppress(Exception):
                 event_replay_store.delete_session(session_id)
@@ -164,9 +245,9 @@ def build_router(state: RouterState) -> APIRouter:
     async def session_history(
         session_id: str, principal: Principal = Depends(require)
     ) -> list[HistoryEntryView]:
-        _owned_or_404(session_id, principal)
+        owning_host = _session_host_or_404(session_id, principal)
         try:
-            entries = host.history_snapshot(session_id)
+            entries = owning_host.history_snapshot(session_id)
         except KeyError:
             raise HTTPException(status_code=404, detail="not found") from None
         return [

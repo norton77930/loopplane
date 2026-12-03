@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { dismissOnEscape, focusElement, restoreFocus } from "../focus";
+import { useTranslation } from "../i18n/i18n";
 
 export type QuestionDialogProps = {
   prompt: string;
   options: string[];
+  /**
+   * Whether more than one option may be chosen. The question event does not say,
+   * and the runtime accepts a list of answers, so the default is that several may.
+   * A host that knows only one is allowed passes `false` and gets radio buttons.
+   */
+  multiple?: boolean;
   onAnswer: (answers: string[]) => void;
   onClose?: () => void;
   returnFocus?: HTMLElement | null;
@@ -15,15 +22,20 @@ export type QuestionDialogProps = {
 export function QuestionDialog({
   prompt,
   options,
+  multiple = true,
   onAnswer,
   onClose,
   returnFocus,
   fallbackFocus,
 }: QuestionDialogProps) {
+  const { t } = useTranslation();
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const hintId = useId();
+  const answerId = useId();
   const hasOptions = options.length > 0;
+  const answers = hasOptions ? selected : text.trim() ? [text] : [];
 
   useEffect(() => {
     focusElement(inputRef.current);
@@ -35,10 +47,18 @@ export function QuestionDialog({
   }
 
   function submit() {
-    const answers = hasOptions ? selected : [text];
-    if (hasOptions && answers.length === 0) return;
+    if (answers.length === 0) return;
     onAnswer(answers);
     restoreFocus(returnFocus, fallbackFocus);
+  }
+
+  function toggle(option: string) {
+    setSelected((current) => {
+      if (!multiple) return [option];
+      return current.includes(option)
+        ? current.filter((candidate) => candidate !== option)
+        : [...current, option];
+    });
   }
 
   return (
@@ -48,7 +68,7 @@ export function QuestionDialog({
         data-testid="question"
         role="dialog"
         aria-modal="true"
-        aria-label="Question"
+        aria-label={t("question.label")}
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
@@ -60,36 +80,46 @@ export function QuestionDialog({
       >
         <p>{prompt}</p>
         {hasOptions ? (
-          <div className="cowork-dialog-options">
-            {options.map((option, index) => (
-              <label key={option}>
-                <input
-                  ref={index === 0 ? inputRef : undefined}
-                  type="checkbox"
-                  checked={selected.includes(option)}
-                  onChange={() => {
-                    setSelected((current) =>
-                      current.includes(option)
-                        ? current.filter((candidate) => candidate !== option)
-                        : [...current, option],
-                    );
-                  }}
-                />
-                {option}
-              </label>
-            ))}
-          </div>
+          <>
+            <p className="cowork-question-hint" id={hintId}>
+              {t(multiple ? "question.hintMany" : "question.hintOne")}
+            </p>
+            <div
+              className="cowork-dialog-options"
+              role={multiple ? "group" : "radiogroup"}
+              aria-labelledby={hintId}
+            >
+              {options.map((option, index) => (
+                <label key={option}>
+                  <input
+                    ref={index === 0 ? inputRef : undefined}
+                    type={multiple ? "checkbox" : "radio"}
+                    name={multiple ? undefined : hintId}
+                    checked={selected.includes(option)}
+                    onChange={() => toggle(option)}
+                  />
+                  {option}
+                </label>
+              ))}
+            </div>
+          </>
         ) : (
-          <input
-            ref={inputRef}
-            type="text"
-            aria-label="answer"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
+          <div className="cowork-question-field">
+            <label htmlFor={answerId}>{t("question.answer")}</label>
+            <input
+              id={answerId}
+              ref={inputRef}
+              type="text"
+              placeholder={t("question.answerPlaceholder")}
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </div>
         )}
         <div className="cowork-dialog-actions">
-          <button type="submit">Send</button>
+          <button type="submit" disabled={answers.length === 0}>
+            {t("question.send")}
+          </button>
         </div>
       </form>
     </div>

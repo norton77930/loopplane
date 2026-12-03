@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import { I18nProvider, t, useTranslation } from "../i18n/i18n";
+import { zhTW } from "../i18n/strings";
 
 describe("i18n", () => {
   beforeEach(() => localStorage.clear());
@@ -121,5 +122,11 @@ describe("i18n", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "switch language" }));
     expect(document.documentElement.lang).toBe("zh-TW");
+  });
+
+  it("ends Chinese sentences with a full-width stop, never an ASCII one", () => {
+    const ascii = Object.entries(zhTW).filter(([, value]) => /[^.]\.$/.test(value) || /[^?]\?$/.test(value));
+    // "..." (an ellipsis on a loading line) is fine; a single trailing "." or "?" is not.
+    expect(ascii.map(([key]) => key)).toEqual([]);
   });
 });

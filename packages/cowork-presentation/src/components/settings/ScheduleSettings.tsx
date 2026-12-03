@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useTranslation } from "../../i18n/i18n";
+import { useConfirmDelete } from "./ConfirmDelete";
+import { DisabledReason, useEditingReason } from "./DisabledReason";
 import { EmptySection } from "./EmptySection";
 import type { CapabilityActionResult } from "./McpSettings";
 
@@ -46,6 +48,9 @@ export function ScheduleSettings({
   canMutate: boolean;
 }) {
   const { t } = useTranslation();
+  const { askToDelete, confirmDialog } = useConfirmDelete();
+  const editingReason = useEditingReason(canMutate);
+  const reasonId = "schedules-editing-reason";
   const [schedules, setSchedules] = useState<readonly ScheduleRecord[] | null>(
     null,
   );
@@ -153,8 +158,11 @@ export function ScheduleSettings({
     }
   }
 
-  async function remove(id: string) {
-    if (!window.confirm(t("settings.schedules.deleteConfirm"))) return;
+  function remove(id: string, name: string) {
+    askToDelete({ title: t("settings.schedules.deleteConfirm"), name, onConfirm: () => void doRemove(id) });
+  }
+
+  async function doRemove(id: string) {
     setBusy(true);
     try {
       const result = await service.remove(id);
@@ -212,6 +220,7 @@ export function ScheduleSettings({
             checked={enabled}
             onChange={(event) => setEnabled(event.target.checked)}
             disabled={!canMutate || busy}
+            aria-describedby={editingReason ? reasonId : undefined}
           />
           <span>{t("settings.schedules.enabled")}</span>
         </label>
@@ -219,9 +228,11 @@ export function ScheduleSettings({
           type="submit"
           className="primary"
           disabled={!canMutate || busy}
+          aria-describedby={editingReason ? reasonId : undefined}
         >
           {t("settings.schedules.save")}
         </button>
+        <DisabledReason id={reasonId} message={editingReason} />
       </form>
       {problem && <div className="capability-problem">{problem}</div>}
       {schedules === null ? (
@@ -286,7 +297,7 @@ export function ScheduleSettings({
                       type="button"
                       className="danger"
                       disabled={busy}
-                      onClick={() => void remove(schedule.id)}
+                      onClick={() => remove(schedule.id, schedule.name)}
                     >
                       {t("settings.action.delete")}
                     </button>
@@ -297,6 +308,7 @@ export function ScheduleSettings({
           ))}
         </ul>
       )}
+      {confirmDialog}
     </section>
   );
 }

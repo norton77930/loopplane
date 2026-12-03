@@ -36,7 +36,18 @@ import {
   type WebPresentationHost,
   type WebPresentationHostOptions,
 } from "./presentation-host";
-import { errored, initialState, reduce, userPrompt, type ChatState } from "./state/chat";
+import {
+  approvalDecided,
+  errored,
+  initialState,
+  questionAnswered,
+  reduce,
+  runSettled,
+  streamOpened,
+  userPrompt,
+  type ChatState,
+} from "./state/chat";
+import { runOutcome } from "./lib/runOutcome";
 import {
   byRecentActivity,
   chooseActiveAfterDelete,
@@ -105,6 +116,13 @@ export function App({
   const [notice, setNotice] = useState<SessionNoticeKind | null>(null);
   const reading = useRef(false);
   const streamUnsubscribe = useRef<(() => void) | null>(null);
+  // The session whose event stream the server ended cleanly (not an error, not our own
+  // unsubscribe). The server ends it when the session closes, so no terminal event can
+  // follow on it; on its own it is no proof the run ended, so it never settles one.
+  const streamClosed = useRef<string | null>(null);
+  // Counts the submits this tab sent. A submit answers when its run is over, which can be
+  // after the next message went out; only the latest submit's answer may settle the run shown.
+  const submitCount = useRef(0);
   const [host] = useState(() => injectedHost ?? createWebPresentationHost({ client, transport }));
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const inspectButtonRef = useRef<HTMLButtonElement>(null);
@@ -122,6 +140,8 @@ export function App({
   function readEvents(id: string) {
     if (reading.current) return;
     reading.current = true;
+    streamClosed.current = null;
+    setState(streamOpened);
     streamUnsubscribe.current = host.subscribeProgress(
       id,
       (event) => setState((current) => reduce(current, event)),
@@ -134,6 +154,7 @@ export function App({
       () => {
         reading.current = false;
         streamUnsubscribe.current = null;
+        streamClosed.current = id;
       },
     );
   }
@@ -304,16 +325,17 @@ export function App({
         }
       }
 
-      if (permissionModeDraft || uploads.length > 0) {
-        await host.submit(id, prompt, {
-          ...(permissionModeDraft
-            ? { permissionMode: permissionModeDraft }
-            : {}),
-          ...(uploads.length > 0 ? { uploads } : {}),
-        });
-      } else {
-        await host.submit(id, prompt);
-      }
+      const submitted = ++submitCount.current;
+      const result =
+        permissionModeDraft || uploads.length > 0
+          ? await host.submit(id, prompt, {
+              ...(permissionModeDraft
+                ? { permissionMode: permissionModeDraft }
+                : {}),
+              ...(uploads.length > 0 ? { uploads } : {}),
+            })
+          : await host.submit(id, prompt);
+      if (submitted === submitCount.current) settleFromOutcome(id, result);
       setAttachments([]);
       setPermissionModeDraft(null);
       void refreshAgentControls(id);
@@ -391,18 +413,30 @@ export function App({
     }
   }
 
-  async function approve(requestId: string, decision: ApprovalDecision) {
+  async function approve(requestId: string, decision: ApprovalDecision, callId?: string) {
     if (sessionId.current) {
       await host.answerApproval(sessionId.current, requestId, decision);
     }
-    setState((current) => ({ ...current, pendingApproval: undefined }));
+    // Also keeps a denial on the tool row: the runtime reports it as a plain failure.
+    setState((current) => approvalDecided(current, decision, callId));
   }
 
-  async function answer(requestId: string, answers: string[]) {
+  async function answer(requestId: string, answers: string[], callId?: string) {
     if (sessionId.current) {
       await host.answerQuestion(sessionId.current, requestId, answers);
     }
-    setState((current) => ({ ...current, pendingQuestion: undefined }));
+    setState((current) => questionAnswered(current, answers, callId));
+  }
+
+  // A REST submit answers once its run is over. When the stream did not deliver the
+  // run's end (the server closes the stream before the terminal event when a session
+  // is cancelled), the answer closes the run instead. A cancelled run on a stream the
+  // server ended means the session itself was closed (cancel always closes it).
+  function settleFromOutcome(id: string, result: unknown) {
+    const outcome = runOutcome(result);
+    if (!outcome || sessionId.current !== id) return;
+    setState((current) => runSettled(current, { ...outcome, source: "outcome" }));
+    if (outcome.reason === "cancelled" && streamClosed.current === id) markEnded(id);
   }
 
   async function stop() {
@@ -410,11 +444,19 @@ export function App({
     if (!id) return;
     try {
       await host.cancel(id);
-      // Cancel also closes the session on the server; there is nothing left to release.
-      if (ownedSession.current === id) ownedSession.current = null;
     } catch (error) {
       fail(error);
+      return;
     }
+    // Cancel also closes the session on the server; there is nothing left to release.
+    if (ownedSession.current === id) ownedSession.current = null;
+    if (sessionId.current !== id) return;
+    // The server confirmed it: the run is stopped and the session closed. Its stream ends
+    // without a terminal event, so the confirmation ends the run.
+    setState((current) =>
+      runSettled(current, { reason: "cancelled", source: "stop", byUser: true }),
+    );
+    markEnded(id);
   }
 
   function changeModel(model: string | null) {
@@ -656,6 +698,10 @@ export function App({
     .filter((suggestion) => !dismissedSuggestions.includes(suggestion.id))
     .map((suggestion) => ({ ...suggestion, text: t(suggestion.textKey) }));
 
+  // The server closed this conversation (Stop, or it was no longer live): it takes no new
+  // message, so the composer waits until a new chat or another conversation is opened.
+  const conversationEnded = notice === "ended";
+
   return (
     <AppShell
       mobileSidebarOpen={mobileSidebarOpen}
@@ -750,6 +796,7 @@ export function App({
         <>
           <FollowUpSuggestions
             suggestions={followUpSuggestions}
+            disabled={conversationEnded}
             onSelect={(suggestion) => {
               setComposerDraft(suggestion.text);
               setDismissedSuggestions((current) => [...current, suggestion.id]);
@@ -760,7 +807,8 @@ export function App({
             }
           />
           <Composer
-            disabled={state.status === "running"}
+            disabled={state.status === "running" || conversationEnded}
+            unavailable={conversationEnded}
             sendDisabled={attachmentUploading}
             onSend={(text) => void send(text)}
             value={composerDraft}
@@ -782,7 +830,12 @@ export function App({
                   onChange={changeModel}
                   scope={activeId ? "next" : "current"}
                 />
-                <Attachments client={host.webClient} value={attachments} onChange={setAttachments} />
+                <Attachments
+                  client={host.webClient}
+                  value={attachments}
+                  onChange={setAttachments}
+                  disabled={conversationEnded}
+                />
               </>
             }
           />
@@ -802,6 +855,7 @@ export function App({
           }}
           onFork={(sequence) => void forkFrom(sequence)}
           onAttachReference={attachArtifactReference}
+          onRetry={state.status === "running" ? undefined : regenerate}
           loading={loadingHistory}
         />
       </div>
@@ -840,14 +894,15 @@ export function App({
       {pendingApproval && (
         <ApprovalDialog
           toolName={pendingApproval.toolName}
-          onDecide={(decision) => void approve(pendingApproval.requestId, decision)}
+          input={pendingApproval.inputSummary}
+          onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
         />
       )}
       {pendingQuestion && (
         <QuestionDialog
           prompt={pendingQuestion.prompt}
           options={pendingQuestion.options}
-          onAnswer={(answers) => void answer(pendingQuestion.requestId, answers)}
+          onAnswer={(answers) => void answer(pendingQuestion.requestId, answers, pendingQuestion.callId)}
           onClose={() =>
             setState((current) => ({ ...current, pendingQuestion: undefined }))
           }

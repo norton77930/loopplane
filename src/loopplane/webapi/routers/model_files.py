@@ -8,6 +8,7 @@ from fastapi import (
     HTTPException,
     Request,
 )
+from fastapi.responses import JSONResponse
 
 from loopplane.webapi.auth import (
     Principal,
@@ -42,26 +43,36 @@ def build_router(state: RouterState) -> APIRouter:
             for mid, entry in catalog.items()
         ]
 
-    @router.post("/uploads")
+    @router.post("/uploads", response_model=UploadResult)
     async def upload_file(
         request: Request,
         name: str = "upload",
         principal: Principal = Depends(require),
-    ) -> UploadResult:
+    ) -> UploadResult | JSONResponse:
         if uploads is None:
             raise HTTPException(status_code=404, detail="uploads not configured")
+
+        limit = uploads.max_bytes
+
+        def too_large() -> JSONResponse:
+            # ``detail`` stays as it was; ``max_bytes`` lets a client name the limit.
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "upload too large", "max_bytes": limit},
+            )
+
         # Read incrementally and stop once the limit is crossed, so an oversize
         # upload is never buffered whole before the store's own size check.
         received = bytearray()
         async for chunk in request.stream():
             received.extend(chunk)
-            if len(received) > uploads.max_bytes:
-                raise HTTPException(status_code=413, detail="upload too large")
+            if len(received) > limit:
+                return too_large()
         data = bytes(received)
         try:
             stored = uploads.save(principal.id, name, data)
-        except UploadTooLarge as exc:
-            raise HTTPException(status_code=413, detail="upload too large") from exc
+        except UploadTooLarge:
+            return too_large()
         return UploadResult(reference=stored.reference, name=stored.name)
 
     return router

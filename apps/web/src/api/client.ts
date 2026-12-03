@@ -45,7 +45,11 @@ import type {
 } from "./types";
 
 export class ApiError extends Error {
-  constructor(public readonly status: number) {
+  constructor(
+    public readonly status: number,
+    /** The parsed JSON body of the failed response, when it had one. */
+    public readonly body?: unknown,
+  ) {
     super(`api error ${status}`);
     this.name = "ApiError";
   }
@@ -111,7 +115,11 @@ export class ApiClient {
         body: file,
       },
     );
-    if (!res.ok) throw new ApiError(res.status);
+    if (!res.ok) {
+      // The reason (and, for 413, the limit) is in the body; an unreadable one is no reason to hide the status.
+      const body: unknown = await res.json().catch(() => undefined);
+      throw new ApiError(res.status, body);
+    }
     return (await res.json()) as UploadResult;
   }
 

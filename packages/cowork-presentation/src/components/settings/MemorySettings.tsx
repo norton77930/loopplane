@@ -6,6 +6,8 @@ import {
   CapabilityDetail,
   type CapabilityDetailField,
 } from "./CapabilityDetail";
+import { useConfirmDelete } from "./ConfirmDelete";
+import { DisabledReason, useEditingReason } from "./DisabledReason";
 import { EmptySection } from "./EmptySection";
 import type { CapabilityActionResult } from "./McpSettings";
 
@@ -50,6 +52,9 @@ export function MemorySettings({
   searchable?: boolean;
 }) {
   const { t } = useTranslation();
+  const { askToDelete, confirmDialog } = useConfirmDelete();
+  const editingReason = useEditingReason(canMutate);
+  const reasonId = "memory-editing-reason";
   const [entries, setEntries] = useState<readonly MemoryRecord[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -99,8 +104,11 @@ export function MemorySettings({
     }
   }
 
-  async function remove(id: string) {
-    if (!window.confirm(t("settings.memory.deleteConfirm"))) return;
+  function remove(id: string, name: string) {
+    askToDelete({ title: t("settings.memory.deleteConfirm"), name, onConfirm: () => void doRemove(id) });
+  }
+
+  async function doRemove(id: string) {
     setBusy(true);
     try {
       const result = await service.remove(id);
@@ -181,9 +189,11 @@ export function MemorySettings({
           type="submit"
           className="primary"
           disabled={!canMutate || busy}
+          aria-describedby={editingReason ? reasonId : undefined}
         >
           {t("settings.memory.save")}
         </button>
+        <DisabledReason id={reasonId} message={editingReason} />
       </form>
       {problem && <div className="capability-problem">{problem}</div>}
       {searchable && (
@@ -228,7 +238,7 @@ export function MemorySettings({
                     type="button"
                     className="danger"
                     disabled={busy}
-                    onClick={() => void remove(entry.id)}
+                    onClick={() => remove(entry.id, entry.name)}
                   >
                     {t("settings.action.delete")}
                   </button>
@@ -245,6 +255,7 @@ export function MemorySettings({
           onClose={() => setDetail(null)}
         />
       )}
+      {confirmDialog}
     </section>
   );
 }

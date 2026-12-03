@@ -15,6 +15,8 @@ import { SendIcon } from "./icons/Icons";
 // opens on a leading `/` or a trailing `@<query>`.
 interface Props {
   disabled: boolean;
+  /** The conversation can take no more messages: the whole surface reads as unavailable. */
+  unavailable?: boolean;
   sendDisabled?: boolean;
   onSend: (text: string) => void;
   value?: string;
@@ -30,6 +32,7 @@ const MAX_HEIGHT = COMPOSER_MAX_HEIGHT;
 
 export function Composer({
   disabled,
+  unavailable = false,
   sendDisabled = false,
   onSend,
   value: controlledValue,
@@ -79,7 +82,7 @@ export function Composer({
 
   return (
     <div className="composer-area">
-      <div className="composer-surface">
+      <div className="composer-surface" data-unavailable={unavailable ? "true" : undefined}>
         <CommandPalette
           text={value}
           commands={commands}
@@ -96,7 +99,7 @@ export function Composer({
         >
           <textarea
             ref={ref}
-            aria-label="prompt"
+            aria-label={t("composer.promptLabel")}
             rows={1}
             value={value}
             disabled={disabled}

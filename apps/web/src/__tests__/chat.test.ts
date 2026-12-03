@@ -72,7 +72,7 @@ describe("reduce (ordered entries)", () => {
       initialState,
       ev("approval-requested", { request_id: "r1", tool_name: "danger", input_summary: "x" }),
     );
-    expect(state.pendingApproval).toEqual({ requestId: "r1", toolName: "danger" });
+    expect(state.pendingApproval).toEqual({ requestId: "r1", toolName: "danger", inputSummary: "x" });
     state = reduce(
       state,
       ev("question-asked", { request_id: "r2", questions: [{ text: "ok?", options: ["yes", "no"] }] }),

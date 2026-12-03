@@ -25,7 +25,7 @@ export function Login({ onSubmit }: { onSubmit: (token: string) => void }) {
           <label className="login-field">
             {t("login.token")}
             <input
-              aria-label="access token"
+              aria-label={t("login.tokenLabel")}
               type="password"
               autoComplete="off"
               value={value}
