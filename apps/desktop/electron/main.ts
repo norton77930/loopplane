@@ -1,7 +1,7 @@
 // Electron main: secure window + SidecarRpcClient supervisor + typed IPC (078 T027–T032).
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -159,7 +159,10 @@ function createWindow(
 ): void {
   const entryPath = app.isPackaged
     ? join(app.getAppPath(), "dist", "index.html")
-    : fileURLToPath(new URL("../dist/index.html", import.meta.url));
+    : // Not `new URL("../dist/index.html", import.meta.url)`: Vite's library
+      // build treats that as an asset reference and inlines the file as a
+      // `data:text/html` URL, which `fileURLToPath` rejects, so no window opened.
+      join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.html");
   const entryUrl = pathToFileURL(entryPath).href;
   let spawnedAt: number;
   let child: SidecarChildProcess;

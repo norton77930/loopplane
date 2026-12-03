@@ -73,6 +73,42 @@ export function focusPane(
   };
 }
 
+/**
+ * Bind a session to a pane that has none yet — the pane a new conversation was
+ * started from — keeping its lease, and focus it. Refused (state unchanged)
+ * when the pane is missing, already shows a session, or another pane already
+ * shows this one, so pane/session stays one-to-one.
+ */
+export function assignPaneSession(
+  state: PaneWorkspaceState,
+  paneId: PaneId,
+  input: { sessionId: string; title?: string },
+): PaneWorkspaceState {
+  const pane = state.panes.find((p) => p.paneId === paneId);
+  if (
+    !pane ||
+    pane.sessionId !== null ||
+    state.panes.some((p) => p.sessionId === input.sessionId)
+  ) {
+    return state;
+  }
+  return focusPane(
+    {
+      ...state,
+      panes: state.panes.map((p) =>
+        p.paneId === paneId
+          ? {
+              ...p,
+              sessionId: input.sessionId,
+              title: input.title ?? p.title,
+            }
+          : p,
+      ),
+    },
+    paneId,
+  );
+}
+
 export function setPaneDraft(
   state: PaneWorkspaceState,
   paneId: PaneId,

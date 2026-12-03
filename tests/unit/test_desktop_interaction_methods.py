@@ -310,6 +310,44 @@ async def test_resume_after_release(tmp_path: Path) -> None:
     await lease.shutdown()
 
 
+async def test_cancel_after_the_run_ended_does_not_stop_the_next_run(
+    tmp_path: Path,
+) -> None:
+    """A Cancel that arrives just after a run ended is a no-op for the next run."""
+
+    model = ScriptedModel(
+        script=[
+            ScriptedTurn(increments=[TextIncrement(text="first")]),
+            ScriptedTurn(increments=[TextIncrement(text="second")]),
+        ],
+        context_capacity=100_000,
+    )
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=model,
+            storage=StorageConfig(checkpoint_backend="sqlite", root=tmp_path / "store"),
+        ),
+        working_scope=tmp_path,
+    )
+    lease = InteractionLease()
+    methods = InteractionMethods(host, lease, working_scope=tmp_path)
+    created = await methods.create_interactive({"mutation_id": "m1"})
+    sub_id = created["subscription_id"]
+    await methods.submit(
+        {"mutation_id": "m2", "subscription_id": sub_id, "prompt": "one"}
+    )
+
+    late = await methods.cancel({"mutation_id": "m3", "subscription_id": sub_id})
+    follow_up = await methods.submit(
+        {"mutation_id": "m4", "subscription_id": sub_id, "prompt": "two"}
+    )
+
+    assert late["cancelled"] is True
+    assert follow_up["termination_reason"] == "natural-completion"
+    assert follow_up["turns_taken"] == 1
+    await lease.shutdown()
+
+
 async def test_handlers_do_not_import_controller() -> None:
     import methods.interaction as mod
 

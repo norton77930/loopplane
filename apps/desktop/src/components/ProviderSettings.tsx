@@ -33,7 +33,10 @@ export type ProviderSettingsPort = {
 
 type ProviderOption = {
   id: string;
+  /** Product names stay as they are; only a descriptive part is translated. */
   label: string;
+  /** Set when `label` carries words, not just a product name. */
+  labelKey?: string;
   /** A real, current model id, so the field is not a guessing game. */
   example: string;
   keyless?: boolean;
@@ -47,27 +50,35 @@ const PROVIDERS: readonly ProviderOption[] = [
   {
     id: "ollama",
     label: "Ollama (runs on this computer)",
+    labelKey: "provider.option.ollama",
     example: "llama3",
     keyless: true,
   },
 ];
 
 /**
- * A sentence per failure. The reason codes are fixed strings chosen so nothing
- * from the OS or the filesystem reaches the renderer; they are not shown.
+ * A sentence per failure, as a translation key. The reason codes are fixed
+ * strings chosen so nothing from the OS or the filesystem reaches the
+ * renderer; they are not shown.
  */
 const FAILURE_MESSAGES: Record<string, string> = {
-  encryption_unavailable:
-    "This computer cannot store a key securely, so LoopPlane will not save one. " +
-    "On Linux this usually means no system keyring is running.",
-  invalid_provider: "Choose a provider from the list.",
-  invalid_model_id: "Enter the model id you want to use.",
-  missing_key: "This provider needs an API key.",
-  write_failed: "The key could not be saved. Check that there is free disk space.",
+  encryption_unavailable: "provider.failure.encryption_unavailable",
+  invalid_provider: "provider.failure.invalid_provider",
+  invalid_model_id: "provider.failure.invalid_model_id",
+  missing_key: "provider.failure.missing_key",
+  write_failed: "provider.failure.write_failed",
 };
+const GENERIC_FAILURE = "provider.failure.generic";
 
 function optionFor(providerId: string): ProviderOption {
   return PROVIDERS.find((p) => p.id === providerId) ?? PROVIDERS[0]!;
+}
+
+function optionLabel(
+  option: ProviderOption,
+  t: (key: string) => string,
+): string {
+  return option.labelKey ? t(option.labelKey) : option.label;
 }
 
 export function ProviderSettings({
@@ -120,14 +131,14 @@ export function ProviderSettings({
     const trimmedModel = modelId.trim();
     const trimmedKey = apiKey.trim();
     if (!trimmedModel) {
-      setFailure(FAILURE_MESSAGES.invalid_model_id!);
+      setFailure(t(FAILURE_MESSAGES.invalid_model_id!));
       return false;
     }
     // A stored key is reused only for the same provider, so switching provider
     // with an empty box is a local failure, not a round trip.
     const reusable = Boolean(stored?.hasKey && stored.provider === provider);
     if (needsKey && !trimmedKey && !reusable) {
-      setFailure(FAILURE_MESSAGES.missing_key!);
+      setFailure(t(FAILURE_MESSAGES.missing_key!));
       return false;
     }
 
@@ -145,14 +156,11 @@ export function ProviderSettings({
         await refresh();
         return true;
       }
-      setFailure(
-        FAILURE_MESSAGES[result.reason] ??
-          "The provider settings could not be saved.",
-      );
+      setFailure(t(FAILURE_MESSAGES[result.reason] ?? GENERIC_FAILURE));
     } catch {
       // A rejected invoke (stale handler, boundary validation) must still reach
       // the user; the rejection carries a fixed message key, never input text.
-      setFailure("The provider settings could not be saved.");
+      setFailure(t(GENERIC_FAILURE));
     } finally {
       setBusy(false);
     }
@@ -186,15 +194,23 @@ export function ProviderSettings({
     <div className="provider-settings">
       <p className="provider-current">
         {!loaded
-          ? "Checking…"
+          ? t("provider.checking")
           : stored
-            ? `Using ${optionFor(stored.provider).label} · ${stored.modelId}` +
-              (stored.keyHint ? ` · key ${stored.keyHint}` : "")
-            : "No provider is set up yet, so LoopPlane can only reply with a placeholder."}
+            ? stored.keyHint
+              ? t("provider.usingWithKey", {
+                  provider: optionLabel(optionFor(stored.provider), t),
+                  model: stored.modelId,
+                  hint: stored.keyHint,
+                })
+              : t("provider.using", {
+                  provider: optionLabel(optionFor(stored.provider), t),
+                  model: stored.modelId,
+                })
+            : t("provider.none")}
       </p>
 
       <label className="provider-field">
-        <span>Provider</span>
+        <span>{t("provider.field.provider")}</span>
         <select
           value={provider}
           disabled={busy}
@@ -205,14 +221,14 @@ export function ProviderSettings({
         >
           {PROVIDERS.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}
+              {optionLabel(p, t)}
             </option>
           ))}
         </select>
       </label>
 
       <label className="provider-field">
-        <span>Model</span>
+        <span>{t("provider.field.model")}</span>
         <input
           type="text"
           value={modelId}
@@ -234,13 +250,13 @@ export function ProviderSettings({
 
       {needsKey && (
         <label className="provider-field">
-          <span>API key</span>
+          <span>{t("provider.field.apiKey")}</span>
           <input
             type="password"
             value={apiKey}
             disabled={busy}
             autoComplete="off"
-            placeholder={stored?.hasKey ? "Stored — type to replace" : ""}
+            placeholder={stored?.hasKey ? t("provider.keyStored") : ""}
             onChange={(event) => setApiKey(event.target.value)}
           />
         </label>
@@ -254,7 +270,7 @@ export function ProviderSettings({
 
       <div className="provider-actions">
         <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
-          Save
+          {t("provider.save")}
         </button>
         <button
           type="button"
@@ -265,7 +281,7 @@ export function ProviderSettings({
         </button>
         {stored && (
           <button type="button" disabled={busy} onClick={() => void remove()}>
-            Remove
+            {t("provider.remove")}
           </button>
         )}
       </div>
@@ -280,18 +296,15 @@ export function ProviderSettings({
         <p className="provider-restart" role="status">
           {/* Saving stores the key; it does not check that the provider accepts
               it. That only shows up on the first reply, so do not imply more. */}
-          Saved. LoopPlane restarts to apply it, and the key is first checked
-          when you send a message.{" "}
+          {t("provider.saved")}{" "}
           <button type="button" disabled={busy} onClick={() => void port.restart()}>
-            Restart LoopPlane
+            {t("provider.restart")}
           </button>
         </p>
       )}
 
       <p className="provider-note" data-testid="provider-storage-note">
-        The key stays on this computer, encrypted by the operating system. It is
-        never sent anywhere except to the provider you chose, and it is excluded
-        from LoopPlane backups.
+        {t("provider.note")}
       </p>
     </div>
   );

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  assignPaneSession,
   claimLease,
   closePane,
   CoworkShell,
@@ -149,6 +150,46 @@ export function monthlyCostLineText(
   return t("cost.monthlyUnavailable");
 }
 
+/** One inspection detail line, kept as a key so it follows the language. */
+type InspectLine = { key: string; values?: Record<string, string> };
+
+/**
+ * Run-end reasons the runtime's closed `TerminationReason` set can produce,
+ * worded for the header. An unrecognised reason keeps the raw "Stopped: <reason>"
+ * form so a new one is shown honestly rather than mislabelled.
+ */
+const STOPPED_REASON_KEYS: Record<string, string> = {
+  "unrecoverable-error": "status.stopped.unrecoverable-error",
+  "turn-budget-exhausted": "status.stopped.turn-budget-exhausted",
+  "budget-exceeded": "status.stopped.budget-exceeded",
+  cancelled: "status.stopped.cancelled",
+};
+
+/**
+ * The sidecar sends each capability's English label as data. The ids are a
+ * fixed set, so the renderer words them in the active language; an id it does
+ * not know keeps the label it arrived with.
+ */
+const CAPABILITY_LABEL_KEYS: Record<string, string> = {
+  memory: "capability.memory",
+  skills: "capability.skills",
+  mcp: "capability.mcp",
+  agent_controls: "capability.agent_controls",
+  inspection: "capability.inspection",
+  schedules: "capability.schedules",
+  contexts: "capability.contexts",
+  model_default: "capability.model_default",
+  cost: "capability.cost",
+};
+
+export function stoppedText(
+  reason: string,
+  t: (key: string, values?: Record<string, string>) => string,
+): string {
+  const key = STOPPED_REASON_KEYS[reason];
+  return key ? t(key) : t("status.stopped", { reason });
+}
+
 export type DesktopShellPhase =
   | "ready"
   | "unavailable"
@@ -190,7 +231,8 @@ export function App({
     createEmptyWorkspace(),
   );
   const [ownerClosePaneId, setOwnerClosePaneId] = useState<string | null>(null);
-  const [inspectLines, setInspectLines] = useState<string[]>([]);
+  // Keys and values, not rendered text, so a language switch re-renders them.
+  const [inspectLines, setInspectLines] = useState<InspectLine[]>([]);
   const [inspection, setInspection] = useState<PresentationInspection | null>(null);
   const [agentControls, setAgentControls] = useState<PresentationAgentControls | null>(null);
   const [capabilities, setCapabilities] = useState<PresentationCapability[] | null>(null);
@@ -211,9 +253,16 @@ export function App({
   const mounted = useRef(true);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const runActive = useRef(false);
+  const newPaneSeq = useRef(0);
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
   const focusedPane = getFocusedPane(paneWorkspace);
+  // The presentation lease marks the pane driving a run. With no run active
+  // nothing is being driven, so whichever pane the user acts in may take it.
+  const freeIdleLease = (ws: PaneWorkspaceState) =>
+    runActive.current ? ws : releaseLease(ws);
+  const claimForPane = (ws: PaneWorkspaceState, paneId: string) =>
+    claimLease(freeIdleLease(ws), paneId);
   const presentationHost = useRef(createDesktopPresentationHost());
 
   const refreshLists = useCallback(async () => {
@@ -346,17 +395,32 @@ export function App({
   // Open/focus a pane when active session changes.
   useEffect(() => {
     if (!activeSessionId) return;
-    setPaneWorkspace((ws) => {
+    const showSessionPane = (ws: PaneWorkspaceState): PaneWorkspaceState => {
       const existing = ws.panes.find((p) => p.sessionId === activeSessionId);
       if (existing) return focusPane(ws, existing.paneId);
       const title =
         sessions.find((s) => s.session_id === activeSessionId)?.title ||
         activeSessionId.slice(0, 8);
+      // A conversation started from a pane with no session yet stays in that
+      // pane, which already holds the lease, instead of opening a second one.
+      const owner = ws.panes.find((p) => p.paneId === ws.leaseOwnerPaneId);
+      if (owner && owner.sessionId === null) {
+        return assignPaneSession(ws, owner.paneId, {
+          sessionId: activeSessionId,
+          title,
+        });
+      }
       return openPane(ws, {
         paneId: `pane-${activeSessionId}`,
         sessionId: activeSessionId,
         title: title || activeSessionId.slice(0, 8),
       });
+    };
+    setPaneWorkspace((current) => {
+      const ws = showSessionPane(current);
+      // The conversation the user switched to is the one they type in next.
+      const pane = ws.panes.find((p) => p.sessionId === activeSessionId);
+      return pane ? claimForPane(ws, pane.paneId).state : ws;
     });
   }, [activeSessionId, sessions]);
 
@@ -382,13 +446,15 @@ export function App({
         setInspection(insp);
         setAgentControls(ac);
         setCapabilities(caps);
-        const lines: string[] = [];
-        lines.push(`Tools: ${insp.tools.length}`);
-        lines.push(`Skills: ${insp.skills.length}`);
-        lines.push(`Budget pricing: ${ac.budget.pricing}`);
-        if (ac.defaultMode) lines.push(`Default mode: ${ac.defaultMode}`);
+        const lines: InspectLine[] = [];
+        lines.push({ key: "inspect.tools", values: { n: String(insp.tools.length) } });
+        lines.push({ key: "inspect.skills", values: { n: String(insp.skills.length) } });
+        lines.push({ key: "inspect.budgetPricing", values: { value: ac.budget.pricing } });
+        if (ac.defaultMode) {
+          lines.push({ key: "inspect.defaultMode", values: { value: ac.defaultMode } });
+        }
         if (insp.unavailable || ac.unavailable) {
-          lines.push("Some inspection data unavailable");
+          lines.push({ key: "inspect.partial" });
         }
         setInspectLines(lines);
       } catch {
@@ -396,7 +462,7 @@ export function App({
           setInspection(null);
           setAgentControls(null);
           setCapabilities(null);
-          setInspectLines(["Inspection unavailable"]);
+          setInspectLines([{ key: "inspect.unavailable" }]);
         }
       }
     })();
@@ -504,23 +570,35 @@ export function App({
       return;
     }
     // Ensure focused pane holds the single interactive lease (presentation).
+    // After New session the focused pane still shows the previous session, so
+    // the new conversation gets a pane of its own. No run is active here, so
+    // the lease is free to move to the pane the prompt was typed in.
+    const startsNewConversation =
+      activeSessionId === null && Boolean(focusedPane?.sessionId);
+    const reusedPane = startsNewConversation ? null : focusedPane;
     const paneId =
-      focusedPane?.paneId ??
-      (activeSessionId ? `pane-${activeSessionId}` : "pane-main");
-    const claimed = claimLease(
-      focusedPane
+      reusedPane?.paneId ??
+      (startsNewConversation
+        ? `pane-new-${++newPaneSeq.current}`
+        : activeSessionId
+          ? `pane-${activeSessionId}`
+          : "pane-main");
+    const claimed = claimForPane(
+      reusedPane
         ? paneWorkspace
         : openPane(paneWorkspace, {
             paneId,
             sessionId: activeSessionId,
-            title: "Session",
+            title: t("pane.sessionTitle"),
           }),
       paneId,
     );
     if (!claimed.ok) {
       setPhase("error");
       setOutcomeLabel(
-        `Another pane is interactive (${claimed.ownerPaneId ?? "unknown"}).`,
+        t("pane.otherInteractive", {
+          pane: claimed.ownerPaneId ?? t("pane.unknownOwner"),
+        }),
       );
       return;
     }
@@ -619,21 +697,23 @@ export function App({
   const statusText = (() => {
     switch (phase) {
       case "unavailable":
-        return "Local runtime unavailable.";
+        return t("runtime.unavailable");
       case "incompatible":
-        return "Local runtime is incompatible.";
+        return t("runtime.incompatible");
       case "starting":
-        return "Starting interaction…";
+        return t("status.startingInteraction");
       case "running":
         return t("status.running");
       case "cancelling":
         return t("status.cancelling");
       case "outcome":
-        return outcomeLabel ? `Outcome: ${outcomeLabel}` : "Run finished.";
+        return outcomeLabel
+          ? t("status.outcome", { reason: outcomeLabel })
+          : t("status.runFinished");
       case "error":
-        return "Disconnected — please retry.";
+        return t("runtime.retry");
       default:
-        return "Local runtime usable.";
+        return t("runtime.usable");
     }
   })();
 
@@ -673,7 +753,7 @@ export function App({
         void transport?.forkSession(id, true, 0).then(refreshLists);
       }}
       onCreateProject={() => {
-        const label = window.prompt("Project label");
+        const label = window.prompt(t("sidebar.projectPrompt"));
         if (label) void transport?.createProject(label).then(refreshLists);
       }}
       onRemoveProject={(id) => {
@@ -706,6 +786,11 @@ export function App({
     phase === "unavailable" || phase === "incompatible" || phase === "error";
   const postureKey = permissionPostureLabel(agentControls);
   const permissionPosture = postureKey ? t(postureKey) : null;
+  const displayCapabilities =
+    capabilities?.map((capability) => {
+      const key = CAPABILITY_LABEL_KEYS[capability.id];
+      return key ? { ...capability, label: t(key) } : capability;
+    }) ?? null;
 
   /** The header shows this; `statusText` stays the accessible name (see C1). */
   const shortStatusText = (() => {
@@ -716,9 +801,9 @@ export function App({
       case "starting":
         return t("status.starting");
       case "running":
-        return "Running…";
+        return t("status.running");
       case "cancelling":
-        return "Cancelling…";
+        return t("status.cancelling");
       case "error":
         return t("status.disconnected");
       case "outcome":
@@ -727,7 +812,7 @@ export function App({
         // into "Finished"; the exact reason also remains in Inspection.
         return !outcomeLabel || outcomeLabel === "natural-completion"
           ? t("status.finished")
-          : `Stopped: ${outcomeLabel}`;
+          : stoppedText(outcomeLabel, t);
       default:
         return t("status.ready");
     }
@@ -863,7 +948,7 @@ export function App({
             // which folder, which model, and how much it may do without asking.
             <span className="session-context">
               <span className="session-context-item">
-                {boundWorkspace ? `⌂ ${boundWorkspace.label}` : "No folder bound"}
+                {boundWorkspace ? `⌂ ${boundWorkspace.label}` : t("sidebar.noFolder")}
               </span>
               {providerView && (
                 <span className="session-context-item">
@@ -890,12 +975,12 @@ export function App({
             <div
               className="confirm-dialog"
               role="dialog"
-              aria-label="Confirm delete"
+              aria-label={t("session.deleteConfirm")}
             >
-              <p>Delete this session? History will be removed.</p>
+              <p>{t("session.deleteBody")}</p>
               <div className="confirm-dialog-actions">
                 <button type="button" onClick={() => setConfirmDeleteId(null)}>
-                  Cancel
+                  {t("dialog.cancel")}
                 </button>
                 <button
                   type="button"
@@ -912,7 +997,7 @@ export function App({
                       });
                   }}
                 >
-                  Confirm delete
+                  {t("session.deleteConfirm")}
                 </button>
               </div>
             </div>
@@ -1062,12 +1147,12 @@ export function App({
           <div
             className="confirm-dialog"
             role="dialog"
-            aria-label="Close interactive pane"
+            aria-label={t("pane.closeDialogLabel")}
           >
-            <p>This pane owns the active interaction. Close and release it?</p>
+            <p>{t("pane.closeBody")}</p>
             <div className="confirm-dialog-actions">
               <button type="button" onClick={() => setOwnerClosePaneId(null)}>
-                Cancel
+                {t("dialog.cancel")}
               </button>
               <button
                 type="button"
@@ -1075,17 +1160,21 @@ export function App({
                 onClick={() => {
                   void (async () => {
                     await transport?.release?.();
-                    setPaneWorkspace((ws) => {
-                      const released = releaseLease(ws, ownerClosePaneId);
-                      return closePane(released, ownerClosePaneId);
-                    });
+                    const next = closePane(
+                      releaseLease(paneWorkspace, ownerClosePaneId),
+                      ownerClosePaneId,
+                    );
+                    setPaneWorkspace(next);
                     setOwnerClosePaneId(null);
                     runActive.current = false;
                     setPhase("ready");
+                    // Carry on in the pane that is now in front.
+                    const shown = getFocusedPane(next)?.sessionId;
+                    await (shown ? selectSession(shown) : newSession());
                   })();
                 }}
               >
-                Release and close
+                {t("pane.releaseClose")}
               </button>
             </div>
           </div>
@@ -1108,10 +1197,10 @@ export function App({
               focusedPane
                 ? () => {
                     setPaneWorkspace((ws) => {
-                      const result = claimLease(ws, focusedPane.paneId);
+                      const result = claimForPane(ws, focusedPane.paneId);
                       if (!result.ok) {
                         setOutcomeLabel(
-                          `Busy: pane ${result.ownerPaneId ?? "?"} holds the lease`,
+                          t("pane.busy", { pane: result.ownerPaneId ?? "?" }),
                         );
                         return ws;
                       }
@@ -1134,10 +1223,12 @@ export function App({
                 : inspection
             }
             agentControls={agentControls}
-            capabilities={capabilities}
+            capabilities={displayCapabilities}
             lines={[
-              ...(outcomeLabel ? [`Last outcome: ${outcomeLabel}`] : []),
-              ...inspectLines,
+              ...(outcomeLabel
+                ? [t("inspect.lastOutcome", { value: outcomeLabel })]
+                : []),
+              ...inspectLines.map((line) => t(line.key, line.values)),
               ...(monthlyLine ? [monthlyLine] : []),
             ]}
           />
@@ -1146,16 +1237,17 @@ export function App({
           setPaneWorkspace((ws) => focusPane(ws, paneId));
           const pane = paneWorkspace.panes.find((p) => p.paneId === paneId);
           if (pane?.sessionId) void selectSession(pane.sessionId);
+          else if (pane) void newSession();
         }}
         onClosePane={(paneId) => {
           setPaneWorkspace((ws) => closePane(ws, paneId));
         }}
         onRequestInteractive={(paneId) => {
           setPaneWorkspace((ws) => {
-            const result = claimLease(ws, paneId);
+            const result = claimForPane(ws, paneId);
             if (!result.ok) {
               setOutcomeLabel(
-                `Busy: pane ${result.ownerPaneId ?? "?"} holds the lease`,
+                t("pane.busy", { pane: result.ownerPaneId ?? "?" }),
               );
               return ws;
             }
@@ -1174,13 +1266,13 @@ export function App({
           />
         ) : showSettings ? (
           <CapabilitySettingsView
-            title="Capability settings"
-            categoriesLabel="Settings categories"
-            backLabel="Back to chat"
+            title={t("settings.title")}
+            categoriesLabel={t("settings.categories")}
+            backLabel={t("settings.back")}
             tabs={[
               { id: "providers", label: t("provider.tab") },
-              { id: "capabilities", label: "Capabilities" },
-              { id: "agent-controls", label: "Agent controls" },
+              { id: "capabilities", label: t("settings.tab.capabilities") },
+              { id: "agent-controls", label: t("settings.tab.agentControls") },
               { id: "memory", label: t("settings.tab.memory") },
               { id: "skills", label: t("settings.tab.skills") },
               { id: "mcp", label: t("settings.tab.mcp") },
@@ -1189,7 +1281,7 @@ export function App({
               { id: "model-default", label: t("settings.tab.modelDefault") },
             ]}
             initialTabId={settingsTabId}
-            capabilities={capabilities}
+            capabilities={displayCapabilities}
             onCapabilityAction={invokeCapabilityAction}
             onBack={() => setShowSettings(false)}
             renderTab={(tab) =>
@@ -1281,7 +1373,7 @@ export function App({
                   <p>{t("settings.statusUnavailable")}</p>
                 )
               ) : (
-                <p>Capability availability is provided by the local host.</p>
+                <p>{t("settings.capabilityHost")}</p>
               )
             }
           />
