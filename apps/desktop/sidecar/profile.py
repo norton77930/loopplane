@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from .atomic_replace import replace_file
     from .durability import (
         is_canonical_generation_id,
         is_link_or_reparse,
         owned_generation_directory,
     )
 except ImportError:  # pragma: no cover
+    from atomic_replace import replace_file  # type: ignore[no-redef]
     from durability import (  # type: ignore[no-redef]
         is_canonical_generation_id,
         is_link_or_reparse,
@@ -319,7 +321,7 @@ class ProfileState:
                         allow_nan=False,
                     ).encode("utf-8")
                 )
-            os.replace(tmp, path)
+            replace_file(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
         if cleaned.get("principal_id"):

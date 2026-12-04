@@ -10,11 +10,13 @@ from pathlib import Path, PurePath
 from typing import Any
 
 try:
+    from .atomic_replace import replace_file
     from .mutation_lease import MutationLeaseBusy, ProfileMutationLease
     from .profile import ProfileState
 except ImportError:  # pragma: no cover
     from profile import ProfileState  # type: ignore[no-redef]
 
+    from atomic_replace import replace_file  # type: ignore[no-redef]
     from mutation_lease import (  # type: ignore[no-redef]
         MutationLeaseBusy,
         ProfileMutationLease,
@@ -203,9 +205,13 @@ class WorkspaceStore:
     def _save_bindings(self, bindings: dict[str, Any]) -> None:
         path = self._bindings_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(bindings, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with tmp.open("x", encoding="utf-8") as destination:
+                destination.write(json.dumps(bindings, indent=2) + "\n")
+            replace_file(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _safe_ref(ref: dict[str, Any]) -> dict[str, Any]:
