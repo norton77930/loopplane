@@ -136,6 +136,7 @@ tools and normalizes their output.
 - `reduce_outputs` — reduce/truncate outputs to budget.
 - `DEFAULT_CALL_TIMEOUT_SECONDS` — default per-call timeout.
 - `DEFAULT_OUTPUT_LIMIT_BYTES` — default output size limit.
+- `WORKSPACE_NOT_BOUND_REASON` — the fixed, path-free denial for a workspace-bound-only tool on a run with no bound workspace folder (unit 095).
 
 ### `loopplane.tools`
 

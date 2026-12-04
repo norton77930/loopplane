@@ -296,7 +296,7 @@
     },
     "resume_session": {
       "async": false,
-      "signature": "(self, session_id: 'str', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None) -> 'AsyncIterator[Session]'"
+      "signature": "(self, session_id: 'str', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, workspace_bound: 'bool' = False) -> 'AsyncIterator[Session]'"
     },
     "retrieve_artifact": {
       "async": false,
@@ -316,7 +316,7 @@
     },
     "session": {
       "async": false,
-      "signature": "(self, on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, model: 'str | None' = None) -> 'AsyncIterator[Session]'"
+      "signature": "(self, on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, model: 'str | None' = None, workspace_bound: 'bool' = False) -> 'AsyncIterator[Session]'"
     },
     "session_cost": {
       "async": false,

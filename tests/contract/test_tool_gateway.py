@@ -7,17 +7,20 @@ that no execution path exists outside the Gateway (SC-002).
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import anyio
 import pytest
 
-from loopplane.approval import PolicyDeny, PolicyVerdict
+from loopplane.approval import HumanApproval, PolicyAllow, PolicyDeny, PolicyVerdict
+from loopplane.approval.interactions import InteractionBroker
 from loopplane.context import RunContext
-from loopplane.errors import NormalizedError
+from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events import EventSequencer, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
-from loopplane.gateway import ToolGateway
+from loopplane.gateway import WORKSPACE_NOT_BOUND_REASON, ToolGateway
+from loopplane.gateway.spi import AdapterOutput
 from loopplane.model import (
     OutputBlock,
     TextBlock,
@@ -273,6 +276,215 @@ async def test_raw_internal_errors_never_cross_the_boundary(tmp_path: Path) -> N
 
     assert result.outcome == "failure"
     assert isinstance(result.error, NormalizedError)
+
+
+class _TwoToolAdapter:
+    """A minimal adapter describing tools by name (095 workspace-bound tools).
+
+    Records every invocation so a test can prove a denied call never ran."""
+
+    def __init__(self, *names: str, concurrency_safe: bool = False) -> None:
+        self._names = names
+        self._concurrency_safe = concurrency_safe
+        self.invoked: list[str] = []
+
+    def describe(self) -> list[ToolDescriptor]:
+        return [
+            ToolDescriptor(
+                name=name,
+                description=name,
+                input_schema={"type": "object", "properties": {}},
+                concurrency_safe=self._concurrency_safe,
+            )
+            for name in self._names
+        ]
+
+    async def invoke(
+        self, name: str, call_input: dict[str, object], context: RunContext
+    ) -> AsyncIterator[AdapterOutput]:
+        self.invoked.append(name)
+        yield TextBlock(text=name)
+
+    async def shutdown(self) -> None:
+        return None
+
+
+def _names(descriptors: list[ToolDescriptor]) -> list[str]:
+    return [descriptor.name for descriptor in descriptors]
+
+
+def _bound_context(tmp_path: Path, *, workspace_bound: bool) -> RunContext:
+    return RunContext(
+        session_id="session-1", working_scope=tmp_path, workspace_bound=workspace_bound
+    )
+
+
+def _call(name: str, call_id: str = "c1") -> ToolCallRequest:
+    return ToolCallRequest(call_id=call_id, tool_name=name, input={})
+
+
+def test_workspace_bound_only_tools_are_left_out_only_for_an_unbound_listing() -> None:
+    """095 FR-002/FR-022/FR-023: an adapter registered with
+    ``workspace_bound_only=True`` marks every tool it describes.
+    ``descriptors_for(workspace_bound=False)`` leaves marked tools out;
+    ``descriptors()`` is unchanged and lists everything."""
+    gateway = ToolGateway()
+
+    async def handler(
+        call_input: dict[str, object], context: RunContext
+    ) -> list[OutputBlock]:
+        return [TextBlock(text="ran")]
+
+    gateway.register(_descriptor("plain-handler"), handler)
+    gateway.register_adapter(_TwoToolAdapter("plain-a"))
+    gateway.register_adapter(
+        _TwoToolAdapter("bound-read", "bound-write"), workspace_bound_only=True
+    )
+
+    everything = ["plain-handler", "plain-a", "bound-read", "bound-write"]
+    assert _names(gateway.descriptors()) == everything
+    assert _names(gateway.descriptors_for(workspace_bound=True)) == everything
+    assert _names(gateway.descriptors_for(workspace_bound=False)) == [
+        "plain-handler",
+        "plain-a",
+    ]
+
+
+async def test_descriptors_for_keeps_principal_scoped_tools() -> None:
+    gateway = ToolGateway()
+    gateway.register_adapter(_TwoToolAdapter("plain-a"))
+    gateway.register_adapter(_TwoToolAdapter("bound-a"), workspace_bound_only=True)
+    await gateway.replace_scoped_adapter("alice", "a1", _TwoToolAdapter("scoped-a"))
+
+    assert _names(gateway.descriptors_for("alice", workspace_bound=False)) == [
+        "plain-a",
+        "scoped-a",
+    ]
+    assert gateway.descriptors_for(
+        "alice", workspace_bound=True
+    ) == gateway.descriptors("alice")
+
+
+async def test_scoped_adapter_cannot_take_a_marked_shared_name() -> None:
+    gateway = ToolGateway()
+    gateway.register_adapter(_TwoToolAdapter("bound-a"), workspace_bound_only=True)
+
+    with pytest.raises(ValueError, match="conflicts with shared registry"):
+        await gateway.replace_scoped_adapter("alice", "a1", _TwoToolAdapter("bound-a"))
+
+
+async def test_marked_call_is_denied_on_an_unbound_run_with_the_default_decider(
+    tmp_path: Path,
+) -> None:
+    """095 ADR 0023 D3: the gateway itself enforces the mark; no decider is
+    needed for an unbound run to be refused."""
+    gateway = ToolGateway()
+    adapter = _TwoToolAdapter("bound-write")
+    gateway.register_adapter(adapter, workspace_bound_only=True)
+    sink = _Collector()
+
+    [denied] = await gateway.execute_batch(
+        [_call("bound-write")],
+        parallel=False,
+        context=_bound_context(tmp_path, workspace_bound=False),
+        emitter=_emitter(sink),
+    )
+
+    assert denied.outcome == "failure"
+    assert denied.error is not None
+    assert denied.error.category == ErrorCategory.POLICY_DENIAL
+    assert denied.error.reason == WORKSPACE_NOT_BOUND_REASON
+    assert str(tmp_path) not in denied.error.reason
+    assert adapter.invoked == []
+    assert "approval-requested" not in sink.types
+
+    [ran] = await gateway.execute_batch(
+        [_call("bound-write", "c2")],
+        parallel=False,
+        context=_bound_context(tmp_path, workspace_bound=True),
+        emitter=_emitter(_Collector()),
+    )
+    assert ran.outcome == "success"
+    assert adapter.invoked == ["bound-write"]
+
+
+async def test_unbound_denial_precedes_the_decider(tmp_path: Path) -> None:
+    consulted: list[str] = []
+
+    async def spy(
+        call: ToolCallRequest,
+        descriptor: ToolDescriptor,
+        context: RunContext,
+        emitter: EventEmitter,
+    ) -> PolicyVerdict:
+        consulted.append(call.tool_name)
+        return PolicyAllow()
+
+    gateway = ToolGateway(decide=spy)
+    gateway.register_adapter(_TwoToolAdapter("bound-write"), workspace_bound_only=True)
+    gateway.register_adapter(_TwoToolAdapter("plain-a"))
+    context = _bound_context(tmp_path, workspace_bound=False)
+
+    results = await gateway.execute_batch(
+        [_call("bound-write"), _call("plain-a", "c2")],
+        parallel=False,
+        context=context,
+        emitter=_emitter(_Collector()),
+    )
+
+    assert [result.outcome for result in results] == ["failure", "success"]
+    # The marked call never reached the decider; the unmarked one took the old path.
+    assert consulted == ["plain-a"]
+
+
+async def test_unbound_denial_precedes_any_approval_request(tmp_path: Path) -> None:
+    gateway = ToolGateway(decide=HumanApproval())
+    adapter = _TwoToolAdapter("bound-write")
+    gateway.register_adapter(adapter, workspace_bound_only=True)
+    sink = _Collector()
+    emitter = _emitter(sink)
+    broker = InteractionBroker(emitter=emitter)
+    broker.attach_reviewer()
+    context = _bound_context(tmp_path, workspace_bound=False)
+    context.interactions = broker
+
+    # Without the gateway check this would park on a reviewer forever.
+    with anyio.fail_after(5):
+        [result] = await gateway.execute_batch(
+            [_call("bound-write")], parallel=False, context=context, emitter=emitter
+        )
+
+    assert result.error is not None
+    assert result.error.reason == WORKSPACE_NOT_BOUND_REASON
+    assert "approval-requested" not in sink.types
+    assert adapter.invoked == []
+
+
+async def test_a_denied_marked_call_does_not_stop_its_parallel_batch(
+    tmp_path: Path,
+) -> None:
+    gateway = ToolGateway()
+    marked = _TwoToolAdapter("bound-read", concurrency_safe=True)
+    plain = _TwoToolAdapter("plain-a", "plain-b", concurrency_safe=True)
+    gateway.register_adapter(marked, workspace_bound_only=True)
+    gateway.register_adapter(plain)
+
+    results = await gateway.execute_batch(
+        [_call("plain-a", "c1"), _call("bound-read", "c2"), _call("plain-b", "c3")],
+        parallel=True,
+        context=_bound_context(tmp_path, workspace_bound=False),
+        emitter=_emitter(_Collector()),
+    )
+
+    assert [(r.call_id, r.outcome) for r in results] == [
+        ("c1", "success"),
+        ("c2", "failure"),
+        ("c3", "success"),
+    ]
+    assert results[1].error is not None
+    assert results[1].error.reason == WORKSPACE_NOT_BOUND_REASON
+    assert marked.invoked == []
+    assert sorted(plain.invoked) == ["plain-a", "plain-b"]
 
 
 def test_no_execution_path_outside_the_gateway() -> None:

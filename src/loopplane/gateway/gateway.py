@@ -50,6 +50,12 @@ ArtifactHandoff = Callable[
 DEFAULT_CALL_TIMEOUT_SECONDS = 60.0
 DEFAULT_OUTPUT_LIMIT_BYTES = 64 * 1024  # research A3
 
+# 095 (ADR 0023 D3): the denial for a workspace-bound-only tool on a run with no
+# explicitly bound workspace folder. One fixed sentence that names no path.
+WORKSPACE_NOT_BOUND_REASON = (
+    "This tool needs a workspace folder bound to the conversation."
+)
+
 
 async def allow_all(
     call: ToolCallRequest,
@@ -101,7 +107,7 @@ class _ManagedAdapterEntry:
 
 
 class _RegisteredTool:
-    __slots__ = ("adapter", "descriptor", "managed")
+    __slots__ = ("adapter", "descriptor", "managed", "workspace_bound_only")
 
     def __init__(
         self,
@@ -109,10 +115,13 @@ class _RegisteredTool:
         adapter: ToolAdapter,
         *,
         managed: _ManagedAdapterEntry | None = None,
+        workspace_bound_only: bool = False,
     ) -> None:
         self.descriptor = descriptor
         self.adapter = adapter
         self.managed = managed
+        # 095 (ADR 0023 D3/D8): offered only to runs with a bound workspace.
+        self.workspace_bound_only = workspace_bound_only
 
 
 class ToolGateway:
@@ -141,11 +150,26 @@ class ToolGateway:
     def register(self, descriptor: ToolDescriptor, handler: ToolHandler) -> None:
         self._add(descriptor, _HandlerAdapter(descriptor, handler))
 
-    def register_adapter(self, adapter: ToolAdapter) -> None:
-        for descriptor in adapter.describe():
-            self._add(descriptor, adapter)
+    def register_adapter(
+        self, adapter: ToolAdapter, *, workspace_bound_only: bool = False
+    ) -> None:
+        """Register every tool the adapter describes.
 
-    def _add(self, descriptor: ToolDescriptor, adapter: ToolAdapter) -> None:
+        ``workspace_bound_only`` (095; ADR 0023 D3/D8) marks each of those
+        tools: ``descriptors_for(workspace_bound=False)`` leaves them out, and a
+        call on a run whose ``RunContext.workspace_bound`` is false is denied
+        before the decider. Omitted, the tools are unmarked, as before.
+        """
+        for descriptor in adapter.describe():
+            self._add(descriptor, adapter, workspace_bound_only=workspace_bound_only)
+
+    def _add(
+        self,
+        descriptor: ToolDescriptor,
+        adapter: ToolAdapter,
+        *,
+        workspace_bound_only: bool = False,
+    ) -> None:
         if descriptor.name in self._registry:
             raise ValueError(f"tool already registered: {descriptor.name}")
         if any(
@@ -154,7 +178,9 @@ class ToolGateway:
             raise ValueError(
                 f"tool already registered in a scoped registry: {descriptor.name}"
             )
-        self._registry[descriptor.name] = _RegisteredTool(descriptor, adapter)
+        self._registry[descriptor.name] = _RegisteredTool(
+            descriptor, adapter, workspace_bound_only=workspace_bound_only
+        )
 
     def descriptors(self, principal_id: str | None = None) -> list[ToolDescriptor]:
         descriptors = [tool.descriptor for tool in self._registry.values()]
@@ -164,6 +190,31 @@ class ToolGateway:
                 for tool in self._scoped_registry.get(principal_id, {}).values()
             )
         return descriptors
+
+    def descriptors_for(
+        self, principal_id: str | None = None, *, workspace_bound: bool
+    ) -> list[ToolDescriptor]:
+        """The tools offered to one run (095; ADR 0023 D8).
+
+        Lists ``self.descriptors(principal_id)``, so a subclass override of
+        ``descriptors`` is honoured. When ``workspace_bound`` is false, tools
+        registered with ``workspace_bound_only=True`` are left out; the order of
+        the rest is unchanged.
+        """
+        descriptors = self.descriptors(principal_id)
+        if workspace_bound:
+            return descriptors
+        return [
+            descriptor
+            for descriptor in descriptors
+            if not self._is_workspace_bound_only(descriptor.name)
+        ]
+
+    def _is_workspace_bound_only(self, tool_name: str) -> bool:
+        # Scoped tools cannot be marked, and a scoped name never shadows a
+        # shared one (both registration paths refuse the collision).
+        tool = self._registry.get(tool_name)
+        return tool is not None and tool.workspace_bound_only
 
     def is_concurrency_safe(
         self, tool_name: str, principal_id: str | None = None
@@ -386,7 +437,17 @@ class ToolGateway:
                 NormalizedError(category=ErrorCategory.VALIDATION, reason=problem),
             ), elapsed()
 
-        # Stage 3: decide (FR-023; contracts/approval.md).
+        # Stage 3: decide (FR-023; contracts/approval.md). A workspace-bound-only
+        # tool on an unbound run is refused first (095; ADR 0023 D3), before the
+        # decider and so before any approval request. Unmarked tools skip this.
+        if tool.workspace_bound_only and not context.workspace_bound:
+            return self._failure(
+                call,
+                NormalizedError(
+                    category=ErrorCategory.POLICY_DENIAL,
+                    reason=WORKSPACE_NOT_BOUND_REASON,
+                ),
+            ), elapsed()
         verdict = await self._decide(call, tool.descriptor, context, emitter)
         if isinstance(verdict, PolicyDeny):
             return self._failure(

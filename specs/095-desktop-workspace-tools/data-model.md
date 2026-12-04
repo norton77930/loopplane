@@ -29,8 +29,8 @@ written to the session approval memory, whatever scope the answer carries.
 
 - `RunContext.workspace_bound: bool`, default `False`.
 - Set by the host caller at session open and at every resume, and again before a submit when the conversation's workspace changed since the last one. Not stored.
-- `True` only when the desktop resolved a workspace for the session. A fallback scope never sets it.
-- Read in two places: the descriptor listing (tools left out when `False`) and the decide policy (call denied when `False`).
+- `True` only when the desktop resolved a workspace for the session. A fallback scope never sets it: the host refuses `True` without a `working_scope`. One-shot runs, forked sessions and child hosts are always `False`.
+- Read in two places, both in the gateway: `descriptors_for` (marked tools left out when `False`) and the decide stage (marked call denied when `False`).
 
 ## Pending request
 

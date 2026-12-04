@@ -338,10 +338,17 @@ class LoopPlaneHost:
         working_scope: Path | None = None,
         principal_id: str | None = None,
         model: str | None = None,
+        workspace_bound: bool = False,
     ) -> AsyncIterator[Session]:
         """Open an interactive round-trip: submit input, answer approvals and
-        questions, and cancel — over the Phase-1 controller (US3)."""
+        questions, and cancel — over the Phase-1 controller (US3).
 
+        ``workspace_bound`` (095; ADR 0023 D3): ``True`` only when the caller
+        explicitly bound a workspace folder; omitted, the session's runs are
+        offered no workspace-bound tool. Not checkpointed. ``True`` needs an
+        explicit ``working_scope``: the host fallback scope never grants tools."""
+
+        _require_bound_scope(workspace_bound, working_scope)
         self._enter_run()
         controller = self._assembled.controller
         sink = self._assembled.sink
@@ -356,6 +363,7 @@ class LoopPlaneHost:
                 working_scope=working_scope or self._working_scope,
                 principal_id=principal_id,
                 model=self._effective_model(model, principal_id),
+                workspace_bound=workspace_bound,
             )
             controller.attach_reviewer(session_id)
             self._bind(sink, controller, session_id, on_event, on_approval)
@@ -404,15 +412,20 @@ class LoopPlaneHost:
         on_approval: OnApproval | None = None,
         working_scope: Path | None = None,
         principal_id: str | None = None,
+        workspace_bound: bool = False,
     ) -> AsyncIterator[Session]:
         """Resume a durable session into an interactive ``Session`` handle (078 T022).
 
         Composes principal activation, controller resume (optional
         ``working_scope``), reviewer attachment, RunSink bind/replay, and the
         existing ``Session`` lifecycle. ``working_scope=None`` preserves
-        controller default (``Path.cwd()``).
+        controller default (``Path.cwd()``). ``workspace_bound`` (095) is not
+        restored from the checkpoint: omitted, the resumed runs are unbound.
+        ``True`` needs an explicit ``working_scope`` (the fallback never grants
+        tools).
         """
 
+        _require_bound_scope(workspace_bound, working_scope)
         self._enter_run()
         try:
             summary = next(
@@ -436,7 +449,11 @@ class LoopPlaneHost:
             )
             controller = self._assembled.controller
             sink = self._assembled.sink
-            await controller.resume(session_id, working_scope=working_scope)
+            await controller.resume(
+                session_id,
+                working_scope=working_scope,
+                workspace_bound=workspace_bound,
+            )
             controller.attach_reviewer(session_id)
             self._bind(sink, controller, session_id, on_event, on_approval)
             session = Session(controller, session_id, sink, self._config)
@@ -1015,6 +1032,13 @@ class LoopPlaneHost:
             )
 
         sink.bind(on_event, approval_relay=relay)
+
+
+def _require_bound_scope(workspace_bound: bool, working_scope: Path | None) -> None:
+    """095 (ADR 0023 D3): a bound session names its folder; the fallback scope
+    (the host's or the process's current directory) never grants tools."""
+    if workspace_bound and working_scope is None:
+        raise ValueError("workspace_bound=True requires an explicit working_scope")
 
 
 class Session:

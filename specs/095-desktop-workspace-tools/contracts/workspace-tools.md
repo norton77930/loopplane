@@ -11,9 +11,14 @@ Additive to the host API and to desktop RPC v1. Nothing existing changes meaning
   Omitted: the run is offered no workspace tool.
 - `ToolGateway.register_adapter(adapter, *, workspace_bound_only=False)`.
   Marks every tool the adapter describes. Omitted: unmarked, as before.
-- `ToolGateway.descriptors(principal_id=None, *, workspace_bound=None)`.
-  `None`: every registered tool, as before. `False`: bound-workspace-only tools
-  are left out. `True`: every registered tool.
+- `ToolGateway.descriptors(principal_id=None)` is unchanged.
+- `ToolGateway.descriptors_for(principal_id=None, *, workspace_bound)`.
+  Returns `descriptors(principal_id)`, without the marked tools when
+  `workspace_bound` is false. The loop uses it for every model request.
+- A marked tool called on a run that is not bound is denied by the gateway at
+  the start of the decide stage, before any policy or approval request.
+- `workspace_bound=True` with no `working_scope` is refused with an error.
+- One-shot `run`, forked sessions and child hosts are never bound.
 
 ## Tool outcomes
 

@@ -11,7 +11,7 @@ and of the states in [data-model.md](data-model.md).
 ## Automated checks
 
 ```sh
-uv run pytest tests/unit/test_workspace_tools_config.py tests/contract/test_tool_gateway.py tests/contract/test_import_matrix.py tests/contract/test_desktop_boundary.py tests/contract/test_tools_boundary.py -q
+uv run pytest tests/unit/test_workspace_tools_config.py tests/unit/test_workspace_bound_run.py tests/contract/test_tool_gateway.py tests/contract/test_import_matrix.py tests/contract/test_desktop_boundary.py tests/contract/test_tools_boundary.py -q
 uv run pytest tests/integration/test_desktop_sidecar.py tests/unit/test_desktop_interaction_methods.py tests/unit/test_desktop_backup.py -q
 npm --prefix apps/desktop run test -- --exclude '.build/**'
 ```
@@ -35,6 +35,7 @@ Each scenario starts the app with an empty profile.
 7. **Question.** Have the model ask a question with two options; answer. Expect the dialog to close within one second and the reply to use the answer.
 8. **Cancel with a dialog open.** Trigger a write, cancel. Expect no file, status cancelled within two seconds, and a reply to the next message.
 9. **Ten writes.** Ten runs with one approved write each in one launch. Expect ten completed runs.
+10. **Unbind after a tool, real provider.** With a real model provider configured, bind a folder, have the assistant read a file, unbind, and send a plain message. Expect a normal reply, not an error.
 
 Scenarios 1, 4 and 7 are captured in English with the light theme and in
 Traditional Chinese with the dark theme.

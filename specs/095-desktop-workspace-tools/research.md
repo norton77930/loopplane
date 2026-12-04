@@ -17,10 +17,11 @@ Findings come from reading the repository on 2026-12-04. Items marked
 
 ## R3 — Offering tools per run
 
-- Decision: `RunContext.workspace_bound`, an optional `workspace_bound` keyword on `ToolGateway.descriptors`, and a mark on the registered tools.
+- Decision: `RunContext.workspace_bound`, a mark on the registered tools, a new `ToolGateway.descriptors_for` that filters by the mark, and a denial inside the gateway's decide stage.
 - Rationale: `loop.py` `_assemble` calls `gateway.descriptors(principal_id)`; the list is per host plus per principal. Plan mode (038) does not filter descriptors, it denies at the decide stage. `working_scope` is always set: an unbound desktop session gets the profile root, and the host otherwise falls back to the current directory, so the scope cannot tell a chosen folder from a fallback.
 - Alternatives considered: deny-only at the decide stage; a second host without tools. Both rejected by the maintainer on 2026-12-04 (ADR 0023).
-- The decide-stage denial is kept as well, so a missing filter cannot grant a tool.
+- The denial is inside the gateway, not in a composed policy: review of a first version showed that a marked tool on a gateway without the policy executed on an unbound run. A keyword on `descriptors` was dropped because a subclass overriding `descriptors` with the old signature would break.
+- **To verify with a real provider**: a conversation that used a tool and continues unbound sends tool-call history with no tool definitions. Whether the provider accepts that request is not shown by scripted-model tests.
 
 ## R4 — Permission rules
 

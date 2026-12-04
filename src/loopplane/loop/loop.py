@@ -175,6 +175,7 @@ class AgentLoop:
                     prompt,
                     context.output_schema,
                     context.principal_id,
+                    context.workspace_bound,
                 )
                 # Proactive compaction (spec 041) happens inside the synchronous
                 # `assemble`; if a summarizer is configured and a compaction just
@@ -190,6 +191,7 @@ class AgentLoop:
                         prompt,
                         context.output_schema,
                         context.principal_id,
+                        context.workspace_bound,
                     )
                 if (
                     self._budget_checker is not None
@@ -291,8 +293,12 @@ class AgentLoop:
         prompt: str,
         output_schema: dict[str, object] | None = None,
         principal_id: str | None = None,
+        workspace_bound: bool = False,
     ) -> ModelRequest:
-        tools = self._gateway.descriptors(principal_id)
+        # 095 (ADR 0023 D8): an unbound run is offered no workspace-bound tool.
+        tools = self._gateway.descriptors_for(
+            principal_id, workspace_bound=workspace_bound
+        )
         if self._assembler is None:
             return ModelRequest(
                 context=[

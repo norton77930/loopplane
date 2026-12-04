@@ -46,12 +46,16 @@ run could therefore never be answered. Nothing can raise one today.
   the renderer or by a request.
 - **D3 — Tools need an explicitly bound folder.** A run is offered the set
   only when the desktop profile bound a workspace folder to its session. The
-  fallback scope never grants tools. The run carries one boolean, set by the
-  host caller when it opens or resumes the session and not checkpointed. The
-  gateway leaves the set out of the descriptor list for a run without it, and
-  denies a call that arrives anyway at the decide stage. The maintainer chose
-  this on 2026-12-04 over offering the descriptors and denying every call, and
-  over a second tool-less host.
+  fallback scope never grants tools: the host refuses a bound session that
+  names no folder. The run carries one boolean, set by the host caller when it
+  opens or resumes the session and not checkpointed. The set is registered in
+  the gateway with a mark. For a run without the boolean the gateway leaves
+  marked tools out of what the model is offered, and the gateway itself denies
+  a marked call that arrives anyway, at the start of the decide stage, before
+  any policy or approval. The mark cannot be registered without that denial.
+  One-shot runs, forked sessions and child hosts are always unbound. The
+  maintainer chose this on 2026-12-04 over offering the descriptors and
+  denying every call, and over a second tool-less host.
 - **D4 — Confinement reuses the existing check.** Paths are resolved against
   the bound folder by the built-in tools' existing scope check. No second
   definition of "inside the folder" is added.
@@ -71,15 +75,20 @@ run could therefore never be answered. Nothing can raise one today.
 - **D7 — Backup and restore stay exclusive.** A run cannot start while backup
   or restore holds the lease, so no request can be pending then. D6 opens no
   path to a file change during that time.
-- **D8 — One additive runtime seam, no format change.** D3 adds three
-  optional arguments: one on gateway adapter registration that marks the set,
-  one on the gateway descriptor listing, and one on the host's session open
-  and resume. The loop passes the run's boolean at its existing descriptor
-  call. Omitted arguments behave as today. These are the only loop, gateway
-  and host API changes; the maintainer approved it on
-  2026-12-04. Event and checkpoint formats and the gateway stage order are
-  untouched. Desktop RPC changes are additive. Hosts that do not opt in behave
-  as before.
+- **D8 — A small additive runtime seam, no format change.** D3 adds exactly
+  this: an optional `workspace_bound_only` argument on gateway adapter
+  registration; one new gateway method, `descriptors_for`, that lists what a
+  run is offered by calling the existing listing and leaving marked tools out
+  for an unbound run; the denial of D3 inside the gateway's decide stage, whose fixed sentence
+  is an exported constant; an
+  optional `workspace_bound` argument on the host's and the controller's
+  session open and resume; and one in-memory boolean on the run context. The
+  loop calls the new method at its one listing call. The existing listing
+  method is unchanged, so a gateway subclass that overrides it keeps working.
+  The maintainer approved the seam on 2026-12-04 and this shape, after code
+  and architecture review of a first version, on the same day. Event and
+  checkpoint formats and the gateway stage order are untouched. Desktop RPC
+  changes are additive. Hosts that do not opt in behave as before.
 
 ## Alternatives rejected
 
@@ -112,6 +121,5 @@ run could therefore never be answered. Nothing can raise one today.
 - The 078 contract text still marks answer methods as mutating. That stays
   true: an answer can lead to a file change. What changes is which lease
   admission it uses. A wording amendment to 078 is the maintainer's call.
-- Open for the plan: the exact shape of the workspace-tools setting; how a
-  session's "explicitly bound" state reaches the decide stage; limits on file
-  size and on the part of a change a dialog shows.
+- Open for the plan: the exact shape of the workspace-tools setting; limits on
+  file size and on the part of a change a dialog shows.
