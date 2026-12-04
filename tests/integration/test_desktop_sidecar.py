@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -451,6 +452,10 @@ async def test_serve_rpc_cancels_a_streaming_run_and_answers_the_follow_up(
                 "interaction.submit",
                 {"mutation_id": "m4", "subscription_id": subscription, "prompt": "hi"},
             )
+        # Input closes only after the follow-up is answered: closing it while a
+        # run is in flight cancels that run (095).
+        while not answered("again"):
+            await anyio.sleep(0.01)
         return None
 
     read_line.calls = 0  # type: ignore[attr-defined]
@@ -1140,8 +1145,14 @@ def _script(*turns: str | tuple[str, str, dict]) -> list:
     return script
 
 
-def _desktop_rig(tmp_path: Path, *turns: str | tuple[str, str, dict]):  # type: ignore[no-untyped-def]
-    """Compose the sidecar as ``bridge.main`` does, with a recording scripted model."""
+def _desktop_rig(  # type: ignore[no-untyped-def]
+    tmp_path: Path,
+    *turns: str | tuple[str, str, dict],
+    wrap_writer: Callable[[Callable[[dict], None]], Callable[[dict], None]]
+    | None = None,
+):
+    """Compose the sidecar as ``bridge.main`` does, with a recording scripted model.
+    ``wrap_writer`` replaces the frame writer (given the recording one)."""
 
     from loopplane.model import ScriptedModel
 
@@ -1158,10 +1169,11 @@ def _desktop_rig(tmp_path: Path, *turns: str | tuple[str, str, dict]):  # type: 
     host = owner.attach_host(config)
     state = owner.ensure_profile_state()
     frames: list[dict] = []
+    write_frame = frames.append if wrap_writer is None else wrap_writer(frames.append)
     dispatcher = bridge.build_rpc_dispatcher(
         host,
         working_scope=owner.profile_root,
-        write_frame=frames.append,
+        write_frame=write_frame,
         profile_state=state,
         mutation_lease=owner.mutation_lease,
         principal_id=state.principal_id,
@@ -1169,7 +1181,12 @@ def _desktop_rig(tmp_path: Path, *turns: str | tuple[str, str, dict]):  # type: 
         runtime_owner=owner,
     )
     return SimpleNamespace(
-        owner=owner, model=model, frames=frames, dispatcher=dispatcher
+        owner=owner,
+        model=model,
+        frames=frames,
+        dispatcher=dispatcher,
+        write_frame=write_frame,
+        host=host,
     )
 
 
@@ -1193,14 +1210,20 @@ def _tool_names(request: object) -> set[str]:
 
 
 async def _drive(
-    rig: SimpleNamespace, steps: list[tuple], *, deadline: float = 30
+    rig: SimpleNamespace,
+    steps: list[tuple],
+    *,
+    deadline: float = 30,
+    eof_when: Callable[[list[dict]], bool] | None = None,
 ) -> None:
     """Send each (id, method, params) through ``serve_rpc`` once the previous
     request is answered, as the renderer awaits each call. ``params`` may be a
     callable, evaluated when its frame is sent. A step with a fourth element,
     a predicate over the frames so far, is sent once that predicate holds
     instead of after the previous answer (a frame sent while a call is still in
-    flight)."""
+    flight). Input closes once every frame sent is answered -- closing it
+    with a run in flight cancels that run -- or once ``eof_when`` holds (the
+    parent going away while a call is still in flight)."""
 
     import anyio
 
@@ -1213,6 +1236,10 @@ async def _drive(
     def ready() -> bool:
         if pending and len(pending[0]) == 4:
             return bool(pending[0][3](rig.frames))
+        if not pending:
+            if eof_when is not None:
+                return bool(eof_when(rig.frames))
+            return all(answered(req_id) for req_id in sent)
         return not sent or answered(sent[-1])
 
     async def read_line() -> str | None:
@@ -1234,7 +1261,7 @@ async def _drive(
     try:
         with anyio.fail_after(deadline):
             await bridge.serve_rpc(
-                rig.dispatcher, read_line, write_frame=rig.frames.append
+                rig.dispatcher, read_line, write_frame=rig.write_frame
             )
     finally:
         rig.owner.release()
@@ -1907,3 +1934,301 @@ async def test_serve_rpc_keeps_driving_the_run_when_a_frame_beside_it_fails() ->
         await bridge.serve_rpc(_Dispatcher(), read_line, write_frame=frames.append)
 
     assert [frame["id"] for frame in frames] == ["run"]
+
+
+# --- 095: quitting while a run waits for the person ---
+
+
+def _open_bound_and_submit(frames: list[dict], folder: Path, prompt: str) -> list:
+    return [
+        ("init", "initialize", _initialize_params()),
+        ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+        (
+            "open",
+            "session.createInteractive",
+            lambda: {
+                "mutation_id": "m2",
+                "workspace_id": _result(frames, "bind")["workspace"]["id"],
+            },
+        ),
+        (
+            "run",
+            "interaction.submit",
+            lambda: {
+                "mutation_id": "m3",
+                "subscription_id": _result(frames, "open")["subscription_id"],
+                "prompt": prompt,
+            },
+        ),
+    ]
+
+
+def _closed_reasons(frames: list[dict]) -> list[str]:
+    return [
+        frame["params"]["reason"]
+        for frame in frames
+        if frame.get("method") == "runtime.subscriptionClosed"
+    ]
+
+
+async def test_input_closing_while_an_approval_is_pending_ends_the_run_and_tears_down(
+    tmp_path: Path,
+) -> None:
+    """At stdin EOF a pending approval is resolved as not allowed, the submit is
+    answered and teardown runs. RED before the fix: the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        _open_bound_and_submit(frames, folder, "Write out.txt"),
+        eof_when=_requested("approval-requested"),
+        deadline=10,
+    )
+
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    [resolved] = _events(frames, "approval-resolved")
+    assert resolved["payload"]["decision"] == "deny"
+    assert not (folder / "out.txt").exists()
+    assert _closed_reasons(frames) == ["shutdown"]
+
+
+async def test_shutdown_while_an_approval_is_pending_ends_the_run_then_shuts_down(
+    tmp_path: Path,
+) -> None:
+    """``system.shutdown`` sent while the submit waits on an approval: the run is
+    cancelled, the submit is answered first, then shutdown answers ok. RED before
+    the fix: the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            (
+                "bye",
+                "system.shutdown",
+                {"mutation_id": "m4"},
+                _requested("approval-requested"),
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    assert _result(frames, "bye") == {"ok": True}
+    assert _answered_before(frames, "run", "bye")
+    [resolved] = _events(frames, "approval-resolved")
+    assert resolved["payload"]["decision"] == "deny"
+    assert not (folder / "out.txt").exists()
+    assert _closed_reasons(frames) == ["shutdown"]
+
+
+async def test_a_submit_queued_behind_the_cancelled_run_is_refused_not_started(
+    tmp_path: Path,
+) -> None:
+    """Frames keep their order at shutdown: a submit queued behind the run that
+    shutdown cancels is answered "shutting down" and never reaches the model."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "and again",
+                },
+                _requested("approval-requested"),
+            ),
+            ("bye", "system.shutdown", {"mutation_id": "m5"}, lambda _frames: True),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    refused = _error(frames, "again")
+    assert refused["error"]["data"]["messageKey"] == "desktop.error.shutting_down"
+    assert _result(frames, "bye") == {"ok": True}
+    ids = [frame.get("id") for frame in frames if frame.get("id")]
+    assert ids.index("run") < ids.index("again") < ids.index("bye")
+    assert len(rig.model.requests) == 1
+
+
+async def test_input_closing_while_a_question_is_pending_ends_the_run_unanswered(
+    tmp_path: Path,
+) -> None:
+    """At stdin EOF a pending question is left unanswered and the run ends. RED
+    before the fix: the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        (
+            "q1",
+            "ask_user",
+            {"questions": [{"text": "Which colour?", "options": ["teal", "red"]}]},
+        ),
+        "noted",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        _open_bound_and_submit(frames, folder, "Ask me"),
+        eof_when=_requested("question-asked"),
+        deadline=10,
+    )
+
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    assert _events(frames, "question-answered") == []
+    assert _closed_reasons(frames) == ["shutdown"]
+
+
+async def test_input_closing_with_no_run_in_flight_tears_down_as_before(
+    tmp_path: Path,
+) -> None:
+    """The plain case is unchanged: the run already ended, EOF tears down."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, "plain reply")
+    frames = rig.frames
+
+    await _drive(rig, _open_bound_and_submit(frames, folder, "hi"), deadline=10)
+
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert _closed_reasons(frames) == ["shutdown"]
+    states = [
+        frame["params"]["state"]
+        for frame in frames
+        if frame.get("method") == "runtime.state"
+    ]
+    assert states == ["opened", "draining"]
+
+
+# --- 095: teardown when the parent has stopped reading ---
+
+
+def _pipe_writer(reader_gone: dict[str, bool]):  # type: ignore[no-untyped-def]
+    """A ``SerializedWriter`` over a pipe whose reader can go away: every write
+    after that fails as Windows reports a closed pipe (``EINVAL``)."""
+
+    def wrap(record: Callable[[dict], None]) -> Callable[[dict], None]:
+        from protocol import SerializedWriter  # the rig has put it on sys.path
+
+        def write_bytes(frame: bytes) -> None:
+            if reader_gone["value"]:
+                raise OSError(22, "Invalid argument")
+            record(json.loads(frame))
+
+        return SerializedWriter(write_bytes).write_obj
+
+    return wrap
+
+
+def _count_host_closes(monkeypatch: pytest.MonkeyPatch, host: object) -> dict[str, int]:
+    from loopplane.host import LoopPlaneHost
+
+    closes = {"count": 0}
+    original = LoopPlaneHost.aclose
+
+    async def counted(target: LoopPlaneHost) -> None:
+        if target is host:
+            closes["count"] += 1
+        await original(target)
+
+    monkeypatch.setattr(LoopPlaneHost, "aclose", counted)
+    return closes
+
+
+async def test_teardown_finishes_when_the_parent_stopped_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fault B: the parent's reader is gone before input ends, so teardown's
+    first notification fails. Every step still runs, and a second teardown does
+    nothing. RED before the fix: the write error escapes and the Host stays
+    open."""
+
+    reader_gone = {"value": False}
+    rig = _desktop_rig(tmp_path, "plain", wrap_writer=_pipe_writer(reader_gone))
+    closes = _count_host_closes(monkeypatch, rig.host)
+
+    def parent_gone_after_open(frames: list[dict]) -> bool:
+        if any(frame.get("id") == "open" for frame in frames):
+            reader_gone["value"] = True
+        return reader_gone["value"]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+        ],
+        eof_when=parent_gone_after_open,
+        deadline=10,
+    )
+
+    assert closes["count"] == 1
+    await rig.dispatcher.aclose()  # the entrypoint's own finally calls it again
+    assert closes["count"] == 1
+
+
+async def test_a_failing_teardown_step_does_not_stop_the_later_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real step failure is reported, the steps after it still run, and the
+    retry the entrypoint makes runs the failed step again. RED before the fix:
+    the Host is never closed."""
+
+    rig = _desktop_rig(tmp_path)
+    import methods.capability as capability  # the rig has put it on sys.path
+
+    closes = _count_host_closes(monkeypatch, rig.host)
+    capability_closes = {"count": 0}
+
+    async def fail_first_close(_self: object) -> None:
+        capability_closes["count"] += 1
+        if capability_closes["count"] == 1:
+            raise RuntimeError("capability close failed")
+
+    monkeypatch.setattr(capability.CapabilityMethods, "aclose", fail_first_close)
+
+    try:
+        with pytest.raises(RuntimeError, match="capability close failed"):
+            await rig.dispatcher.aclose()
+        assert closes["count"] == 1
+
+        await rig.dispatcher.aclose()
+        assert capability_closes["count"] == 2
+        assert closes["count"] == 1
+    finally:
+        rig.owner.release()

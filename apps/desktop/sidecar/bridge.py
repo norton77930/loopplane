@@ -149,6 +149,20 @@ async def serve_rpc(
         }
     )
 
+    # The connection closing -- input ends, or a ``system.shutdown`` frame
+    # arrives -- must not wait on a person who has gone: the submit in flight
+    # may be parked on an approval or question with no deadline, and every
+    # later frame, ``system.shutdown`` included, queues behind it. So the reader
+    # stops the run as soon as it sees either, and the frames keep their order:
+    # the cancelled submit answers, frames queued behind it are answered in turn
+    # (a queued submit is refused rather than started), then ``system.shutdown``
+    # or the teardown at input end runs (095).
+    stop_runs = getattr(dispatcher, "stop_runs", None)
+
+    def stop() -> None:
+        if callable(stop_runs):
+            stop_runs()
+
     async def answer(raw: bytes | bytearray | str) -> None:
         for msg in await handle_frame(raw):
             emit(msg)
@@ -185,11 +199,15 @@ async def serve_rpc(
                 while True:
                     line = await read_line()
                     if line is None:
+                        stop()
                         break
                     raw = line if isinstance(line, (bytes, bytearray)) else line
                     if isinstance(raw, str) and not raw.strip():
                         continue
-                    if submit_running and _frame_method(raw) in beside_submit:
+                    method = _frame_method(raw)
+                    if method == "system.shutdown":
+                        stop()
+                    if submit_running and method in beside_submit:
                         tasks.start_soon(answer_beside, raw)
                         continue
                     await send.send(raw)
@@ -199,6 +217,50 @@ async def serve_rpc(
             result = teardown()
             if result is not None:
                 await result
+
+
+def _failure_name(exc: BaseException) -> str:
+    """Exception type names only: messages can carry paths or secrets."""
+
+    if isinstance(exc, BaseExceptionGroup):
+        names = dict.fromkeys(_failure_name(inner) for inner in exc.exceptions)
+        return ",".join(names)
+    return type(exc).__name__
+
+
+async def serve_desktop_connection(
+    dispatcher: object,
+    read_line: ReadLine,
+    *,
+    write_frame: WriteFrame,
+    release: Callable[[], None],
+) -> list[tuple[str, str]]:
+    """Serve one connection, tear down, then release the profile (095).
+
+    Each stage runs whatever the one before it did: a connection that ends on
+    a write error (the parent stopped reading) still tears down, and a teardown
+    that fails still reaches ``release``, which keeps its own rule of refusing
+    while a Host is open. Teardown is called again here even though
+    ``serve_rpc`` already ran it: a finished teardown makes that a no-op, and a
+    failed one gets its retry. Failures come back as ``(stage, type names)``.
+    """
+
+    failures: list[tuple[str, str]] = []
+    try:
+        await serve_rpc(dispatcher, read_line, write_frame=write_frame)
+    except Exception as exc:
+        failures.append(("connection", _failure_name(exc)))
+    finally:
+        try:
+            await dispatcher.aclose()  # type: ignore[attr-defined]
+        except Exception as exc:
+            failures.append(("teardown", _failure_name(exc)))
+        finally:
+            try:
+                release()
+            except Exception as exc:
+                failures.append(("release", _failure_name(exc)))
+    return failures
 
 
 def bootstrap_desktop_owner(profile_root: Path) -> DesktopRuntimeOwner:
@@ -325,6 +387,7 @@ def build_rpc_dispatcher(
     )
     notifications: list[dict] = []
     shutting_down = {"value": False}
+    tearing_down = {"value": False}
     dispatcher: Dispatcher | None = None
 
     async def emit_notification(method: str, payload: dict) -> None:
@@ -333,11 +396,21 @@ def build_rpc_dispatcher(
         if dispatcher is None:
             raise RuntimeError("dispatcher notification before composition")
         frame = dispatcher.next_notification(method, payload)
-        if write_frame is not None:
-            write_frame(frame)
-            return
-        if write_line is not None:
-            write_line(json.dumps(frame, separators=(",", ":")))
+        try:
+            if write_frame is not None:
+                write_frame(frame)
+                return
+            if write_line is not None:
+                write_line(json.dumps(frame, separators=(",", ":")))
+                return
+        except Exception:
+            # During teardown the parent may already have stopped reading (it
+            # quits once stdout ends or the process exits). A notice nobody can
+            # read must not stop the Host closing or the profile being released,
+            # so it is dropped, and so is every later one (095).
+            if not tearing_down["value"]:
+                raise
+            shutting_down["value"] = True
             return
         notifications.append(frame)
 
@@ -492,19 +565,37 @@ def build_rpc_dispatcher(
     torn_down = {"value": False}
 
     async def teardown() -> None:
+        # Every step is attempted even when an earlier one fails, so one fault
+        # cannot leave the Host open and the profile held until the process is
+        # killed; the first failure is raised afterwards. Teardown counts as
+        # done only once every step succeeded: a later call (the entrypoint's
+        # own ``finally``) retries, and each step is safe to repeat -- the
+        # handover closes only the Hosts it has not closed yet (095).
         if torn_down["value"]:
             return
-        await lease.shutdown()
-        await capability_methods.aclose()
+        tearing_down["value"] = True
+        failures: list[Exception] = []
+
+        async def step(action: Callable[[], Awaitable[None] | None]) -> None:
+            try:
+                result = action()
+                if result is not None:
+                    await result
+            except Exception as exc:
+                failures.append(exc)
+
+        await step(methods.stop_for_shutdown)
+        await step(lease.shutdown)
+        await step(capability_methods.aclose)
         shutting_down["value"] = True
         if backup_methods is not None:
-            backup_methods.shutdown()
+            await step(backup_methods.shutdown)
         if handover is not None:
-            await handover.aclose()
+            await step(handover.aclose)
         elif on_shutdown is not None:
-            result = on_shutdown()
-            if result is not None:
-                await result
+            await step(on_shutdown)
+        if failures:
+            raise failures[0]
         torn_down["value"] = True
 
     async def system_shutdown(_params: dict) -> dict:
@@ -526,6 +617,7 @@ def build_rpc_dispatcher(
         },
     )
     dispatcher.aclose = teardown
+    dispatcher.stop_runs = methods.stop_for_shutdown
     return dispatcher
 
 
@@ -866,9 +958,26 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
     async def read_line() -> str | None:
         return await anyio.to_thread.run_sync(sys.stdin.readline) or None
 
+    parent_gone = {"value": False}
+
     def write_bytes(frame: bytes) -> None:
-        sys.stdout.buffer.write(frame)
-        sys.stdout.buffer.flush()
+        try:
+            sys.stdout.buffer.write(frame)
+            sys.stdout.buffer.flush()
+        except OSError:
+            # The parent stopped reading (Windows reports EINVAL, POSIX EPIPE).
+            # Point stdout at the null device so the interpreter's exit flush of
+            # what is still buffered cannot fail too (exit status 120).
+            parent_gone["value"] = True
+            try:
+                null = os.open(os.devnull, os.O_WRONLY)
+                try:
+                    os.dup2(null, sys.stdout.fileno())
+                finally:
+                    os.close(null)
+            except (OSError, ValueError):
+                pass
+            raise
 
     try:
         from .protocol import SerializedWriter
@@ -893,15 +1002,25 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
     )
     dispatcher.state.initialized = True  # type: ignore[attr-defined]
 
-    async def _run_rpc() -> None:
-        try:
-            await serve_rpc(dispatcher, read_line, write_frame=writer.write_obj)
-        finally:
-            # Release profile ownership only after every retained Host closes.
-            await dispatcher.aclose()  # type: ignore[attr-defined]
-            owner.release()
+    async def _run_rpc() -> list[tuple[str, str]]:
+        # Release profile ownership only after every retained Host closes;
+        # ``owner.release`` itself refuses while one is still open.
+        return await serve_desktop_connection(
+            dispatcher,
+            read_line,
+            write_frame=writer.write_obj,
+            release=owner.release,
+        )
 
-    anyio.run(_run_rpc)
+    failures = anyio.run(_run_rpc)
+    if parent_gone["value"]:
+        # A parent that stopped reading ends the connection the way closing
+        # stdin does; only a teardown or release failure is a real fault.
+        failures = [failure for failure in failures if failure[0] != "connection"]
+    if failures:
+        for stage, names in failures:
+            sys.stderr.write(f"sidecar {stage} failed: {names}\n")
+        sys.exit(1)
 
 
 if __name__ == "__main__":  # pragma: no cover

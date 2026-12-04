@@ -75,6 +75,13 @@ _STATE = RpcError(
     retryable=False,
     message_key="desktop.error.invalid_state",
 )
+_SHUTTING_DOWN = RpcError(
+    code=-32005,
+    message="Shutting down",
+    category="invalid_state",
+    retryable=False,
+    message_key="desktop.error.shutting_down",
+)
 _RELINK = RpcError(
     code=-32006,
     message="Workspace relink required",
@@ -127,6 +134,7 @@ class InteractionMethods:
         # The mutation id each in-flight submit holds the profile lease under,
         # by subscription. Answers for that run are admitted under it (095).
         self._submit_mutations: dict[str, str] = {}
+        self._stopping = False
         if any(
             emitter is not None
             for emitter in (emit_event, emit_outcome, emit_state, emit_closed)
@@ -352,6 +360,8 @@ class InteractionMethods:
                     owner_pane_id=getattr(exc, "owner_pane_id", None),
                     owner_session_id=getattr(exc, "owner_session_id", None),
                 ) from exc
+            if self._stopping:
+                raise _SHUTTING_DOWN
             if sub.run_active:
                 raise _STATE
             sub.run_active = True
@@ -386,6 +396,23 @@ class InteractionMethods:
             }
         finally:
             self._release_mutation(mutation_id)
+
+    def stop_for_shutdown(self) -> None:
+        """End the run in flight because the connection is closing (095).
+
+        Cancels it exactly as ``interaction.cancel`` does -- a pending approval
+        resolves as not allowed and a pending question goes unanswered, so the
+        submit returns -- and refuses every submit from now on, so a submit
+        still queued behind it cannot start a run that would wait for a person
+        who has gone. Synchronous and idempotent: the reader loop calls it at
+        input end or on a ``system.shutdown`` frame, and teardown calls it again.
+        """
+
+        self._stopping = True
+        for subscription_id in list(self._submit_mutations):
+            sub = self._lease.get(subscription_id)
+            if sub is not None and sub.run_active:
+                sub.session.cancel()
 
     async def cancel(self, params: dict[str, Any]) -> dict[str, Any]:
         _require_mutation_id(params)
