@@ -64,6 +64,18 @@ Methods, parameters, results and error codes are unchanged. Behaviour added:
 - While backup or restore owns or reserved the profile mutation lease, answers
   are refused `-32004 busy`, as before.
 - `mutation_id` stays required on both methods.
+- `workspace.bind` and `workspace.relink` refuse a folder that is the desktop
+  profile folder, contains it or lies inside it, with the existing `-32602`
+  invalid-parameters error. The folder is compared by name and by file
+  identity, so another spelling of the same folder is refused as well.
+- A stored workspace that overlaps the profile does not open or resume a
+  session: `session.createInteractive`, `session.resumeInteractive` and
+  `workspace.revalidate` answer `-32006 workspace_relink_required`, and the
+  reference is listed as `relink_required` until it is relinked to a folder
+  that does not overlap. No refusal carries a path.
+- Not covered: a share or mounted volume whose root lies inside the profile,
+  and a network share that reports a different file identity for the same
+  folder.
 
 The 078 contract marks both methods as mutating. They remain so: an approval
 can lead to a file change. ADR 0023 D6 records the admission rule.

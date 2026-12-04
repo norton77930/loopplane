@@ -1454,6 +1454,231 @@ async def test_workspace_given_on_resume_applies_to_the_next_submit(
     assert tmp_path.name not in completed["c3"]["error"]["reason"]
 
 
+def _error(frames: list[dict], req_id: str) -> dict:
+    frame = next(frame for frame in frames if frame.get("id") == req_id)
+    assert "result" not in frame, frame
+    return frame
+
+
+def _poison_binding(rig: SimpleNamespace, workspace_id: str, folder: Path) -> None:
+    """Point a stored binding at ``folder``, as a binding made before the overlap
+    check existed (or whose folder came to hold the profile later) would."""
+
+    bindings = rig.owner.profile_root / "device-private" / "workspace-bindings.json"
+    data = json.loads(bindings.read_text(encoding="utf-8"))
+    data[workspace_id]["canonical_path"] = str(folder)
+    bindings.write_text(json.dumps(data), encoding="utf-8")
+
+
+async def test_relink_to_an_overlapping_folder_and_revalidate_are_refused(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    def poison_then_revalidate() -> dict:
+        _poison_binding(rig, workspace_id(), tmp_path)
+        return {"mutation_id": "m3", "workspace_id": workspace_id()}
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "relink",
+                "workspace.relink",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": workspace_id(),
+                    "path": str(tmp_path),
+                },
+            ),
+            ("revalidate", "workspace.revalidate", poison_then_revalidate),
+            ("list", "workspace.list", {}),
+        ],
+    )
+
+    relinked = _error(frames, "relink")
+    assert relinked["error"]["code"] == -32602
+    assert relinked["error"]["data"]["messageKey"] == "desktop.error.invalid_params"
+    revalidated = _error(frames, "revalidate")
+    assert revalidated["error"]["code"] == -32006
+    assert revalidated["error"]["data"]["recovery"] == "relink_workspace"
+    for refused in (relinked, revalidated):
+        assert tmp_path.name not in json.dumps(refused)
+    [listed] = _result(frames, "list")["workspaces"]
+    assert listed["availability"] == "relink_required"
+
+
+async def test_a_refused_workspace_is_marked_for_relink_and_opens_bound_after(
+    tmp_path: Path,
+) -> None:
+    """The renderer offers Relink only for ``relink_required``; after relinking
+    to a folder outside the profile the same workspace opens bound."""
+
+    folder = tmp_path / "ws"
+    other = tmp_path / "ws2"
+    for each in (folder, other):
+        each.mkdir()
+    (other / "notes.txt").write_text("notes in ws2", encoding="utf-8")
+    rig = _desktop_rig(tmp_path, ("c1", "read_file", {"path": "notes.txt"}), "done")
+    frames = rig.frames
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    def poison_then_open() -> dict:
+        _poison_binding(rig, workspace_id(), tmp_path)
+        return {"mutation_id": "m2", "workspace_id": workspace_id()}
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            ("open", "session.createInteractive", poison_then_open),
+            ("list", "workspace.list", {}),
+            (
+                "relink",
+                "workspace.relink",
+                lambda: {
+                    "mutation_id": "m3",
+                    "workspace_id": workspace_id(),
+                    "path": str(other),
+                },
+            ),
+            (
+                "open2",
+                "session.createInteractive",
+                lambda: {"mutation_id": "m4", "workspace_id": workspace_id()},
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m5",
+                    "subscription_id": _result(frames, "open2")["subscription_id"],
+                    "prompt": "What does notes.txt say?",
+                },
+            ),
+        ],
+    )
+
+    refused = _error(frames, "open")
+    assert refused["error"]["code"] == -32006
+    assert tmp_path.name not in json.dumps(refused)
+    [listed] = _result(frames, "list")["workspaces"]
+    assert listed["availability"] == "relink_required"
+    assert _result(frames, "relink")["workspace"]["availability"] == "available"
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert "read_file" in _tool_names(rig.model.requests[0])
+    completed = [event["payload"] for event in _events(frames, "tool-call-completed")]
+    assert [payload["outcome"] for payload in completed] == ["success"]
+    assert "notes in ws2" in json.dumps(completed[0]["outputs"])
+
+
+async def test_binding_an_ancestor_of_the_profile_is_refused_without_a_path(
+    tmp_path: Path,
+) -> None:
+    """095 maintainer ruling 2026-12-04: a folder holding the desktop's own
+    profile is never a workspace, because the workspace tools read it unasked."""
+
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            # The rig keeps its profile at tmp_path/profile.
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(tmp_path)}),
+            ("list", "workspace.list", {}),
+        ],
+    )
+
+    refused = _error(frames, "bind")
+    assert refused["error"]["code"] == -32602
+    assert refused["error"]["data"]["category"] == "invalid_params"
+    assert refused["error"]["data"]["messageKey"] == "desktop.error.invalid_params"
+    # The temp folder's name is matched; escaping would hide the whole path.
+    assert tmp_path.name not in json.dumps(refused)
+    assert _result(frames, "list")["workspaces"] == []
+
+
+async def test_a_stored_binding_on_an_ancestor_of_the_profile_never_opens_bound(
+    tmp_path: Path,
+) -> None:
+    """A binding made before the overlap check (or whose folder came to hold the
+    profile later) is refused when a session is opened or resumed with it; a
+    session without a workspace still works."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, "first", "second")
+    frames = rig.frames
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    def poison_then_resume() -> dict:
+        _poison_binding(rig, workspace_id(), tmp_path)
+        return {
+            "mutation_id": "m5",
+            "session_id": _result(frames, "open")["session_id"],
+            "workspace_id": workspace_id(),
+        }
+
+    def submit(mutation_id: str, opened: str):  # type: ignore[no-untyped-def]
+        return lambda: {
+            "mutation_id": mutation_id,
+            "subscription_id": _result(frames, opened)["subscription_id"],
+            "prompt": "hi",
+        }
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            ("open", "session.createInteractive", {"mutation_id": "m2"}),
+            ("run", "interaction.submit", submit("m3", "open")),
+            (
+                "rel",
+                "session.releaseInteractive",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                },
+            ),
+            ("resume", "session.resumeInteractive", poison_then_resume),
+            (
+                "create",
+                "session.createInteractive",
+                lambda: {"mutation_id": "m6", "workspace_id": workspace_id()},
+            ),
+            ("open2", "session.createInteractive", {"mutation_id": "m7"}),
+            ("run2", "interaction.submit", submit("m8", "open2")),
+        ],
+    )
+
+    for req_id in ("resume", "create"):
+        refused = _error(frames, req_id)
+        assert refused["error"]["code"] == -32006
+        assert refused["error"]["data"]["category"] == "workspace_relink_required"
+        assert refused["error"]["data"]["recovery"] == "relink_workspace"
+        assert tmp_path.name not in json.dumps(refused)
+    assert _result(frames, "run2")["termination_reason"] == "natural-completion"
+    requests = rig.model.requests
+    assert len(requests) == 2
+    assert all(request.tools == [] for request in requests)
+
+
 async def test_per_run_permission_mode_is_refused_on_the_workspace_tools_host(
     tmp_path: Path,
 ) -> None:
