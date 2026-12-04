@@ -13,12 +13,16 @@ from typing import Any
 from loopplane.host import LoopPlaneHost
 
 try:
-    from ..interaction import InteractionBusy, InteractionLease
+    from ..interaction import InteractionBusy, InteractionLease, LiveSubscription
     from ..mutation_lease import MutationLeaseBusy, ProfileMutationLease
     from ..protocol import RpcError
     from ..workspace import WorkspaceStore
 except ImportError:  # pragma: no cover - script-path load
-    from interaction import InteractionBusy, InteractionLease  # type: ignore[no-redef]
+    from interaction import (  # type: ignore[no-redef]
+        InteractionBusy,
+        InteractionLease,
+        LiveSubscription,
+    )
     from mutation_lease import (  # type: ignore[no-redef]
         MutationLeaseBusy,
         ProfileMutationLease,
@@ -120,6 +124,9 @@ class InteractionMethods:
         self._mutation_lease = mutation_lease
         self._principal_id = principal_id
         self._principal_provider = principal_provider
+        # The mutation id each in-flight submit holds the profile lease under,
+        # by subscription. Answers for that run are admitted under it (095).
+        self._submit_mutations: dict[str, str] = {}
         if any(
             emitter is not None
             for emitter in (emit_event, emit_outcome, emit_state, emit_closed)
@@ -143,6 +150,57 @@ class InteractionMethods:
     def _release_mutation(self, mutation_id: str) -> None:
         if self._mutation_lease is not None:
             self._mutation_lease.release("interaction", mutation_id)
+
+    def _running_submit(self, subscription_id: str) -> LiveSubscription | None:
+        """The subscription when an answer may run under its submit's lease.
+
+        ``data-model.md`` "Answer admission" (095, ADR 0023 D6): the
+        subscription owns the interaction lease, its run is active, and the
+        profile mutation lease is held by that run's submit -- not by backup or
+        restore. Otherwise ``None``, and the answer takes the lease as its own
+        mutation as before, which refuses busy or invalid state.
+        """
+
+        mutation_id = self._submit_mutations.get(subscription_id)
+        if mutation_id is None:
+            return None
+        try:
+            sub = self._lease.require_owner(subscription_id)
+        except (KeyError, InteractionBusy):
+            return None
+        if not sub.run_active:
+            return None
+        if self._mutation_lease is not None and not self._mutation_lease.held_by(
+            "interaction", mutation_id
+        ):
+            return None
+        return sub
+
+    def _answer(
+        self,
+        subscription_id: str,
+        mutation_id: str,
+        deliver: Callable[[LiveSubscription], bool],
+    ) -> bool:
+        """Deliver an answer; the broker refuses an id that is not pending."""
+
+        sub = self._running_submit(subscription_id)
+        if sub is not None:
+            return deliver(sub)
+        self._acquire_mutation(mutation_id)
+        try:
+            try:
+                sub = self._lease.require_owner(subscription_id)
+            except KeyError as exc:
+                raise _NOT_FOUND from exc
+            except InteractionBusy as exc:
+                raise _busy_error(
+                    owner_pane_id=getattr(exc, "owner_pane_id", None),
+                    owner_session_id=getattr(exc, "owner_session_id", None),
+                ) from exc
+            return deliver(sub)
+        finally:
+            self._release_mutation(mutation_id)
 
     def _principal(self, params: Mapping[str, Any]) -> str | None:
         if self._principal_provider is not None:
@@ -297,6 +355,7 @@ class InteractionMethods:
             if sub.run_active:
                 raise _STATE
             sub.run_active = True
+            self._submit_mutations[subscription_id] = mutation_id
             try:
                 outcome = await sub.session.submit(
                     prompt,
@@ -308,6 +367,7 @@ class InteractionMethods:
                     else None,
                 )
             finally:
+                self._submit_mutations.pop(subscription_id, None)
                 sub.run_active = False
 
             payload = {
@@ -356,21 +416,12 @@ class InteractionMethods:
         allow = params.get("allow")
         if not isinstance(allow, bool):
             raise _INVALID
-        self._acquire_mutation(mutation_id)
-        try:
-            try:
-                sub = self._lease.require_owner(subscription_id)
-            except KeyError as exc:
-                raise _NOT_FOUND from exc
-            except InteractionBusy as exc:
-                raise _busy_error(
-                    owner_pane_id=getattr(exc, "owner_pane_id", None),
-                    owner_session_id=getattr(exc, "owner_session_id", None),
-                ) from exc
+
+        def deliver(sub: LiveSubscription) -> bool:
             scope = params.get("scope", "once")
             if scope not in ("once", "session"):
                 raise _INVALID
-            accepted = sub.session.answer_approval(
+            return sub.session.answer_approval(
                 request_id,
                 allow=allow,
                 scope=scope,  # type: ignore[arg-type]
@@ -378,13 +429,13 @@ class InteractionMethods:
                 if isinstance(params.get("reason"), str)
                 else None,
             )
-            return {
-                "accepted": accepted,
-                "subscription_id": subscription_id,
-                "request_id": request_id,
-            }
-        finally:
-            self._release_mutation(mutation_id)
+
+        accepted = self._answer(subscription_id, mutation_id, deliver)
+        return {
+            "accepted": accepted,
+            "subscription_id": subscription_id,
+            "request_id": request_id,
+        }
 
     async def answer_question(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation_id(params)
@@ -395,22 +446,13 @@ class InteractionMethods:
             isinstance(a, str) for a in answers
         ):
             raise _INVALID
-        self._acquire_mutation(mutation_id)
-        try:
-            try:
-                sub = self._lease.require_owner(subscription_id)
-            except KeyError as exc:
-                raise _NOT_FOUND from exc
-            except InteractionBusy as exc:
-                raise _busy_error(
-                    owner_pane_id=getattr(exc, "owner_pane_id", None),
-                    owner_session_id=getattr(exc, "owner_session_id", None),
-                ) from exc
-            accepted = sub.session.answer_question(request_id, answers)
-            return {
-                "accepted": accepted,
-                "subscription_id": subscription_id,
-                "request_id": request_id,
-            }
-        finally:
-            self._release_mutation(mutation_id)
+        accepted = self._answer(
+            subscription_id,
+            mutation_id,
+            lambda sub: sub.session.answer_question(request_id, answers),
+        )
+        return {
+            "accepted": accepted,
+            "subscription_id": subscription_id,
+            "request_id": request_id,
+        }

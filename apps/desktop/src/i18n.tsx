@@ -327,6 +327,12 @@ const en: Record<string, string> = {
   "provider.failure.write_failed":
     "The key could not be saved. Check that there is free disk space.",
   "provider.failure.generic": "The provider settings could not be saved.",
+
+  // 095: the approval dialog of a workspace write or edit names the file and the change.
+  "approval.field.file": "File",
+  "approval.field.content": "New content",
+  "approval.field.oldText": "Replaced text",
+  "approval.field.newText": "Replacing text",
 };
 
 const zhTW: Record<string, string> = {
@@ -483,6 +489,10 @@ const zhTW: Record<string, string> = {
   "approval.allow": "允許",
   "approval.deny": "拒絕",
   "approval.alwaysAllow": "這個工作階段都允許",
+  "approval.field.file": "檔案",
+  "approval.field.content": "新內容",
+  "approval.field.oldText": "被取代的文字",
+  "approval.field.newText": "取代成的文字",
   "tool.write_file": "這會在你的工作區建立或覆寫一個檔案。",
   "tool.edit_file": "這會修改你工作區裡的一個檔案。",
   "tool.notebook_edit": "這會修改你工作區裡的一個 notebook。",

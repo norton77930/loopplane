@@ -17,6 +17,11 @@ export type ApprovalDialogProps = {
    */
   input?: unknown;
   onDecide: (decision: ApprovalDecision) => void;
+  /**
+   * Offer "always allow this session". Default true. A host turns it off for a
+   * tool whose answer is never remembered, so the dialog offers allow and deny only.
+   */
+  offerSessionScope?: boolean;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
 };
@@ -35,6 +40,7 @@ export function ApprovalDialog({
   toolName,
   input,
   onDecide,
+  offerSessionScope = true,
   returnFocus,
   fallbackFocus,
 }: ApprovalDialogProps) {
@@ -104,9 +110,11 @@ export function ApprovalDialog({
           <button type="button" onClick={() => decide({ allow: false })}>
             {t("approval.deny")}
           </button>
-          <button type="button" onClick={() => decide({ allow: true, scope: "session" })}>
-            {t("approval.alwaysAllow")}
-          </button>
+          {offerSessionScope && (
+            <button type="button" onClick={() => decide({ allow: true, scope: "session" })}>
+              {t("approval.alwaysAllow")}
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -48,7 +48,13 @@ import {
 import { ApprovalDialog } from "@web/components/ApprovalDialog";
 import { MessageList } from "@web/components/MessageList";
 import { QuestionDialog } from "@web/components/QuestionDialog";
-import { errored, initialState, reduce, userPrompt } from "@web/state/chat";
+import {
+  approvalDecided,
+  errored,
+  initialState,
+  reduce,
+  userPrompt,
+} from "@web/state/chat";
 import type { RawEvent } from "@web/api/types";
 
 import { useTranslation } from "./i18n";
@@ -188,6 +194,48 @@ export function stoppedText(
 ): string {
   const key = STOPPED_REASON_KEYS[reason];
   return key ? t(key) : t("status.stopped", { reason });
+}
+
+/**
+ * The workspace tools that ask before each call (095, ADR 0023 D2), and the
+ * input fields the approval dialog lists for each, in reading order: the file,
+ * then the change. The answer to these is never remembered, so the dialog
+ * offers allow and deny only.
+ */
+const WORKSPACE_APPROVAL_FIELDS: Record<string, ReadonlyArray<[field: string, labelKey: string]>> = {
+  write_file: [
+    ["path", "approval.field.file"],
+    ["content", "approval.field.content"],
+  ],
+  edit_file: [
+    ["path", "approval.field.file"],
+    ["old_string", "approval.field.oldText"],
+    ["new_string", "approval.field.newText"],
+  ],
+};
+
+function workspaceApprovalFields(toolName: string) {
+  return Object.prototype.hasOwnProperty.call(WORKSPACE_APPROVAL_FIELDS, toolName)
+    ? WORKSPACE_APPROVAL_FIELDS[toolName]
+    : undefined;
+}
+
+/**
+ * What the approval dialog lists for a pending call. For a workspace tool whose
+ * input carries the expected fields, they come labelled and in reading order;
+ * anything else is passed through as the shared state holds it. The shared
+ * dialog bounds each value and states how many characters it left out.
+ */
+export function approvalDialogInput(
+  toolName: string,
+  input: unknown,
+  t: (key: string) => string,
+): unknown {
+  const fields = workspaceApprovalFields(toolName);
+  if (!fields || typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const record = input as Record<string, unknown>;
+  if (!fields.every(([field]) => typeof record[field] === "string")) return input;
+  return Object.fromEntries(fields.map(([field, labelKey]) => [t(labelKey), record[field]]));
 }
 
 export type DesktopShellPhase =
@@ -1026,6 +1074,7 @@ export function App({
         )}
         <MessageList
           entries={state.entries}
+          showScopeRefusals
           loading={phase === "running" || phase === "starting"}
           examples={(boundWorkspace ? WORKSPACE_EXAMPLE_KEYS : NO_WORKSPACE_EXAMPLE_KEYS).map((key) => t(key))}
           emptyHint={
@@ -1055,15 +1104,24 @@ export function App({
         {pendingApproval && (
           <ApprovalDialog
             toolName={pendingApproval.toolName}
+            input={approvalDialogInput(
+              pendingApproval.toolName,
+              pendingApproval.inputSummary,
+              t,
+            )}
+            offerSessionScope={
+              workspaceApprovalFields(pendingApproval.toolName) === undefined
+            }
             onDecide={(decision) => {
               transport?.answerApproval(
                 pendingApproval.requestId,
                 decision.allow,
               );
-              setState((current) => ({
-                ...current,
-                pendingApproval: undefined,
-              }));
+              // Clears the prompt and, on deny, marks the call's row as refused
+              // by the person: the runtime reports a denial as a plain failure.
+              setState((current) =>
+                approvalDecided(current, decision, pendingApproval.callId),
+              );
             }}
           />
         )}

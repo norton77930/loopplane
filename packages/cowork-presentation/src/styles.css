@@ -199,6 +199,7 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .tool-card .tool-status { min-width: 0; max-width: min(60%, 30rem); }
 .tool-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-status[data-state="denied"] { color: var(--denied); background: color-mix(in srgb, var(--denied) 14%, transparent); }
+.tool-status[data-state="outOfScope"] { color: var(--denied); background: color-mix(in srgb, var(--denied) 14%, transparent); }
 .tool-status[data-state="answered"] { color: var(--text); background: color-mix(in srgb, var(--success) 14%, transparent); }
 .tool-status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .tool-status[data-state="running"] { color: var(--running); background: color-mix(in srgb, var(--running) 14%, transparent); }

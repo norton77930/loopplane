@@ -15,7 +15,7 @@ type ToolCompletedPayload = {
   outcome: "success" | "failure";
   artifact_reference?: string | null;
   outputs?: Array<{ kind?: string; text?: string }>;
-  error?: { reason?: unknown } | null;
+  error?: { category?: unknown; reason?: unknown } | null;
 };
 type ApprovalPayload = {
   request_id: string;
@@ -47,6 +47,11 @@ export type ConversationEntry =
        * client itself sent.
        */
       denied?: true;
+      /**
+       * The call was refused because its path resolves outside the working scope,
+       * not because the tool broke. See `isScopeRefusal`.
+       */
+      outOfScope?: true;
       /** What the user answered when this call asked a question. */
       answer?: string[];
     }
@@ -223,6 +228,7 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
                 outcome: payload.outcome,
                 ...(payload.artifact_reference ? { artifactReference: payload.artifact_reference } : {}),
                 ...resultOf(payload),
+                ...(isScopeRefusal(payload) ? { outOfScope: true as const } : {}),
               }
             : entry,
         ),
@@ -292,6 +298,27 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
     default:
       return state;
   }
+}
+
+/**
+ * The runtime's one fixed refusal for a path outside the working scope
+ * (`loopplane.tools.internal._OUTSIDE_SCOPE`; contracts/workspace-tools.md of 095).
+ */
+const OUT_OF_SCOPE_REASON = "path resolves outside the working scope";
+
+/**
+ * Whether a completed call was refused by the working scope. The event carries no
+ * dedicated field for it: the runtime reports the refusal as a `validation`
+ * failure, the same category as an ordinary failed read or write, so the fixed
+ * reason sentence is the only thing that tells the two apart. This is the one
+ * place that matches it.
+ */
+function isScopeRefusal(payload: ToolCompletedPayload): boolean {
+  return (
+    payload.outcome === "failure" &&
+    payload.error?.category === "validation" &&
+    payload.error?.reason === OUT_OF_SCOPE_REASON
+  );
 }
 
 function resultOf(payload: ToolCompletedPayload): { result?: string } {

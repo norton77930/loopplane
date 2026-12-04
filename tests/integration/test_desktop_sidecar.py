@@ -1192,10 +1192,15 @@ def _tool_names(request: object) -> set[str]:
     return {tool.name for tool in request.tools}  # type: ignore[attr-defined]
 
 
-async def _drive(rig: SimpleNamespace, steps: list[tuple]) -> None:
+async def _drive(
+    rig: SimpleNamespace, steps: list[tuple], *, deadline: float = 30
+) -> None:
     """Send each (id, method, params) through ``serve_rpc`` once the previous
     request is answered, as the renderer awaits each call. ``params`` may be a
-    callable, evaluated when its frame is sent."""
+    callable, evaluated when its frame is sent. A step with a fourth element,
+    a predicate over the frames so far, is sent once that predicate holds
+    instead of after the previous answer (a frame sent while a call is still in
+    flight)."""
 
     import anyio
 
@@ -1205,12 +1210,17 @@ async def _drive(rig: SimpleNamespace, steps: list[tuple]) -> None:
     def answered(req_id: str) -> bool:
         return any(frame.get("id") == req_id for frame in rig.frames)
 
+    def ready() -> bool:
+        if pending and len(pending[0]) == 4:
+            return bool(pending[0][3](rig.frames))
+        return not sent or answered(sent[-1])
+
     async def read_line() -> str | None:
-        while sent and not answered(sent[-1]):
+        while not ready():
             await anyio.sleep(0.01)
         if not pending:
             return None
-        req_id, method, params = pending.pop(0)
+        req_id, method, params = pending.pop(0)[:3]
         sent.append(req_id)
         return json.dumps(
             {
@@ -1222,7 +1232,7 @@ async def _drive(rig: SimpleNamespace, steps: list[tuple]) -> None:
         )
 
     try:
-        with anyio.fail_after(30):
+        with anyio.fail_after(deadline):
             await bridge.serve_rpc(
                 rig.dispatcher, read_line, write_frame=rig.frames.append
             )
@@ -1717,3 +1727,183 @@ async def test_per_run_permission_mode_is_refused_on_the_workspace_tools_host(
     assert refused["error"]["data"]["category"] == "internal_failure"
     assert len(rig.model.requests) == 1
     assert _result(frames, "plain")["termination_reason"] == "natural-completion"
+
+
+# --- 095 US3: an answer reaches the run that is waiting for it ---
+
+
+def _requested(kind: str):  # type: ignore[no-untyped-def]
+    """A ``_drive`` predicate: the run has raised a request of this kind."""
+
+    return lambda frames: bool(_events(frames, kind))
+
+
+def _request_id(frames: list[dict], kind: str) -> str:
+    return _events(frames, kind)[-1]["payload"]["request_id"]
+
+
+def _answered_before(frames: list[dict], first: str, then: str) -> bool:
+    ids = [frame.get("id") for frame in frames]
+    return ids.index(first) < ids.index(then)
+
+
+@pytest.mark.parametrize("allow", [True, False])
+async def test_an_approval_sent_while_the_submit_runs_reaches_that_run(
+    tmp_path: Path, allow: bool
+) -> None:
+    """095 FR-012, research R6: the answer is not queued behind the submit that
+    is waiting for it. RED before the fix: the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "Write out.txt",
+                },
+            ),
+            (
+                "answer",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": allow,
+                },
+                _requested("approval-requested"),
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "answer")["accepted"] is True
+    assert _answered_before(frames, "answer", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert (folder / "out.txt").exists() is allow
+    if allow:
+        assert (folder / "out.txt").read_text(encoding="utf-8") == "written"
+
+
+async def test_a_question_answer_sent_while_the_submit_runs_reaches_that_run(
+    tmp_path: Path,
+) -> None:
+    """095 FR-012: the same path for ``interaction.answerQuestion``."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        (
+            "q1",
+            "ask_user",
+            {"questions": [{"text": "Which colour?", "options": ["teal", "red"]}]},
+        ),
+        "noted",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "Ask me",
+                },
+            ),
+            (
+                "answer",
+                "interaction.answerQuestion",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "request_id": _request_id(frames, "question-asked"),
+                    "answers": ["teal"],
+                },
+                _requested("question-asked"),
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "answer")["accepted"] is True
+    assert _answered_before(frames, "answer", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert "teal" in repr(rig.model.requests[-1].context)
+
+
+async def test_serve_rpc_keeps_driving_the_run_when_a_frame_beside_it_fails() -> None:
+    """095 T026: a frame handled beside the submit fails on its own; the loop
+    still answers the submit and ends when input closes."""
+
+    import anyio
+
+    submit_started = anyio.Event()
+    submit_may_end = anyio.Event()
+
+    class _Dispatcher:
+        async def handle_frame(self, raw: str) -> list[dict]:
+            msg = json.loads(raw)
+            if msg["method"] == "interaction.submit":
+                submit_started.set()
+                await submit_may_end.wait()
+            elif msg["method"] == "interaction.answerApproval":
+                submit_may_end.set()
+                raise RuntimeError("this frame failed")
+            return [{"jsonrpc": "2.0", "id": msg["id"], "result": {}}]
+
+    lines = iter(["run", "answer"])
+    methods = {"run": "interaction.submit", "answer": "interaction.answerApproval"}
+    frames: list[dict] = []
+
+    async def read_line() -> str | None:
+        req_id = next(lines, None)
+        if req_id is None:
+            return None
+        if req_id == "answer":
+            await submit_started.wait()
+        return json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": methods[req_id], "params": {}}
+        )
+
+    with anyio.fail_after(5):
+        await bridge.serve_rpc(_Dispatcher(), read_line, write_frame=frames.append)
+
+    assert [frame["id"] for frame in frames] == ["run"]

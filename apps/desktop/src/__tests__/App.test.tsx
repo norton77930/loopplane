@@ -724,3 +724,183 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     await waitFor(() => expect(status()).toHaveTextContent("已停止：brand-new-reason"));
   });
 });
+
+describe("workspace tool approval dialog (095 T028)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function approvalRun(toolName: string, input: Record<string, unknown>): RawEvent[] {
+    return [
+      {
+        type: "tool-call-started",
+        payload: { call_id: "call-1", tool_name: toolName, input },
+      } as RawEvent,
+      {
+        type: "approval-requested",
+        // The runtime's summary is cut short; the dialog must not depend on it.
+        payload: { request_id: "approval-1", call_id: "call-1", tool_name: toolName, input_summary: "path='x'" },
+      } as RawEvent,
+    ];
+  }
+
+  async function openDialog(events: RawEvent[]) {
+    render(
+      <DesktopI18nProvider>
+        <App transport={stubTransport(events)} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    return within(await screen.findByTestId("approval"));
+  }
+
+  function before(a: HTMLElement, b: HTMLElement) {
+    return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
+  it("reads tool, file and content first, then offers allow and deny only", async () => {
+    const dialog = await openDialog(
+      approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
+    );
+
+    const tool = dialog.getByText("write_file");
+    const file = dialog.getByText("notes/new.txt");
+    const content = dialog.getByText("hello world");
+    expect(dialog.getByText("File")).toBeInTheDocument();
+    expect(dialog.getByText("New content")).toBeInTheDocument();
+
+    const buttons = dialog.getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual(["Allow", "Deny"]);
+    // U2: tool, file and change come before the buttons, in that order.
+    expect(before(tool, file)).toBe(true);
+    expect(before(file, content)).toBe(true);
+    expect(before(content, buttons[0]!)).toBe(true);
+  });
+
+  it("shows the replaced and the replacing text of an edit", async () => {
+    const dialog = await openDialog(
+      approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
+    );
+
+    expect(dialog.getByText("Replaced text")).toBeInTheDocument();
+    expect(dialog.getByText("Replacing text")).toBeInTheDocument();
+    const file = dialog.getByText("src/a.txt");
+    const replaced = dialog.getByText("old line");
+    const replacing = dialog.getByText("new line");
+    expect(before(file, replaced)).toBe(true);
+    expect(before(replaced, replacing)).toBe(true);
+    expect(dialog.queryByText(/Always allow/)).toBeNull();
+  });
+
+  it("bounds long content and states how much is hidden", async () => {
+    const dialog = await openDialog(
+      approvalRun("write_file", { path: "big.txt", content: "a".repeat(25_000) }),
+    );
+
+    expect(dialog.getByText(/5000 more characters not shown/)).toBeInTheDocument();
+  });
+
+  it("labels the change in zh-TW", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const dialog = await openDialog(
+      approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
+    );
+
+    expect(dialog.getByText("檔案")).toBeInTheDocument();
+    expect(dialog.getByText("被取代的文字")).toBeInTheDocument();
+    expect(dialog.getByText("取代成的文字")).toBeInTheDocument();
+    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["允許", "拒絕"]);
+  });
+});
+
+describe("workspace tool step outcomes (095 T029)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  const started = (callId: string, toolName: string, path: string): RawEvent =>
+    ({ type: "tool-call-started", payload: { call_id: callId, tool_name: toolName, input: { path } } }) as RawEvent;
+  const completed = (callId: string, error?: { category: string; reason: string }): RawEvent =>
+    ({
+      type: "tool-call-completed",
+      payload: error
+        ? { call_id: callId, outcome: "failure", outputs: [], error, duration_seconds: 0 }
+        : { call_id: callId, outcome: "success", outputs: [{ kind: "text", text: "ok" }], duration_seconds: 0 },
+    }) as RawEvent;
+
+  /** One run with four steps; the write waits for the person's answer before the runtime reports it. */
+  async function runFourOutcomes() {
+    let answered!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const transport = stubTransport([], { answerApproval: () => answered() });
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield started("c-read", "read_file", "notes/a.txt");
+      yield completed("c-read");
+      yield started("c-out", "read_file", "../outside.txt");
+      // Exactly what the runtime emits for a path outside the bound folder
+      // (shots/095-us1/run/outside-en-light/model-tool-results.jsonl).
+      yield completed("c-out", { category: "validation", reason: "path resolves outside the working scope" });
+      yield started("c-miss", "read_file", "missing.txt");
+      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: not found" });
+      yield started("c-write", "write_file", "notes/new.txt");
+      yield {
+        type: "approval-requested",
+        payload: { request_id: "approval-1", call_id: "c-write", tool_name: "write_file", input_summary: "" },
+      } as RawEvent;
+      await answer;
+      yield completed("c-write", { category: "policy-denial", reason: "denied by reviewer" });
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent;
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    fireEvent.click(within(await screen.findByTestId("approval")).getByRole("button", { name: /Deny|拒絕/ }));
+    await waitFor(() => expect(screen.queryByTestId("approval")).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(4));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("tool-card").map((card) => card.querySelector(".tool-status")?.getAttribute("data-state"))).not.toContain("running"),
+    );
+    return screen.getAllByTestId("tool-card");
+  }
+
+  function statusOf(card: HTMLElement) {
+    return card.querySelector(".tool-status-text")?.textContent;
+  }
+
+  it("shows each step's tool, its target and four distinct outcomes", async () => {
+    const [read, outside, missing, write] = await runFourOutcomes();
+
+    expect(statusOf(read!)).toBe("success");
+    expect(statusOf(outside!)).toBe("Outside the folder");
+    expect(statusOf(missing!)).toBe("failure");
+    expect(statusOf(write!)).toBe("Denied by you");
+
+    const targets: Array<[HTMLElement, string, string]> = [
+      [read!, "read_file", "notes/a.txt"],
+      [outside!, "read_file", "../outside.txt"],
+      [missing!, "read_file", "missing.txt"],
+      [write!, "write_file", "notes/new.txt"],
+    ];
+    for (const [card, tool, path] of targets) {
+      expect(within(card).getByText(tool, { selector: ".tool-name" })).toBeInTheDocument();
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      expect(within(card).getByText(path)).toBeInTheDocument();
+    }
+  });
+
+  it("words the scope refusal in zh-TW", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const [, outside, missing, write] = await runFourOutcomes();
+
+    expect(statusOf(outside!)).toBe("超出資料夾範圍");
+    expect(statusOf(missing!)).toBe("失敗");
+    expect(statusOf(write!)).toBe("你已拒絕");
+  });
+});

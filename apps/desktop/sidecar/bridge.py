@@ -133,14 +133,35 @@ async def serve_rpc(
 
     handle_frame = dispatcher.handle_frame  # type: ignore[attr-defined]
     # Frames are answered one at a time in arrival order, except that a cancel
-    # for the run being driven cannot wait behind that run: ``interaction.submit``
-    # only returns when the run ends, so a queued cancel would land on the idle
-    # session afterwards and stop the next run instead.
+    # or an answer for the run being driven cannot wait behind that run:
+    # ``interaction.submit`` only returns when the run ends, so a queued cancel
+    # would land on the idle session afterwards and stop the next run instead,
+    # and a queued approval or question answer would never reach the run that
+    # waits for it (095, ADR 0023 D6). The methods themselves decide whether
+    # the frame belongs to the run in flight; one that does not is refused as
+    # it would be in order.
     submit_running = False
+    beside_submit = frozenset(
+        {
+            "interaction.cancel",
+            "interaction.answerApproval",
+            "interaction.answerQuestion",
+        }
+    )
 
     async def answer(raw: bytes | bytearray | str) -> None:
         for msg in await handle_frame(raw):
             emit(msg)
+
+    async def answer_beside(raw: bytes | bytearray | str) -> None:
+        # A failure here is this frame's alone; it must not end the loop that
+        # is still driving the run.
+        try:
+            await answer(raw)
+        except Exception as exc:
+            import sys
+
+            sys.stderr.write(f"sidecar request failed: {type(exc).__name__}\n")
 
     async def answer_in_order(
         frames: ObjectReceiveStream[bytes | bytearray | str],
@@ -168,8 +189,8 @@ async def serve_rpc(
                     raw = line if isinstance(line, (bytes, bytearray)) else line
                     if isinstance(raw, str) and not raw.strip():
                         continue
-                    if submit_running and _frame_method(raw) == "interaction.cancel":
-                        tasks.start_soon(answer, raw)
+                    if submit_running and _frame_method(raw) in beside_submit:
+                        tasks.start_soon(answer_beside, raw)
                         continue
                     await send.send(raw)
     finally:
