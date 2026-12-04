@@ -31,9 +31,9 @@ Findings come from reading the repository on 2026-12-04. Items marked
 
 ## R5 — "Every time"
 
-- Decision: the desktop answer method accepts only `scope: "once"` for these tools and the renderer offers no "for this session" choice.
-- Rationale: the answer method takes `scope` `once` or `session`, and the run context carries a session approval memory. FR-007 forbids a remembered approval.
-- **To verify**: whether an `ask` decision from the rule language consults the session approval memory at all. If it does not, the refusal of `session` is still kept so the contract is explicit.
+- Decision: the desktop RPC is not changed. The guarantee is kept in the runtime: an approval for a workspace tool is never remembered. The renderer offers no "for this session" choice.
+- Rationale: refusing `scope: "session"` would change the meaning of an existing field (FR-024). The rule language's `ask` path (`governance/rule_dsl.py` `_escalate`) requests an approval and does not write the session approval memory. The memory is read and written only by the approval boundary in `approval/approval.py`, keyed by tool name.
+- **To verify**: that the approval boundary does not also ask for `write_file` or `edit_file` (one dialog per call, not two), and that an answer with `scope: "session"` leaves the next write asking. If the boundary does ask, the fix is in host assembly for this rule set, not in the RPC.
 
 ## R6 — Why an answer blocks today
 
@@ -59,6 +59,17 @@ Findings come from reading the repository on 2026-12-04. Items marked
 - Decision: use the renderer's existing bound-workspace state; add no RPC field.
 - Rationale: the renderer already selects a workspace from `workspace.list`, sends its id on run and resume, and shows `sidebar.noFolder` when none is bound. The new line is shown under the same condition.
 - **To verify**: that the Electron bridge forwards the workspace id unchanged to the sidecar parameter (traced only as far as the renderer call).
+
+## R11 — Binding a folder in the middle of a conversation
+
+- Decision: a workspace bound or changed between two messages applies to the next submit (FR-005); the sidecar re-opens the session through the resume path when the submit's workspace differs from the one the subscription was opened with.
+- Rationale: the renderer calls resume only when the transport has no active session, and passes the workspace id on every run. The scope and `workspace_bound` are fixed when the subscription is created or resumed.
+- **To verify**: what `interaction.submit` does with a workspace id today. The first task writes the failing test before any change.
+
+## R12 — Marking tools that come from an adapter
+
+- Decision: `register_adapter` gains an optional `workspace_bound_only` keyword stored on each registered tool.
+- Rationale: the gateway registers every descriptor of an adapter in one loop, so one keyword marks the whole wrapped set.
 
 ## R10 — Test doubles
 

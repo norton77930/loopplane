@@ -28,7 +28,7 @@ format, gateway stage order, or dependency changes.
 **Project Type**: library host knob plus desktop sidecar and renderer
 **Performance Goals**: an answer reaches the run within one second (SC-004); the descriptor filter does not await
 **Constraints**: the sidecar imports nothing from `loopplane.tools` or `loopplane.gateway`; hosts that leave `workspace_tools` unset are unchanged; desktop RPC changes are additive
-**Scale/Scope**: one config field, one `RunContext` boolean, one optional gateway argument, one decide policy, two more bypassed sidecar methods, one renderer line, one dialog prop
+**Scale/Scope**: one config field, one `RunContext` boolean, one optional gateway argument, one decide policy, two optional gateway keywords, two more bypassed sidecar methods, one renderer line, one dialog prop
 
 ## Constitution Check
 
@@ -44,7 +44,7 @@ Pre-research: one gate fired and was resolved by the maintainer. Post-design: PA
 - VIII: no new dependency or extra.
 - X: each slice has a failing-first test; rollback is leaving `workspace_tools` unset in the sidecar, which restores today's behaviour.
 
-§E assessment: gateway SPI gains one optional keyword on `descriptors`; the
+§E assessment: gateway SPI gains one optional keyword on `descriptors` and one on `register_adapter`; the
 maintainer approved it on 2026-12-04 (ADR 0023 D8). `host.session` and
 `host.resume_session` gain one optional keyword. No existing default, event
 schema, checkpoint schema, stage order or HTTP contract changes.
@@ -66,21 +66,21 @@ Runtime:
 - `src/loopplane/context.py`: `RunContext.workspace_bound: bool = False`.
 - `src/loopplane/controller/controller.py`: `create_session` and `resume` accept `workspace_bound`; `drive` stamps it on the context.
 - `src/loopplane/host/host.py`: `session` and `resume_session` accept and forward `workspace_bound`.
-- `src/loopplane/gateway/gateway.py`: registration can mark a tool bound-workspace-only; `descriptors(principal_id, *, workspace_bound=None)` leaves marked tools out when the argument is `False`. `None` lists everything.
+- `src/loopplane/gateway/gateway.py`: `register_adapter(adapter, *, workspace_bound_only=False)` marks every tool of an adapter (research R12); `descriptors(principal_id, *, workspace_bound=None)` leaves marked tools out when the argument is `False`. `None` lists everything.
 - `src/loopplane/loop/loop.py`: `_assemble` passes the context's boolean at its existing `descriptors` call.
 - `src/loopplane/governance/`: one small decide policy that denies a marked tool for a run without the boolean, with a fixed sentence.
 
 Desktop:
 
 - `apps/desktop/sidecar/bridge.py`: `desktop_runtime_config` sets `workspace_tools`; the `serve_rpc` bypass predicate also admits the two answer methods while a submit runs.
-- `apps/desktop/sidecar/methods/interaction.py`: `_resolve_scope` reports whether a workspace was resolved; open and resume pass it as `workspace_bound`; the answer methods are admitted under the running submit's lease instead of acquiring their own, accept only `scope: "once"` for these tools, and still refuse when backup or restore owns the lease.
+- `apps/desktop/sidecar/methods/interaction.py`: `_resolve_scope` reports whether a workspace was resolved; open and resume pass it as `workspace_bound`; a submit whose workspace differs from the subscription's re-opens the session through the resume path first (research R11); the answer methods are admitted under the running submit's lease instead of acquiring their own and still refuse when backup or restore owns the lease. The `scope` field is not changed (research R5).
 - `apps/desktop/sidecar/mutation_lease.py`: one read-only query, "does this owner hold the lease", if the existing API cannot express the admission.
-- `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx`: the line above the composer and its two strings; `input` passed to the approval dialog.
+- `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx`: the line above the composer and its two strings; the folder-unavailable state; `input` passed to the approval dialog.
 - `packages/cowork-presentation`: only if the dialog needs a bounded rendering of long input (research R7).
 
 Tests:
 
-- `tests/unit/test_workspace_tools_config.py` (new), `tests/contract/test_tool_gateway.py`, `tests/contract/test_import_matrix.py` (allow `loopplane.tools.internal` function-scoped in `host`), `tests/contract/test_desktop_boundary.py` (unchanged, must stay green), `tests/integration/test_desktop_sidecar.py` (answer during a submit), `tests/unit/test_desktop_interaction_methods.py`, `tests/unit/test_desktop_backup.py` (unchanged, must stay green), `apps/desktop/src/__tests__/App.test.tsx`, `apps/desktop/src/__tests__/i18n.test.tsx`.
+- `tests/unit/test_workspace_tools_config.py`, `tests/unit/test_workspace_bound_policy.py` and `tests/unit/test_workspace_bound_run.py` (new), `tests/contract/test_tool_gateway.py`, `tests/contract/test_import_matrix.py` (allow `loopplane.tools.internal` function-scoped in `host`), `tests/contract/test_desktop_boundary.py` (unchanged, must stay green), `tests/integration/test_desktop_sidecar.py` (answer during a submit), `tests/unit/test_desktop_interaction_methods.py`, `tests/unit/test_desktop_backup.py` (unchanged, must stay green), `apps/desktop/src/__tests__/App.test.tsx`, `apps/desktop/src/__tests__/i18n.test.tsx`.
 
 **Structure Decision**: the config field is declarative and lives in
 `host/config.py`, which imports no tool module. Only `host/assembly.py` imports
@@ -94,7 +94,7 @@ from a fallback scope. It is passed, not stored, so the checkpoint is untouched.
 1. Runtime seam: `RunContext.workspace_bound`, the gateway mark and filter, the loop pass-through, the decide policy. Evidence: machine. Risk: R1 (gateway SPI) → code review and architecture review.
 2. Host entry point: config field, assembly, rules, import-matrix entry. Depends on 1. Evidence: machine and review.
 3. Sidecar wiring: config, `workspace_bound` at open and resume. Depends on 2. Evidence: machine.
-4. In-run answers: bypass, lease admission, `once` only. Independent of 1 to 3 in code; shares `methods/interaction.py` with 3, so it runs after 3. Evidence: machine and review (lifecycle).
+4. In-run answers: bypass, lease admission. Independent of 1 to 3 in code; shares `methods/interaction.py` with 3, so it runs after 3. Evidence: machine and review (lifecycle).
 5. Renderer: the no-folder line (visual gates against `mockups/`), dialog input. Depends on 3 for live states. Evidence: visual and live.
 6. Live acceptance on the unpackaged app for user stories 1 to 5, then the acceptance report.
 

@@ -56,9 +56,11 @@ run could therefore never be answered. Nothing can raise one today.
   the bound folder by the built-in tools' existing scope check. No second
   definition of "inside the folder" is added.
 - **D5 — Write and edit ask every time.** The permission rules from D1 answer
-  `ask` for write and edit and `allow` for read, list and search, using the
+  `ask` for write and edit and `allow` for read, list, search and ask the
+  user, using the
   existing rule language and the existing approval request. No approval is
-  remembered. The decision is enforced at the gateway, not in the window.
+  remembered, whatever scope an answer carries; the desktop request protocol
+  keeps its scope field unchanged. The decision is enforced at the gateway, not in the window.
 - **D6 — An answer belongs to its run.** An approval decision or a question
   answer for the pending request of the run in progress is handled while the
   submit is in flight, as cancel already is. It does not acquire the profile
@@ -69,10 +71,12 @@ run could therefore never be answered. Nothing can raise one today.
 - **D7 — Backup and restore stay exclusive.** A run cannot start while backup
   or restore holds the lease, so no request can be pending then. D6 opens no
   path to a file change during that time.
-- **D8 — One additive runtime seam, no format change.** D3 adds an optional
-  argument to the gateway descriptor listing and passes the run's boolean at
-  the loop's existing call. An omitted argument lists every tool, as today.
-  This is the only loop and gateway SPI change; the maintainer approved it on
+- **D8 — One additive runtime seam, no format change.** D3 adds three
+  optional arguments: one on gateway adapter registration that marks the set,
+  one on the gateway descriptor listing, and one on the host's session open
+  and resume. The loop passes the run's boolean at its existing descriptor
+  call. Omitted arguments behave as today. These are the only loop, gateway
+  and host API changes; the maintainer approved it on
   2026-12-04. Event and checkpoint formats and the gateway stage order are
   untouched. Desktop RPC changes are additive. Hosts that do not opt in behave
   as before.

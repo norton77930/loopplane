@@ -22,10 +22,13 @@ Nothing here is persisted. No checkpoint, event or profile record changes.
 | `ask_user` | question | allow |
 | anything else | — | deny |
 
+An approval for `write_file` or `edit_file` covers one call. It is never
+written to the session approval memory, whatever scope the answer carries.
+
 ## Run binding
 
 - `RunContext.workspace_bound: bool`, default `False`.
-- Set by the host caller at session open and at every resume. Not stored.
+- Set by the host caller at session open and at every resume, and again before a submit when the conversation's workspace changed since the last one. Not stored.
 - `True` only when the desktop resolved a workspace for the session. A fallback scope never sets it.
 - Read in two places: the descriptor listing (tools left out when `False`) and the decide policy (call denied when `False`).
 
@@ -43,12 +46,12 @@ An answer frame is handled while a submit runs when all hold:
 1. the frame's subscription owns the interaction lease;
 2. that subscription's run is active;
 3. the profile mutation lease is held by the interaction owner, not by backup or restore;
-4. the request id is pending for that run;
-5. for an approval, `scope` is `once`.
+4. the request id is pending for that run.
 
-Failing 1 to 3 refuses busy or invalid state as today; failing 4 or 5 refuses with no effect.
+Failing 1 to 3 refuses busy or invalid state as today; failing 4 refuses with no effect.
 
 ## Renderer state
 
 - No-folder line: shown when the conversation has no bound workspace; absent otherwise. Same condition as the existing `sidebar.noFolder` text.
+- Folder unavailable: shown when the bound folder can no longer be used.
 - Approval dialog input: the pending approval's tool input from the shared chat state.
