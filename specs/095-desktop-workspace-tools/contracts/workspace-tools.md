@@ -9,6 +9,12 @@ Additive to the host API and to desktop RPC v1. Nothing existing changes meaning
 - `LoopPlaneHost.session(..., workspace_bound: bool = False)` and
   `LoopPlaneHost.resume_session(..., workspace_bound: bool = False)`.
   Omitted: the run is offered no workspace tool.
+- `workspace_tools` is a config error together with `permission_rules`, with
+  any named `permission_mode`, with `plan_mode`, with a non-empty
+  `browser_permission_modes`, with a host tool or adapter that already
+  provides one of the seven names, or with any of
+  `max_subagent_depth`, `max_background_tasks`, `max_schedules`,
+  `max_swarm_members` above zero.
 - `ToolGateway.register_adapter(adapter, *, workspace_bound_only=False)`.
   Marks every tool the adapter describes. Omitted: unmarked, as before.
 - `ToolGateway.descriptors(principal_id=None)` is unchanged.
@@ -30,8 +36,9 @@ Additive to the host API and to desktop RPC v1. Nothing existing changes meaning
 | Write or edit, person denies | denied; the run continues |
 | Write or edit, no reviewer attached | denied |
 | Bound folder removed or unreadable | refused with a reason; a plain message still completes |
-| File too large or not text | refused or truncated with a stated reason |
-| Tool outside the fixed set | denied; wording differs from the not-bound sentence |
+| File too large | stored or truncated by the gateway with a stated reason |
+| File not text (not valid UTF-8) | refused with one fixed sentence |
+| Tool outside the fixed set | decided as the host decided it before; a built-in tool that is not registered (such as `run_command`) is answered as an unknown tool, with wording that differs from the not-bound sentence |
 
 No tool listed in the fixed set is ever answered with "unknown tool" while
 `workspace_tools` is set.

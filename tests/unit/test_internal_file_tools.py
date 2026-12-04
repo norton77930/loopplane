@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,309 @@ async def _invoke(
     context: RunContext,
 ) -> list[AdapterOutput]:
     return [output async for output in adapter.invoke(name, call_input, context)]
+
+
+# --- read_file refuses content that is not text (095 maintainer ruling) -------
+
+NOT_TEXT = "This file is not text (not valid UTF-8), so it was not read."
+
+
+async def test_read_file_refuses_a_file_that_is_not_utf8(tmp_path: Path) -> None:
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01\xff\xfe\x89PNG")
+    adapter = InternalToolAdapter()
+
+    outputs = await _invoke(
+        adapter, "read_file", {"path": "blob.bin"}, _context(tmp_path)
+    )
+
+    (error,) = outputs
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert error.message == NOT_TEXT
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"plain ascii\nsecond line\n",
+        "multi-byte: café 中文 ✓\n".encode(),
+        b"\xef\xbb\xbfstarts with a byte order mark\n",
+        b"",
+        ("x" * 200_000 + "é").encode(),
+    ],
+    ids=["ascii", "multi-byte", "bom", "empty", "large"],
+)
+async def test_read_file_returns_valid_utf8_unchanged(
+    tmp_path: Path, data: bytes
+) -> None:
+    (tmp_path / "doc.txt").write_bytes(data)
+    adapter = InternalToolAdapter()
+
+    outputs = await _invoke(
+        adapter, "read_file", {"path": "doc.txt"}, _context(tmp_path)
+    )
+
+    (block,) = outputs
+    assert isinstance(block, TextBlock)
+    assert block.text == data.decode("utf-8")
+
+
+async def test_edit_file_on_a_non_utf8_file_leaves_its_bytes_unchanged(
+    tmp_path: Path,
+) -> None:
+    original = b"caf\xe9 in latin-1\n"  # not valid UTF-8
+    target = tmp_path / "doc.txt"
+    target.write_bytes(original)
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+
+    await _invoke(adapter, "read_file", {"path": "doc.txt"}, context)
+    (error,) = await _invoke(
+        adapter,
+        "edit_file",
+        {"path": "doc.txt", "old_string": "latin", "new_string": "LATIN"},
+        context,
+    )
+
+    assert isinstance(error, ErrorOutput)
+    assert target.read_bytes() == original
+
+
+async def test_edit_file_after_a_refused_read_refuses_with_the_sentence(
+    tmp_path: Path,
+) -> None:
+    """The refused read is recorded, so the edit passes the stale-read check
+    and its own guard refuses: decoding with replacement and writing back
+    would corrupt the file."""
+    original = b"caf\xe9 in latin-1\n"
+    target = tmp_path / "doc.txt"
+    target.write_bytes(original)
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+
+    await _invoke(adapter, "read_file", {"path": "doc.txt"}, context)
+    (error,) = await _invoke(
+        adapter,
+        "edit_file",
+        {"path": "doc.txt", "old_string": "latin", "new_string": "LATIN"},
+        context,
+    )
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert error.message == NOT_TEXT
+    assert target.read_bytes() == original
+
+
+async def test_write_file_may_replace_a_binary_file_after_a_refused_read(
+    tmp_path: Path,
+) -> None:
+    """The refused read is recorded with the bytes' digest: a model told the
+    file is not text that then replaces it is neither blind nor stale."""
+    target = tmp_path / "blob.bin"
+    target.write_bytes(b"\x00\x01\xff\xfe\x89PNG")
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+
+    await _invoke(adapter, "read_file", {"path": "blob.bin"}, context)
+    outputs = await _invoke(
+        adapter, "write_file", {"path": "blob.bin", "content": "now text"}, context
+    )
+
+    assert not any(isinstance(output, ErrorOutput) for output in outputs), outputs
+    assert target.read_bytes() == b"now text"
+
+
+async def test_write_file_after_a_refused_read_is_stale_once_the_file_changes(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "blob.bin"
+    target.write_bytes(b"\x00\x01\xff\xfe\x89PNG")
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+
+    await _invoke(adapter, "read_file", {"path": "blob.bin"}, context)
+    target.write_bytes(b"\x00\x01\xff\xfe\x89PNG changed")
+    (error,) = await _invoke(
+        adapter, "write_file", {"path": "blob.bin", "content": "x"}, context
+    )
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert "changed since" in error.message
+    assert target.read_bytes() == b"\x00\x01\xff\xfe\x89PNG changed"
+
+
+async def test_write_file_over_a_binary_file_never_read_is_refused(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "blob.bin"
+    target.write_bytes(b"\x00\x01\xff\xfe\x89PNG")
+    adapter = InternalToolAdapter()
+
+    (error,) = await _invoke(
+        adapter,
+        "write_file",
+        {"path": "blob.bin", "content": "x"},
+        _context(tmp_path),
+    )
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert "was not read" in error.message
+    assert target.read_bytes() == b"\x00\x01\xff\xfe\x89PNG"
+
+
+# --- writes put exactly the computed text's UTF-8 bytes on disk ----------------
+#
+# No newline translation on any platform (Path.write_text turned "\n" into
+# "\r\n" on Windows), and the recorded digest is of the bytes on disk.
+
+
+async def _read_then_edit(
+    tmp_path: Path, data: bytes, *edits: tuple[str, str]
+) -> tuple[list[list[AdapterOutput]], bytes]:
+    target = tmp_path / "doc.txt"
+    target.write_bytes(data)
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+    await _invoke(adapter, "read_file", {"path": "doc.txt"}, context)
+    results = [
+        await _invoke(
+            adapter,
+            "edit_file",
+            {"path": "doc.txt", "old_string": old, "new_string": new},
+            context,
+        )
+        for old, new in edits
+    ]
+    return results, target.read_bytes()
+
+
+def _all_succeeded(results: list[list[AdapterOutput]]) -> bool:
+    return all(
+        not isinstance(output, ErrorOutput) for outputs in results for output in outputs
+    )
+
+
+async def test_edit_file_keeps_crlf_line_endings(tmp_path: Path) -> None:
+    results, data = await _read_then_edit(tmp_path, b"a\r\nb\r\n", ("a", "A"))
+
+    assert _all_succeeded(results), results
+    assert data == b"A\r\nb\r\n"
+
+
+async def test_a_second_edit_of_a_crlf_file_without_a_re_read_succeeds(
+    tmp_path: Path,
+) -> None:
+    results, data = await _read_then_edit(
+        tmp_path, b"a\r\nb\r\n", ("a", "A"), ("b", "B")
+    )
+
+    assert _all_succeeded(results), results
+    assert data == b"A\r\nB\r\n"
+
+
+async def test_edit_file_keeps_an_lf_file_lf(tmp_path: Path) -> None:
+    results, data = await _read_then_edit(tmp_path, b"a\nb\n", ("a", "A"))
+
+    assert _all_succeeded(results), results
+    assert data == b"A\nb\n"
+
+
+async def test_edit_file_keeps_mixed_line_endings_outside_the_replaced_span(
+    tmp_path: Path,
+) -> None:
+    results, data = await _read_then_edit(
+        tmp_path, b"one\r\ntwo\nthree\rfour\r\n", ("two", "TWO")
+    )
+
+    assert _all_succeeded(results), results
+    assert data == b"one\r\nTWO\nthree\rfour\r\n"
+
+
+async def test_edit_file_writes_a_new_string_newline_as_given(tmp_path: Path) -> None:
+    results, data = await _read_then_edit(tmp_path, b"a\r\nb\r\n", ("a", "a1\na2"))
+
+    assert _all_succeeded(results), results
+    assert data == b"a1\na2\r\nb\r\n"
+
+
+async def test_edit_file_keeps_a_bom_and_a_missing_final_newline(
+    tmp_path: Path,
+) -> None:
+    results, data = await _read_then_edit(tmp_path, b"\xef\xbb\xbfa\r\nb", ("b", "B"))
+
+    assert _all_succeeded(results), results
+    assert data == b"\xef\xbb\xbfa\r\nB"
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [("x\ny\n", b"x\ny\n"), ("x\r\ny", b"x\r\ny"), ("café\n", b"caf\xc3\xa9\n")],
+    ids=["lf", "crlf", "multi-byte"],
+)
+async def test_write_file_writes_the_content_newlines(
+    tmp_path: Path, content: str, expected: bytes
+) -> None:
+    adapter = InternalToolAdapter()
+
+    outputs = await _invoke(
+        adapter,
+        "write_file",
+        {"path": "new.txt", "content": content},
+        _context(tmp_path),
+    )
+
+    assert not any(isinstance(output, ErrorOutput) for output in outputs), outputs
+    assert (tmp_path / "new.txt").read_bytes() == expected
+
+
+async def test_write_file_then_edit_file_without_a_read(tmp_path: Path) -> None:
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+
+    await _invoke(
+        adapter, "write_file", {"path": "new.txt", "content": "x\ny\n"}, context
+    )
+    outputs = await _invoke(
+        adapter,
+        "edit_file",
+        {"path": "new.txt", "old_string": "y", "new_string": "Y"},
+        context,
+    )
+
+    assert not any(isinstance(output, ErrorOutput) for output in outputs), outputs
+    assert (tmp_path / "new.txt").read_bytes() == b"x\nY\n"
+
+
+async def test_two_notebook_edits_without_a_re_read_keep_lf(tmp_path: Path) -> None:
+    notebook = {
+        "cells": [{"cell_type": "code", "source": "a", "metadata": {}, "outputs": []}],
+        "metadata": {},
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
+    target = tmp_path / "nb.ipynb"
+    target.write_bytes(json.dumps(notebook, indent=1).encode("utf-8") + b"\n")
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+
+    await _invoke(adapter, "read_file", {"path": "nb.ipynb"}, context)
+    results = [
+        await _invoke(
+            adapter,
+            "notebook_edit",
+            {"path": "nb.ipynb", "mode": "replace", "index": 0, "source": source},
+            context,
+        )
+        for source in ("b", "c")
+    ]
+
+    assert _all_succeeded(results), results
+    data = target.read_bytes()
+    assert b"\r" not in data
+    assert json.loads(data)["cells"][0]["source"] == "c"
 
 
 # --- edit_file (US1) ----------------------------------------------------------

@@ -25,10 +25,10 @@ Findings come from reading the repository on 2026-12-04. Items marked
 
 ## R4 — Permission rules
 
-- Decision: a fixed `PermissionRuleSet` with `ask` for `write_file` and `edit_file`, `allow` for the four read-only tools and `ask_user`, default `deny`.
+- Decision: a fixed `PermissionRuleSet` with `ask` for `write_file` and `edit_file`, `allow` for the four read-only tools and `ask_user`, default `allow` so that tools outside the set keep the decision the host gave them before (maintainer ruling 2026-12-04).
 - Rationale: the rule language (039) combines deny over ask over allow and its `ask` path calls the existing approval request. With no reviewer attached, `ask` denies; `host.session` always attaches one.
 - Alternatives considered: `permission_mode`; rejected because no named mode asks for edits every time while allowing reads.
-- **To verify**: `ask_user` passes under a default-deny set only when listed (inferred from the combine logic).
+- Found in Phase 3: the desktop host registers managed MCP and skill tools per principal and allows them today; a default-deny set would have denied them. `run_command` is not registered on such a host and is answered as an unknown tool.
 
 ## R5 — "Every time"
 

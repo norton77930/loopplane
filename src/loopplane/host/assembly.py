@@ -48,6 +48,8 @@ from loopplane.host.agent_controls import selectable_browser_modes
 from loopplane.host.capability_manager import CapabilityManager
 from loopplane.host.capability_store import CapabilitySettingsStore
 from loopplane.host.config import (
+    _WORKSPACE_TOOL_NAMES,
+    _WORKSPACE_TOOL_RULES,
     ConfigError,
     RuntimeConfig,
     approval_effects,
@@ -250,6 +252,17 @@ def _assemble_validated(
         from loopplane.tools.worktree import WorktreeToolsAdapter
 
         gateway.register_adapter(WorktreeToolsAdapter())
+    # Opt-in workspace tools (spec 095; ADR 0023 D1–D3): the built-in adapter
+    # narrowed to the fixed set and marked, so only a run with a bound folder is
+    # offered them and the gateway denies them on any other run. Lazy import, like
+    # the tool adapters above.
+    if config.workspace_tools is not None:
+        from loopplane.tools.internal import InternalToolAdapter
+
+        gateway.register_adapter(
+            _AllowlistedAdapter(InternalToolAdapter(), _WORKSPACE_TOOL_NAMES),
+            workspace_bound_only=True,
+        )
 
     capability_store = (
         CapabilitySettingsStore(
@@ -419,7 +432,8 @@ def _build_decider(
     DSL (spec 039) adds one more decider when the effective rule set is not an empty
     allow-all — a non-empty set, or an empty set whose default is ``deny`` or ``ask``.
     It allows/denies/asks each call by those rules (deny-wins, and ``ask`` reuses the
-    existing approval round-trip). An unset set and an empty allow set do not. The
+    existing approval round-trip). An unset set and an empty allow set do not. Set
+    ``workspace_tools`` (095) adds the fixed workspace rules the same way. The
     ``None`` fast-path is preserved only when there is no approval/skills *and* egress
     is enabled *and* plan mode is off *and* no such permission rules, so an existing
     non-network run's allow-all posture is unchanged.
@@ -443,12 +457,14 @@ def _build_decider(
         bool(permission_rules.rules) or permission_rules.default != "allow"
     )
     browser_mode_needed = bool(browser_modes)
+    workspace_rules_needed = config.workspace_tools is not None
     if (
         not approval_needed
         and not network_gate_needed
         and not plan_mode_needed
         and not rules_needed
         and not browser_mode_needed
+        and not workspace_rules_needed
     ):
         return None
 
@@ -459,6 +475,14 @@ def _build_decider(
             for name, effect in approval_effects(config, tool_names)
             if effect is not None
         ]
+        if workspace_rules_needed:
+            # 095 (ADR 0023 D5): the fixed workspace rules below decide these tools.
+            # The boundary passes them, so it neither adds a second request nor
+            # writes or relies on the session approval memory for them.
+            rules.extend(
+                PermissionRule(matcher=name, effect="allow", scope="session-local")
+                for name in sorted(_WORKSPACE_TOOL_NAMES)
+            )
         profiles = skill_profiles(skills_map) if skills_map else None
         deciders.append(HumanApproval(rules=rules, skill_profiles=profiles))
     deciders.append(network_policy(allow_network=config.allow_network))
@@ -478,6 +502,11 @@ def _build_decider(
         # the same decide stage and is composed below, so no selected mode can rescue
         # an explicit/safety deny from any existing decider.
         deciders.append(per_run_permission_mode_policy(browser_modes))
+    if workspace_rules_needed:
+        # 095 (ADR 0023 D5): the fixed workspace rules through the same 039 rule
+        # policy. Last, so any earlier deny wins before a person is asked. Its `ask`
+        # requests an approval without touching the session approval memory.
+        deciders.append(rule_dsl_policy(_WORKSPACE_TOOL_RULES))
 
     # Deny-wins composition (all_of) wrapped fail-closed (safe_failure); a single
     # decider composes the same way, so this is uniform whether or not approval is

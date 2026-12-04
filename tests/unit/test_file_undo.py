@@ -115,6 +115,25 @@ async def test_undo_restores_binary_faithfully(tmp_path: Path) -> None:
     assert (tmp_path / "f.bin").read_bytes() == raw  # exact raw bytes restored
 
 
+async def test_undo_after_an_edit_of_a_crlf_file_restores_its_bytes(
+    tmp_path: Path,
+) -> None:
+    adapter = InternalToolAdapter(max_file_snapshots=5)
+    ctx = _ctx(tmp_path)
+    raw = b"a\r\nb\r\n"
+    (tmp_path / "f.txt").write_bytes(raw)
+    await _invoke(adapter, "read_file", {"path": "f.txt"}, ctx)
+    await _invoke(
+        adapter,
+        "edit_file",
+        {"path": "f.txt", "old_string": "a", "new_string": "A"},
+        ctx,
+    )
+    assert (tmp_path / "f.txt").read_bytes() == b"A\r\nb\r\n"
+    await _invoke(adapter, "undo_file", {"path": "f.txt"}, ctx)
+    assert (tmp_path / "f.txt").read_bytes() == raw
+
+
 async def test_undo_out_of_scope_errors(tmp_path: Path) -> None:
     adapter = InternalToolAdapter(max_file_snapshots=5)
     (out,) = await _invoke(

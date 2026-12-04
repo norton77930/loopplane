@@ -6,7 +6,7 @@ Nothing here is persisted. No checkpoint, event or profile record changes.
 
 - Declarative value on `RuntimeConfig.workspace_tools`; default `None`.
 - Carries no tool names: the set is fixed by the host (ADR 0023 D2).
-- Validation: rejected together with `permission_rules`, and with `permission_mode` `acceptEdits` or `bypassPermissions`.
+- Validation: rejected together with `permission_rules`, with any named `permission_mode`, with `plan_mode`, with a non-empty `browser_permission_modes`, with a host tool or adapter that already provides one of the seven names, and with `max_subagent_depth`, `max_background_tasks`, `max_schedules` or `max_swarm_members` above zero (a child host would otherwise inherit the field with no settled rule set).
 - Effect when set: the seven workspace tools are registered as bound-workspace-only and the fixed rules are installed.
 
 ## Workspace tool set (fixed)
@@ -20,7 +20,7 @@ Nothing here is persisted. No checkpoint, event or profile record changes.
 | `write_file` | change | ask every time |
 | `edit_file` | change | ask every time |
 | `ask_user` | question | allow |
-| anything else | — | deny |
+| anything else | — | not decided by these rules; as the host decided before |
 
 An approval for `write_file` or `edit_file` covers one call. It is never
 written to the session approval memory, whatever scope the answer carries.

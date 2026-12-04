@@ -8,7 +8,7 @@
 Add `RuntimeConfig.workspace_tools`, default `None`. When set, host assembly
 registers seven built-in tools through the existing allow-list wrapper and
 installs fixed permission rules: `ask` for write and edit, `allow` for read,
-list, search and ask-the-user, deny otherwise. A run is offered those tools
+list, search and ask-the-user; other tools are decided as before. A run is offered those tools
 only when its session was opened with `workspace_bound=True`; the gateway
 leaves them out of what the model is offered otherwise and itself denies a
 call that arrives anyway. The desktop sidecar sets the config field,
@@ -63,8 +63,8 @@ comes from the tasks step.
 
 Runtime:
 
-- `src/loopplane/host/config.py`: `WorkspaceToolsConfig` (no fields that select tools) and `RuntimeConfig.workspace_tools`; validation that it is not combined with `permission_rules`, or with `permission_mode` `acceptEdits` or `bypassPermissions`.
-- `src/loopplane/host/assembly.py`: when the field is set, import the built-in adapter inside the function, wrap it with the existing `_AllowlistedAdapter` for the seven names, register it as bound-workspace-only, and build the fixed `PermissionRuleSet`. The field is cleared for child hosts.
+- `src/loopplane/host/config.py`: `WorkspaceToolsConfig` (no fields that select tools) and `RuntimeConfig.workspace_tools`; validation that it is not combined with `permission_rules`, or with any named `permission_mode`, `plan_mode` or a non-empty `browser_permission_modes` (a mode applied on top of the fixed rules has no settled meaning; review showed `acceptEdits` made reads ask), or with a host tool that already provides one of the seven names, or with any child-creating cap (`max_subagent_depth`, `max_background_tasks`, `max_schedules` or `max_swarm_members` above zero).
+- `src/loopplane/host/assembly.py`: when the field is set, import the built-in adapter inside the function, wrap it with the existing `_AllowlistedAdapter` for the seven names, register it as bound-workspace-only, and build the fixed `PermissionRuleSet`. No child host is ever built from such a config, because validation refuses the child-creating caps.
 - `src/loopplane/context.py`: `RunContext.workspace_bound: bool = False`.
 - `src/loopplane/controller/controller.py`: `create_session` and `resume` accept `workspace_bound`; `drive` stamps it on the context.
 - `src/loopplane/host/host.py`: `session` and `resume_session` accept and forward `workspace_bound`; `workspace_bound=True` with no `working_scope` is refused.

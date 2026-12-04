@@ -65,6 +65,10 @@ run could therefore never be answered. Nothing can raise one today.
   existing rule language and the existing approval request. No approval is
   remembered, whatever scope an answer carries; the desktop request protocol
   keeps its scope field unchanged. The decision is enforced at the gateway, not in the window.
+  The rules decide these seven tools only. Any other tool a host has, such as
+  the managed MCP and skill tools the desktop already offers, is decided as
+  before (maintainer ruling 2026-12-04, after review showed that a
+  deny-everything-else default would have switched those tools off).
 - **D6 — An answer belongs to its run.** An approval decision or a question
   answer for the pending request of the run in progress is handled while the
   submit is in flight, as cancel already is. It does not acquire the profile
