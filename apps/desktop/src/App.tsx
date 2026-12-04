@@ -1112,6 +1112,8 @@ export function App({
             offerSessionScope={
               workspaceApprovalFields(pendingApproval.toolName) === undefined
             }
+            // Enter on a freshly opened dialog must not approve a file write.
+            initialFocus="deny"
             onDecide={(decision) => {
               transport?.answerApproval(
                 pendingApproval.requestId,

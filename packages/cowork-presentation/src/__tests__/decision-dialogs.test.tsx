@@ -149,6 +149,27 @@ describe("ApprovalDialog tool input", () => {
   });
 });
 
+describe("ApprovalDialog initial focus", () => {
+  it("focuses Allow by default", () => {
+    render(<ApprovalDialog toolName="t" onDecide={vi.fn()} />);
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow" }));
+  });
+
+  it("focuses Deny when asked, without reordering the buttons", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalDialog toolName="t" onDecide={onDecide} initialFocus="deny" />);
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deny" }));
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Allow",
+      "Deny",
+      "Always allow this session",
+    ]);
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+});
+
 describe("ApprovalDialog in Traditional Chinese", () => {
   it("reads in Chinese even when the host's map has none of the keys", () => {
     render(

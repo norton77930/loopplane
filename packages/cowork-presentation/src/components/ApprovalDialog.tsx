@@ -22,6 +22,11 @@ export type ApprovalDialogProps = {
    * tool whose answer is never remembered, so the dialog offers allow and deny only.
    */
   offerSessionScope?: boolean;
+  /**
+   * Which button holds focus when the dialog opens. Default "allow". A host sets
+   * "deny" for a decision that must not be approved by pressing Enter on a fresh dialog.
+   */
+  initialFocus?: "allow" | "deny";
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
 };
@@ -41,16 +46,19 @@ export function ApprovalDialog({
   input,
   onDecide,
   offerSessionScope = true,
+  initialFocus = "allow",
   returnFocus,
   fallbackFocus,
 }: ApprovalDialogProps) {
   const allowRef = useRef<HTMLButtonElement>(null);
+  const denyRef = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
   const consequenceKey = toolConsequence(toolName);
   const inputView = describeToolInput(input);
 
   useEffect(() => {
-    focusElement(allowRef.current);
+    focusElement(initialFocus === "deny" ? denyRef.current : allowRef.current);
+    // Only the focus at open matters; a later prop change must not steal focus.
   }, []);
 
   function decide(decision: ApprovalDecision) {
@@ -107,7 +115,7 @@ export function ApprovalDialog({
           <button ref={allowRef} type="button" onClick={() => decide({ allow: true, scope: "once" })}>
             {t("approval.allow")}
           </button>
-          <button type="button" onClick={() => decide({ allow: false })}>
+          <button ref={denyRef} type="button" onClick={() => decide({ allow: false })}>
             {t("approval.deny")}
           </button>
           {offerSessionScope && (

@@ -801,6 +801,40 @@ describe("workspace tool approval dialog (095 T028)", () => {
     expect(dialog.getByText(/5000 more characters not shown/)).toBeInTheDocument();
   });
 
+  it("opens with focus on Deny, so Enter on a fresh dialog does not approve a write", async () => {
+    const answerApproval = vi.fn();
+    render(
+      <DesktopI18nProvider>
+        <App
+          transport={stubTransport(
+            approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
+            { answerApproval },
+          )}
+        />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    const dialog = within(await screen.findByTestId("approval"));
+    const deny = dialog.getByRole("button", { name: "Deny" });
+    const allow = dialog.getByRole("button", { name: "Allow" });
+
+    await waitFor(() => expect(document.activeElement).toBe(deny));
+
+    // Allow stays reachable by keyboard and focus stays inside the dialog.
+    allow.focus();
+    expect(document.activeElement).toBe(allow);
+    expect(screen.getByTestId("approval").contains(document.activeElement)).toBe(true);
+    deny.focus();
+
+    // jsdom does not turn Enter into a click, so do what a browser does for a button.
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    if (document.activeElement!.dispatchEvent(enter)) (document.activeElement as HTMLElement).click();
+
+    expect(answerApproval).toHaveBeenCalledTimes(1);
+    expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
+  });
+
   it("labels the change in zh-TW", async () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     const dialog = await openDialog(
