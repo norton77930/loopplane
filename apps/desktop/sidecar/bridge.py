@@ -210,6 +210,7 @@ def desktop_runtime_config(
         RuntimeConfig,
         StorageConfig,
     )
+    from loopplane.host.config import WorkspaceToolsConfig
 
     try:
         from .durability import initialize_runtime_storage
@@ -255,6 +256,9 @@ def desktop_runtime_config(
             if mcp_oauth is not None
             else None
         ),
+        # 095 (ADR 0023 D1, D3): the fixed file tools, offered only to runs whose
+        # session the interaction methods opened with a resolved workspace.
+        workspace_tools=WorkspaceToolsConfig(),
     )
 
 

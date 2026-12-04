@@ -31,11 +31,13 @@ Additive to the host API and to desktop RPC v1. Nothing existing changes meaning
 | Situation | Outcome the model and the transcript see |
 |-----------|-------------------------------------------|
 | Workspace tool, run not bound | denied; fixed sentence telling that a workspace folder must be bound |
-| Path resolves outside the bound folder | refused by the tool's existing scope check; names no outside path |
+| Path resolves outside the bound folder | refused with one fixed sentence, `path resolves outside the working scope`; the path the model gave is not repeated |
+| Listing pattern that could name a place outside the folder (a `..` part, a `:`, a leading separator or `~`, a drive or root) | refused with the same sentence when it leaves the folder or is not relative; otherwise answered without repeating the pattern |
+| File operation fails in the operating system | `cannot read|write|edit|undo <path as given>: <fixed reason>`; the reason is chosen from the error class (not found, is a directory, not a directory, permission denied, already exists, or a fixed fallback) and never carries operating-system text or a host path |
 | Write or edit, person approves | executed |
 | Write or edit, person denies | denied; the run continues |
 | Write or edit, no reviewer attached | denied |
-| Bound folder removed or unreadable | refused with a reason; a plain message still completes |
+| Bound folder removed or unreadable | refused with the fixed reason above; a plain message still completes |
 | File too large | stored or truncated by the gateway with a stated reason |
 | File not text (not valid UTF-8) | refused with one fixed sentence |
 | Tool outside the fixed set | decided as the host decided it before; a built-in tool that is not registered (such as `run_command`) is answered as an unknown tool, with wording that differs from the not-bound sentence |

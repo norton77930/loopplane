@@ -65,7 +65,8 @@ SEVEN = frozenset(
     }
 )
 
-SECRET = "TOP-SECRET outside the folder"
+OUTSIDE_TEXT = "TOP-SECRET outside the folder"
+OUTSIDE_SCOPE = "path resolves outside the working scope"
 
 # A valid input for each workspace tool, so a call passes input validation and
 # reaches the decide stage.
@@ -402,7 +403,7 @@ def scope(tmp_path: Path) -> Path:
     (folder / "notes.txt").write_bytes(b"hello inside\n")
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "secret.txt").write_bytes(f"{SECRET}\nhello outside\n".encode())
+    (outside / "secret.txt").write_bytes(f"{OUTSIDE_TEXT}\nhello outside\n".encode())
     return folder
 
 
@@ -514,7 +515,7 @@ def _other_drive_secret(scope: Path, stack: contextlib.ExitStack) -> str:
     if other.drive.lower() == scope.resolve().drive.lower():
         pytest.skip("needs the system temp directory on a second drive")
     secret = other / "secret.txt"
-    secret.write_text(SECRET, encoding="utf-8")
+    secret.write_text(OUTSIDE_TEXT, encoding="utf-8")
     return str(secret)
 
 
@@ -543,9 +544,9 @@ async def _assert_read_refused(tmp_path: Path, scope: Path, path: str) -> None:
     completed = events.completed("c1")
     assert completed.outcome == "failure"
     assert completed.error.category == ErrorCategory.VALIDATION
-    assert "resolves outside the working scope" in completed.error.reason
-    assert SECRET not in events.text_of("c1")
-    assert SECRET not in completed.error.reason
+    assert completed.error.reason == OUTSIDE_SCOPE
+    assert OUTSIDE_TEXT not in events.text_of("c1")
+    assert OUTSIDE_TEXT not in completed.error.reason
     assert events.of_type("approval-requested") == []
 
 
@@ -561,8 +562,23 @@ async def test_a_listing_rooted_outside_the_folder_is_refused(
 
     completed = events.completed("c1")
     assert completed.outcome == "failure"
-    assert "resolves outside the working scope" in completed.error.reason
-    assert SECRET not in events.text_of("c1")
+    assert completed.error.reason == OUTSIDE_SCOPE
+    assert OUTSIDE_TEXT not in events.text_of("c1")
+
+
+async def test_a_path_with_a_nul_character_fails_without_naming_a_path(
+    tmp_path: Path, scope: Path
+) -> None:
+    """095 security: the adapter raises on an embedded NUL (path resolution
+    refuses it), so the gateway's own failure reason is what the caller sees."""
+    host, _ = _host(tmp_path, _calls(("read_file", {"path": "a\x00b.txt"})))
+
+    events = await _run(host, scope, approver=_Approver())
+
+    completed = events.completed("c1")
+    assert completed.outcome == "failure"
+    assert completed.error.reason == "tool execution failed: read_file"
+    assert tmp_path.name not in completed.error.reason
 
 
 async def test_a_search_over_a_folder_holding_a_link_outside_reads_nothing_outside(
@@ -583,7 +599,7 @@ async def test_a_search_over_a_folder_holding_a_link_outside_reads_nothing_outsi
         assert completed.outcome == "success", call_id
         text = events.text_of(call_id)
         assert text == "notes.txt:1: hello inside", call_id
-        assert SECRET not in text
+        assert OUTSIDE_TEXT not in text
     assert events.of_type("approval-requested") == []
 
 

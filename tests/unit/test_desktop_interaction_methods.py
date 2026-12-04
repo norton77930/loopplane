@@ -13,9 +13,12 @@ from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
 SIDECAR = Path(__file__).resolve().parents[2] / "apps" / "desktop" / "sidecar"
 sys.path.insert(0, str(SIDECAR))
 
+from profile import ProfileState  # noqa: E402
+
 from dispatcher import Dispatcher  # noqa: E402
 from interaction import InteractionLease  # noqa: E402
 from methods.interaction import InteractionMethods  # noqa: E402
+from mutation_lease import ProfileMutationLease  # noqa: E402
 from protocol import (  # noqa: E402
     PROTOCOL_MAJOR,
     PROTOCOL_MINOR,
@@ -23,6 +26,7 @@ from protocol import (  # noqa: E402
     RUNTIME_EVENT_SCHEMA,
     RpcError,
 )
+from workspace import WorkspaceStore  # noqa: E402
 
 pytestmark = pytest.mark.anyio
 
@@ -346,6 +350,98 @@ async def test_cancel_after_the_run_ended_does_not_stop_the_next_run(
     assert follow_up["termination_reason"] == "natural-completion"
     assert follow_up["turns_taken"] == 1
     await lease.shutdown()
+
+
+class _SpyHost:
+    """Delegates to a real host and records how sessions are opened (095 T017)."""
+
+    def __init__(self, host: LoopPlaneHost) -> None:
+        self._host = host
+        self.opens: list[tuple[str, dict]] = []
+
+    def session(self, on_event, **kwargs):  # type: ignore[no-untyped-def]
+        self.opens.append(("session", kwargs))
+        return self._host.session(on_event, **kwargs)
+
+    def resume_session(self, session_id, on_event, **kwargs):  # type: ignore[no-untyped-def]
+        self.opens.append(("resume_session", kwargs))
+        return self._host.resume_session(session_id, on_event, **kwargs)
+
+    def __getattr__(self, name: str):  # type: ignore[no-untyped-def]
+        return getattr(self._host, name)
+
+
+async def _open_submit_release_resume(
+    methods: InteractionMethods, lease: InteractionLease, extra: dict
+) -> None:
+    created = await methods.create_interactive({"mutation_id": "m1", **extra})
+    await methods.submit(
+        {
+            "mutation_id": "m2",
+            "subscription_id": created["subscription_id"],
+            "prompt": "hello",
+        }
+    )
+    await methods.release_interactive(
+        {"mutation_id": "m3", "subscription_id": created["subscription_id"]}
+    )
+    await methods.resume_interactive(
+        {"mutation_id": "m4", "session_id": created["session_id"], **extra}
+    )
+    await lease.shutdown()
+
+
+async def test_open_and_resume_with_a_workspace_are_workspace_bound(
+    tmp_path: Path,
+) -> None:
+    """095 FR-005, ADR 0023 D3: a resolved workspace binds the session's runs."""
+
+    profile_root = tmp_path / "profile"
+    store = WorkspaceStore(ProfileState.open(profile_root))
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    ref = store.bind(folder, label="Docs")
+    host = _SpyHost(_host(tmp_path))
+    lease = InteractionLease()
+    methods = InteractionMethods(
+        host,  # type: ignore[arg-type]
+        lease,
+        working_scope=profile_root,
+        workspace_store=store,
+        mutation_lease=ProfileMutationLease(),
+    )
+
+    await _open_submit_release_resume(methods, lease, {"workspace_id": ref["id"]})
+
+    assert [name for name, _ in host.opens] == ["session", "resume_session"]
+    for _, kwargs in host.opens:
+        assert kwargs.get("workspace_bound") is True
+        assert kwargs["working_scope"] == folder.resolve()
+
+
+async def test_open_and_resume_without_a_workspace_are_not_bound(
+    tmp_path: Path,
+) -> None:
+    """095 FR-002, ADR 0023 D3: the profile-root scope never grants tools."""
+
+    profile_root = tmp_path / "profile"
+    store = WorkspaceStore(ProfileState.open(profile_root))
+    host = _SpyHost(_host(tmp_path))
+    lease = InteractionLease()
+    methods = InteractionMethods(
+        host,  # type: ignore[arg-type]
+        lease,
+        working_scope=profile_root,
+        workspace_store=store,
+        mutation_lease=ProfileMutationLease(),
+    )
+
+    await _open_submit_release_resume(methods, lease, {})
+
+    assert [name for name, _ in host.opens] == ["session", "resume_session"]
+    for _, kwargs in host.opens:
+        assert kwargs.get("workspace_bound") is False
+        assert kwargs["working_scope"] == profile_root
 
 
 async def test_handlers_do_not_import_controller() -> None:

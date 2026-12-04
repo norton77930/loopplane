@@ -154,16 +154,19 @@ class InteractionMethods:
 
     def _resolve_scope(
         self, params: Mapping[str, Any], mutation_id: str
-    ) -> Path | None:
+    ) -> tuple[Path | None, bool]:
         """Validate workspace immediately before create/resume (078 T046).
 
         Returns a trusted directory path for Host working_scope, or the
-        configured default when no workspace_id is supplied.
+        configured default when no workspace_id is supplied, and whether a
+        workspace was resolved. Only a resolved workspace binds the session's
+        runs to the workspace tools; the default scope never does (095, ADR
+        0023 D3).
         """
 
         workspace_id = params.get("workspace_id")
         if workspace_id is None:
-            return self._working_scope
+            return self._working_scope, False
         if not isinstance(workspace_id, str) or not workspace_id.strip():
             raise _INVALID
         if self._workspace_store is None:
@@ -187,7 +190,7 @@ class InteractionMethods:
             raise _NOT_FOUND from exc
         except KeyError as exc:
             raise _NOT_FOUND from exc
-        return path
+        return path, True
 
     def handlers(self) -> dict[str, MethodHandler]:
         return {
@@ -207,13 +210,14 @@ class InteractionMethods:
             raise _INVALID
         self._acquire_mutation(mutation_id)
         try:
-            scope = self._resolve_scope(params, mutation_id)
+            scope, bound = self._resolve_scope(params, mutation_id)
             try:
                 sub = await self._lease.create_interactive(
                     self._host,
                     pane_id=pane_id if isinstance(pane_id, str) else None,
                     working_scope=scope,
                     principal_id=self._principal(params),
+                    workspace_bound=bound,
                 )
             except InteractionBusy as exc:
                 raise _busy_error(
@@ -236,7 +240,7 @@ class InteractionMethods:
             raise _INVALID
         self._acquire_mutation(mutation_id)
         try:
-            scope = self._resolve_scope(params, mutation_id)
+            scope, bound = self._resolve_scope(params, mutation_id)
             try:
                 sub = await self._lease.resume_interactive(
                     self._host,
@@ -244,6 +248,7 @@ class InteractionMethods:
                     pane_id=pane_id if isinstance(pane_id, str) else None,
                     working_scope=scope,
                     principal_id=self._principal(params),
+                    workspace_bound=bound,
                 )
             except InteractionBusy as exc:
                 raise _busy_error(

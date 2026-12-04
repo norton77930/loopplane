@@ -63,9 +63,9 @@ Findings come from reading the repository on 2026-12-04. Items marked
 
 ## R11 — Binding a folder in the middle of a conversation
 
-- Decision: a workspace bound or changed between two messages applies to the next submit (FR-005); the sidecar re-opens the session through the resume path when the submit's workspace differs from the one the subscription was opened with.
+- Decision: a workspace bound or changed between two messages applies to the next submit (FR-005) because the desktop resumes the session with the current workspace id before every follow-up run; open and resume pass `workspace_bound`. `interaction.submit` gains no parameter and the sidecar does not re-open a session (maintainer ruling 2026-12-04).
 - Rationale: the renderer calls resume only when the transport has no active session, and passes the workspace id on every run. The scope and `workspace_bound` are fixed when the subscription is created or resumed.
-- **To verify**: what `interaction.submit` does with a workspace id today. The first task writes the failing test before any change.
+- Verified in Phase 4: the Electron submit handler forwards no workspace id; `apps/desktop/src/sidecar.ts` resumes on every follow-up run with the current workspace id. A first plan (re-open inside submit) was dropped: it needed a new RPC parameter and a lease re-open with its own failure and cancel states, for a path the desktop never takes. A client that keeps one subscription for several submits changes workspace by resuming.
 
 ## R12 — Marking tools that come from an adapter
 

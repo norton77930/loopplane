@@ -113,6 +113,7 @@ class InteractionLease:
         pane_id: str | None = None,
         working_scope: Path | None = None,
         principal_id: str | None = None,
+        workspace_bound: bool = False,
     ) -> LiveSubscription:
         # Second acquisition fails before Host/model work when lease held.
         self._reject_if_held()
@@ -142,6 +143,7 @@ class InteractionLease:
                 on_event,
                 working_scope=working_scope,
                 principal_id=principal_id,
+                workspace_bound=workspace_bound,
             )
             session = await stack.enter_async_context(session_cm)
         except BaseException:
@@ -169,6 +171,7 @@ class InteractionLease:
         pane_id: str | None = None,
         working_scope: Path | None = None,
         principal_id: str | None = None,
+        workspace_bound: bool = False,
     ) -> LiveSubscription:
         self._reject_if_held()
 
@@ -198,6 +201,7 @@ class InteractionLease:
                 on_event,
                 working_scope=working_scope,
                 principal_id=principal_id,
+                workspace_bound=workspace_bound,
             )
             session = await stack.enter_async_context(session_cm)
         except BaseException:

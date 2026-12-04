@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -662,3 +663,405 @@ async def test_grep_no_match_is_not_an_error(tmp_path: Path) -> None:
 
     assert isinstance(block, TextBlock)
     assert not isinstance(block, ErrorOutput)
+
+
+# --- error messages carry no host path or OS text (095, security) -------------
+
+# A distinctive scope folder name: matched as a short fragment, because escaping
+# (repr, JSON) can hide a whole path while the name still shows.
+_SCOPE_NAME = "wsroot-k7q"
+OUTSIDE_SCOPE = "path resolves outside the working scope"
+
+
+def _scope(tmp_path: Path) -> Path:
+    scope = tmp_path / _SCOPE_NAME
+    scope.mkdir()
+    return scope
+
+
+def _only_error(outputs: list[AdapterOutput]) -> ErrorOutput:
+    (error,) = outputs
+    assert isinstance(error, ErrorOutput)
+    return error
+
+
+def _assert_no_host_path(message: str, scope: Path) -> None:
+    assert str(scope) not in message
+    assert _SCOPE_NAME not in message
+    assert scope.parent.name not in message
+
+
+async def test_reading_a_missing_file_names_a_fixed_reason(tmp_path: Path) -> None:
+    scope = _scope(tmp_path)
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(), "read_file", {"path": "missing.txt"}, _context(scope)
+        )
+    )
+
+    assert error.message == "cannot read missing.txt: no such file or directory"
+    _assert_no_host_path(error.message, scope)
+
+
+@pytest.mark.parametrize("tool", ["read_file", "write_file", "undo_file"])
+@pytest.mark.parametrize("form", ["absolute", "dotdot"])
+async def test_a_path_outside_the_scope_is_refused_without_repeating_it(
+    tmp_path: Path, tool: str, form: str
+) -> None:
+    scope = _scope(tmp_path)
+    outside = tmp_path / "elsewhere-q2z.txt"
+    raw = str(outside) if form == "absolute" else "../elsewhere-q2z.txt"
+    call_input: dict[str, object] = {"path": raw, "content": "x"}
+
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(max_file_snapshots=2),
+            tool,
+            call_input,
+            _context(scope),
+        )
+    )
+
+    assert error.category == "validation"
+    assert error.message == OUTSIDE_SCOPE
+    assert "elsewhere-q2z" not in error.message
+    _assert_no_host_path(error.message, scope)
+
+
+async def test_a_write_whose_parent_is_a_file_names_a_fixed_reason(
+    tmp_path: Path,
+) -> None:
+    scope = _scope(tmp_path)
+    (scope / "sub").write_text("a file where a folder is expected", encoding="utf-8")
+
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(),
+            "write_file",
+            {"path": "sub/new.txt", "content": "x"},
+            _context(scope),
+        )
+    )
+
+    assert error.message == "cannot write sub/new.txt: a file already exists there"
+    _assert_no_host_path(error.message, scope)
+
+
+async def test_a_write_over_a_read_file_now_a_folder_names_a_fixed_reason(
+    tmp_path: Path,
+) -> None:
+    scope = _scope(tmp_path)
+    (scope / "f.txt").write_text("v1", encoding="utf-8")
+    adapter = InternalToolAdapter()
+    context = _context(scope)
+    await _invoke(adapter, "read_file", {"path": "f.txt"}, context)
+    (scope / "f.txt").unlink()
+    (scope / "f.txt").mkdir()
+
+    error = _only_error(
+        await _invoke(
+            adapter, "write_file", {"path": "f.txt", "content": "v2"}, context
+        )
+    )
+
+    # Windows reports reading a folder as access denied; POSIX as a directory.
+    assert error.message in {
+        "cannot write f.txt: permission denied",
+        "cannot write f.txt: it is a directory",
+    }
+    _assert_no_host_path(error.message, scope)
+
+
+async def test_an_edit_after_the_parent_was_removed_names_a_fixed_reason(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    scope = _scope(tmp_path)
+    (scope / "sub").mkdir()
+    (scope / "sub" / "f.txt").write_text("alpha", encoding="utf-8")
+    adapter = InternalToolAdapter()
+    context = _context(scope)
+    await _invoke(adapter, "read_file", {"path": "sub/f.txt"}, context)
+    shutil.rmtree(scope / "sub")
+
+    error = _only_error(
+        await _invoke(
+            adapter,
+            "edit_file",
+            {"path": "sub/f.txt", "old_string": "alpha", "new_string": "beta"},
+            context,
+        )
+    )
+
+    assert error.message == "cannot edit sub/f.txt: no such file or directory"
+    _assert_no_host_path(error.message, scope)
+
+
+_RUNS_AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+_skip_as_root = pytest.mark.skipif(_RUNS_AS_ROOT, reason="root writes read-only files")
+
+
+@_skip_as_root
+async def test_an_edit_of_a_read_only_file_names_a_fixed_reason(
+    tmp_path: Path,
+) -> None:
+    import stat
+
+    scope = _scope(tmp_path)
+    target = scope / "f.txt"
+    target.write_text("alpha", encoding="utf-8")
+    adapter = InternalToolAdapter()
+    context = _context(scope)
+    await _invoke(adapter, "read_file", {"path": "f.txt"}, context)
+    os.chmod(target, stat.S_IREAD)
+    try:
+        error = _only_error(
+            await _invoke(
+                adapter,
+                "edit_file",
+                {"path": "f.txt", "old_string": "alpha", "new_string": "beta"},
+                context,
+            )
+        )
+    finally:
+        os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
+
+    assert error.message == "cannot edit f.txt: permission denied"
+    _assert_no_host_path(error.message, scope)
+
+
+async def test_editing_a_missing_notebook_names_a_fixed_reason(tmp_path: Path) -> None:
+    scope = _scope(tmp_path)
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(),
+            "notebook_edit",
+            {"path": "nb.ipynb", "mode": "delete", "index": 0},
+            _context(scope),
+        )
+    )
+
+    assert error.message == "cannot edit nb.ipynb: no such file or directory"
+    _assert_no_host_path(error.message, scope)
+
+
+@_skip_as_root
+async def test_writing_a_read_only_notebook_names_a_fixed_reason(
+    tmp_path: Path,
+) -> None:
+    import stat
+
+    scope = _scope(tmp_path)
+    target = scope / "nb.ipynb"
+    notebook = {"cells": [{"cell_type": "code", "source": "a", "metadata": {}}]}
+    target.write_text(json.dumps(notebook), encoding="utf-8")
+    adapter = InternalToolAdapter()
+    context = _context(scope)
+    await _invoke(adapter, "read_file", {"path": "nb.ipynb"}, context)
+    os.chmod(target, stat.S_IREAD)
+    try:
+        error = _only_error(
+            await _invoke(
+                adapter,
+                "notebook_edit",
+                {"path": "nb.ipynb", "mode": "replace", "index": 0, "source": "b"},
+                context,
+            )
+        )
+    finally:
+        os.chmod(target, stat.S_IREAD | stat.S_IWRITE)
+
+    assert error.message == "cannot write nb.ipynb: permission denied"
+    _assert_no_host_path(error.message, scope)
+
+
+class _FailingExecutor:
+    """A command executor whose spawn fails the way a vanished folder does."""
+
+    def __init__(self, cwd_text: str) -> None:
+        self._cwd_text = cwd_text
+
+    async def run(self, command: str, *, cwd: Path) -> object:
+        raise FileNotFoundError(2, "No such file or directory", self._cwd_text)
+
+
+async def test_a_command_that_cannot_start_names_a_fixed_reason(
+    tmp_path: Path,
+) -> None:
+    scope = _scope(tmp_path)
+    adapter = InternalToolAdapter(command_executor=_FailingExecutor(str(scope)))
+
+    error = _only_error(
+        await _invoke(adapter, "run_command", {"command": "ls"}, _context(scope))
+    )
+
+    assert error.message == "cannot run command: no such file or directory"
+    _assert_no_host_path(error.message, scope)
+
+
+def _io_error(path: object) -> OSError:
+    """An OSError no reason names, carrying a path in its text."""
+    import errno
+
+    return OSError(errno.EIO, "Input/output error", str(path))
+
+
+async def test_an_unclassified_read_error_names_the_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope = _scope(tmp_path)
+    (scope / "f.txt").write_bytes(b"alpha")
+
+    def failing_read(self: Path) -> bytes:
+        raise _io_error(self)
+
+    monkeypatch.setattr(Path, "read_bytes", failing_read)
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(), "read_file", {"path": "f.txt"}, _context(scope)
+        )
+    )
+
+    assert error.message == "cannot read f.txt: the file could not be read"
+    _assert_no_host_path(error.message, scope)
+
+
+async def test_an_unclassified_write_error_names_the_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scope = _scope(tmp_path)
+
+    def failing_write(self: Path, data: bytes) -> int:
+        raise _io_error(self)
+
+    monkeypatch.setattr(Path, "write_bytes", failing_write)
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(),
+            "write_file",
+            {"path": "new.txt", "content": "x"},
+            _context(scope),
+        )
+    )
+
+    assert error.message == "cannot write new.txt: the file could not be written"
+    _assert_no_host_path(error.message, scope)
+
+
+_EDIT = {"path": "f.txt", "old_string": "alpha", "new_string": "beta"}
+_NOTEBOOK_EDIT = {"path": "nb.ipynb", "mode": "replace", "index": 0, "source": "b"}
+
+# site: (method that fails, preparation, tool, input, expected message)
+_FALLBACK_SITES: dict[str, tuple[str, str, str, dict[str, object], str]] = {
+    "write_file prior read": (
+        "read_bytes",
+        "read",
+        "write_file",
+        {"path": "f.txt", "content": "beta"},
+        "cannot write f.txt: the file could not be read",
+    ),
+    "edit_file read": (
+        "read_bytes",
+        "none",
+        "edit_file",
+        _EDIT,
+        "cannot edit f.txt: the file could not be read",
+    ),
+    "edit_file write": (
+        "write_bytes",
+        "read",
+        "edit_file",
+        _EDIT,
+        "cannot edit f.txt: the file could not be written",
+    ),
+    "notebook_edit read": (
+        "read_bytes",
+        "none",
+        "notebook_edit",
+        _NOTEBOOK_EDIT,
+        "cannot edit nb.ipynb: the file could not be read",
+    ),
+    "notebook_edit write": (
+        "write_bytes",
+        "read",
+        "notebook_edit",
+        _NOTEBOOK_EDIT,
+        "cannot write nb.ipynb: the file could not be written",
+    ),
+    "undo_file": (
+        "write_bytes",
+        "snapshot",
+        "undo_file",
+        {"path": "f.txt"},
+        "cannot undo f.txt: the file could not be written",
+    ),
+}
+
+
+@pytest.mark.parametrize("site", sorted(_FALLBACK_SITES))
+async def test_an_unclassified_error_at_each_file_site_names_the_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
+) -> None:
+    method, preparation, tool, call_input, expected = _FALLBACK_SITES[site]
+    scope = _scope(tmp_path)
+    (scope / "f.txt").write_bytes(b"alpha")
+    notebook = {"cells": [{"cell_type": "code", "source": "a", "metadata": {}}]}
+    (scope / "nb.ipynb").write_text(json.dumps(notebook), encoding="utf-8")
+    adapter = InternalToolAdapter(max_file_snapshots=2)
+    context = _context(scope)
+    path = str(call_input["path"])
+    if preparation in ("read", "snapshot"):
+        await _invoke(adapter, "read_file", {"path": path}, context)
+    if preparation == "snapshot":
+        await _invoke(adapter, "write_file", {"path": path, "content": "v2"}, context)
+
+    def failing(self: Path, *args: object) -> object:
+        raise _io_error(self)
+
+    monkeypatch.setattr(Path, method, failing)
+    error = _only_error(await _invoke(adapter, tool, call_input, context))
+
+    assert error.message == expected
+    _assert_no_host_path(error.message, scope)
+
+
+class _UnclassifiedFailingExecutor:
+    def __init__(self, cwd_text: str) -> None:
+        self._cwd_text = cwd_text
+
+    async def run(self, command: str, *, cwd: Path) -> object:
+        raise _io_error(self._cwd_text)
+
+
+async def test_an_unclassified_command_start_error_names_the_fallback(
+    tmp_path: Path,
+) -> None:
+    scope = _scope(tmp_path)
+    executor = _UnclassifiedFailingExecutor(str(scope))
+    adapter = InternalToolAdapter(command_executor=executor)
+
+    error = _only_error(
+        await _invoke(adapter, "run_command", {"command": "ls"}, _context(scope))
+    )
+
+    assert error.message == "cannot run command: the command could not be started"
+    _assert_no_host_path(error.message, scope)
+
+
+async def test_a_path_with_a_lone_surrogate_names_no_host_path(
+    tmp_path: Path,
+) -> None:
+    """The message repeats the in-scope input and names nothing of the host."""
+    scope = _scope(tmp_path)
+    error = _only_error(
+        await _invoke(
+            InternalToolAdapter(),
+            "read_file",
+            {"path": "a\udc80b.txt"},
+            _context(scope),
+        )
+    )
+
+    assert error.message == "cannot read a\udc80b.txt: no such file or directory"
+    _assert_no_host_path(error.message, scope)

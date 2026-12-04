@@ -75,7 +75,8 @@ Runtime:
 Desktop:
 
 - `apps/desktop/sidecar/bridge.py`: `desktop_runtime_config` sets `workspace_tools`; the `serve_rpc` bypass predicate also admits the two answer methods while a submit runs.
-- `apps/desktop/sidecar/methods/interaction.py`: `_resolve_scope` reports whether a workspace was resolved; open and resume pass it as `workspace_bound`; a submit whose workspace differs from the subscription's re-opens the session through the resume path first (research R11); the answer methods are admitted under the running submit's lease instead of acquiring their own and still refuse when backup or restore owns the lease. The `scope` field is not changed (research R5).
+- `apps/desktop/sidecar/methods/interaction.py`: `_resolve_scope` reports whether a workspace was resolved; open and resume pass it as `workspace_bound` (research R11: the desktop resumes before every follow-up run, so submit is unchanged); the answer methods are admitted under the running submit's lease instead of acquiring their own and still refuse when backup or restore owns the lease. The `scope` field is not changed (research R5).
+- `apps/desktop/sidecar/interaction.py`: `create_interactive` and `resume_interactive` accept `workspace_bound` and forward it to the host.
 - `apps/desktop/sidecar/mutation_lease.py`: one read-only query, "does this owner hold the lease", if the existing API cannot express the admission.
 - `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx`: the line above the composer and its two strings; the folder-unavailable state; `input` passed to the approval dialog.
 - `packages/cowork-presentation`: only if the dialog needs a bounded rendering of long input (research R7).

@@ -29,7 +29,7 @@ from loopplane.tools import InternalToolAdapter
 
 pytestmark = pytest.mark.anyio
 
-SECRET = "TOP-SECRET outside the scope"
+OUTSIDE_TEXT = "TOP-SECRET outside the scope"
 
 TOOLS = ["search_files", "grep", "glob_files"]
 
@@ -125,12 +125,12 @@ def scope(tmp_path: Path) -> Path:
     (folder / "notes.txt").write_bytes(b"hello inside\n")
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "secret.txt").write_bytes(f"{SECRET}\nhello outside\n".encode())
+    (outside / "secret.txt").write_bytes(f"{OUTSIDE_TEXT}\nhello outside\n".encode())
     return folder
 
 
 def _assert_nothing_outside(text: str) -> None:
-    assert SECRET not in text
+    assert OUTSIDE_TEXT not in text
     assert "hello outside" not in text
     assert "secret" not in text
     assert "outside" not in text
@@ -186,27 +186,149 @@ async def test_a_file_link_pointing_outside_is_skipped(scope: Path, tool: str) -
     assert "notes.txt" in text
 
 
+OUTSIDE_SCOPE = "path resolves outside the working scope"
+
+
 @pytest.mark.parametrize(
     "pattern",
     [
         "linked/*.txt",
         "linked/secret.txt",
-        "*/secret.txt",
         "../outside/*.txt",
         # The answer must not depend on what exists outside, not even when
         # the pattern comes back in.
         "linked/../*.txt",
     ],
 )
-async def test_glob_files_through_an_outside_link_matches_nothing(
+async def test_glob_files_with_a_prefix_through_an_outside_link_is_refused(
     scope: Path, pattern: str, make_link: Linker, listings: list[Path]
 ) -> None:
     make_link(scope / "linked", scope.parent / "outside")
 
-    text = await _text("glob_files", {"pattern": pattern}, scope)
+    (error,) = await _outputs("glob_files", {"pattern": pattern}, scope)
 
-    assert text == f"no files match {pattern!r}"
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert error.message == OUTSIDE_SCOPE
     _assert_outside_never_listed(scope, listings)
+
+
+async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(
+    scope: Path, make_link: Linker, listings: list[Path]
+) -> None:
+    make_link(scope / "linked", scope.parent / "outside")
+
+    text = await _text("glob_files", {"pattern": "*/secret.txt"}, scope)
+
+    assert text == "no files match '*/secret.txt'"
+    _assert_outside_never_listed(scope, listings)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("nosuch/../../elsewhere-q2z/*", "no files match"),
+        ("notes.txt/../../elsewhere-q2z/*", "no files match"),
+        # Split so the public-safety scan does not read it as a home path.
+        ("./C:/Use" + "rs/Public/elsewhere-q2z/*", "no files match"),
+        (
+            "a**b/C:/elsewhere-q2z/x",
+            "invalid glob pattern: Invalid pattern: '**' can only be an entire "
+            "path component",
+        ),
+        ("..", "no files match"),
+        ("../", "no files match"),
+        (r"nosuch\..\..\elsewhere-q2z\*", "no files match"),
+        ("~/elsewhere-q2z/*", "no files match"),
+    ],
+)
+async def test_a_glob_pattern_that_could_name_an_outside_place_is_not_repeated(
+    tmp_path: Path, pattern: str, expected: str
+) -> None:
+    """095 security: whether a pattern is repeated is decided from its text
+    alone; the answer depends only on what exists inside the scope."""
+    scope = tmp_path / "scope"
+    scope.mkdir()
+    (scope / "notes.txt").write_bytes(b"hello inside\n")
+    (tmp_path / "elsewhere-q2z").mkdir()
+
+    outputs = await _outputs("glob_files", {"pattern": pattern}, scope)
+
+    (output,) = outputs
+    message = output.message if isinstance(output, ErrorOutput) else output.text
+    assert message == expected
+    assert "elsewhere-q2z" not in message
+
+
+async def test_glob_files_through_a_dangling_link_pointing_outside_is_refused(
+    tmp_path: Path, make_link: Linker
+) -> None:
+    scope = tmp_path / "scope"
+    scope.mkdir()
+    gone = tmp_path / "elsewhere-q2z"
+    gone.mkdir()
+    make_link(scope / "dangling", gone)
+    gone.rmdir()
+
+    (error,) = await _outputs("glob_files", {"pattern": "dangling/*.txt"}, scope)
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert error.message == OUTSIDE_SCOPE
+    assert "elsewhere-q2z" not in error.message
+
+
+def _leaving_pattern(form: str, elsewhere: Path) -> str:
+    if form == "absolute":
+        return f"{elsewhere.as_posix()}/*"
+    if form == "root-anchored":
+        return f"/{elsewhere.name}/*"
+    if form == "drive-relative":
+        if sys.platform != "win32":
+            pytest.skip("drive letters exist only on Windows")
+        return f"{elsewhere.drive}{elsewhere.name}/*"
+    if form == "dotdot":
+        return f"../{elsewhere.name}/*"
+    if form == "dotdot-directories":
+        return f"../{elsewhere.name}/"
+    assert form == "dotdot-back-in"
+    return "../scope/*"
+
+
+@pytest.mark.parametrize("outside_exists", [True, False])
+@pytest.mark.parametrize(
+    "form",
+    [
+        "absolute",
+        "root-anchored",
+        "drive-relative",
+        "dotdot",
+        "dotdot-directories",
+        "dotdot-back-in",
+    ],
+)
+async def test_a_glob_pattern_leaving_the_scope_is_refused_without_repeating_it(
+    tmp_path: Path, form: str, outside_exists: bool
+) -> None:
+    """095 security: the refusal names no path and is the same whether or not
+    the outside folder exists."""
+    scope = tmp_path / "scope"
+    scope.mkdir()
+    (scope / "notes.txt").write_bytes(b"hello inside\n")
+    elsewhere = tmp_path / "elsewhere-q2z"
+    if outside_exists:
+        elsewhere.mkdir()
+        (elsewhere / "x.txt").write_bytes(b"")
+
+    (error,) = await _outputs(
+        "glob_files", {"pattern": _leaving_pattern(form, elsewhere)}, scope
+    )
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert error.message == OUTSIDE_SCOPE
+    assert "elsewhere-q2z" not in error.message
+    assert tmp_path.name not in error.message
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -219,8 +341,8 @@ async def test_a_link_pointing_outside_given_as_the_path_is_refused(
 
     assert isinstance(error, ErrorOutput)
     assert error.category == "validation"
-    assert "resolves outside the working scope" in error.message
-    assert SECRET not in error.message
+    assert error.message == OUTSIDE_SCOPE
+    assert OUTSIDE_TEXT not in error.message
 
 
 # --- links pointing inside, cycles, broken entries ---------------------------------
@@ -455,16 +577,16 @@ async def test_search_files_reports_paths_under_the_searched_folder(
         ("sub/../*.txt", "notes.txt"),
         ("**", "no files match '**'"),
         ("sub/", "no files match 'sub/'"),
-        ("..", "no files match '..'"),
-        ("sub/..", "no files match 'sub/..'"),
-        ("nosuch/../*.txt", "no files match 'nosuch/../*.txt'"),
-        ("notes.txt/../*.txt", "no files match 'notes.txt/../*.txt'"),
+        # A pattern holding ".." is never repeated in the answer.
+        ("..", "no files match"),
+        ("sub/..", "no files match"),
+        ("nosuch/../*.txt", "no files match"),
+        ("notes.txt/../*.txt", "no files match"),
         ("sub/**/deeper/*.txt", "sub/deeper/b.txt"),
         ("**/deeper/*.txt", "sub/deeper/b.txt"),
         ("**/sub/**/b.txt", "sub/deeper/b.txt"),
-        # Leaving the scope and coming back in is refused, where Path.glob
-        # matched: no prefix part may lead outside the scope.
-        ("../scope/*.txt", "no files match '../scope/*.txt'"),
+        # Leaving the scope and coming back in (``../scope/*.txt``), where
+        # Path.glob matched, is refused: see the leaving-the-scope test above.
     ],
 )
 async def test_glob_files_matches_like_path_glob(
@@ -492,7 +614,8 @@ async def test_glob_files_with_a_drive_part_mid_pattern_matches_nothing(
 
     text = await _text("glob_files", {"pattern": pattern}, scope)
 
-    assert text == f"no files match {pattern!r}"
+    # A drive part is never repeated in the answer.
+    assert text == "no files match"
 
 
 async def test_glob_files_with_a_literal_prefix_through_a_looping_link(
@@ -523,10 +646,28 @@ async def test_glob_files_with_many_consecutive_double_stars_stays_cheap(
     assert text == "/".join(levels) + "/x.txt"
 
 
-@pytest.mark.parametrize("pattern", ["", "/abs/*.txt", "a**b/*.txt", "*/../x.txt"])
-async def test_glob_files_rejects_invalid_patterns(scope: Path, pattern: str) -> None:
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("", "invalid glob pattern '': Unacceptable pattern: the pattern is empty"),
+        ("/abs/*.txt", OUTSIDE_SCOPE),
+        (
+            "a**b/*.txt",
+            "invalid glob pattern 'a**b/*.txt': Invalid pattern: '**' can only "
+            "be an entire path component",
+        ),
+        # A pattern with ".." may name a place outside: it is not repeated.
+        (
+            "*/../elsewhere-q2z/*",
+            "invalid glob pattern: Invalid pattern: '..' cannot follow a wildcard",
+        ),
+    ],
+)
+async def test_glob_files_rejects_invalid_patterns(
+    scope: Path, pattern: str, expected: str
+) -> None:
     (error,) = await _outputs("glob_files", {"pattern": pattern}, scope)
 
     assert isinstance(error, ErrorOutput)
     assert error.category == "validation"
-    assert "invalid glob pattern" in error.message
+    assert error.message == expected

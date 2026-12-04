@@ -1095,3 +1095,400 @@ async def test_rpc_audit_list_is_principal_scoped_opaque_and_metadata_only(
     )
     assert cross_principal["error"]["code"] == -32002
     await host.aclose()
+
+
+# --- 095 US1: workspace tools through the composed desktop sidecar ---
+
+
+class _RecordingModel:
+    """Delegates to a scripted model and keeps every request it was sent."""
+
+    def __init__(self, inner: object) -> None:
+        self._inner = inner
+        self.requests: list = []
+
+    def context_capacity(self) -> int:
+        return self._inner.context_capacity()  # type: ignore[attr-defined]
+
+    async def stream_turn(self, request: object):  # type: ignore[no-untyped-def]
+        self.requests.append(request)
+        async for increment in self._inner.stream_turn(request):  # type: ignore[attr-defined]
+            yield increment
+
+
+def _script(*turns: str | tuple[str, str, dict]) -> list:
+    """A text turn for each string; a tool-call turn for each (id, tool, input)."""
+
+    from loopplane.model import ScriptedTurn, TextIncrement, ToolCallRequest
+
+    script = []
+    for turn in turns:
+        if isinstance(turn, str):
+            script.append(ScriptedTurn(increments=[TextIncrement(text=turn)]))
+            continue
+        call_id, tool_name, call_input = turn
+        script.append(
+            ScriptedTurn(
+                increments=[
+                    ToolCallRequest(
+                        call_id=call_id, tool_name=tool_name, input=call_input
+                    )
+                ],
+                stop_reason="tool-use",
+            )
+        )
+    return script
+
+
+def _desktop_rig(tmp_path: Path, *turns: str | tuple[str, str, dict]):  # type: ignore[no-untyped-def]
+    """Compose the sidecar as ``bridge.main`` does, with a recording scripted model."""
+
+    from loopplane.model import ScriptedModel
+
+    sys.path.insert(0, str(_BRIDGE_PATH.parent))
+    owner = bridge.bootstrap_desktop_owner(tmp_path / "profile")
+    model = _RecordingModel(
+        ScriptedModel(script=_script(*turns), context_capacity=100_000)
+    )
+    config = bridge.desktop_runtime_config(
+        model=model,
+        profile_root=owner.profile_root,
+        generation_id=owner.generation_id,
+    )
+    host = owner.attach_host(config)
+    state = owner.ensure_profile_state()
+    frames: list[dict] = []
+    dispatcher = bridge.build_rpc_dispatcher(
+        host,
+        working_scope=owner.profile_root,
+        write_frame=frames.append,
+        profile_state=state,
+        mutation_lease=owner.mutation_lease,
+        principal_id=state.principal_id,
+        runtime_config=config,
+        runtime_owner=owner,
+    )
+    return SimpleNamespace(
+        owner=owner, model=model, frames=frames, dispatcher=dispatcher
+    )
+
+
+def _result(frames: list[dict], req_id: str) -> dict:
+    frame = next(frame for frame in frames if frame.get("id") == req_id)
+    assert "result" in frame, frame
+    return frame["result"]
+
+
+def _events(frames: list[dict], kind: str) -> list[dict]:
+    return [
+        frame["params"]["event"]
+        for frame in frames
+        if frame.get("method") == "runtime.event"
+        and frame["params"]["event"].get("type") == kind
+    ]
+
+
+def _tool_names(request: object) -> set[str]:
+    return {tool.name for tool in request.tools}  # type: ignore[attr-defined]
+
+
+async def _drive(rig: SimpleNamespace, steps: list[tuple]) -> None:
+    """Send each (id, method, params) through ``serve_rpc`` once the previous
+    request is answered, as the renderer awaits each call. ``params`` may be a
+    callable, evaluated when its frame is sent."""
+
+    import anyio
+
+    pending = list(steps)
+    sent: list[str] = []
+
+    def answered(req_id: str) -> bool:
+        return any(frame.get("id") == req_id for frame in rig.frames)
+
+    async def read_line() -> str | None:
+        while sent and not answered(sent[-1]):
+            await anyio.sleep(0.01)
+        if not pending:
+            return None
+        req_id, method, params = pending.pop(0)
+        sent.append(req_id)
+        return json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": method,
+                "params": params() if callable(params) else params,
+            }
+        )
+
+    try:
+        with anyio.fail_after(30):
+            await bridge.serve_rpc(
+                rig.dispatcher, read_line, write_frame=rig.frames.append
+            )
+    finally:
+        rig.owner.release()
+
+
+async def test_bound_session_reads_a_file_and_unbound_session_is_offered_no_tools(
+    tmp_path: Path,
+) -> None:
+    """095 SC-001, FR-001, FR-002, FR-020."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("hello from the folder", encoding="utf-8")
+    rig = _desktop_rig(
+        tmp_path, ("c1", "read_file", {"path": "notes.txt"}), "done", "plain"
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "What does notes.txt say?",
+                },
+            ),
+            (
+                "close",
+                "session.releaseInteractive",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                },
+            ),
+            ("open2", "session.createInteractive", {"mutation_id": "m5"}),
+            (
+                "run2",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m6",
+                    "subscription_id": _result(frames, "open2")["subscription_id"],
+                    "prompt": "hi",
+                },
+            ),
+        ],
+    )
+
+    completed = [event["payload"] for event in _events(frames, "tool-call-completed")]
+    assert [payload["outcome"] for payload in completed] == ["success"]
+    assert "hello from the folder" in json.dumps(completed[0]["outputs"])
+    assert "unknown tool" not in json.dumps(frames).lower()
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert "read_file" in _tool_names(rig.model.requests[0])
+    assert _result(frames, "run2")["termination_reason"] == "natural-completion"
+    assert rig.model.requests[-1].tools == []
+
+
+async def test_removed_folder_refuses_the_tool_step_and_keeps_plain_messages(
+    tmp_path: Path,
+) -> None:
+    """095 FR-006: a bound folder removed after binding."""
+
+    import shutil
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("hello", encoding="utf-8")
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "read_file", {"path": "notes.txt"}),
+        "could not read it",
+        "plain reply",
+    )
+    frames = rig.frames
+
+    def submit_after_removing_the_folder() -> dict:
+        shutil.rmtree(folder)
+        return {
+            "mutation_id": "m3",
+            "subscription_id": _result(frames, "open")["subscription_id"],
+            "prompt": "What does notes.txt say?",
+        }
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            ("run", "interaction.submit", submit_after_removing_the_folder),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "hello",
+                },
+            ),
+        ],
+    )
+
+    completed = [event["payload"] for event in _events(frames, "tool-call-completed")]
+    assert [payload["outcome"] for payload in completed] == ["failure"]
+    reason = completed[0]["error"]["reason"]
+    assert reason
+    # The session really is bound: the call reaches the tool, not the not-bound
+    # denial or the unknown-tool answer.
+    assert completed[0]["error"]["category"] not in {"policy-denial", "unknown-tool"}
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    # No host path in the reason. The test folder's name is matched rather than
+    # the whole path, which escaping (repr, JSON) would hide.
+    assert tmp_path.name not in reason
+
+
+async def test_workspace_given_on_resume_applies_to_the_next_submit(
+    tmp_path: Path,
+) -> None:
+    """095 FR-005 as the packaged app does it: the renderer releases and resumes
+    the conversation with the selected workspace before every follow-up run."""
+
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    for folder in (first, second):
+        folder.mkdir()
+        (folder / "notes.txt").write_text(f"notes in {folder.name}", encoding="utf-8")
+    rig = _desktop_rig(
+        tmp_path,
+        "no folder yet",
+        ("c1", "read_file", {"path": "notes.txt"}),
+        "read the first",
+        ("c2", "read_file", {"path": "notes.txt"}),
+        ("c3", "read_file", {"path": str(first / "notes.txt")}),
+        "read the second",
+        "no folder again",
+    )
+    frames = rig.frames
+
+    def session_id() -> str:
+        return _result(frames, "open")["session_id"]
+
+    def resume(mutation_id: str, workspace: str | None):  # type: ignore[no-untyped-def]
+        def params() -> dict:
+            body = {"mutation_id": mutation_id, "session_id": session_id()}
+            if workspace is not None:
+                body["workspace_id"] = _result(frames, workspace)["workspace"]["id"]
+            return body
+
+        return params
+
+    def release(mutation_id: str, opened: str):  # type: ignore[no-untyped-def]
+        return lambda: {
+            "mutation_id": mutation_id,
+            "subscription_id": _result(frames, opened)["subscription_id"],
+        }
+
+    def submit(mutation_id: str, opened: str, prompt: str):  # type: ignore[no-untyped-def]
+        return lambda: {
+            "mutation_id": mutation_id,
+            "subscription_id": _result(frames, opened)["subscription_id"],
+            "prompt": prompt,
+        }
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind1", "workspace.bind", {"mutation_id": "m1", "path": str(first)}),
+            ("bind2", "workspace.bind", {"mutation_id": "m2", "path": str(second)}),
+            ("open", "session.createInteractive", {"mutation_id": "m3"}),
+            ("run0", "interaction.submit", submit("m4", "open", "hello")),
+            ("rel0", "session.releaseInteractive", release("m5", "open")),
+            ("res1", "session.resumeInteractive", resume("m6", "bind1")),
+            ("run1", "interaction.submit", submit("m7", "res1", "read it")),
+            ("rel1", "session.releaseInteractive", release("m8", "res1")),
+            ("res2", "session.resumeInteractive", resume("m9", "bind2")),
+            ("run2", "interaction.submit", submit("m10", "res2", "read it again")),
+            ("rel2", "session.releaseInteractive", release("m11", "res2")),
+            ("res3", "session.resumeInteractive", resume("m12", None)),
+            ("run3", "interaction.submit", submit("m13", "res3", "and now?")),
+        ],
+    )
+
+    for req_id in ("run0", "run1", "run2", "run3"):
+        assert _result(frames, req_id)["termination_reason"] == "natural-completion"
+    requests = rig.model.requests
+    assert len(requests) == 7
+    assert requests[0].tools == []
+    assert "read_file" in _tool_names(requests[1])
+    assert "read_file" in _tool_names(requests[3])
+    assert requests[6].tools == []
+    assert "hello" in repr(requests[1].context)  # the conversation carried over
+    completed = {
+        event["payload"]["call_id"]: event["payload"]
+        for event in _events(frames, "tool-call-completed")
+    }
+    assert completed["c1"]["outcome"] == "success"
+    assert "notes in first" in json.dumps(completed["c1"]["outputs"])
+    assert completed["c2"]["outcome"] == "success"
+    assert "notes in second" in json.dumps(completed["c2"]["outputs"])
+    assert completed["c3"]["outcome"] == "failure"
+    assert "notes in first" not in json.dumps(completed["c3"])
+    # No path outside the folder in the reason; the test folder's name is matched
+    # because escaping (repr, JSON) would hide the whole path.
+    assert tmp_path.name not in completed["c3"]["error"]["reason"]
+
+
+async def test_per_run_permission_mode_is_refused_on_the_workspace_tools_host(
+    tmp_path: Path,
+) -> None:
+    """095 review follow-up: the workspace tools host offers no per-run mode, so
+    a submit naming one is refused before any model request; the next plain
+    submit still runs."""
+
+    rig = _desktop_rig(tmp_path, "plain reply")
+    frames = rig.frames
+
+    def submit(mutation_id: str, **extra: str):  # type: ignore[no-untyped-def]
+        return lambda: {
+            "mutation_id": mutation_id,
+            "subscription_id": _result(frames, "open")["subscription_id"],
+            "prompt": "hi",
+            **extra,
+        }
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+            (
+                "moded",
+                "interaction.submit",
+                submit("m2", permission_mode="acceptEdits"),
+            ),
+            ("plain", "interaction.submit", submit("m3")),
+        ],
+    )
+
+    refused = next(frame for frame in frames if frame.get("id") == "moded")
+    assert "result" not in refused
+    assert refused["error"]["code"] == -32603
+    assert refused["error"]["data"]["category"] == "internal_failure"
+    assert len(rig.model.requests) == 1
+    assert _result(frames, "plain")["termination_reason"] == "natural-completion"
