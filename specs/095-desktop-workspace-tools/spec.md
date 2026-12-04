@@ -140,7 +140,7 @@ A person changes their mind while an approval or question dialog is open and can
 **Boundaries kept**
 
 - **FR-021**: The desktop sidecar MUST continue to import no tool module and no gateway module and MUST execute no tool itself (083 FR-016). It passes configuration; assembly and execution stay in the runtime.
-- **FR-022**: The runtime loop, the event and checkpoint formats and the order of gateway stages MUST NOT change.
+- **FR-022**: The event and checkpoint formats and the order of gateway stages MUST NOT change. The runtime loop and the gateway interface MUST NOT change except for one additive, optional way to leave tools out of what a run is offered (maintainer ruling of 2026-12-04, recorded in ADR 0023 D3 and D8, made when planning showed that FR-002 cannot be met otherwise); a caller that does not use it MUST see no difference.
 - **FR-023**: Hosts other than the desktop app MUST behave exactly as before when they do not opt in.
 - **FR-024**: Changes to the desktop request protocol MUST be additive: no existing method, field or error changes meaning.
 - **FR-025**: The decisions in FR-021 and FR-012 to FR-016 MUST be recorded in an architecture decision record before implementation starts.

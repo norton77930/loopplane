@@ -1,0 +1,59 @@
+# Contract: Workspace Tools and In-Run Answers
+
+Additive to the host API and to desktop RPC v1. Nothing existing changes meaning.
+
+## Host
+
+- `RuntimeConfig.workspace_tools: WorkspaceToolsConfig | None = None`.
+  Unset: no tool is registered and no rule is installed by this feature.
+- `LoopPlaneHost.session(..., workspace_bound: bool = False)` and
+  `LoopPlaneHost.resume_session(..., workspace_bound: bool = False)`.
+  Omitted: the run is offered no workspace tool.
+- `ToolGateway.descriptors(principal_id=None, *, workspace_bound=None)`.
+  `None`: every registered tool, as before. `False`: bound-workspace-only tools
+  are left out. `True`: every registered tool.
+
+## Tool outcomes
+
+| Situation | Outcome the model and the transcript see |
+|-----------|-------------------------------------------|
+| Workspace tool, run not bound | denied; fixed sentence telling that a workspace folder must be bound |
+| Path resolves outside the bound folder | refused by the tool's existing scope check; names no outside path |
+| Write or edit, person approves | executed |
+| Write or edit, person denies | denied; the run continues |
+| Write or edit, no reviewer attached | denied |
+| Tool outside the fixed set | denied; wording differs from the not-bound sentence |
+
+No tool listed in the fixed set is ever answered with "unknown tool" while
+`workspace_tools` is set.
+
+## Desktop RPC v1
+
+Methods, parameters, results and error codes are unchanged. Behaviour added:
+
+- `interaction.answerApproval` and `interaction.answerQuestion` are processed
+  while an `interaction.submit` of the same subscription is in flight. Frame
+  order is otherwise unchanged.
+- They do not acquire the profile mutation lease as a separate mutation while
+  that submit holds it. With no submit in flight they behave as before.
+- `interaction.answerApproval` with `scope: "session"` for a workspace tool is
+  refused as invalid parameters. `scope: "once"` is accepted.
+- An unknown, already answered, cancelled or foreign `request_id` is refused
+  and has no effect. A repeat of an accepted answer has no further effect.
+- While backup or restore owns or reserved the profile mutation lease, answers
+  are refused `-32004 busy`, as before.
+- `mutation_id` stays required on both methods.
+
+The 078 contract marks both methods as mutating. They remain so: an approval
+can lead to a file change. ADR 0023 D6 records the admission rule.
+
+## Renderer
+
+- A conversation with no bound workspace shows one line directly above the
+  composer: file tools are off, binding a folder turns them on, and the bind
+  action. The line is absent when a workspace is bound. Source:
+  `mockups/no-folder-line-unbound.png`, `mockups/no-folder-line-bound.png`.
+- The approval dialog shows the tool name, the path relative to the bound
+  folder and the change, and offers allow and deny only.
+- Both strings exist in every supported locale; a missing key never shows as a
+  raw key.

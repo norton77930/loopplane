@@ -19,9 +19,11 @@ management only. The tool list is empty, so the gateway answers every call with
 083 FR-016 forbids the sidecar from importing a tool or gateway module and from
 executing a tool.
 
-A session with no bound folder still has a working scope: the host falls back to
-the process's current directory. File tools confine paths to the working scope,
-so an unbound session would otherwise be confined to a directory nobody chose.
+A session with no bound folder still has a working scope. In the desktop
+sidecar it is the profile root; in the host it falls back to the process's
+current directory. File tools confine paths to the working scope, so an unbound
+session would otherwise act on the profile's own files or on a directory nobody
+chose.
 
 The built-in tool adapter offers its tools as one set, including command
 execution.
@@ -42,11 +44,14 @@ run could therefore never be answered. Nothing can raise one today.
   edit, and ask the user. Command execution, network tools and external-server
   tools are not offered. The set is fixed in the host entry point, not chosen by
   the renderer or by a request.
-- **D3 — Tools need an explicitly bound folder.** A session is offered the set
-  only when the desktop profile bound a workspace folder to it. The host's
-  fallback to the current directory never grants tools. A session with no bound
-  folder is offered no tool descriptors, and a call that arrives anyway is
-  denied at the gateway's decide stage.
+- **D3 — Tools need an explicitly bound folder.** A run is offered the set
+  only when the desktop profile bound a workspace folder to its session. The
+  fallback scope never grants tools. The run carries one boolean, set by the
+  host caller when it opens or resumes the session and not checkpointed. The
+  gateway leaves the set out of the descriptor list for a run without it, and
+  denies a call that arrives anyway at the decide stage. The maintainer chose
+  this on 2026-12-04 over offering the descriptors and denying every call, and
+  over a second tool-less host.
 - **D4 — Confinement reuses the existing check.** Paths are resolved against
   the bound folder by the built-in tools' existing scope check. No second
   definition of "inside the folder" is added.
@@ -64,9 +69,13 @@ run could therefore never be answered. Nothing can raise one today.
 - **D7 — Backup and restore stay exclusive.** A run cannot start while backup
   or restore holds the lease, so no request can be pending then. D6 opens no
   path to a file change during that time.
-- **D8 — No runtime format change.** The runtime loop, event and checkpoint
-  formats and the gateway stage order are untouched. Desktop RPC changes are
-  additive. Hosts that do not opt in behave as before.
+- **D8 — One additive runtime seam, no format change.** D3 adds an optional
+  argument to the gateway descriptor listing and passes the run's boolean at
+  the loop's existing call. An omitted argument lists every tool, as today.
+  This is the only loop and gateway SPI change; the maintainer approved it on
+  2026-12-04. Event and checkpoint formats and the gateway stage order are
+  untouched. Desktop RPC changes are additive. Hosts that do not opt in behave
+  as before.
 
 ## Alternatives rejected
 
@@ -80,6 +89,12 @@ run could therefore never be answered. Nothing can raise one today.
   restore start in the middle of a run.
 - **Answer every request concurrently.** It would drop the ordering that other
   desktop methods rely on. Only the two answer methods join cancel.
+
+- **Offer the tools to every run and deny at the decide stage only.** No
+  loop change, as plan mode does, but the model spends a turn on a call that
+  can only be refused.
+- **A second host without tools for unbound sessions.** No runtime change,
+  but backup, restore and shutdown would each manage two hosts.
 
 ## Consequences
 

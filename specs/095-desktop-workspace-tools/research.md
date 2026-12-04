@@ -1,0 +1,66 @@
+# Research: Desktop Workspace Tools and In-Run Answers
+
+Findings come from reading the repository on 2026-12-04. Items marked
+**to verify** are checked by a test in the first task that touches them.
+
+## R1 — Where tools are missing
+
+- Decision: set a new opt-in config field in the sidecar's runtime config.
+- Rationale: `apps/desktop/sidecar/bridge.py` `desktop_runtime_config` passes a model, storage and capability management only. `RuntimeConfig.tools` and `tool_adapters` default to empty, and assembly registers only those. The gateway answers an unregistered name with "unknown tool".
+- Alternatives considered: passing `tool_adapters` from the sidecar; rejected because the sidecar may not import `loopplane.tools` (083 FR-016, `tests/contract/test_desktop_boundary.py`).
+
+## R2 — Offering a subset of the built-in adapter
+
+- Decision: reuse `_AllowlistedAdapter` in `src/loopplane/host/assembly.py` for `read_file`, `glob_files`, `search_files`, `grep`, `write_file`, `edit_file`, `ask_user`.
+- Rationale: the built-in adapter has no selection argument and also describes `run_command`, `exit_plan_mode`, `todo_write` and `notebook_edit`. The wrapper already exists for child hosts and already satisfies the audit in `tests/contract/test_tool_gateway.py` that forbids the text `.invoke(` outside the gateway.
+- Alternatives considered: a selection argument on the built-in adapter; rejected as a second mechanism for the same thing.
+
+## R3 — Offering tools per run
+
+- Decision: `RunContext.workspace_bound`, an optional `workspace_bound` keyword on `ToolGateway.descriptors`, and a mark on the registered tools.
+- Rationale: `loop.py` `_assemble` calls `gateway.descriptors(principal_id)`; the list is per host plus per principal. Plan mode (038) does not filter descriptors, it denies at the decide stage. `working_scope` is always set: an unbound desktop session gets the profile root, and the host otherwise falls back to the current directory, so the scope cannot tell a chosen folder from a fallback.
+- Alternatives considered: deny-only at the decide stage; a second host without tools. Both rejected by the maintainer on 2026-12-04 (ADR 0023).
+- The decide-stage denial is kept as well, so a missing filter cannot grant a tool.
+
+## R4 — Permission rules
+
+- Decision: a fixed `PermissionRuleSet` with `ask` for `write_file` and `edit_file`, `allow` for the four read-only tools and `ask_user`, default `deny`.
+- Rationale: the rule language (039) combines deny over ask over allow and its `ask` path calls the existing approval request. With no reviewer attached, `ask` denies; `host.session` always attaches one.
+- Alternatives considered: `permission_mode`; rejected because no named mode asks for edits every time while allowing reads.
+- **To verify**: `ask_user` passes under a default-deny set only when listed (inferred from the combine logic).
+
+## R5 — "Every time"
+
+- Decision: the desktop answer method accepts only `scope: "once"` for these tools and the renderer offers no "for this session" choice.
+- Rationale: the answer method takes `scope` `once` or `session`, and the run context carries a session approval memory. FR-007 forbids a remembered approval.
+- **To verify**: whether an `ask` decision from the rule language consults the session approval memory at all. If it does not, the refusal of `session` is still kept so the contract is explicit.
+
+## R6 — Why an answer blocks today
+
+- Decision: admit the two answer methods while a submit runs, under the lease the submit holds.
+- Rationale: `serve_rpc` in `bridge.py` runs frames through one in-order worker and starts a separate task only for `interaction.cancel` while a submit runs. The answer methods acquire the profile mutation lease with their own mutation id; the lease is re-entrant only for the same owner and the same identity, so they would get busy. The broker waits for an answer with no timeout.
+- Admission rule: the frame's subscription owns the interaction lease, its run is active, and the profile mutation lease is held by the interaction owner. If backup or restore owns or reserved the lease, the answer is refused busy as today (`tests/unit/test_desktop_backup.py` keeps passing unchanged).
+- Unknown, repeated or stale request ids are already refused by the broker (it returns false); the method maps that to a refusal with no effect.
+- Alternatives considered: releasing the lease while a run waits for an answer; rejected because backup or restore could then start in the middle of a run.
+
+## R7 — What the approval dialog can show
+
+- Decision: pass the pending approval's tool input to the dialog; no event change.
+- Rationale: the `approval_requested` event carries only a 200-character summary, but `tool_call_started` carries the full input and the shared chat state already prefers it for the pending approval. The dialog component accepts an `input` prop; the desktop passes only the tool name today.
+- **To verify**: how the shared dialog renders long content; if it does not bound it, add a bounded view that states how much is hidden (spec edge case).
+
+## R8 — Import boundaries
+
+- Decision: add `loopplane.tools.internal` to the function-scoped imports allowed for `host` in `tests/contract/test_import_matrix.py`. Nothing else in the boundary tests changes.
+- Rationale: `tests/contract/test_tools_boundary.py` already allows `host/assembly.py` to import `loopplane.tools` inside a function; the matrix lists the specific modules and does not list `internal` yet.
+
+## R9 — How the renderer knows a folder is bound
+
+- Decision: use the renderer's existing bound-workspace state; add no RPC field.
+- Rationale: the renderer already selects a workspace from `workspace.list`, sends its id on run and resume, and shows `sidebar.noFolder` when none is bound. The new line is shown under the same condition.
+- **To verify**: that the Electron bridge forwards the workspace id unchanged to the sidecar parameter (traced only as far as the renderer call).
+
+## R10 — Test doubles
+
+- Decision: extend the submit-in-flight integration test with a scripted model that emits one `write_file` call, a host built with `workspace_tools`, and a session opened with `workspace_bound=True`.
+- Rationale: the existing test's model emits text only, so it cannot raise an approval. `ScriptedModel` can emit tool calls (`tests/integration/test_us1_tool_run.py`).
