@@ -73,9 +73,30 @@ export class McpMaterialSyncCoordinator {
     this.running ??= this.drain();
   }
 
-  async flush(): Promise<void> {
+  /**
+   * Run a sync and wait for it. With `withinMs`, stop waiting once that many
+   * milliseconds pass: the sync keeps running and its failure stays contained
+   * by `drain`, so the caller (the quit path) can proceed without a reply that
+   * may be queued behind a run waiting for a person. Never rejects.
+   */
+  async flush({ withinMs }: { withinMs?: number } = {}): Promise<void> {
     this.trigger();
-    await this.running;
+    const running = this.running;
+    if (withinMs === undefined) {
+      await running;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        running,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, withinMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async drain(): Promise<void> {

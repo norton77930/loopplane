@@ -71,6 +71,11 @@ const PACKAGED_SMOKE_SCENARIOS = new Set<PackagedSmokeScenario>([
 ]);
 const SIDECAR_WARMUP_MS = 2_500;
 const SIDECAR_INIT_TIMEOUT_MS = 7_000;
+// The quit path waits at most this long for the MCP material flush. The sidecar
+// answers frames in order, so a sync queued behind a run waiting for approval
+// only gets its reply after system.shutdown is sent; past this deadline the quit
+// proceeds to rpc.shutdown() and its kill timer instead of waiting forever.
+const SHUTDOWN_FLUSH_DEADLINE_MS = 2_000;
 
 async function waitForSidecarWarmup(spawnedAt: number): Promise<void> {
   if (!app.isPackaged) return;
@@ -345,7 +350,8 @@ function createWindow(
       ),
   });
   materialSync = new McpMaterialSyncCoordinator(() => mcpOAuth!.syncAll());
-  runtime.flushBeforeShutdown = () => materialSync!.flush();
+  runtime.flushBeforeShutdown = () =>
+    materialSync!.flush({ withinMs: SHUTDOWN_FLUSH_DEADLINE_MS });
   active = runtime;
 
   const openRendererWindow = (): BrowserWindow => {

@@ -152,6 +152,27 @@ describe("bundled CSP and main composition", () => {
     expect(main).toContain('method === "runtime.state"');
     expect(main).not.toContain('method.startsWith("runtime.")');
   });
+
+  it("bounds the pre-shutdown MCP flush so quit always reaches rpc.shutdown", () => {
+    const main = readFileSync(`${desktopRoot}/electron/main.ts`, "utf8");
+    // A run waiting for approval holds the sidecar's frame queue, so an
+    // unbounded flush would keep system.shutdown (and its kill timer) unsent.
+    expect(main).toContain(
+      "materialSync!.flush({ withinMs: SHUTDOWN_FLUSH_DEADLINE_MS })",
+    );
+    expect(main).not.toContain("materialSync!.flush()");
+    const deadlineMs = Number(
+      /const SHUTDOWN_FLUSH_DEADLINE_MS = ([\d_]+);/
+        .exec(main)?.[1]
+        ?.replace(/_/g, ""),
+    );
+    expect(Number.isFinite(deadlineMs)).toBe(true);
+    expect(deadlineMs).toBeGreaterThan(0);
+    expect(deadlineMs).toBeLessThanOrEqual(2_000);
+    expect(main.indexOf("await runtime.flushBeforeShutdown?.()")).toBeLessThan(
+      main.indexOf("await runtime.rpc.shutdown()"),
+    );
+  });
 });
 
 describe("navigation and permission guards", () => {

@@ -339,6 +339,120 @@ describe("main-owned authorization controller", () => {
     expect(calls).toBe(2);
   });
 
+  describe("pre-shutdown flush deadline", () => {
+    // Quitting while a run waits for a person's approval queues the sync's
+    // mcp.list behind that run, so the quit path bounds the flush instead of
+    // waiting on a reply that only arrives after system.shutdown is sent.
+    function controllableSync() {
+      let release: (() => void) | null = null;
+      let fail: ((error: Error) => void) | null = null;
+      let calls = 0;
+      const coordinator = new McpMaterialSyncCoordinator(() => {
+        calls += 1;
+        return new Promise<void>((resolve, reject) => {
+          release = resolve;
+          fail = reject;
+        });
+      });
+      return {
+        coordinator,
+        calls: () => calls,
+        release: () => release!(),
+        fail: (error: Error) => fail!(error),
+      };
+    }
+
+    function track(promise: Promise<void>): { settled: () => boolean } {
+      let settled = false;
+      void promise.then(() => {
+        settled = true;
+      });
+      return { settled: () => settled };
+    }
+
+    it("resolves once the deadline passes when the sync never settles", async () => {
+      vi.useFakeTimers();
+      try {
+        const sync = controllableSync();
+        const flushed = track(sync.coordinator.flush({ withinMs: 2_000 }));
+
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(flushed.settled()).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(flushed.settled()).toBe(true);
+        expect(sync.calls()).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("resolves after a sync that settles before the deadline", async () => {
+      vi.useFakeTimers();
+      try {
+        const sync = controllableSync();
+        const flushed = track(sync.coordinator.flush({ withinMs: 2_000 }));
+
+        await vi.advanceTimersByTimeAsync(500);
+        expect(flushed.settled()).toBe(false);
+        sync.release();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(flushed.settled()).toBe(true);
+        expect(sync.calls()).toBe(1);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("contains a sync that rejects after the deadline", async () => {
+      vi.useFakeTimers();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => {
+        unhandled.push(reason);
+      };
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const sync = controllableSync();
+        const flushed = track(sync.coordinator.flush({ withinMs: 2_000 }));
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(flushed.settled()).toBe(true);
+
+        sync.fail(new Error("sidecar shut down"));
+        vi.useRealTimers();
+        // Give Node's unhandled-rejection detection a macrotask to report.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+
+        expect(unhandled).toEqual([]);
+        // The contained failure leaves the coordinator usable for a later flush.
+        const again = sync.coordinator.flush();
+        sync.release();
+        await again;
+        expect(sync.calls()).toBe(2);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+        vi.useRealTimers();
+      }
+    });
+
+    it("waits for the sync without a deadline", async () => {
+      vi.useFakeTimers();
+      try {
+        const sync = controllableSync();
+        const flushed = track(sync.coordinator.flush());
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(flushed.settled()).toBe(false);
+        sync.release();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(flushed.settled()).toBe(true);
+        expect(sync.calls()).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it("clears durable material when a mid-session refresh fails closed", async () => {
     const d = deps();
     writeMcpAuthorization(d, "alice", "docs", MATERIAL, "etag-old");
