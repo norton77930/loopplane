@@ -1010,3 +1010,130 @@ describe("no-folder line above the composer (095 T032)", () => {
     expect(chooseAndBindWorkspace).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("bound folder that can no longer be used (095 T035, FR-006)", () => {
+  const bound = { id: "w1", label: "loopplane", availability: "available", actions: [] };
+  // What the sidecar answers when the folder was removed after binding: an
+  // ordinary failed tool step, the same as for one missing file.
+  const failedRead: RawEvent[] = [
+    { type: "tool-call-started", payload: { call_id: "c1", tool_name: "read_file", inputs: {} } },
+    {
+      type: "tool-call-completed",
+      payload: {
+        call_id: "c1",
+        outcome: "failure",
+        outputs: [],
+        error: { category: "execution", reason: "cannot read notes.txt: no such file or directory" },
+      },
+    },
+    { type: "assistant-output-increment", payload: { text: "could not read it", turn_index: 0 } },
+    { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } },
+  ];
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function renderWith(transport: SidecarTransport) {
+    return render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  async function sendPrompt(text: string) {
+    await waitFor(() =>
+      expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: text } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+  }
+
+  it("names the folder and says it cannot be used after a failed tool step, in English", async () => {
+    const revalidateWorkspace = vi.fn(async () => {
+      throw new Error("desktop.error.not_found");
+    });
+    renderWith(
+      stubTransport(failedRead, {
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace,
+      } as never),
+    );
+    await sendPrompt("What does notes.txt say?");
+
+    const line = await screen.findByTestId("folder-unavailable-line");
+    expect(line).toHaveTextContent(
+      "The folder “loopplane” can no longer be used, so file tools are off. Relink it to turn them back on.",
+    );
+    expect(within(line).getByRole("button", { name: "Relink folder" })).toBeInTheDocument();
+    expect(revalidateWorkspace).toHaveBeenCalledWith("w1");
+    expect(screen.queryByTestId("no-folder-line")).not.toBeInTheDocument();
+  });
+
+  it("names the folder and says it cannot be used, in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    renderWith(
+      stubTransport(failedRead, {
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace: async () => {
+          throw new Error("desktop.error.not_found");
+        },
+      } as never),
+    );
+    await sendPrompt("notes.txt 寫什麼?");
+
+    const line = await screen.findByTestId("folder-unavailable-line");
+    expect(line).toHaveTextContent("資料夾「loopplane」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。");
+    expect(within(line).getByRole("button", { name: "重新連結資料夾" })).toBeInTheDocument();
+    expect(line.textContent).not.toMatch(/composer\./);
+  });
+
+  it("shows nothing when the folder still checks out (one missing file only)", async () => {
+    const revalidateWorkspace = vi.fn(async () => ({ workspace: bound }));
+    renderWith(
+      stubTransport(failedRead, {
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace,
+      } as never),
+    );
+    await sendPrompt("What does notes.txt say?");
+
+    await waitFor(() => expect(revalidateWorkspace).toHaveBeenCalledWith("w1"));
+    await waitFor(() => expect(screen.getByText("could not read it")).toBeInTheDocument());
+    expect(screen.queryByTestId("folder-unavailable-line")).not.toBeInTheDocument();
+  });
+
+  it("still answers a plain message when opening the conversation with the folder is refused", async () => {
+    // A follow-up run reopens the conversation with the selected workspace, and
+    // the sidecar refuses that open when the folder is gone. The message is
+    // then sent once more without the folder, so it still gets a reply.
+    const calls: Array<string | undefined> = [];
+    const run = vi.fn(async function* (_prompt: string, options: { workspaceId?: string } = {}) {
+      calls.push(options.workspaceId);
+      if (options.workspaceId) throw new Error("desktop.error.not_found");
+      yield { type: "assistant-output-increment", payload: { text: "plain reply", turn_index: 0 } } as RawEvent;
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } } as RawEvent;
+    });
+    renderWith(
+      stubTransport([], {
+        run,
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace: async () => {
+          throw new Error("desktop.error.not_found");
+        },
+      } as never),
+    );
+    await sendPrompt("hello");
+
+    await waitFor(() => expect(screen.getByText("plain reply")).toBeInTheDocument());
+    expect(calls).toEqual(["w1", undefined]);
+    expect(screen.getAllByText("hello")).toHaveLength(1);
+    expect(await screen.findByTestId("folder-unavailable-line")).toHaveTextContent("loopplane");
+
+    // The next message goes without the folder straight away.
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "again" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(calls).toEqual(["w1", undefined, undefined]));
+  });
+});

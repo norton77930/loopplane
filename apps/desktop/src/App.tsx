@@ -274,6 +274,10 @@ export function App({
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(
     null,
   );
+  /** Workspaces whose folder `workspace.revalidate` refused (095 T035). */
+  const [unusableWorkspaceIds, setUnusableWorkspaceIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [paneWorkspace, setPaneWorkspace] = useState<PaneWorkspaceState>(() =>
     createEmptyWorkspace(),
@@ -333,6 +337,34 @@ export function App({
       /* lists are best-effort */
     }
   }, [transport]);
+
+  /**
+   * Whether the bound folder can still be used, and remember the answer.
+   * `workspace.list` does not look at the disk, and a failed tool step reads the
+   * same for one missing file as for a missing folder, so the check asks
+   * `workspace.revalidate`, which refuses a removed or unreadable folder.
+   */
+  const checkWorkspace = useCallback(
+    async (workspaceId: string): Promise<boolean> => {
+      let usable = true;
+      try {
+        await transport?.revalidateWorkspace?.(workspaceId);
+      } catch {
+        usable = false;
+      }
+      if (mounted.current) {
+        setUnusableWorkspaceIds((current) => {
+          if (current.has(workspaceId) !== usable) return current;
+          const next = new Set(current);
+          if (usable) next.delete(workspaceId);
+          else next.add(workspaceId);
+          return next;
+        });
+      }
+      return usable;
+    },
+    [transport],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -656,36 +688,71 @@ export function App({
     setOutcomeLabel(null);
     setState((current) => userPrompt(current, prompt));
     runActive.current = true;
-    try {
+    // A folder found unusable is left out until it checks out again, so a
+    // plain message still gets a reply (FR-006): the sidecar refuses to open a
+    // conversation with a workspace whose folder is gone.
+    let workspaceId = selectedWorkspaceId ?? undefined;
+    if (workspaceId && unusableWorkspaceIds.has(workspaceId)) {
+      if (!(await checkWorkspace(workspaceId))) workspaceId = undefined;
+      if (!mounted.current) return;
+    }
+    // Filled inside `runOnce`; an object so TypeScript does not narrow it.
+    const seen: { lastEvent: RawEvent | null; toolStepFailed: boolean } = {
+      lastEvent: null,
+      toolStepFailed: false,
+    };
+    const runOnce = async (scope: string | undefined) => {
       if (activeSessionId && !transport.activeSessionId) {
-        await transport.resume(
-          activeSessionId,
-          selectedWorkspaceId ?? undefined,
-        );
+        await transport.resume(activeSessionId, scope);
       }
       if (!mounted.current) return;
       setPhase("running");
-      let lastEvent: RawEvent | null = null;
       for await (const event of transport.run(prompt, {
-        workspaceId: selectedWorkspaceId ?? undefined,
+        workspaceId: scope,
         ...(permissionModeDraft === null
           ? {}
           : { permissionMode: permissionModeDraft }),
       })) {
         if (!mounted.current) break;
-        lastEvent = event;
+        seen.lastEvent = event;
+        if (
+          event.type === "tool-call-completed" &&
+          (event.payload as { outcome?: unknown })?.outcome === "failure"
+        ) {
+          seen.toolStepFailed = true;
+        }
         applyEvent(event);
       }
+    };
+    try {
+      try {
+        await runOnce(workspaceId);
+      } catch (error) {
+        // Refused before any event arrived: if the folder is the cause, send
+        // the same message once more without it.
+        if (
+          !workspaceId ||
+          seen.lastEvent !== null ||
+          !mounted.current ||
+          (await checkWorkspace(workspaceId))
+        ) {
+          throw error;
+        }
+        workspaceId = undefined;
+        await runOnce(undefined);
+      }
+      if (!mounted.current) return;
+      if (workspaceId && seen.toolStepFailed) await checkWorkspace(workspaceId);
       if (mounted.current && transport.activeSessionId) {
         setActiveSessionId(transport.activeSessionId);
       }
       if (mounted.current && runActive.current) {
         if (
-          lastEvent?.type === "approval-requested" ||
-          lastEvent?.type === "question-asked"
+          seen.lastEvent?.type === "approval-requested" ||
+          seen.lastEvent?.type === "question-asked"
         ) {
           setPhase("running");
-        } else if (lastEvent?.type !== "run-terminated") {
+        } else if (seen.lastEvent?.type !== "run-terminated") {
           setPhase("outcome");
           runActive.current = false;
         }
@@ -787,7 +854,13 @@ export function App({
     <SessionSidebar
       sessions={sessions}
       projects={projects}
-      workspaces={workspaces}
+      // A folder found unusable shows the existing "Folder missing" state
+      // instead of the stale "Ready" the list still reports.
+      workspaces={workspaces.map((workspace) =>
+        unusableWorkspaceIds.has(workspace.id)
+          ? { ...workspace, availability: "missing" }
+          : workspace,
+      )}
       activeSessionId={activeSessionId}
       selectedWorkspaceId={selectedWorkspaceId}
       busy={blocked}
@@ -1156,6 +1229,30 @@ export function App({
               }}
             >
               {t("composer.bindFolder")}
+            </button>
+          </div>
+        )}
+        {boundWorkspace && unusableWorkspaceIds.has(boundWorkspace.id) && (
+          <div
+            className="no-folder-line"
+            role="status"
+            data-testid="folder-unavailable-line"
+          >
+            <span>
+              {t("composer.folderUnavailable", { folder: boundWorkspace.label })}
+            </span>
+            <button
+              type="button"
+              disabled={blocked}
+              onClick={() => {
+                const id = boundWorkspace.id;
+                void transport
+                  ?.chooseAndRelinkWorkspace(id)
+                  .then(() => checkWorkspace(id))
+                  .then(refreshLists);
+              }}
+            >
+              {t("composer.relinkFolder")}
             </button>
           </div>
         )}

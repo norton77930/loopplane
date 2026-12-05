@@ -70,7 +70,7 @@
 - [x] T032 [US2] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx` and `apps/desktop/src/__tests__/i18n.test.tsx`: with no bound workspace the line above the composer shows the off statement, the reason and the bind action in English and Traditional Chinese; with a bound workspace it is absent; activating the action starts the existing bind flow (FR-018).
 - [x] T033 [US2] Add the two strings to `apps/desktop/src/i18n.tsx` and render the line in `apps/desktop/src/App.tsx` under the same condition as `sidebar.noFolder`. Rerun T032.
 - [ ] T034 [US2] Add a `nofolder` scenario to `desktop_capture.mjs`; capture quickstart scenario 1 in both locale and theme pairs, plus the bound state, for the `visual` gates against `mockups/`.
-- [ ] T035 [US2] Add a failing test in `apps/desktop/src/__tests__/App.test.tsx`, then show the bound folder as unavailable in `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx` when a tool step is refused because the folder cannot be used (spec edge case, FR-006). No mock exists for this state: its gate is `live` with the criterion "the window names the folder and says it cannot be used".
+- [x] T035 [US2] Add a failing test in `apps/desktop/src/__tests__/App.test.tsx`, then show the bound folder as unavailable in `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx` when a tool step is refused because the folder cannot be used (spec edge case, FR-006). No mock exists for this state: its gate is `live` with the criterion "the window names the folder and says it cannot be used".
 
 ## Phase 7: User Story 4 — Answer a question (P2)
 
