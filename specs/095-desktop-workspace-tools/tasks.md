@@ -97,7 +97,7 @@
 - [ ] T044 Planned final verification by `test-analyst` on the final tree: the three command groups of `quickstart.md`, the whole `tests/contract` suite from PowerShell, `tsc --noEmit` in `apps/desktop` and `packages/cowork-presentation`, Ruff check and format. No test outside this feature's files is edited to pass (SC-008).
 - [ ] T045 `acceptance-verifier` judges the `visual` gates against `mockups/` and the `live` gates of scenarios 1 to 9 on the captures of the final tree, including whether the no-folder line alone tells why tools are off and what to do (SC-006).
 - [ ] T046 Publish the acceptance report page: source mock, capture and verdict per state, the result per usability statement, and the states nobody captured (packaged build, a folder removed during a run).
-- [ ] T047 Document the feature in `CHANGELOG.md`, `docs/capabilities.md` and `docs/loopplane-agent-board.md` (status Implemented), and write `implementation-evidence.md` in this directory.
+- [x] T047 Document the feature in `CHANGELOG.md`, `docs/capabilities.md` and `docs/loopplane-agent-board.md` (status Implemented), and write `implementation-evidence.md` in this directory.
 
 ## Dependencies
 
