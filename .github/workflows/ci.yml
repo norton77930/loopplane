@@ -13,12 +13,21 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      # Full history: the retro-edit guard below needs the merge-base with the
+      # pull request's base branch.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: uv sync --locked
+      # A Verified unit's specs/<unit>/ directory is closed (only ticking
+      # tasks.md boxes is allowed). Standard library only; pull requests only.
+      - name: Verified specs untouched
+        if: github.event_name == 'pull_request'
+        run: uv run python scripts/check_verified_specs_untouched.py --base "origin/${{ github.base_ref }}"
       - name: Lint
         run: uv run ruff check .
       - name: Format check

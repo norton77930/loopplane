@@ -14,7 +14,7 @@
 
 ## B. Source-of-truth priority
 
-`src` + `tests` + `pyproject.toml` > board > `docs/api-reference.md` > `specs/064+` > capabilities/gap-analysis > CHANGELOG > README.
+`src` + `tests` + `pyproject.toml` > board > `docs/api-reference.md` > `specs/` (units 064 and later) > capabilities/gap-analysis > CHANGELOG > README.
 Untrustworthy fields: spec `Status:`, unchecked tasks boxes in older units (see `SPEC_KIT_ALIGNMENT_RULES.md` §9–10).
 
 ## C. Editing-before-inspection checklist (walk through before every edit)
