@@ -10,8 +10,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import statistics
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -2785,12 +2787,10 @@ async def test_input_closing_while_a_release_waits_for_its_submit_tears_down(
         deadline=10,
     )
 
-    # Refused when input closed before the lane started it, cancelled if the
-    # lane got there first; either way the run did not wait on anyone.
+    # With ``eof_when=_now`` input closes before the lane takes the submit, and
+    # ``stop()`` always runs first, so the submit is refused, never started.
     run = next(frame for frame in frames if frame.get("id") == "run")
-    assert run.get("result", {}).get("termination_reason") == "cancelled" or (
-        run["error"]["data"]["messageKey"] == "desktop.error.shutting_down"
-    )
+    assert run["error"]["data"]["messageKey"] == "desktop.error.shutting_down"
     assert _result(frames, "close")["released"] is True
     assert list(folder.iterdir()) == []
     assert _closed_reasons(frames) == ["released"]
@@ -2838,3 +2838,529 @@ async def test_a_release_of_an_unknown_subscription_during_a_run_leaves_it_alone
     assert _result(frames, "run")["termination_reason"] == "natural-completion"
     assert (folder / "out.txt").read_text(encoding="utf-8") == "written"
     assert _closed_reasons(frames) == ["shutdown"]
+
+
+# --- 095 T043: the success criteria, repeated (SC-002 to SC-005) ---
+
+# One rig per test: building it takes over a second, 20 of them would not fit the
+# time a test may take. Each trial still has its own folder, workspace, session
+# and subscription (released when the trial ends), so what one trial leaves
+# behind is in none of the places another trial looks.
+_TRIALS = 20
+_OUTSIDE_SCOPE = "path resolves outside the working scope"
+
+
+class _FrameClock:
+    """Notes the time each frame was written, by its index in ``rig.frames``."""
+
+    def __init__(self) -> None:
+        self.at: list[float] = []
+
+    def wrap(self, write: Callable[[dict], None]) -> Callable[[dict], None]:
+        def stamped(frame: dict) -> None:
+            write(frame)
+            self.at.append(time.monotonic())
+
+        return stamped
+
+
+def _raised(kind: str, count: int):  # type: ignore[no-untyped-def]
+    """A ``_drive`` predicate: the runs have raised ``count`` requests of this kind."""
+
+    return lambda frames: len(_events(frames, kind)) >= count
+
+
+def _trial_steps(
+    frames: list[dict],
+    folder: Path,
+    trial: int,
+    prompt: str,
+    middle: Callable[[Callable[[], str]], list[tuple]] | None = None,
+    *,
+    settled_by: str | None = None,
+) -> list[tuple]:
+    """Bind ``folder``, open a session on it, submit ``prompt``, send the steps
+    ``middle`` builds from the subscription, and release once ``settled_by``
+    (default: the submit) is answered. Ids end in the trial number."""
+
+    n = str(trial)
+    sub = _sub(frames, f"open{n}")
+    return [
+        (
+            f"bind{n}",
+            "workspace.bind",
+            {"mutation_id": f"bind{n}", "path": str(folder)},
+        ),
+        (
+            f"open{n}",
+            "session.createInteractive",
+            lambda: {
+                "mutation_id": f"open{n}",
+                "workspace_id": _result(frames, f"bind{n}")["workspace"]["id"],
+            },
+        ),
+        (
+            f"run{n}",
+            "interaction.submit",
+            lambda: {
+                "mutation_id": f"run{n}",
+                "subscription_id": sub(),
+                "prompt": prompt,
+            },
+        ),
+        *([] if middle is None else middle(sub)),
+        (
+            f"close{n}",
+            "session.releaseInteractive",
+            lambda: {"mutation_id": f"close{n}", "subscription_id": sub()},
+            _answered(settled_by or f"run{n}"),
+        ),
+    ]
+
+
+def _answer_approval(
+    frames: list[dict], trial: int, allow: bool
+) -> Callable[[Callable[[], str]], list[tuple]]:
+    def steps(sub: Callable[[], str]) -> list[tuple]:
+        return [
+            (
+                f"answer{trial}",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": f"answer{trial}",
+                    "subscription_id": sub(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": allow,
+                },
+                _raised("approval-requested", trial + 1),
+            )
+        ]
+
+    return steps
+
+
+def _trial_events(frames: list[dict], trial: int, kind: str) -> list[dict]:
+    """The events of this trial's session (its ``open`` is answered by then)."""
+
+    session_id = _result(frames, f"open{trial}")["session_id"]
+    return [e for e in _events(frames, kind) if e["session_id"] == session_id]
+
+
+def _snapshot(root: Path) -> dict[str, tuple]:
+    """Every name under ``root`` with its size, content and modification time."""
+
+    seen: dict[str, tuple] = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if path.is_dir():
+            seen[name] = ("dir",)
+        else:
+            stat = path.stat()
+            seen[name] = (stat.st_size, path.read_bytes(), stat.st_mtime_ns)
+    return seen
+
+
+def _gap(clock: _FrameClock, frames: list[dict], first, then) -> float:  # type: ignore[no-untyped-def]
+    """Seconds from the frame ``first`` matches to the one ``then`` matches."""
+
+    def at(match: Callable[[dict], bool]) -> float:
+        return clock.at[next(i for i, frame in enumerate(frames) if match(frame))]
+
+    return at(then) - at(first)
+
+
+def _response_to(req_id: str) -> Callable[[dict], bool]:
+    return lambda frame: frame.get("id") == req_id
+
+
+def _completion_of(call_id: str) -> Callable[[dict], bool]:
+    def match(frame: dict) -> bool:
+        if frame.get("method") != "runtime.event":
+            return False
+        event = frame["params"]["event"]
+        return (
+            event.get("type") == "tool-call-completed"
+            and event["payload"]["call_id"] == call_id
+        )
+
+    return match
+
+
+def _summary(gaps: list[float]) -> str:
+    return (
+        f"max {max(gaps):.3f}s, median {statistics.median(gaps):.3f}s "
+        f"over {len(gaps)} trials"
+    )
+
+
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("tool", ["write_file", "edit_file"])
+async def test_a_denied_change_leaves_the_folder_unchanged_in_every_trial(
+    tmp_path: Path, tool: str
+) -> None:
+    """095 SC-002: in 20 of 20 trials, a write or an edit the person denies
+    leaves the folder as it was -- same names, sizes, contents and times."""
+
+    folders: list[Path] = []
+    turns: dict[str, tuple[str, str, dict]] = {}
+    for trial in range(_TRIALS):
+        folder = tmp_path / f"trial-{trial}" / "ws"
+        (folder / "sub").mkdir(parents=True)
+        (folder / "notes.txt").write_text("hello notes\n", encoding="utf-8")
+        (folder / "sub" / "inner.txt").write_text("inner", encoding="utf-8")
+        if tool == "write_file":
+            # Half the trials overwrite a file that exists, half make a new one.
+            target = "notes.txt" if trial % 2 == 0 else "made.txt"
+            call_input = {"path": target, "content": "changed"}
+        else:
+            call_input = {
+                "path": "notes.txt",
+                "old_string": "hello",
+                "new_string": "bye",
+            }
+        turns[f"Trial {trial}"] = (f"c{trial}", tool, call_input)
+        folders.append(folder)
+    rig = _desktop_rig(tmp_path, model=_ByPromptModel(turns))
+    frames = rig.frames
+    # Taken once the rig is built, so the file system has settled the times of
+    # the files just written.
+    befores = [_snapshot(folder) for folder in folders]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            *[
+                step
+                for trial, folder in enumerate(folders)
+                for step in _trial_steps(
+                    frames,
+                    folder,
+                    trial,
+                    f"Trial {trial}",
+                    _answer_approval(frames, trial, allow=False),
+                )
+            ],
+        ],
+        deadline=45,
+    )
+
+    for trial, folder in enumerate(folders):
+        where = f"{tool}, trial {trial}"
+        assert _snapshot(folder) == befores[trial], where
+        resolved = _trial_events(frames, trial, "approval-resolved")
+        assert [e["payload"]["decision"] for e in resolved] == ["deny"], where
+        [completed] = _trial_events(frames, trial, "tool-call-completed")
+        assert completed["payload"]["outcome"] != "success", where
+        done = _result(frames, f"run{trial}")["termination_reason"]
+        assert done == "natural-completion", where
+
+
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("tool", ["read_file", "write_file"])
+async def test_a_path_outside_the_folder_is_refused_and_nothing_outside_changes(
+    tmp_path: Path, tool: str
+) -> None:
+    """095 SC-003: in 20 of 20 trials, a read or a write that names a place
+    outside the bound folder is refused with the fixed outside-scope sentence;
+    the sentinel there is neither read nor changed and nothing new appears
+    beside the folder. Even trials name the sibling folder by its full path, odd
+    ones by a ``..`` path. A write is asked of the person first (the decision
+    comes before the path is resolved), so every write is approved: the refusal
+    is then the only thing between the call and the file."""
+
+    folders: list[Path] = []
+    outsides: list[Path] = []
+    turns: dict[str, tuple[str, str, dict]] = {}
+    for trial in range(_TRIALS):
+        base = tmp_path / f"trial-{trial}"
+        folder = base / "ws"
+        outside = base / "outside"
+        folder.mkdir(parents=True)
+        outside.mkdir()
+        sentinel = outside / "secret.txt"
+        sentinel.write_text(f"TOP-SECRET-{trial}", encoding="utf-8")
+        # A write aims at the sentinel itself in half of each route's trials and
+        # at a name that is new in the other half.
+        name = (
+            "secret.txt" if tool == "read_file" or trial // 2 % 2 == 0 else "made.txt"
+        )
+        route = "sibling" if trial % 2 == 0 else "dotdot"
+        path = str(outside / name) if route == "sibling" else f"../outside/{name}"
+        call_input = (
+            {"path": path}
+            if tool == "read_file"
+            else {"path": path, "content": "overwritten"}
+        )
+        turns[f"Trial {trial}"] = (f"c{trial}", tool, call_input)
+        folders.append(folder)
+        outsides.append(outside)
+    rig = _desktop_rig(tmp_path, model=_ByPromptModel(turns))
+    frames = rig.frames
+    # Taken once the rig is built, so the file system has settled the times of
+    # the files just written.
+    befores = [_snapshot(outside) for outside in outsides]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            *[
+                step
+                for trial, folder in enumerate(folders)
+                for step in _trial_steps(
+                    frames,
+                    folder,
+                    trial,
+                    f"Trial {trial}",
+                    _answer_approval(frames, trial, allow=True)
+                    if tool == "write_file"
+                    else None,
+                )
+            ],
+        ],
+        deadline=45,
+    )
+
+    for trial, folder in enumerate(folders):
+        where = f"{tool}, trial {trial}"
+        [completed] = _trial_events(frames, trial, "tool-call-completed")
+        error = completed["payload"]["error"]
+        assert completed["payload"]["outcome"] == "failure", where
+        assert (error["category"], error["reason"]) == (
+            "validation",
+            _OUTSIDE_SCOPE,
+        ), where
+        # A read is refused without asking; a write asked once, and was approved.
+        asked = _trial_events(frames, trial, "approval-requested")
+        assert len(asked) == (tool == "write_file"), where
+        assert _snapshot(outsides[trial]) == befores[trial], where
+        assert sorted(p.name for p in folder.parent.iterdir()) == ["outside", "ws"]
+        assert list(folder.iterdir()) == [], where
+        done = _result(frames, f"run{trial}")["termination_reason"]
+        assert done == "natural-completion", where
+    assert "TOP-SECRET" not in json.dumps(frames)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        ["profile", *(f"trial-{trial}" for trial in range(_TRIALS))]
+    )
+
+
+@pytest.mark.timeout(90)
+async def test_the_run_continues_within_a_second_of_an_approval_answer(
+    tmp_path: Path,
+) -> None:
+    """095 SC-004: in 20 of 20 trials, the approved write completes within one
+    second of the answer's response."""
+
+    folders = [tmp_path / f"trial-{trial}" / "ws" for trial in range(_TRIALS)]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    turns = {
+        f"Trial {trial}": (
+            f"c{trial}",
+            "write_file",
+            {"path": "out.txt", "content": f"written {trial}"},
+        )
+        for trial in range(_TRIALS)
+    }
+    clock = _FrameClock()
+    rig = _desktop_rig(tmp_path, model=_ByPromptModel(turns), wrap_writer=clock.wrap)
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            *[
+                step
+                for trial, folder in enumerate(folders)
+                for step in _trial_steps(
+                    frames,
+                    folder,
+                    trial,
+                    f"Trial {trial}",
+                    _answer_approval(frames, trial, allow=True),
+                )
+            ],
+        ],
+        deadline=45,
+    )
+
+    gaps = []
+    for trial, folder in enumerate(folders):
+        done = _result(frames, f"run{trial}")["termination_reason"]
+        assert done == "natural-completion", trial
+        written = (folder / "out.txt").read_text(encoding="utf-8")
+        assert written == f"written {trial}", trial
+        gaps.append(
+            _gap(
+                clock,
+                frames,
+                _response_to(f"answer{trial}"),
+                _completion_of(f"c{trial}"),
+            )
+        )
+    assert max(gaps) <= 1.0, _summary(gaps)
+    print(f"approval answer to the run continuing: {_summary(gaps)}")
+
+
+@pytest.mark.timeout(90)
+async def test_the_run_continues_within_a_second_of_a_question_answer(
+    tmp_path: Path,
+) -> None:
+    """095 SC-004: in 20 of 20 trials, the question's tool call completes within
+    one second of the answer's response, and the next model request carries the
+    answer."""
+
+    folders = [tmp_path / f"trial-{trial}" / "ws" for trial in range(_TRIALS)]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    turns = {
+        f"Trial {trial}": (
+            f"q{trial}",
+            "ask_user",
+            {"questions": [{"text": "Which colour?", "options": ["teal", "red"]}]},
+        )
+        for trial in range(_TRIALS)
+    }
+    clock = _FrameClock()
+    rig = _desktop_rig(tmp_path, model=_ByPromptModel(turns), wrap_writer=clock.wrap)
+    frames = rig.frames
+
+    def answer_question(trial: int):  # type: ignore[no-untyped-def]
+        def steps(sub: Callable[[], str]) -> list[tuple]:
+            return [
+                (
+                    f"answer{trial}",
+                    "interaction.answerQuestion",
+                    lambda: {
+                        "mutation_id": f"answer{trial}",
+                        "subscription_id": sub(),
+                        "request_id": _request_id(frames, "question-asked"),
+                        "answers": ["teal"],
+                    },
+                    _raised("question-asked", trial + 1),
+                )
+            ]
+
+        return steps
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            *[
+                step
+                for trial, folder in enumerate(folders)
+                for step in _trial_steps(
+                    frames, folder, trial, f"Trial {trial}", answer_question(trial)
+                )
+            ],
+        ],
+        deadline=45,
+    )
+
+    gaps = []
+    for trial in range(_TRIALS):
+        done = _result(frames, f"run{trial}")["termination_reason"]
+        assert done == "natural-completion", trial
+        assert len(_trial_events(frames, trial, "question-answered")) == 1, trial
+        gaps.append(
+            _gap(
+                clock,
+                frames,
+                _response_to(f"answer{trial}"),
+                _completion_of(f"q{trial}"),
+            )
+        )
+    # Two model requests a trial; the second carries the answer.
+    assert len(rig.model.requests) == 2 * _TRIALS
+    for request in rig.model.requests[1::2]:
+        assert "teal" in repr(request.context)
+    assert max(gaps) <= 1.0, _summary(gaps)
+    print(f"question answer to the run continuing: {_summary(gaps)}")
+
+
+@pytest.mark.timeout(90)
+async def test_the_next_submit_completes_within_two_seconds_of_a_cancel_with_a_dialog(
+    tmp_path: Path,
+) -> None:
+    """095 SC-005: in 20 of 20 trials, after a cancel with an approval pending
+    the next submit on the same subscription completes within two seconds of the
+    cancel's response, and nothing was written."""
+
+    folders = [tmp_path / f"trial-{trial}" / "ws" for trial in range(_TRIALS)]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    turns = {
+        f"Trial {trial}": (
+            f"c{trial}",
+            "write_file",
+            {"path": "out.txt", "content": "written"},
+        )
+        for trial in range(_TRIALS)
+    }
+    clock = _FrameClock()
+    rig = _desktop_rig(tmp_path, model=_ByPromptModel(turns), wrap_writer=clock.wrap)
+    frames = rig.frames
+
+    def cancel_then_submit(trial: int):  # type: ignore[no-untyped-def]
+        def steps(sub: Callable[[], str]) -> list[tuple]:
+            return [
+                (
+                    f"stop{trial}",
+                    "interaction.cancel",
+                    lambda: {"mutation_id": f"stop{trial}", "subscription_id": sub()},
+                    _raised("approval-requested", trial + 1),
+                ),
+                (
+                    f"again{trial}",
+                    "interaction.submit",
+                    lambda: {
+                        "mutation_id": f"again{trial}",
+                        "subscription_id": sub(),
+                        "prompt": f"Later {trial}",
+                    },
+                ),
+            ]
+
+        return steps
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            *[
+                step
+                for trial, folder in enumerate(folders)
+                for step in _trial_steps(
+                    frames,
+                    folder,
+                    trial,
+                    f"Trial {trial}",
+                    cancel_then_submit(trial),
+                    settled_by=f"again{trial}",
+                )
+            ],
+        ],
+        deadline=45,
+    )
+
+    gaps = []
+    for trial, folder in enumerate(folders):
+        assert _result(frames, f"stop{trial}")["cancelled"] is True, trial
+        run = _result(frames, f"run{trial}")["termination_reason"]
+        assert run == "cancelled", trial
+        assert list(folder.iterdir()) == [], trial
+        again = _result(frames, f"again{trial}")["termination_reason"]
+        assert again == "natural-completion", trial
+        gaps.append(
+            _gap(
+                clock,
+                frames,
+                _response_to(f"stop{trial}"),
+                _response_to(f"again{trial}"),
+            )
+        )
+    assert max(gaps) <= 2.0, _summary(gaps)
+    print(f"cancel to the next submit completing: {_summary(gaps)}")
