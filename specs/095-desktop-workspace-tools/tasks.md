@@ -69,7 +69,7 @@
 
 - [x] T032 [US2] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx` and `apps/desktop/src/__tests__/i18n.test.tsx`: with no bound workspace the line above the composer shows the off statement, the reason and the bind action in English and Traditional Chinese; with a bound workspace it is absent; activating the action starts the existing bind flow (FR-018).
 - [x] T033 [US2] Add the two strings to `apps/desktop/src/i18n.tsx` and render the line in `apps/desktop/src/App.tsx` under the same condition as `sidebar.noFolder`. Rerun T032.
-- [ ] T034 [US2] Add a `nofolder` scenario to `desktop_capture.mjs`; capture quickstart scenario 1 in both locale and theme pairs, plus the bound state, for the `visual` gates against `mockups/`.
+- [x] T034 [US2] Add a `nofolder` scenario to `desktop_capture.mjs`; capture quickstart scenario 1 in both locale and theme pairs, plus the bound state, for the `visual` gates against `mockups/`.
 - [x] T035 [US2] Add a failing test in `apps/desktop/src/__tests__/App.test.tsx`, then show the bound folder as unavailable in `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx` when a tool step is refused because the folder cannot be used (spec edge case, FR-006). No mock exists for this state: its gate is `live` with the criterion "the window names the folder and says it cannot be used".
 
 ## Phase 7: User Story 4 — Answer a question (P2)
@@ -78,7 +78,7 @@
 **Independent test**: quickstart scenario 7.
 
 - [x] T036 [US4] Add a failing test in `tests/integration/test_desktop_sidecar.py`: an `interaction.answerQuestion` frame sent while the submit is in flight reaches the run and the reply uses the answer (FR-012). It passes with T026 and T027 if they are complete; if it does not, fix in `apps/desktop/sidecar/methods/interaction.py`.
-- [ ] T037 [US4] Add a `question` scenario to `desktop_capture.mjs`; capture quickstart scenario 7 in both locale and theme pairs.
+- [x] T037 [US4] Add a `question` scenario to `desktop_capture.mjs`; capture quickstart scenario 7 in both locale and theme pairs.
 
 ## Phase 8: User Story 5 — Cancel while a dialog is waiting (P2)
 
@@ -88,15 +88,15 @@
 - [x] T038 [US5] Add failing tests in `tests/integration/test_desktop_sidecar.py`: `interaction.cancel` while an approval is pending ends the submit as cancelled, creates no file, and a following submit completes; closing the subscription with a pending request has the same result (FR-015, FR-016).
 - [x] T039 [US5] Add a failing test in `tests/integration/test_desktop_sidecar.py`: after the sidecar process ends with an approval pending and starts again on the same profile, resuming the conversation raises no approval request and no file was created (FR-016).
 - [x] T040 [US5] Fix what T038 and T039 show in `apps/desktop/sidecar/methods/interaction.py` or `apps/desktop/src/App.tsx` (the dialog must close on the cancelled outcome). If both pass without a change, record that in the evidence and change nothing.
-- [ ] T041 [US5] Add a `canceldialog` scenario to `desktop_capture.mjs`; capture quickstart scenario 8.
+- [x] T041 [US5] Add a `canceldialog` scenario to `desktop_capture.mjs`; capture quickstart scenario 8.
 
 ## Phase 9: Acceptance and record
 
-- [ ] T042 Capture quickstart scenario 9 (ten approved writes in one launch; SC-007). Run quickstart scenario 10 with a real provider if the maintainer supplies one; otherwise record it as not run and raise it.
+- [x] T042 Capture quickstart scenario 9 (ten approved writes in one launch; SC-007). Run quickstart scenario 10 with a real provider if the maintainer supplies one; otherwise record it as not run and raise it.
 - [x] T043 Add repeated-trial tests in `tests/integration/test_desktop_sidecar.py`, 20 trials each through `serve_rpc`: a denied write leaves the folder unchanged (SC-002); a path outside the folder is refused and nothing outside is read or written (SC-003); the run continues within one second of an approval answer and of a question answer (SC-004); after cancel with a pending approval the next submit completes within two seconds (SC-005).
-- [ ] T044 Planned final verification by `test-analyst` on the final tree: the three command groups of `quickstart.md`, the whole `tests/contract` suite from PowerShell, `tsc --noEmit` in `apps/desktop` and `packages/cowork-presentation`, Ruff check and format. No test outside this feature's files is edited to pass (SC-008).
-- [ ] T045 `acceptance-verifier` judges the `visual` gates against `mockups/` and the `live` gates of scenarios 1 to 9 on the captures of the final tree, including whether the no-folder line alone tells why tools are off and what to do (SC-006).
-- [ ] T046 Publish the acceptance report page: source mock, capture and verdict per state, the result per usability statement, and the states nobody captured (packaged build, a folder removed during a run).
+- [x] T044 Planned final verification by `test-analyst` on the final tree: the three command groups of `quickstart.md`, the whole `tests/contract` suite from PowerShell, `tsc --noEmit` in `apps/desktop` and `packages/cowork-presentation`, Ruff check and format. No test outside this feature's files is edited to pass (SC-008).
+- [x] T045 `acceptance-verifier` judges the `visual` gates against `mockups/` and the `live` gates of scenarios 1 to 9 on the captures of the final tree, including whether the no-folder line alone tells why tools are off and what to do (SC-006).
+- [x] T046 Publish the acceptance report page: source mock, capture and verdict per state, the result per usability statement, and the states nobody captured (packaged build, a folder removed during a run).
 - [x] T047 Document the feature in `CHANGELOG.md`, `docs/capabilities.md` and `docs/loopplane-agent-board.md` (status Implemented), and write `implementation-evidence.md` in this directory.
 
 ## Dependencies
