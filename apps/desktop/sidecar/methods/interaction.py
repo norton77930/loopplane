@@ -10,6 +10,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+import anyio
+
 from loopplane.host import LoopPlaneHost
 
 try:
@@ -134,6 +136,9 @@ class InteractionMethods:
         # The mutation id each in-flight submit holds the profile lease under,
         # by subscription. Answers for that run are admitted under it (095).
         self._submit_mutations: dict[str, str] = {}
+        # Set once that submit has fully returned, so a release can wait for
+        # the run it cancelled before it closes the Host session (095).
+        self._submit_ended: dict[str, anyio.Event] = {}
         self._stopping = False
         if any(
             emitter is not None
@@ -338,6 +343,16 @@ class InteractionMethods:
     async def release_interactive(self, params: dict[str, Any]) -> dict[str, Any]:
         _require_mutation_id(params)
         subscription_id = _require_str(params, "subscription_id")
+        # Closing the pane while its run is in flight -- it may wait on an
+        # approval or a question with no deadline -- ends that run as
+        # ``interaction.cancel`` does, and the Host session closes only after
+        # its submit has returned (095 FR-016).
+        ended = self._submit_ended.get(subscription_id)
+        if ended is not None:
+            sub = self._lease.get(subscription_id)
+            if sub is not None and sub.run_active:
+                sub.session.cancel()
+            await ended.wait()
         ok = await self._lease.release(subscription_id)
         if not ok:
             raise _NOT_FOUND
@@ -349,6 +364,7 @@ class InteractionMethods:
         prompt = params.get("prompt")
         if not isinstance(prompt, str):
             raise _INVALID
+        ended: anyio.Event | None = None
         self._acquire_mutation(mutation_id)
         try:
             try:
@@ -366,6 +382,7 @@ class InteractionMethods:
                 raise _STATE
             sub.run_active = True
             self._submit_mutations[subscription_id] = mutation_id
+            ended = self._submit_ended[subscription_id] = anyio.Event()
             try:
                 outcome = await sub.session.submit(
                     prompt,
@@ -395,7 +412,13 @@ class InteractionMethods:
                 "turns_taken": outcome.turns_taken,
             }
         finally:
-            self._release_mutation(mutation_id)
+            try:
+                self._release_mutation(mutation_id)
+            finally:
+                # Even when the release fails, so no release waits forever.
+                if ended is not None:
+                    self._submit_ended.pop(subscription_id, None)
+                    ended.set()
 
     def stop_for_shutdown(self) -> None:
         """End the run in flight because the connection is closing (095).

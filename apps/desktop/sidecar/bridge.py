@@ -9,6 +9,7 @@ acquires the Profile Ownership Lock and bootstraps generation via
 from __future__ import annotations
 
 import json
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -96,15 +97,37 @@ async def _run(host: LoopPlaneHost, prompt: str, write_line: WriteLine) -> None:
     )
 
 
-def _frame_method(raw: bytes | bytearray | str) -> str | None:
-    """The request's method name for routing only; the dispatcher validates."""
+def _frame_route(raw: bytes | bytearray | str) -> tuple[str | None, str | None]:
+    """The request's method and ``params.subscription_id`` for routing only;
+    the dispatcher validates."""
 
     try:
         msg = json.loads(raw)
     except (TypeError, ValueError):
-        return None
-    method = msg.get("method") if isinstance(msg, dict) else None
-    return method if isinstance(method, str) else None
+        return None, None
+    if not isinstance(msg, dict):
+        return None, None
+    method = msg.get("method")
+    params = msg.get("params")
+    target = params.get("subscription_id") if isinstance(params, dict) else None
+    return (
+        method if isinstance(method, str) else None,
+        target if isinstance(target, str) else None,
+    )
+
+
+class _ReadSubmit:
+    """An ``interaction.submit`` the reader has read and not yet seen answered.
+
+    A plain class: this module is loaded by file path, where a module-level
+    dataclass cannot resolve its own module.
+    """
+
+    __slots__ = ("started", "subscription_id")
+
+    def __init__(self, subscription_id: str | None, started: Any) -> None:
+        self.subscription_id = subscription_id
+        self.started = started  # anyio.Event, set when the in-order lane starts it
 
 
 async def serve_rpc(
@@ -137,17 +160,45 @@ async def serve_rpc(
     # ``interaction.submit`` only returns when the run ends, so a queued cancel
     # would land on the idle session afterwards and stop the next run instead,
     # and a queued approval or question answer would never reach the run that
-    # waits for it (095, ADR 0023 D6). The methods themselves decide whether
-    # the frame belongs to the run in flight; one that does not is refused as
-    # it would be in order.
+    # waits for it (095, ADR 0023 D6). Closing the pane is the same: a queued
+    # ``session.releaseInteractive`` would wait on a run parked on a dialog
+    # nobody can answer any more, so it runs beside the submit, cancels that
+    # run and waits for it to end (FR-016). The methods themselves decide
+    # whether the frame belongs to the run in flight; one that does not is
+    # refused as it would be in order.
     submit_running = False
     beside_submit = frozenset(
         {
             "interaction.cancel",
             "interaction.answerApproval",
             "interaction.answerQuestion",
+            "session.releaseInteractive",
         }
     )
+    # A cancel or release is routed when it is read, which can be before the
+    # lane has started the submit it is for: the lane may still be busy with an
+    # earlier frame, or ``read_line`` may return the next line without
+    # yielding. So the reader records every submit it reads, in read order,
+    # and a cancel or release for a subscription with a submit read and not yet
+    # answered goes beside it once the lane starts that submit. Starting it
+    # registers the run with no await in between (dispatcher to
+    # ``InteractionMethods.submit`` up to ``run_active``), so the frame finds
+    # the run in flight, or the submit already refused (095 FR-015, FR-016).
+    stops_run = frozenset({"interaction.cancel", "session.releaseInteractive"})
+    read_submits: deque[_ReadSubmit] = deque()
+    running_submit: _ReadSubmit | None = None
+
+    def submit_for(subscription_id: str | None) -> _ReadSubmit | None:
+        if subscription_id is None:
+            return None
+        if (
+            running_submit is not None
+            and running_submit.subscription_id == subscription_id
+        ):
+            return running_submit
+        return next(
+            (s for s in read_submits if s.subscription_id == subscription_id), None
+        )
 
     # The connection closing -- input ends, or a ``system.shutdown`` frame
     # arrives -- must not wait on a person who has gone: the submit in flight
@@ -167,10 +218,14 @@ async def serve_rpc(
         for msg in await handle_frame(raw):
             emit(msg)
 
-    async def answer_beside(raw: bytes | bytearray | str) -> None:
+    async def answer_beside(
+        raw: bytes | bytearray | str, after: _ReadSubmit | None = None
+    ) -> None:
         # A failure here is this frame's alone; it must not end the loop that
         # is still driving the run.
         try:
+            if after is not None:
+                await after.started.wait()
             await answer(raw)
         except Exception as exc:
             import sys
@@ -180,14 +235,18 @@ async def serve_rpc(
     async def answer_in_order(
         frames: ObjectReceiveStream[bytes | bytearray | str],
     ) -> None:
-        nonlocal submit_running
+        nonlocal submit_running, running_submit
         async with frames:
             async for raw in frames:
-                submit_running = _frame_method(raw) == "interaction.submit"
+                submit_running = _frame_route(raw)[0] == "interaction.submit"
+                if submit_running:
+                    running_submit = read_submits.popleft()
+                    running_submit.started.set()
                 try:
                     await answer(raw)
                 finally:
                     submit_running = False
+                    running_submit = None
 
     try:
         send, receive = anyio.create_memory_object_stream[bytes | bytearray | str](
@@ -204,9 +263,14 @@ async def serve_rpc(
                     raw = line if isinstance(line, (bytes, bytearray)) else line
                     if isinstance(raw, str) and not raw.strip():
                         continue
-                    method = _frame_method(raw)
+                    method, target = _frame_route(raw)
                     if method == "system.shutdown":
                         stop()
+                    if method == "interaction.submit":
+                        read_submits.append(_ReadSubmit(target, anyio.Event()))
+                    elif method in stops_run and (pending := submit_for(target)):
+                        tasks.start_soon(answer_beside, raw, pending)
+                        continue
                     if submit_running and method in beside_submit:
                         tasks.start_soon(answer_beside, raw)
                         continue

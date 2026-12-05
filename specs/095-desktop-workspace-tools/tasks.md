@@ -77,7 +77,7 @@
 **Goal**: a question answered during a run continues the run.
 **Independent test**: quickstart scenario 7.
 
-- [ ] T036 [US4] Add a failing test in `tests/integration/test_desktop_sidecar.py`: an `interaction.answerQuestion` frame sent while the submit is in flight reaches the run and the reply uses the answer (FR-012). It passes with T026 and T027 if they are complete; if it does not, fix in `apps/desktop/sidecar/methods/interaction.py`.
+- [x] T036 [US4] Add a failing test in `tests/integration/test_desktop_sidecar.py`: an `interaction.answerQuestion` frame sent while the submit is in flight reaches the run and the reply uses the answer (FR-012). It passes with T026 and T027 if they are complete; if it does not, fix in `apps/desktop/sidecar/methods/interaction.py`.
 - [ ] T037 [US4] Add a `question` scenario to `desktop_capture.mjs`; capture quickstart scenario 7 in both locale and theme pairs.
 
 ## Phase 8: User Story 5 — Cancel while a dialog is waiting (P2)
@@ -85,9 +85,9 @@
 **Goal**: cancel with a pending request leaves no change and an idle composer.
 **Independent test**: quickstart scenario 8.
 
-- [ ] T038 [US5] Add failing tests in `tests/integration/test_desktop_sidecar.py`: `interaction.cancel` while an approval is pending ends the submit as cancelled, creates no file, and a following submit completes; closing the subscription with a pending request has the same result (FR-015, FR-016).
-- [ ] T039 [US5] Add a failing test in `tests/integration/test_desktop_sidecar.py`: after the sidecar process ends with an approval pending and starts again on the same profile, resuming the conversation raises no approval request and no file was created (FR-016).
-- [ ] T040 [US5] Fix what T038 and T039 show in `apps/desktop/sidecar/methods/interaction.py` or `apps/desktop/src/App.tsx` (the dialog must close on the cancelled outcome). If both pass without a change, record that in the evidence and change nothing.
+- [x] T038 [US5] Add failing tests in `tests/integration/test_desktop_sidecar.py`: `interaction.cancel` while an approval is pending ends the submit as cancelled, creates no file, and a following submit completes; closing the subscription with a pending request has the same result (FR-015, FR-016).
+- [x] T039 [US5] Add a failing test in `tests/integration/test_desktop_sidecar.py`: after the sidecar process ends with an approval pending and starts again on the same profile, resuming the conversation raises no approval request and no file was created (FR-016).
+- [x] T040 [US5] Fix what T038 and T039 show in `apps/desktop/sidecar/methods/interaction.py` or `apps/desktop/src/App.tsx` (the dialog must close on the cancelled outcome). If both pass without a change, record that in the evidence and change nothing.
 - [ ] T041 [US5] Add a `canceldialog` scenario to `desktop_capture.mjs`; capture quickstart scenario 8.
 
 ## Phase 9: Acceptance and record

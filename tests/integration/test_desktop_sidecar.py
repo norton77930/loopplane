@@ -1150,16 +1150,20 @@ def _desktop_rig(  # type: ignore[no-untyped-def]
     *turns: str | tuple[str, str, dict],
     wrap_writer: Callable[[Callable[[dict], None]], Callable[[dict], None]]
     | None = None,
+    model: object | None = None,
 ):
     """Compose the sidecar as ``bridge.main`` does, with a recording scripted model.
-    ``wrap_writer`` replaces the frame writer (given the recording one)."""
+    ``wrap_writer`` replaces the frame writer (given the recording one); ``model``
+    replaces the scripted model (it is still recorded)."""
 
     from loopplane.model import ScriptedModel
 
     sys.path.insert(0, str(_BRIDGE_PATH.parent))
     owner = bridge.bootstrap_desktop_owner(tmp_path / "profile")
     model = _RecordingModel(
-        ScriptedModel(script=_script(*turns), context_capacity=100_000)
+        model
+        if model is not None
+        else ScriptedModel(script=_script(*turns), context_capacity=100_000)
     )
     config = bridge.desktop_runtime_config(
         model=model,
@@ -2232,3 +2236,605 @@ async def test_a_failing_teardown_step_does_not_stop_the_later_steps(
         assert closes["count"] == 1
     finally:
         rig.owner.release()
+
+
+# --- 095 US4/US5: answers, cancel and restart while a dialog waits ---
+
+
+_ASK_COLOUR = (
+    "q1",
+    "ask_user",
+    {"questions": [{"text": "Which colour?", "options": ["teal", "red"]}]},
+)
+_WRITE_OUT = ("c1", "write_file", {"path": "out.txt", "content": "written"})
+
+
+class _EchoAnswerModel:
+    """Asks one question, then replies with the answer the run passed back."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(self, request: object):  # type: ignore[no-untyped-def]
+        from loopplane.model import (
+            TextIncrement,
+            TokenUsage,
+            ToolCallRequest,
+            TurnEnd,
+        )
+        from loopplane.model.content import TextBlock, ToolResultBlock
+
+        usage = TokenUsage(input_tokens=1, output_tokens=1)
+        self.calls += 1
+        if self.calls == 1:
+            call_id, tool_name, call_input = _ASK_COLOUR
+            yield ToolCallRequest(
+                call_id=call_id, tool_name=tool_name, input=call_input
+            )
+            yield TurnEnd(stop_reason="tool-use", usage=usage)
+            return
+        results = [
+            block
+            for message in request.context  # type: ignore[attr-defined]
+            for block in message.blocks
+            if isinstance(block, ToolResultBlock) and block.call_id == "q1"
+        ]
+        answer = "".join(
+            output.text
+            for output in results[-1].outputs
+            if isinstance(output, TextBlock)
+        )
+        yield TextIncrement(text=f"You chose {answer}")
+        yield TurnEnd(stop_reason="end-turn", usage=usage)
+
+
+def _reply_text(frames: list[dict]) -> str:
+    return "".join(
+        event["payload"]["text"]
+        for event in _events(frames, "assistant-output-increment")
+    )
+
+
+def _sub(frames: list[dict], opened: str = "open"):  # type: ignore[no-untyped-def]
+    return lambda: _result(frames, opened)["subscription_id"]
+
+
+def _answered(req_id: str):  # type: ignore[no-untyped-def]
+    """A ``_drive`` predicate: the request with this id has been answered."""
+
+    return lambda frames: any(frame.get("id") == req_id for frame in frames)
+
+
+async def test_a_question_answer_reaches_the_run_and_the_reply_uses_it(
+    tmp_path: Path,
+) -> None:
+    """095 T036, FR-012: ``interaction.answerQuestion`` sent while the submit is
+    in flight reaches the run; the next model request carries the chosen
+    option and the reply is built from it."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, model=_EchoAnswerModel())
+    frames = rig.frames
+    sub = _sub(frames)
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Ask me"),
+            (
+                "answer",
+                "interaction.answerQuestion",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": sub(),
+                    "request_id": _request_id(frames, "question-asked"),
+                    "answers": ["red"],
+                },
+                _requested("question-asked"),
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "answer")["accepted"] is True
+    assert _answered_before(frames, "answer", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert len(_events(frames, "question-answered")) == 1
+    assert _reply_text(frames) == "You chose red"
+
+
+async def test_cancel_with_an_approval_pending_writes_nothing_and_the_next_submit_runs(
+    tmp_path: Path,
+) -> None:
+    """095 T038, FR-015: Cancel with the approval dialog open closes the request
+    as not allowed, ends the submit as cancelled, writes nothing, and the next
+    message on the same subscription gets a reply."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "follow-up reply")
+    frames = rig.frames
+    sub = _sub(frames)
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            (
+                "stop",
+                "interaction.cancel",
+                lambda: {"mutation_id": "m4", "subscription_id": sub()},
+                _requested("approval-requested"),
+            ),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {"mutation_id": "m5", "subscription_id": sub(), "prompt": "hi"},
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "stop")["cancelled"] is True
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    [resolved] = _events(frames, "approval-resolved")
+    assert resolved["payload"]["decision"] == "deny"
+    assert list(folder.iterdir()) == []
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    assert _reply_text(frames).endswith("follow-up reply")
+    assert len(rig.model.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("turn", "kind"),
+    [(_WRITE_OUT, "approval-requested"), (_ASK_COLOUR, "question-asked")],
+    ids=["approval", "question"],
+)
+async def test_releasing_the_subscription_while_a_request_is_pending_ends_the_run(
+    tmp_path: Path, turn: tuple[str, str, dict], kind: str
+) -> None:
+    """095 T038, FR-016: closing the pane (``session.releaseInteractive``) with
+    a dialog open has Cancel's result -- the run ends cancelled, the approval is
+    not allowed or the question goes unanswered, nothing is written -- and the
+    conversation resumes and answers the next message."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, turn, "follow-up reply")
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Do it"),
+            (
+                "close",
+                "session.releaseInteractive",
+                lambda: {"mutation_id": "m4", "subscription_id": _sub(frames)()},
+                _requested(kind),
+            ),
+            (
+                "resume",
+                "session.resumeInteractive",
+                lambda: {
+                    "mutation_id": "m5",
+                    "session_id": _result(frames, "open")["session_id"],
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m6",
+                    "subscription_id": _sub(frames, "resume")(),
+                    "prompt": "hi",
+                },
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "close")["released"] is True
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    assert _events(frames, "question-answered") == []
+    assert [e["payload"]["decision"] for e in _events(frames, "approval-resolved")] == (
+        ["deny"] if kind == "approval-requested" else []
+    )
+    assert list(folder.iterdir()) == []
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    assert len(_events(frames, kind)) == 1
+
+
+async def test_an_approval_pending_when_the_sidecar_ends_is_gone_after_restart(
+    tmp_path: Path,
+) -> None:
+    """095 T039, FR-016: the sidecar ends (input closes) with an approval open;
+    a new sidecar on the same profile resumes the conversation, raises no
+    approval request, and nothing was written."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    first = _desktop_rig(tmp_path, _WRITE_OUT, "done")
+    await _drive(
+        first,
+        _open_bound_and_submit(first.frames, folder, "Write out.txt"),
+        eof_when=_requested("approval-requested"),
+        deadline=10,
+    )
+    assert _result(first.frames, "run")["termination_reason"] == "cancelled"
+    session_id = _result(first.frames, "open")["session_id"]
+    workspace_id = _result(first.frames, "bind")["workspace"]["id"]
+
+    second = _desktop_rig(tmp_path, "back again")
+    frames = second.frames
+    await _drive(
+        second,
+        [
+            ("init", "initialize", _initialize_params()),
+            (
+                "resume",
+                "session.resumeInteractive",
+                {
+                    "mutation_id": "m1",
+                    "session_id": session_id,
+                    "workspace_id": workspace_id,
+                },
+            ),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m2",
+                    "subscription_id": _sub(frames, "resume")(),
+                    "prompt": "hi",
+                },
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    assert _events(frames, "approval-requested") == []
+    assert _events(frames, "tool-call-started") == []
+    assert list(folder.iterdir()) == []
+    assert len(second.model.requests) == 1
+    assert "Write out.txt" in repr(second.model.requests[0].context)
+
+
+@pytest.mark.parametrize("late", ["while_unwinding", "after_the_run"])
+async def test_an_answer_for_a_request_the_cancel_closed_is_refused(
+    tmp_path: Path, late: str
+) -> None:
+    """An ``answerApproval`` for the request a Cancel closed -- sent right after
+    the Cancel, or after the cancelled submit answered -- is refused as not
+    pending with no effect, and the next submit completes."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "follow-up reply")
+    frames = rig.frames
+    sub = _sub(frames)
+    late_answer: tuple = (
+        "late",
+        "interaction.answerApproval",
+        lambda: {
+            "mutation_id": "m5",
+            "subscription_id": sub(),
+            "request_id": _request_id(frames, "approval-requested"),
+            "allow": True,
+        },
+    )
+    if late == "after_the_run":
+        late_answer = (*late_answer, _answered("run"))
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            (
+                "stop",
+                "interaction.cancel",
+                lambda: {"mutation_id": "m4", "subscription_id": sub()},
+                _requested("approval-requested"),
+            ),
+            late_answer,
+            (
+                "again",
+                "interaction.submit",
+                lambda: {"mutation_id": "m6", "subscription_id": sub(), "prompt": "hi"},
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "late")["accepted"] is False
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    [resolved] = _events(frames, "approval-resolved")
+    assert resolved["payload"]["decision"] == "deny"
+    assert list(folder.iterdir()) == []
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+
+
+class _SlowStreamModel:
+    """Streams a long reply slowly, so input can close in the middle of it."""
+
+    total = 400
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(self, request: object):  # type: ignore[no-untyped-def]
+        import anyio
+
+        from loopplane.model import TextIncrement, TokenUsage, TurnEnd
+
+        for index in range(self.total):
+            yield TextIncrement(text=f"w{index} ")
+            await anyio.sleep(0.05)
+        yield TurnEnd(
+            stop_reason="end-turn", usage=TokenUsage(input_tokens=1, output_tokens=1)
+        )
+
+
+async def test_input_closing_during_a_streaming_turn_cancels_it_and_tears_down(
+    tmp_path: Path,
+) -> None:
+    """Input closes while a reply streams and no dialog is open: ``serve_rpc``
+    returns, the run ends cancelled before its stream finishes, and teardown
+    completes (``_drive`` releases the profile, which refuses an open Host)."""
+
+    rig = _desktop_rig(tmp_path, model=_SlowStreamModel())
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m2",
+                    "subscription_id": _sub(frames)(),
+                    "prompt": "go",
+                },
+            ),
+        ],
+        eof_when=lambda f: len(_events(f, "assistant-output-increment")) >= 3,
+        deadline=10,
+    )
+
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    assert len(_events(frames, "assistant-output-increment")) < _SlowStreamModel.total
+    assert _closed_reasons(frames) == ["shutdown"]
+
+
+class _ByPromptModel:
+    """Answers by the prompt, not by turn order, so a run that is cancelled
+    before or after its first model call leaves the next run unaffected."""
+
+    def __init__(self, turns: dict[str, str | tuple[str, str, dict]]) -> None:
+        self._turns = turns
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(self, request: object):  # type: ignore[no-untyped-def]
+        from loopplane.model import TextIncrement, TokenUsage, ToolCallRequest, TurnEnd
+        from loopplane.model.content import TextBlock
+
+        usage = TokenUsage(input_tokens=1, output_tokens=1)
+        last = request.context[-1]  # type: ignore[attr-defined]
+        prompt = "".join(b.text for b in last.blocks if isinstance(b, TextBlock))
+        turn = self._turns.get(prompt, "ok")
+        if isinstance(turn, tuple):
+            call_id, tool_name, call_input = turn
+            yield ToolCallRequest(
+                call_id=call_id, tool_name=tool_name, input=call_input
+            )
+            yield TurnEnd(stop_reason="tool-use", usage=usage)
+            return
+        yield TextIncrement(text=turn)
+        yield TurnEnd(stop_reason="end-turn", usage=usage)
+
+
+def _now(_frames: list[dict]) -> bool:
+    """A ``_drive`` predicate that holds at once: the frame is read right after
+    the one before it, before the lane has started that one."""
+
+    return True
+
+
+@pytest.mark.parametrize(
+    ("turn", "kind"),
+    [(_WRITE_OUT, "approval-requested"), (_ASK_COLOUR, "question-asked")],
+    ids=["approval", "question"],
+)
+async def test_a_release_read_right_after_its_submit_ends_that_run(
+    tmp_path: Path, turn: tuple[str, str, dict], kind: str
+) -> None:
+    """Review I1: a ``session.releaseInteractive`` read before the lane starts
+    its submit still ends that run as cancelled, instead of queueing behind a
+    run that then parks on a dialog. RED before the fix: the deadline expires
+    and the release is never answered."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path, model=_ByPromptModel({"Do it": turn, "hi": "follow-up reply"})
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Do it"),
+            (
+                "close",
+                "session.releaseInteractive",
+                lambda: {"mutation_id": "m4", "subscription_id": _sub(frames)()},
+                _now,
+            ),
+            (
+                "resume",
+                "session.resumeInteractive",
+                lambda: {
+                    "mutation_id": "m5",
+                    "session_id": _result(frames, "open")["session_id"],
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m6",
+                    "subscription_id": _sub(frames, "resume")(),
+                    "prompt": "hi",
+                },
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "close")["released"] is True
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    assert _events(frames, "question-answered") == []
+    assert {e["payload"]["decision"] for e in _events(frames, "approval-resolved")} <= {
+        "deny"
+    }
+    assert list(folder.iterdir()) == []
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    assert _reply_text(frames).endswith("follow-up reply")
+
+
+async def test_a_cancel_read_right_after_its_submit_ends_that_run(
+    tmp_path: Path,
+) -> None:
+    """Review P1: an ``interaction.cancel`` read before the lane starts its
+    submit ends that run, not nothing after it, and the next submit completes.
+    RED before the fix: the cancel queues behind the run, which parks on the
+    approval, and the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path, model=_ByPromptModel({"Do it": _WRITE_OUT, "hi": "follow-up reply"})
+    )
+    frames = rig.frames
+    sub = _sub(frames)
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Do it"),
+            (
+                "stop",
+                "interaction.cancel",
+                lambda: {"mutation_id": "m4", "subscription_id": sub()},
+                _now,
+            ),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {"mutation_id": "m5", "subscription_id": sub(), "prompt": "hi"},
+                _answered("run"),
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _result(frames, "stop")["cancelled"] is True
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+    assert list(folder.iterdir()) == []
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    assert _reply_text(frames).endswith("follow-up reply")
+
+
+async def test_input_closing_while_a_release_waits_for_its_submit_tears_down(
+    tmp_path: Path,
+) -> None:
+    """Review N3: the submit, its release and the end of input are all read
+    before the lane starts the submit, so the release waits for a submit that
+    input closing then stops. Nothing hangs: the run never waits on anyone, the
+    release answers, and ``serve_rpc`` returns and tears down."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, model=_ByPromptModel({"Do it": _WRITE_OUT}))
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Do it"),
+            (
+                "close",
+                "session.releaseInteractive",
+                lambda: {"mutation_id": "m4", "subscription_id": _sub(frames)()},
+                _now,
+            ),
+        ],
+        eof_when=_now,
+        deadline=10,
+    )
+
+    # Refused when input closed before the lane started it, cancelled if the
+    # lane got there first; either way the run did not wait on anyone.
+    run = next(frame for frame in frames if frame.get("id") == "run")
+    assert run.get("result", {}).get("termination_reason") == "cancelled" or (
+        run["error"]["data"]["messageKey"] == "desktop.error.shutting_down"
+    )
+    assert _result(frames, "close")["released"] is True
+    assert list(folder.iterdir()) == []
+    assert _closed_reasons(frames) == ["released"]
+
+
+async def test_a_release_of_an_unknown_subscription_during_a_run_leaves_it_alone(
+    tmp_path: Path,
+) -> None:
+    """Review N3: a release naming no open subscription, sent while the run
+    waits on an approval, is refused not found at once; the run still takes
+    its answer and completes."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "done")
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            (
+                "bogus",
+                "session.releaseInteractive",
+                {"mutation_id": "m4", "subscription_id": "no-such-subscription"},
+                _requested("approval-requested"),
+            ),
+            (
+                "answer",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "m5",
+                    "subscription_id": _sub(frames)(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": True,
+                },
+            ),
+        ],
+        deadline=10,
+    )
+
+    assert _error(frames, "bogus")["error"]["code"] == -32002
+    assert _answered_before(frames, "bogus", "run")
+    assert _result(frames, "answer")["accepted"] is True
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert (folder / "out.txt").read_text(encoding="utf-8") == "written"
+    assert _closed_reasons(frames) == ["shutdown"]
