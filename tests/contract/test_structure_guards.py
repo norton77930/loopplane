@@ -1,8 +1,7 @@
 """Structural guards for three architecture rules that used to be prose only.
 
 1. The root package re-exports nothing: ``src/loopplane/__init__.py`` binds only
-   ``__version__`` (AI_HANDOFF_OPERATING_TEMPLATE.md invariant 10; CONTRIBUTING.md
-   section 4).
+   ``__version__`` (CONTRIBUTING.md section 4).
 2. Third-party imports follow G4 (TARGET_ARCHITECTURE_BOUNDARIES.md §0, §1, §3,
    §8, §10): at module level only the base dependencies are imported, apart from
    the two package-level patterns the document sanctions; the core runtime

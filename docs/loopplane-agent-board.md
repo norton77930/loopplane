@@ -17,9 +17,8 @@ This file is the **Roadmap Autopilot control document** for Claude Code / Fable 
 Its goal is to let `/loop` **continue the entire LoopPlane roadmap automatically** — driving each
 Spec Kit step and advancing from one unit to the next — **without the user manually prompting every
 step**. The board is not merely a progress record; it is the operating contract the autopilot reads
-to decide what to do next. The per-run operating instruction lives in [`.claude/loop.md`](../.claude/loop.md);
-a human-readable descriptor of the same roadmap lives in
-[`.specify/workflows/loopplane-roadmap-autopilot/workflow.yml`](../.specify/workflows/loopplane-roadmap-autopilot/workflow.yml).
+to decide what to do next. The per-run operating instruction lives in
+[`.agents/skills/loopplane-roadmap-autopilot/SKILL.md`](../.agents/skills/loopplane-roadmap-autopilot/SKILL.md).
 
 By reading this board, the autopilot determines — from repository state, without re-deriving from
 scratch — every decision dimension it needs:

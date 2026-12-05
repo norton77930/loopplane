@@ -6,36 +6,16 @@ at specs/095-desktop-workspace-tools/plan.md
 
 # LoopPlane Codex Instructions
 
-## Spec Kit Ownership
+## Working Rules
 
-- The `<!-- SPECKIT START -->` / `<!-- SPECKIT END -->` section is managed by Spec Kit. Do not edit that block manually; refresh it through Spec Kit integration or agent-context commands.
-- This repository intentionally keeps both Claude and Codex integrations. Do not remove `.claude/`, `CLAUDE.md`, `.agents/`, or `AGENTS.md` as cleanup.
-- Codex is the default Spec Kit integration. Use the repo-local Codex skills in `.agents/skills` and the `$speckit-*` invocation style.
-
-## LoopPlane Autopilot
-
-- Use `.agents/skills/loopplane-roadmap-autopilot` only when the user explicitly asks for LoopPlane autopilot, `/loop`, `/loop auto`, `/loop 1m`, or equivalent roadmap automation.
-- Outside explicit autopilot mode, do not commit or push unless the user asks.
-- In explicit autopilot mode, follow `docs/loopplane-agent-board.md` as the control document, use Spec Kit flow order, validate before each commit, and push only safe scoped commits.
-- Never modify or commit raw `openspec/`, private paths, internal names, credentials, tokens, or secrets.
-
-## Architecture Source of Truth
-
-- Trust ladder: `src` + `tests` + `pyproject.toml` > `docs/loopplane-agent-board.md` (the only completion authority) > `docs/api-reference.md` > `specs/` > `docs/capabilities.md`/`docs/gap-analysis.md` > `CHANGELOG.md` > `README.md`.
-- Never infer completion from spec `Status:` fields or unchecked boxes in older units' tasks.md — see `docs/architecture/SPEC_KIT_ALIGNMENT_RULES.md`.
-- Audit snapshot and full map: `docs/architecture/ARCHITECTURE_AUDIT.md`.
-
-## Load-Bearing Files
-
-- Highest blast radius: `src/loopplane/model/`, `src/loopplane/errors.py`, `src/loopplane/events/`, `src/loopplane/context.py`, `src/loopplane/gateway/`, `src/loopplane/host/assembly.py`.
-- Before editing any of them, grep inbound imports and read the owning block in `docs/architecture/TARGET_ARCHITECTURE_BOUNDARIES.md`.
+- The SPECKIT block above is managed by Spec Kit tooling: refresh it with the agent-context command, never by hand.
+- Both the Claude and Codex integrations stay: `.claude/`, `CLAUDE.md`, `.agents/` and `AGENTS.md` are not cleanup targets.
+- Use `.agents/skills/loopplane-roadmap-autopilot` only when the user explicitly asks for autopilot or `/loop`. Outside it, do not commit or push unless the user asks.
+- Never modify `openspec/` (a private reference corpus) or write private paths, internal names or secrets into the repo.
+- No destructive git (`reset --hard`, force push, branch deletion) and no bulk `git add`: add files one by one and review the staged list as a separate step before committing.
+- Load-bearing paths: `src/loopplane/model/`, `src/loopplane/errors.py`, `src/loopplane/events/`, `src/loopplane/context.py`, `src/loopplane/gateway/`, `src/loopplane/host/assembly.py`. Before editing one, grep its inbound imports and read its block in `docs/architecture/TARGET_ARCHITECTURE_BOUNDARIES.md`.
+- Start-of-work checklist, source-of-truth ladder and report format: `docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md`. Completion status comes only from `docs/loopplane-agent-board.md`.
 
 ## Human Approval Gates
 
-- Stop and ask before: event/checkpoint schema changes, gateway SPI or stage-order changes, any default-value change, new dependencies or extras, outward web/API contract changes, and releases.
-- Full list: `docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md` §E.
-
-## Forbidden Actions
-
-- Never: touch or commit `openspec/`, hand-edit SPECKIT managed blocks, run destructive git (`reset --hard`, force push) or blind bulk `git add`, convert lazy/TYPE_CHECKING imports to top-level, or retro-edit Verified specs/tasks.
-- Full list: `docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md` §F.
+- Stop and ask before any change listed in `docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md` §E: event or checkpoint schema, gateway SPI or stage order, a default value, a dependency or extra, the outward web/API contract, a release.

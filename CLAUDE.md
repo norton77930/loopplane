@@ -6,20 +6,6 @@ at specs/095-desktop-workspace-tools/plan.md
 
 # LoopPlane Claude Instructions
 
-## Shared Rules
-
-- Follow the non-SPECKIT sections of `AGENTS.md` and `docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md`. Rules live there; this file holds pointers only, so it cannot drift.
-
-## SPECKIT Block Caveat
-
-- The agent-context tooling (`.specify/extensions/agent-context/agent-context-config.yml`) manages only `AGENTS.md`. The SPECKIT block above is a manual mirror; whenever the `AGENTS.md` block is regenerated, update this one in the same change. On divergence, the `AGENTS.md` block wins.
-
-## Claude Code Plan Mode
-
-- Run read-only audits and research in plan mode without modifying files.
-- Use ExitPlanMode only for plans that will write code or files.
-- Plan files live outside the repo and are never committed.
-
-## Source of Truth
-
-- Same trust ladder as `AGENTS.md` ("Architecture Source of Truth"); completion status comes from `docs/loopplane-agent-board.md` only.
+- Follow the rules in `AGENTS.md` (both the Claude and Codex integrations stay); this file adds only what is specific to Claude Code.
+- The SPECKIT block above is tool-managed in `AGENTS.md` only (`.specify/extensions/agent-context/agent-context-config.yml`), so this copy is updated by hand in the same change; `tests/contract/test_agent_text_consistency.py` fails when the two differ.
+- Run read-only audits and research in plan mode; use ExitPlanMode only for plans that will write files. Plan files live outside the repo and are never committed.
