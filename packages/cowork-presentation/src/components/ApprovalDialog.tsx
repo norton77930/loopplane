@@ -27,6 +27,13 @@ export type ApprovalDialogProps = {
    * "deny" for a decision that must not be approved by pressing Enter on a fresh dialog.
    */
   initialFocus?: "allow" | "deny";
+  /**
+   * End the whole run instead of answering this request. A host passes it when the
+   * dialog's backdrop hides the run's own cancel control; without it no "Stop run"
+   * button is drawn, so a host that never passes it is unchanged. It is not a decision:
+   * `onDecide` is not called.
+   */
+  onStopRun?: () => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
 };
@@ -47,6 +54,7 @@ export function ApprovalDialog({
   onDecide,
   offerSessionScope = true,
   initialFocus = "allow",
+  onStopRun,
   returnFocus,
   fallbackFocus,
 }: ApprovalDialogProps) {
@@ -121,6 +129,19 @@ export function ApprovalDialog({
           {offerSessionScope && (
             <button type="button" onClick={() => decide({ allow: true, scope: "session" })}>
               {t("approval.alwaysAllow")}
+            </button>
+          )}
+          {onStopRun && (
+            <button
+              type="button"
+              className="cowork-dialog-stop-run"
+              data-testid="dialog-stop-run"
+              onClick={() => {
+                onStopRun();
+                restoreFocus(returnFocus, fallbackFocus);
+              }}
+            >
+              {t("dialog.stopRun")}
             </button>
           )}
         </div>

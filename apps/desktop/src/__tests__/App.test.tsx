@@ -759,7 +759,7 @@ describe("workspace tool approval dialog (095 T028)", () => {
     return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
 
-  it("reads tool, file and content first, then offers allow and deny only", async () => {
+  it("reads tool, file and content first, then offers allow and deny, and Stop run apart", async () => {
     const dialog = await openDialog(
       approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
     );
@@ -771,7 +771,7 @@ describe("workspace tool approval dialog (095 T028)", () => {
     expect(dialog.getByText("New content")).toBeInTheDocument();
 
     const buttons = dialog.getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["Allow", "Deny"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["Allow", "Deny", "Stop run"]);
     // U2: tool, file and change come before the buttons, in that order.
     expect(before(tool, file)).toBe(true);
     expect(before(file, content)).toBe(true);
@@ -844,7 +844,7 @@ describe("workspace tool approval dialog (095 T028)", () => {
     expect(dialog.getByText("檔案")).toBeInTheDocument();
     expect(dialog.getByText("被取代的文字")).toBeInTheDocument();
     expect(dialog.getByText("取代成的文字")).toBeInTheDocument();
-    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["允許", "拒絕"]);
+    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["允許", "拒絕", "停止執行"]);
   });
 });
 
@@ -1135,5 +1135,148 @@ describe("bound folder that can no longer be used (095 T035, FR-006)", () => {
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "again" } });
     fireEvent.submit(document.querySelector("form.composer")!);
     await waitFor(() => expect(calls).toEqual(["w1", undefined, undefined]));
+  });
+});
+
+describe("Stop run inside the approval and question dialogs (095 US5)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  const REQUESTS = {
+    approval: {
+      testId: "approval",
+      event: {
+        type: "approval-requested",
+        payload: { request_id: "approval-1", call_id: "call-1", tool_name: "write_file", input_summary: "path='x'" },
+      } as RawEvent,
+    },
+    question: {
+      testId: "question",
+      event: {
+        type: "question-asked",
+        payload: { request_id: "question-1", questions: [{ text: "Pick one", options: ["A", "B"] }] },
+      } as RawEvent,
+    },
+  };
+
+  /** A run that waits on the person; cancelling ends it the way the sidecar does. */
+  async function openDialog(kind: keyof typeof REQUESTS) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cancel = vi.fn(() => release());
+    const answerApproval = vi.fn();
+    const answerQuestion = vi.fn();
+    const transport = stubTransport([], { cancel, answerApproval, answerQuestion });
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield REQUESTS[kind].event;
+      await gate;
+      yield { type: "run-terminated", payload: { reason: "cancelled", turns_taken: 1 } } as RawEvent;
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    const dialog = await screen.findByTestId(REQUESTS[kind].testId);
+    return { dialog, cancel, answerApproval, answerQuestion };
+  }
+
+  it.each([
+    ["approval", "en", "Stop run"],
+    ["approval", "zh-TW", "停止執行"],
+    ["question", "en", "Stop run"],
+    ["question", "zh-TW", "停止執行"],
+  ] as const)("offers the %s dialog's Stop run in %s, last in its button row", async (kind, locale, text) => {
+    localStorage.setItem("loopplane-locale", locale);
+    const { dialog } = await openDialog(kind);
+
+    const stop = within(dialog).getByRole("button", { name: text });
+    expect(stop).toBe(within(dialog).getByTestId("dialog-stop-run"));
+    expect(stop.textContent).toBe(text);
+    expect(stop.getAttribute("type")).toBe("button");
+    const row = dialog.querySelector(".cowork-dialog-actions")!;
+    expect(row.lastElementChild).toBe(stop);
+    expect(row.children.length).toBeGreaterThan(1);
+  });
+
+  it.each(["approval", "question"] as const)(
+    "cancels the run from the %s dialog without answering it",
+    async (kind) => {
+      const { dialog, cancel, answerApproval, answerQuestion } = await openDialog(kind);
+
+      fireEvent.click(within(dialog).getByTestId("dialog-stop-run"));
+
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(answerApproval).not.toHaveBeenCalled();
+      expect(answerQuestion).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByTestId(REQUESTS[kind].testId)).toBeNull());
+      await waitFor(() => expect(screen.getByTestId("runtime-status").textContent).toMatch(/Cancelled/));
+      // Idle again: the next message can be sent.
+      expect(screen.getByLabelText("LoopPlane smoke prompt")).toBeEnabled();
+      expect(screen.getByRole("button", { name: "cancel run" })).toBeDisabled();
+    },
+  );
+
+  it.each(["approval", "question"] as const)(
+    "activates on Enter and Space like any button in the %s dialog",
+    async (kind) => {
+      const { dialog, cancel } = await openDialog(kind);
+      const stop = within(dialog).getByTestId("dialog-stop-run");
+
+      // A native button is activated by Enter and Space; jsdom does not do that
+      // itself, so do what a browser does for a button that is not prevented.
+      stop.focus();
+      expect(document.activeElement).toBe(stop);
+      expect(stop.tagName).toBe("BUTTON");
+      expect(stop).toBeEnabled();
+      const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      if (stop.dispatchEvent(enter)) stop.click();
+
+      expect(cancel).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps focus on Deny when the approval opens, with Stop run reachable by Tab", async () => {
+    const { dialog } = await openDialog("approval");
+    const deny = within(dialog).getByRole("button", { name: "Deny" });
+    const stop = within(dialog).getByTestId("dialog-stop-run");
+
+    await waitFor(() => expect(document.activeElement).toBe(deny));
+    // Tab order inside the dialog: every control, Stop run last, none removed from it.
+    const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input, [tabindex]")].filter(
+      (element) => element.tabIndex >= 0,
+    );
+    expect(tabbable.map((element) => element.textContent)).toEqual(
+      expect.arrayContaining(["Allow", "Deny", "Stop run"]),
+    );
+    expect(tabbable[tabbable.length - 1]).toBe(stop);
+    expect(tabbable.indexOf(stop)).toBeGreaterThan(tabbable.indexOf(deny));
+  });
+
+  it("keeps focus on the question's first option, with Stop run reachable by Tab", async () => {
+    const { dialog } = await openDialog("question");
+    const first = within(dialog).getByRole("checkbox", { name: "A" });
+    const stop = within(dialog).getByTestId("dialog-stop-run");
+
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input")].filter(
+      (element) => element.tabIndex >= 0,
+    );
+    expect(tabbable[tabbable.length - 1]).toBe(stop);
+    expect(tabbable.indexOf(stop)).toBeGreaterThan(tabbable.indexOf(first));
+  });
+
+  it("leaves the backdrop and the composer Cancel as they were", async () => {
+    const { dialog, cancel, answerApproval } = await openDialog("approval");
+
+    // Backdrop click still means Deny (the sidecar hears a plain "no").
+    fireEvent.click(dialog.parentElement!);
+    expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
+    expect(cancel).not.toHaveBeenCalled();
   });
 });

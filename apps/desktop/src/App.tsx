@@ -1187,6 +1187,9 @@ export function App({
             }
             // Enter on a freshly opened dialog must not approve a file write.
             initialFocus="deny"
+            // The dialog's backdrop covers the composer's Cancel, so the run's
+            // own stop lives in the dialog too (FR-015). It is not a Deny.
+            onStopRun={cancelRun}
             onDecide={(decision) => {
               transport?.answerApproval(
                 pendingApproval.requestId,
@@ -1204,6 +1207,7 @@ export function App({
           <QuestionDialog
             prompt={pendingQuestion.prompt}
             options={pendingQuestion.options}
+            onStopRun={cancelRun}
             onAnswer={(answers) => {
               transport?.answerQuestion(pendingQuestion.requestId, answers);
               setState((current) => ({
