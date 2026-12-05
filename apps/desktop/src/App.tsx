@@ -1146,6 +1146,19 @@ export function App({
             }
           />
         )}
+        {!boundWorkspace && (
+          <div className="no-folder-line" role="status" data-testid="no-folder-line">
+            <span>{t("composer.toolsOff")}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void transport?.chooseAndBindWorkspace().then(refreshLists);
+              }}
+            >
+              {t("composer.bindFolder")}
+            </button>
+          </div>
+        )}
         <form
           className="composer"
           onSubmit={(event) => {

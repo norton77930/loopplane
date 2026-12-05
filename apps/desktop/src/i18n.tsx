@@ -78,6 +78,8 @@ const en: Record<string, string> = {
 
   "composer.placeholder": "Message LoopPlane…",
   "composer.send": "Send",
+  "composer.toolsOff": "File tools are off. Bind a folder so I can read and change the files in it.",
+  "composer.bindFolder": "Bind a folder",
   "composer.cancel": "Cancel",
 
   "provider.bannerText": "No model provider is set up, so replies are placeholders.",
@@ -378,6 +380,8 @@ const zhTW: Record<string, string> = {
 
   "composer.placeholder": "傳訊息給 LoopPlane…",
   "composer.send": "送出",
+  "composer.toolsOff": "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+  "composer.bindFolder": "綁定資料夾",
   "composer.cancel": "取消",
 
   "provider.bannerText": "尚未設定模型供應商,目前的回覆只是預留的範例文字。",

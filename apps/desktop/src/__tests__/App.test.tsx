@@ -938,3 +938,75 @@ describe("workspace tool step outcomes (095 T029)", () => {
     expect(statusOf(write!)).toBe("你已拒絕");
   });
 });
+
+describe("no-folder line above the composer (095 T032)", () => {
+  const STATEMENT_EN = "File tools are off. Bind a folder so I can read and change the files in it.";
+  const STATEMENT_ZH = "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。";
+  const bound = {
+    id: "w1",
+    label: "loopplane",
+    availability: "available",
+    actions: [],
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function renderWith(transport: SidecarTransport) {
+    return render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  /** The line is a sibling directly before the composer form, not a child of it. */
+  function lineBeforeComposer() {
+    const line = screen.getByTestId("no-folder-line");
+    const composer = line.nextElementSibling;
+    expect(composer).toBe(document.querySelector("form.composer"));
+    return line;
+  }
+
+  it("states that file tools are off and offers the bind action, in English", async () => {
+    renderWith(stubTransport([]));
+
+    const line = await screen.findByTestId("no-folder-line");
+    expect(within(line).getByText(STATEMENT_EN)).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "Bind a folder" })).toBeInTheDocument();
+    expect(lineBeforeComposer()).toBe(line);
+    expect(line).toHaveAttribute("role");
+  });
+
+  it("states that file tools are off and offers the bind action, in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    renderWith(stubTransport([]));
+
+    const line = await screen.findByTestId("no-folder-line");
+    expect(within(line).getByText(STATEMENT_ZH)).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "綁定資料夾" })).toBeInTheDocument();
+    expect(line.textContent).not.toMatch(/composer\./);
+  });
+
+  it("is absent when a folder is bound", async () => {
+    const listWorkspaces = vi.fn(async () => [bound]);
+    renderWith(stubTransport([], { listWorkspaces } as never));
+
+    await waitFor(() =>
+      expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("no-folder-line")).not.toBeInTheDocument();
+    expect(screen.queryByText(STATEMENT_EN)).not.toBeInTheDocument();
+  });
+
+  it("starts the same bind flow as the sidebar action", async () => {
+    const chooseAndBindWorkspace = vi.fn(async () => undefined);
+    renderWith(stubTransport([], { chooseAndBindWorkspace } as never));
+
+    const line = await screen.findByTestId("no-folder-line");
+    fireEvent.click(within(line).getByRole("button", { name: "Bind a folder" }));
+
+    expect(chooseAndBindWorkspace).toHaveBeenCalledTimes(1);
+  });
+});

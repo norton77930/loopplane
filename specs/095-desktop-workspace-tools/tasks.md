@@ -8,7 +8,7 @@
 
 - [x] T001 Write `spec.md`, `checklists/requirements.md`, `mockups/`, `plan.md`, `research.md`, `data-model.md`, `contracts/workspace-tools.md` and `quickstart.md`; accept `docs/adr/0023-desktop-workspace-tools.md` before any implementation (FR-025).
 - [x] T002 Point `.specify/feature.json` at this directory. The managed agent-context script could not parse its config, so `AGENTS.md` and `CLAUDE.md` still name an earlier plan; the block is not hand-edited.
-- [ ] T003 Write the acceptance file `.claude/acceptance/desktop-workspace-tools.json` (git-ignored) with one gate per phase check below, the `visual` gates for the two mock states in two locale and theme pairs, the `live` gates for quickstart scenarios 1 to 9, the `review` gates of T010, T016, T030 and the `human` gate for merge.
+- [x] T003 Write the acceptance file `.claude/acceptance/desktop-workspace-tools.json` (git-ignored) with one gate per phase check below, the `visual` gates for the two mock states in two locale and theme pairs, the `live` gates for quickstart scenarios 1 to 9, the `review` gates of T010, T016, T030 and the `human` gate for merge.
 
 ## Phase 2: Runtime seam (blocks every story)
 
@@ -60,15 +60,15 @@
 - [x] T051 [US3] Maintainer decision 2026-12-05: quitting with an approval or question pending ends the run. At stdin end or on `system.shutdown` the sidecar cancels the submit in flight as `interaction.cancel` does (a pending write is denied, a question goes unanswered) and refuses later submits, keeping frame order. Failing tests first in `tests/integration/test_desktop_sidecar.py`, then `apps/desktop/sidecar/bridge.py` and `apps/desktop/sidecar/methods/interaction.py`.
 - [x] T052 [US3] Maintainer decision 2026-12-05: teardown survives a parent that stopped reading. A failed notification write during teardown is dropped, every teardown step runs with its failure contained, the profile owner is always released, and the entrypoint exits 0 when only the parent went away. Failing tests first in `tests/integration/test_desktop_sidecar.py` and `tests/unit/test_desktop_shutdown.py`, then `apps/desktop/sidecar/bridge.py`.
 - [x] T053 [US3] Live finding 2026-12-05 (quit with an approval dialog open never finished): the pre-shutdown MCP material flush queued `mcp.list` behind the submit waiting for a person, so `system.shutdown` was never sent. The quit path now waits at most `SHUTDOWN_FLUSH_DEADLINE_MS` (2000 ms) for the flush, then shuts down. Failing tests first in `apps/desktop/electron/__tests__/mcp-oauth.test.ts` and `apps/desktop/src/__tests__/main-security.test.ts`, then `apps/desktop/electron/mcp-oauth-controller.ts` and `apps/desktop/electron/main.ts`.
-- [ ] T031 [US3] Add `approve`, `deny` and `twowrites` scenarios to `desktop_capture.mjs`; capture quickstart scenarios 4, 5 and 6 and read the files back from the scratch folder.
+- [x] T031 [US3] Add `approve`, `deny` and `twowrites` scenarios to `desktop_capture.mjs`; capture quickstart scenarios 4, 5 and 6 and read the files back from the scratch folder.
 
 ## Phase 6: User Story 2 — See why tools are unavailable (P1)
 
 **Goal**: a conversation with no bound folder explains itself.
 **Independent test**: quickstart scenario 1.
 
-- [ ] T032 [US2] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx` and `apps/desktop/src/__tests__/i18n.test.tsx`: with no bound workspace the line above the composer shows the off statement, the reason and the bind action in English and Traditional Chinese; with a bound workspace it is absent; activating the action starts the existing bind flow (FR-018).
-- [ ] T033 [US2] Add the two strings to `apps/desktop/src/i18n.tsx` and render the line in `apps/desktop/src/App.tsx` under the same condition as `sidebar.noFolder`. Rerun T032.
+- [x] T032 [US2] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx` and `apps/desktop/src/__tests__/i18n.test.tsx`: with no bound workspace the line above the composer shows the off statement, the reason and the bind action in English and Traditional Chinese; with a bound workspace it is absent; activating the action starts the existing bind flow (FR-018).
+- [x] T033 [US2] Add the two strings to `apps/desktop/src/i18n.tsx` and render the line in `apps/desktop/src/App.tsx` under the same condition as `sidebar.noFolder`. Rerun T032.
 - [ ] T034 [US2] Add a `nofolder` scenario to `desktop_capture.mjs`; capture quickstart scenario 1 in both locale and theme pairs, plus the bound state, for the `visual` gates against `mockups/`.
 - [ ] T035 [US2] Add a failing test in `apps/desktop/src/__tests__/App.test.tsx`, then show the bound folder as unavailable in `apps/desktop/src/App.tsx` and `apps/desktop/src/i18n.tsx` when a tool step is refused because the folder cannot be used (spec edge case, FR-006). No mock exists for this state: its gate is `live` with the criterion "the window names the folder and says it cannot be used".
 
