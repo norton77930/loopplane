@@ -63,9 +63,14 @@ Screenshots are kept with the maintainer's acceptance records and are not commit
 
 - The packaged build.
 - A folder removed during a run; it was removed between runs.
-- Quickstart scenario 10 (a real provider) was not run.
+
+## Real provider
+
+Quickstart scenario 10 passed on 2026-12-05 on `main` (`7ddd3e1`) with an Anthropic Claude model. With a folder bound, `read_file` succeeded and the reply quoted the file. The folder was then removed through the desktop's own workspace API, because the UI has no unbind control. A plain message after that got a normal reply, and the run ended with natural completion.
 
 ## Known follow-ups, not blocking
+
+- The UI has no control to unbind a folder; `workspace.remove` is not reachable from any screen.
 
 - The bound folder is shown by the generic label "Workspace", not by its name.
 - Step labels read "success", "Denied by you" and "Outside the folder", not the spec's wording; a cancelled write's row reads "failure".

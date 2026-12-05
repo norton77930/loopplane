@@ -174,7 +174,7 @@ git history) — not invented.
 | **092-web-chat-surface** | `specs/092-web-chat-surface` | **Implemented** | Web conversation reads as a chat: a quiet sidebar, one composer card holding the message box and its controls, and a transcript without standing speaker labels. Presentation only. Merged to `main` with PR #7. Not Verified. |
 | **093-web-column-calm** | `specs/093-web-column-calm` | **Implemented** | Removes the remaining console chrome from the web conversation column. Presentation only. Merged to `main` with PR #7. Not Verified. |
 | **094-web-transcript-lines** | `specs/094-web-transcript-lines` | **Implemented** | Tool calls, reasoning and run endings in the web transcript render as lines instead of pills and cards. Presentation only. Merged to `main` with PR #7. Not Verified. |
-| **095-desktop-workspace-tools** | `specs/095-desktop-workspace-tools` | **Implemented** | Desktop conversations with a bound folder get file tools confined to it (`read_file`, `glob_files`, `search_files`, `grep`, `write_file`, `edit_file`, `ask_user`); conversations with no folder get none. Write and edit ask every time. Approval and question answers are processed during the run, and Stop run inside the dialog cancels it. A line above the composer says why tools are off. Opt-in `RuntimeConfig.workspace_tools` and `workspace_bound`, one optional gateway keyword and listing method (ADR 0023). The sidecar still imports no tool or gateway module. No event, checkpoint field or request-method change. Command execution, web tools, MCP tools and a permission-rule screen are out of scope. | 078, 083 | Merged to `main` with PR #13 (2026-12-05). Live acceptance and the final verification passed on the final tree. Not Verified; Verified is the maintainer's decision. |
+| **095-desktop-workspace-tools** | `specs/095-desktop-workspace-tools` | **Verified** | Desktop conversations with a bound folder get file tools confined to it (`read_file`, `glob_files`, `search_files`, `grep`, `write_file`, `edit_file`, `ask_user`); conversations with no folder get none. Write and edit ask every time. Approval and question answers are processed during the run, and Stop run inside the dialog cancels it. A line above the composer says why tools are off. Opt-in `RuntimeConfig.workspace_tools` and `workspace_bound`, one optional gateway keyword and listing method (ADR 0023). The sidecar still imports no tool or gateway module. No event, checkpoint field or request-method change. Command execution, web tools, MCP tools and a permission-rule screen are out of scope. | 078, 083 | None — Verified 2026-12-05 on maintainer approval. Merged with PR #13. Live acceptance and the final verification passed on the final tree; quickstart scenario 10 passed with a real provider on `main` (`7ddd3e1`). Not captured: the packaged build. Usability follow-ups stay open in `implementation-evidence.md`. |
 
 > **Parity roadmap constraint:** Claude Code and Orion are behavior references only. Do not copy
 > implementation code, private names, private paths, raw `openspec/`, credentials, tokens, or other
@@ -605,12 +605,12 @@ git history) — not invented.
 
 | Field | Value |
 | ----- | ----- |
-| Active unit | **095-desktop-workspace-tools** — **Implemented** 2026-12-05. Not Verified. |
+| Active unit | **095-desktop-workspace-tools** — **Verified** 2026-12-05. |
 | Active feature directory | `specs/095-desktop-workspace-tools`, from `.specify/feature.json`. |
 | Current branch | `main`. Units 085–090 merged with PR #10, the repo-wide defect sweep with PR #6, and units 091–094 with the web UI fixes with PR #7 (2026-12-04). Unit 095 merged with PR #13 (2026-12-05). |
-| Current Spec Kit step | Specify, plan, tasks, analyze and implement are recorded for 095. Live acceptance and the planned final verification (T044) passed on the final tree. |
+| Current Spec Kit step | Specify, plan, tasks, analyze and implement are recorded for 095. Live acceptance and the planned final verification (T044) passed on the final tree. Quickstart scenario 10 passed with a real provider. |
 | Depends on | 078, 083 (Verified); ADR 0023. |
-| Next command | The maintainer decides on Verified for 095. Do not open another unit. Live-turn migration stays off this board until a maintainer promotes it. |
+| Next command | 095 is Verified. The next unit, such as a polish unit for the 095 follow-ups, opens on maintainer direction. Live-turn migration stays off this board until a maintainer promotes it. |
 | Stop condition status | ADR 0023 Accepted. Opt-in `RuntimeConfig.workspace_tools` (default `None`); no event, checkpoint, desktop request method, gateway stage order, extra, or existing-default change. |
 
 ---
