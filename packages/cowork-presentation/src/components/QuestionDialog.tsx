@@ -14,6 +14,12 @@ export type QuestionDialogProps = {
   multiple?: boolean;
   onAnswer: (answers: string[]) => void;
   onClose?: () => void;
+  /**
+   * End the whole run instead of answering. Passed by a host whose backdrop hides the
+   * run's own cancel control; without it no "Stop run" button is drawn. It is neither an
+   * answer nor a close: `onAnswer` and `onClose` are not called.
+   */
+  onStopRun?: () => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
 };
@@ -25,6 +31,7 @@ export function QuestionDialog({
   multiple = true,
   onAnswer,
   onClose,
+  onStopRun,
   returnFocus,
   fallbackFocus,
 }: QuestionDialogProps) {
@@ -120,6 +127,19 @@ export function QuestionDialog({
           <button type="submit" disabled={answers.length === 0}>
             {t("question.send")}
           </button>
+          {onStopRun && (
+            <button
+              type="button"
+              className="cowork-dialog-stop-run"
+              data-testid="dialog-stop-run"
+              onClick={() => {
+                onStopRun();
+                restoreFocus(returnFocus, fallbackFocus);
+              }}
+            >
+              {t("dialog.stopRun")}
+            </button>
+          )}
         </div>
       </form>
     </div>

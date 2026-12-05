@@ -30,6 +30,11 @@ export interface MessageListProps {
   examples?: readonly string[];
   /** Accepted for existing hosts. The empty page no longer shows an instruction line. */
   emptyHint?: string;
+  /**
+   * Label a call the working scope refused as its own outcome rather than as a
+   * failure. Off by default, so a host that does not ask keeps its labels.
+   */
+  showScopeRefusals?: boolean;
 }
 
 export function MessageList({
@@ -42,6 +47,7 @@ export function MessageList({
   onRetry,
   loading,
   examples,
+  showScopeRefusals,
 }: MessageListProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -85,6 +91,7 @@ export function MessageList({
             onFork={onFork ? () => onFork(index + 1) : undefined}
             onAttachReference={onAttachReference}
             onRetry={index === entries.length - 1 ? onRetry : undefined}
+            showScopeRefusals={showScopeRefusals}
           />
         ))
       )}
@@ -144,6 +151,7 @@ function Entry({
   onFork,
   onAttachReference,
   onRetry,
+  showScopeRefusals,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
@@ -151,6 +159,7 @@ function Entry({
   onFork?: () => void;
   onAttachReference?: (reference: string) => void;
   onRetry?: () => void;
+  showScopeRefusals?: boolean;
 }) {
   const { t } = useTranslation();
   switch (entry.kind) {
@@ -161,7 +170,7 @@ function Entry({
     case "assistant":
       return <article className="message message-assistant" data-kind="assistant" aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
-      return <ToolCard entry={entry} onAttachReference={onAttachReference} />;
+      return <ToolCard entry={entry} onAttachReference={onAttachReference} showScopeRefusals={showScopeRefusals} />;
     case "terminated":
       return <RunEnded entry={entry} onRetry={onRetry} />;
   }
@@ -210,11 +219,11 @@ function ReasoningBlock({ text }: { text: string }) {
   </div>;
 }
 
-function ToolCard({ entry, onAttachReference }: { entry: Extract<ConversationEntry, { kind: "tool" }>; onAttachReference?: (reference: string) => void }) {
+function ToolCard({ entry, onAttachReference, showScopeRefusals }: { entry: Extract<ConversationEntry, { kind: "tool" }>; onAttachReference?: (reference: string) => void; showScopeRefusals?: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const detailId = useId();
-  const state = toolRowState(entry);
+  const state = toolRowState(entry, showScopeRefusals);
   const answerText = entry.answer ? t("toolRow.answered").replace("{answer}", entry.answer.join(", ")) : "";
   const label = state === "answered" ? answerText : t(`toolRow.state.${state}`);
   const input = describeToolInput(entry.input);
@@ -231,9 +240,13 @@ function ToolCard({ entry, onAttachReference }: { entry: Extract<ConversationEnt
   </div>;
 }
 
-/** What the row says it is. A denial or an answer is the user's own act, so it outranks "success". */
-function toolRowState(entry: Extract<ConversationEntry, { kind: "tool" }>): "running" | "success" | "failure" | "denied" | "answered" {
+/**
+ * What the row says it is. A denial or an answer is the user's own act, so it outranks "success".
+ * A scope refusal is a failure the host asked to see apart from a broken tool.
+ */
+function toolRowState(entry: Extract<ConversationEntry, { kind: "tool" }>, showScopeRefusals?: boolean): "running" | "success" | "failure" | "denied" | "outOfScope" | "answered" {
   if (entry.denied) return "denied";
+  if (entry.outcome === "failure" && showScopeRefusals && entry.outOfScope) return "outOfScope";
   if (entry.outcome === "failure") return "failure";
   if (entry.answer) return "answered";
   return entry.outcome ?? "running";

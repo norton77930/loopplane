@@ -149,6 +149,27 @@ describe("ApprovalDialog tool input", () => {
   });
 });
 
+describe("ApprovalDialog initial focus", () => {
+  it("focuses Allow by default", () => {
+    render(<ApprovalDialog toolName="t" onDecide={vi.fn()} />);
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow" }));
+  });
+
+  it("focuses Deny when asked, without reordering the buttons", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalDialog toolName="t" onDecide={onDecide} initialFocus="deny" />);
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Deny" }));
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Allow",
+      "Deny",
+      "Always allow this session",
+    ]);
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+});
+
 describe("ApprovalDialog in Traditional Chinese", () => {
   it("reads in Chinese even when the host's map has none of the keys", () => {
     render(
@@ -220,5 +241,54 @@ describe("QuestionDialog", () => {
     expect(screen.getByRole("dialog", { name: "問題" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "送出" })).toBeDisabled();
     expect(screen.getByText("可複選，請選擇一個或多個")).toBeInTheDocument();
+  });
+});
+
+describe("Stop run in the decision dialogs (095 US5)", () => {
+  it("is offered only to a host that passes onStopRun", () => {
+    const { unmount } = render(<ApprovalDialog toolName="t" onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dialog-stop-run")).toBeNull();
+    unmount();
+    render(<QuestionDialog prompt="p" options={["A"]} onAnswer={vi.fn()} />);
+    expect(screen.queryByTestId("dialog-stop-run")).toBeNull();
+  });
+
+  it("ends the run from an approval without deciding it", () => {
+    const onDecide = vi.fn();
+    const onStopRun = vi.fn();
+    render(<ApprovalDialog toolName="t" onDecide={onDecide} onStopRun={onStopRun} />);
+
+    const stop = screen.getByTestId("dialog-stop-run");
+    expect(stop).toHaveAccessibleName("Stop run");
+    expect(stop).toHaveAttribute("type", "button");
+    fireEvent.click(stop);
+
+    expect(onStopRun).toHaveBeenCalledTimes(1);
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("ends the run from a question without answering or closing it", () => {
+    const onAnswer = vi.fn();
+    const onClose = vi.fn();
+    const onStopRun = vi.fn();
+    render(
+      <QuestionDialog prompt="p" options={["A"]} onAnswer={onAnswer} onClose={onClose} onStopRun={onStopRun} />,
+    );
+
+    fireEvent.click(screen.getByTestId("dialog-stop-run"));
+
+    expect(onStopRun).toHaveBeenCalledTimes(1);
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("reads in Chinese", () => {
+    render(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
+        <ApprovalDialog toolName="t" onDecide={vi.fn()} onStopRun={vi.fn()} />
+      </PresentationI18nProvider>,
+    );
+
+    expect(screen.getByTestId("dialog-stop-run")).toHaveAccessibleName("停止執行");
   });
 });

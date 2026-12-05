@@ -55,6 +55,26 @@ Semantic Versioning.
   does not echo the task. Background, schedule, and swarm keep their own caps;
   child hosts they start share this run's counter. No event, checkpoint field,
   route, extra, or existing default.
+- **095** Desktop workspace tools (`apps/desktop`, `loopplane.host`,
+  `loopplane.gateway`, `loopplane.loop`, `loopplane.controller`,
+  `loopplane.context`, `packages/cowork-presentation`) — a desktop conversation
+  with a bound folder now offers the model `read_file`, `glob_files`,
+  `search_files`, `grep`, `write_file`, `edit_file` and `ask_user`, confined to
+  that folder; a conversation with no folder is offered no tool. Write and edit
+  ask every time, and read and search never do. Approval and question answers
+  are processed while the run is in flight, and the dialog has a "Stop run"
+  button that cancels the run. The approval dialog shows the tool, the path
+  relative to the folder and the change, and opens with focus on Deny. With no
+  folder bound, one line above the composer says that file tools are off and
+  offers to bind one; if the folder becomes unusable, the line names it and
+  offers "Relink folder". A workspace may no longer be the desktop profile
+  folder, a folder that contains it, or a folder inside it. Opt-in:
+  `RuntimeConfig.workspace_tools` (default `None`), `workspace_bound` on
+  `host.session` and `host.resume_session`, and one optional gateway keyword
+  and listing method, so other hosts are unchanged. The desktop sidecar still
+  imports no tool or gateway module; no event, checkpoint field, desktop
+  request method or gateway stage order changes. Command execution, web tools,
+  MCP tools and a permission-rule screen are not offered (ADR 0023).
 
 ### Changed
 
@@ -72,6 +92,13 @@ Semantic Versioning.
   composer is disabled, with a "Start a new chat" action.
 - `POST /v1/uploads` — the 413 response gains an additive `max_bytes` field
   with the store limit; `detail` is unchanged.
+- Built-in file tools, for every host (095): `search_files`, `grep` and
+  `glob_files` no longer leave the working scope through a directory link or
+  descend into one (a link named explicitly inside the scope still works).
+  A file operation that fails reports a fixed reason chosen from the error
+  class instead of operating-system text or a host path, and a scope refusal
+  is one fixed sentence that does not repeat the input. `read_file` and
+  `edit_file` refuse content that is not valid UTF-8 with one fixed sentence.
 
 ### Fixed
 
@@ -95,6 +122,25 @@ Semantic Versioning.
   Save; a model error is one line with Retry; remaining English strings in
   the zh-TW interface are translated.
 - Local jail limit test asserted a Windows-only error on every platform.
+- `write_file`, `edit_file` and `notebook_edit` write the exact UTF-8 bytes of
+  their text. On Windows they translated newlines, which turned CRLF into
+  CR CR LF and made the next edit fail as stale. `edit_file` also no longer
+  rewrites a file that is not valid UTF-8 with replacement characters.
+- Desktop (095): quitting with an approval or question dialog open no longer
+  hangs. The run ends as cancelled, nothing is written, the sidecar finishes
+  teardown even when the app has stopped reading, and the quit waits at most two
+  seconds for the MCP authorization flush instead of forever. A refresh token
+  rotated during a run that is still active at quit may not be saved, so that
+  MCP server may need authorizing again on the next start.
+- Desktop (095): a bound folder that was removed or renamed no longer ends
+  every reply in "Disconnected". A plain message is still answered, and the
+  window names the folder and offers "Relink folder".
+- Desktop (095): saving the profile or the workspace bindings no longer fails
+  now and then on Windows when another process briefly holds the file; the
+  rename is retried a few times within a fixed limit.
+- Desktop (095): closing a conversation pane while its run waits on a dialog
+  now ends that run as cancelled instead of blocking later requests until the
+  app quits.
 
 ### Security
 

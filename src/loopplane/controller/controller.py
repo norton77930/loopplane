@@ -138,6 +138,9 @@ class _Session:
     active_permission_mode: str | None = None
     active_plan_mode: PlanModeState | None = None
     last_accepted_permission_mode: str | None = None
+    # 095 (ADR 0023 D3): set by the host caller at create or resume; stamped on
+    # each run's RunContext. In memory only, never a checkpoint field.
+    workspace_bound: bool = False
 
 
 class RuntimeController:
@@ -286,10 +289,11 @@ class RuntimeController:
         turn_budget: int | None = None,
         principal_id: str | None = None,
         model: str | None = None,
+        workspace_bound: bool = False,
     ) -> str:
         session_id = uuid.uuid4().hex
         now = datetime.now(UTC)
-        self._sessions[session_id] = self._assemble(
+        session = self._assemble(
             session_id=session_id,
             working_scope=working_scope,
             label=label,
@@ -303,6 +307,8 @@ class RuntimeController:
             principal_id=principal_id,
             model=model,
         )
+        session.workspace_bound = workspace_bound
+        self._sessions[session_id] = session
         return session_id
 
     async def resume(
@@ -310,6 +316,7 @@ class RuntimeController:
         session_id: str,
         *,
         working_scope: Path | None = None,
+        workspace_bound: bool = False,
     ) -> None:
         """Reconstruct conversation state from durable records alone
         (FR-081); repairs and skipped records surface as diagnostics
@@ -317,6 +324,8 @@ class RuntimeController:
 
         ``working_scope`` is additive and default-preserving (078 T021):
         ``None`` keeps today's ``Path.cwd()`` behaviour exactly.
+        ``workspace_bound`` (095) is kept on the in-memory session only; it is
+        never read from or written to a checkpoint record.
         """
         if self._checkpoint is None:
             raise RuntimeError("resume requires a checkpoint store")
@@ -354,6 +363,7 @@ class RuntimeController:
             context_workspace_label=rebuilt.context_workspace_label,
             context_status=rebuilt.context_status,
         )
+        session.workspace_bound = workspace_bound
         self._sessions[session_id] = session
         for problem in problems:
             await session.emitter.diagnostic("warning", "checkpoint", problem)
@@ -702,6 +712,7 @@ class RuntimeController:
             swarm=swarm_supervisor,
             swarm_member_id=swarm_member_id,
             worktrees=worktree_manager,
+            workspace_bound=session.workspace_bound,
         )
         try:
             if self._platform_fairness is None or session.principal_id is None:

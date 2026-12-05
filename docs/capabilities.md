@@ -98,6 +98,50 @@ mode declaration) restores the pre-084 path. There is no dependency, data migrat
 event/content schema change, or default-value change to reverse; a host-owned encrypted
 vault can be removed independently.
 
+## Desktop workspace tools (unit 095)
+
+The desktop model gets file tools only when the conversation has a bound folder. They
+are `read_file`, `glob_files`, `search_files`, `grep`, `write_file`, `edit_file` and
+`ask_user`, and every file tool is confined to that folder; a path that leaves it by any
+route is refused with a fixed sentence that names nothing outside. A conversation with no
+folder is offered no tool, so the model does not attempt a call that can only fail. A
+folder bound or changed between two messages applies to the next message without a
+restart.
+
+- **Approval.** `write_file` and `edit_file` ask every time; one approval never covers a
+  later call, and the `session` scope of an answer remembers nothing for these tools.
+  Reading and searching do not ask. The dialog names the tool, the path relative to the
+  folder and the change, bounds a long change and states how much is hidden, and opens
+  with focus on Deny. The decision is enforced in the runtime, so a window that never
+  shows the dialog cannot cause a change.
+- **Answers during a run.** An approval decision or a question answer is processed while
+  the run is in flight, under the lease that run already holds, and is accepted only for
+  the pending request of the pane that owns the run. Repeats, stale and foreign answers
+  have no effect; backup and restore still refuse them as busy.
+- **Cancel and quit.** "Stop run" inside the dialog cancels the run: a pending write is
+  denied and nothing is written. Closing the pane, or quitting the app, with a dialog open
+  ends the run the same way, and nothing reappears after a restart.
+- **No-folder line.** With no folder bound, one line above the composer says that file
+  tools are off and offers to bind a folder. If a bound folder is removed or becomes
+  unusable, the line names it and offers "Relink folder"; plain messages are still
+  answered. A workspace may not be the desktop profile folder, contain it, or lie inside
+  it.
+- **Opt-in and boundaries.** The runtime side is `RuntimeConfig.workspace_tools`
+  (default `None`) plus `workspace_bound` on `host.session` / `host.resume_session`; other
+  hosts are unchanged. The desktop sidecar still imports no tool or gateway module and
+  executes no tool. No event, checkpoint field or gateway stage order changes (ADR 0023).
+
+This unit also tightened the built-in file tools for every host: search and glob do not
+follow directory links out of the scope, failures report a fixed reason with no host
+path, `read_file` and `edit_file` refuse non-UTF-8 content, and writes keep the exact
+newlines they were given.
+
+**Out of scope:** command execution, web tools, MCP tools, and a screen for editing
+permission rules. `run_command` is not registered for these sessions.
+
+**Rollback:** remove `workspace_tools` from the sidecar's runtime config; the desktop then
+registers no tool, as before, and the runtime additions stay unused.
+
 ## Internal tools and model providers
 
 **Tools reachable through the Tool Gateway** (verified in `src/loopplane/tools/`):

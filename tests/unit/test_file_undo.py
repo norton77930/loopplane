@@ -115,6 +115,25 @@ async def test_undo_restores_binary_faithfully(tmp_path: Path) -> None:
     assert (tmp_path / "f.bin").read_bytes() == raw  # exact raw bytes restored
 
 
+async def test_undo_after_an_edit_of_a_crlf_file_restores_its_bytes(
+    tmp_path: Path,
+) -> None:
+    adapter = InternalToolAdapter(max_file_snapshots=5)
+    ctx = _ctx(tmp_path)
+    raw = b"a\r\nb\r\n"
+    (tmp_path / "f.txt").write_bytes(raw)
+    await _invoke(adapter, "read_file", {"path": "f.txt"}, ctx)
+    await _invoke(
+        adapter,
+        "edit_file",
+        {"path": "f.txt", "old_string": "a", "new_string": "A"},
+        ctx,
+    )
+    assert (tmp_path / "f.txt").read_bytes() == b"A\r\nb\r\n"
+    await _invoke(adapter, "undo_file", {"path": "f.txt"}, ctx)
+    assert (tmp_path / "f.txt").read_bytes() == raw
+
+
 async def test_undo_out_of_scope_errors(tmp_path: Path) -> None:
     adapter = InternalToolAdapter(max_file_snapshots=5)
     (out,) = await _invoke(
@@ -153,3 +172,25 @@ async def test_default_off_no_tool_no_snapshot(tmp_path: Path) -> None:
 async def test_enabled_registers_undo_file() -> None:
     adapter = InternalToolAdapter(max_file_snapshots=3)
     assert "undo_file" in {d.name for d in adapter.describe()}
+
+
+async def test_an_undo_that_cannot_write_names_a_fixed_reason(tmp_path: Path) -> None:
+    """095 security: the reason names no host path and carries no OS text."""
+
+    import shutil
+
+    scope = tmp_path / "wsroot-k7q"
+    scope.mkdir()
+    adapter = InternalToolAdapter(max_file_snapshots=5)
+    ctx = _ctx(scope)
+    await _invoke(adapter, "write_file", {"path": "sub/f.txt", "content": "v1"}, ctx)
+    await _overwrite(adapter, ctx, "sub/f.txt", "v2")
+    shutil.rmtree(scope / "sub")
+    (scope / "sub").write_text("a file where a folder is expected", encoding="utf-8")
+
+    (out,) = await _invoke(adapter, "undo_file", {"path": "sub/f.txt"}, ctx)
+
+    assert isinstance(out, ErrorOutput)
+    assert out.message == "cannot undo sub/f.txt: a file already exists there"
+    assert "wsroot-k7q" not in out.message
+    assert tmp_path.name not in out.message

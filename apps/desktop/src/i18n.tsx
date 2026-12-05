@@ -78,6 +78,11 @@ const en: Record<string, string> = {
 
   "composer.placeholder": "Message LoopPlane…",
   "composer.send": "Send",
+  "composer.toolsOff": "File tools are off. Bind a folder so I can read and change the files in it.",
+  "composer.bindFolder": "Bind a folder",
+  "composer.folderUnavailable":
+    "The folder “{folder}” can no longer be used, so file tools are off. Relink it to turn them back on.",
+  "composer.relinkFolder": "Relink folder",
   "composer.cancel": "Cancel",
 
   "provider.bannerText": "No model provider is set up, so replies are placeholders.",
@@ -327,6 +332,12 @@ const en: Record<string, string> = {
   "provider.failure.write_failed":
     "The key could not be saved. Check that there is free disk space.",
   "provider.failure.generic": "The provider settings could not be saved.",
+
+  // 095: the approval dialog of a workspace write or edit names the file and the change.
+  "approval.field.file": "File",
+  "approval.field.content": "New content",
+  "approval.field.oldText": "Replaced text",
+  "approval.field.newText": "Replacing text",
 };
 
 const zhTW: Record<string, string> = {
@@ -372,6 +383,10 @@ const zhTW: Record<string, string> = {
 
   "composer.placeholder": "傳訊息給 LoopPlane…",
   "composer.send": "送出",
+  "composer.toolsOff": "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+  "composer.bindFolder": "綁定資料夾",
+  "composer.folderUnavailable": "資料夾「{folder}」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。",
+  "composer.relinkFolder": "重新連結資料夾",
   "composer.cancel": "取消",
 
   "provider.bannerText": "尚未設定模型供應商,目前的回覆只是預留的範例文字。",
@@ -483,6 +498,10 @@ const zhTW: Record<string, string> = {
   "approval.allow": "允許",
   "approval.deny": "拒絕",
   "approval.alwaysAllow": "這個工作階段都允許",
+  "approval.field.file": "檔案",
+  "approval.field.content": "新內容",
+  "approval.field.oldText": "被取代的文字",
+  "approval.field.newText": "取代成的文字",
   "tool.write_file": "這會在你的工作區建立或覆寫一個檔案。",
   "tool.edit_file": "這會修改你工作區裡的一個檔案。",
   "tool.notebook_edit": "這會修改你工作區裡的一個 notebook。",

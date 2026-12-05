@@ -6,15 +6,17 @@ import json
 import os
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 try:
+    from .atomic_replace import replace_file
     from .mutation_lease import MutationLeaseBusy, ProfileMutationLease
     from .profile import ProfileState
 except ImportError:  # pragma: no cover
     from profile import ProfileState  # type: ignore[no-redef]
 
+    from atomic_replace import replace_file  # type: ignore[no-redef]
     from mutation_lease import (  # type: ignore[no-redef]
         MutationLeaseBusy,
         ProfileMutationLease,
@@ -35,6 +37,7 @@ class WorkspaceStore:
 
     def bind(self, path: Path, *, label: str = "Workspace") -> dict[str, Any]:
         resolved = _validate_directory(path)
+        _refuse_profile_overlap(resolved, self._state.root)
         workspace_id = str(uuid.uuid4())
         ref = {
             "id": workspace_id,
@@ -58,6 +61,7 @@ class WorkspaceStore:
 
     def relink(self, workspace_id: str, path: Path) -> dict[str, Any]:
         resolved = _validate_directory(path)
+        _refuse_profile_overlap(resolved, self._state.root)
         data = self._state.load_portable()
         refs = list(data.get("workspace_references") or [])
         found = None
@@ -119,7 +123,13 @@ class WorkspaceStore:
         path = Path(str(entry["canonical_path"]))
         if not path.is_dir():
             raise LookupError("workspace path unavailable")
-        return path.resolve()
+        resolved = path.resolve()
+        # Re-checked at every use: a binding stored before this check, a link
+        # retargeted since binding, or a moved profile can each make the folder
+        # overlap the profile now. Relinking to another folder is the remedy.
+        if _overlaps_profile(resolved, self._state.root):
+            raise WorkspaceOverlapsProfile("workspace relink required: overlap")
+        return resolved
 
     def revalidate(
         self,
@@ -144,7 +154,14 @@ class WorkspaceStore:
                 err = LookupError("workspace relink required")
                 err.public_code = "workspace_relink_required"  # type: ignore[attr-defined]
                 raise err
-            path = self.resolve_path(workspace_id)
+            try:
+                path = self.resolve_path(workspace_id)
+            except WorkspaceOverlapsProfile:
+                # Persist the refusal so the list stops offering the folder and
+                # offers Relink. Callers hold the mutation lease here; a bare
+                # resolve_path stays read-only.
+                self.mark_relink_required(workspace_id)
+                raise
             _validate_directory(path)
             bindings = self._load_bindings()
             entry = bindings.get(workspace_id) or {}
@@ -188,9 +205,13 @@ class WorkspaceStore:
     def _save_bindings(self, bindings: dict[str, Any]) -> None:
         path = self._bindings_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(bindings, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with tmp.open("x", encoding="utf-8") as destination:
+                destination.write(json.dumps(bindings, indent=2) + "\n")
+            replace_file(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def _safe_ref(ref: dict[str, Any]) -> dict[str, Any]:
@@ -207,3 +228,102 @@ def _validate_directory(path: Path) -> Path:
     if not resolved.exists() or not resolved.is_dir():
         raise ValueError("not a directory")
     return resolved
+
+
+class WorkspaceOverlapsProfile(LookupError):
+    """Use-time refusal: the bound folder overlaps the profile; relink it."""
+
+    public_code = "workspace_relink_required"
+
+
+def _resolve(path: Path) -> Path:
+    return path.resolve()
+
+
+def _stat(path: Path) -> os.stat_result:
+    return os.stat(path)
+
+
+_SEP = "\\"
+_LONG_PREFIX = _SEP * 2 + "?" + _SEP  # Windows long-path prefix
+_LONG_UNC_PREFIX = _LONG_PREFIX + "UNC" + _SEP
+
+
+def _lexical(path: Path) -> PurePath:
+    """``path`` without a Windows long-path prefix, for comparing names."""
+
+    text = str(path)
+    if os.name == "nt":
+        if text[: len(_LONG_UNC_PREFIX)].upper() == _LONG_UNC_PREFIX:
+            text = _SEP * 2 + text[len(_LONG_UNC_PREFIX) :]
+        elif text.startswith(_LONG_PREFIX) and text[5:6] == ":":
+            text = text[len(_LONG_PREFIX) :]
+    return PurePath(text)
+
+
+def _lexically_related(a: Path, b: Path) -> bool:
+    """Whole-component comparison; on Windows pathlib folds case and slashes."""
+
+    left, right = _lexical(a), _lexical(b)
+    return left.is_relative_to(right) or right.is_relative_to(left)
+
+
+def _same_directory(a: os.stat_result, b: os.stat_result) -> bool:
+    # A file system without stable file ids reports 0, which proves nothing.
+    return a.st_ino != 0 and os.path.samestat(a, b)
+
+
+def _ancestor_stats(path: Path) -> list[os.stat_result]:
+    stats = []
+    for parent in path.parents:
+        try:
+            stats.append(_stat(parent))
+        except OSError:  # an unreadable level cannot be compared; skip it
+            continue
+    return stats
+
+
+def _overlaps_profile(candidate: Path, profile_root: Path) -> bool:
+    """True when ``candidate`` is the profile root, contains it, or lies in it.
+
+    Both paths are resolved (links and junctions followed), then compared two
+    ways; either match counts:
+
+    - by name, whole components (``_lexically_related``);
+    - by file identity (device and file id): the candidate against the profile
+      root and each of its ancestors, and the profile root against each ancestor
+      of the candidate. This catches a second name for the same directory that
+      ``resolve()`` keeps as written: a ``\\\\?\\Volume{...}`` or administrative
+      share spelling, a mapped drive, a bind mount or macOS firmlink, a
+      case-variant on a case-insensitive POSIX volume.
+
+    A candidate or profile root that cannot be resolved or examined counts as
+    overlapping: the check fails closed.
+
+    Residual: a name whose server reports a different device or file id for the
+    same directory (some SMB loopback or network shares), or a second name for
+    a folder inside the profile reached through a mount whose own ancestors are
+    not the profile's, is not recognised.
+    """
+
+    try:
+        folder = _resolve(candidate)
+        profile = _resolve(profile_root)
+        folder_id = _stat(folder)
+        profile_id = _stat(profile)
+    except (OSError, RuntimeError, ValueError):
+        return True
+    if _lexically_related(folder, profile):
+        return True
+    if _same_directory(folder_id, profile_id):
+        return True
+    if any(_same_directory(folder_id, s) for s in _ancestor_stats(profile)):
+        return True
+    return any(_same_directory(profile_id, s) for s in _ancestor_stats(folder))
+
+
+def _refuse_profile_overlap(resolved: Path, profile_root: Path) -> None:
+    """Bind/relink refusal; the message names no path."""
+
+    if _overlaps_profile(resolved, profile_root):
+        raise ValueError("workspace overlaps the profile")

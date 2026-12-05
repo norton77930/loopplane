@@ -119,6 +119,37 @@ class CapabilityManagementConfig:
 
 
 @dataclass(frozen=True)
+class WorkspaceToolsConfig:
+    """Opt-in file tools for runs with a bound workspace folder (095; ADR 0023).
+
+    Declarative and deliberately empty: the tool set and its permission rules
+    are fixed by host assembly (D2, D5), so nothing here can select a tool.
+    """
+
+
+# 095 (ADR 0023 D2, D5): the fixed workspace tool set and the decision for each.
+# The single definition: assembly's adapter allow-list and validation's name check
+# are derived from it. Reads and questions are allowed, write and edit ask on every
+# call. The rules decide only these seven: the default ``allow`` is neutral under
+# the deny-wins composition, so every other tool keeps the decision the host's
+# other deciders give it (maintainer ruling, 2026-12-04). Data only: no tool module
+# is imported here.
+_WORKSPACE_TOOL_RULES = PermissionRuleSet(
+    rules=(
+        PermissionRuleSpec(tool="read_file", decision="allow"),
+        PermissionRuleSpec(tool="glob_files", decision="allow"),
+        PermissionRuleSpec(tool="search_files", decision="allow"),
+        PermissionRuleSpec(tool="grep", decision="allow"),
+        PermissionRuleSpec(tool="write_file", decision="ask"),
+        PermissionRuleSpec(tool="edit_file", decision="ask"),
+        PermissionRuleSpec(tool="ask_user", decision="allow"),
+    ),
+    default="allow",
+)
+_WORKSPACE_TOOL_NAMES = frozenset(rule.tool for rule in _WORKSPACE_TOOL_RULES.rules)
+
+
+@dataclass(frozen=True)
 class RuntimeConfig:
     """The minimal declarative composition of a run (FR-010).
 
@@ -251,6 +282,11 @@ class RuntimeConfig:
     # The host-supplied collaborator gates tenant admission and model-turn starts.
     # It carries no secret; tenant ids are existing opaque principal ids.
     platform_fairness: PlatformFairnessGate | None = None
+    # Opt-in workspace tools (spec 095; ADR 0023): None by default → no tool is
+    # registered and no rule installed, byte-identical. When set, assembly registers
+    # the fixed workspace tool set, offered only to runs whose session was opened
+    # with an explicitly bound folder, under fixed permission rules.
+    workspace_tools: WorkspaceToolsConfig | None = None
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> RuntimeConfig:
@@ -306,7 +342,19 @@ class RuntimeConfig:
                 field="pre_turn_max_output_tokens",
             ),
             platform_fairness=data.get("platform_fairness"),
+            workspace_tools=_coerce_workspace_tools(data.get("workspace_tools")),
         )
+
+
+def _coerce_workspace_tools(value: Any) -> WorkspaceToolsConfig | None:
+    """``None`` stays unset; an instance passes through; an empty mapping turns
+    the tools on. Anything else is refused: the setting carries no selection."""
+
+    if value is None or isinstance(value, WorkspaceToolsConfig):
+        return value
+    if isinstance(value, Mapping) and not value:
+        return WorkspaceToolsConfig()
+    raise ConfigError("workspace_tools takes no settings; pass an empty mapping")
 
 
 def _coerce_usd(value: Any) -> Decimal | None:
@@ -578,6 +626,9 @@ def validate_config(config: RuntimeConfig) -> None:
                 "permission_rules; set one or the other"
             )
 
+    if config.workspace_tools is not None:
+        _validate_workspace_tools(config)
+
     for _label, _cap in (
         ("per_message_usd", config.per_message_usd),
         ("per_session_usd", config.per_session_usd),
@@ -590,6 +641,49 @@ def validate_config(config: RuntimeConfig) -> None:
         config.pre_turn_max_output_tokens,
         field="pre_turn_max_output_tokens",
     )
+
+
+def _validate_workspace_tools(config: RuntimeConfig) -> None:
+    """095 (ADR 0023 D5): the workspace tool rules are fixed. Host rules, a named
+    or per-run permission mode, or plan mode would compete with them or leave
+    write and edit unusable; a child host would inherit the setting with no
+    settled rule set; and a host tool may not take one of the seven names. Each
+    refusal is a fixed sentence naming only config fields and tool names."""
+
+    if not isinstance(config.workspace_tools, WorkspaceToolsConfig):
+        raise ConfigError("workspace_tools must be a WorkspaceToolsConfig or None")
+    if config.permission_rules is not None:
+        raise ConfigError(
+            "workspace_tools cannot be combined with permission_rules; "
+            "its permission rules are fixed"
+        )
+    # Every named mode is refused: acceptEdits and bypassPermissions relax the
+    # fixed rules, plan leaves write and edit unusable (exit_plan_mode is not in
+    # the set), and dontAsk would be inert next to them. Only the default passes.
+    if config.permission_mode is not None:
+        raise ConfigError("workspace_tools cannot be combined with permission_mode")
+    if config.plan_mode:
+        raise ConfigError("workspace_tools cannot be combined with plan_mode")
+    if config.browser_permission_modes:
+        raise ConfigError(
+            "workspace_tools cannot be combined with browser_permission_modes"
+        )
+    for label, cap in (
+        ("max_subagent_depth", config.max_subagent_depth),
+        ("max_background_tasks", config.max_background_tasks),
+        ("max_schedules", config.max_schedules),
+        ("max_swarm_members", config.max_swarm_members),
+    ):
+        if cap > 0:
+            raise ConfigError(
+                f"workspace_tools cannot be combined with {label} above zero"
+            )
+    clashes = sorted(set(collect_tool_names(config)) & _WORKSPACE_TOOL_NAMES)
+    if clashes:
+        raise ConfigError(
+            f"workspace_tools registers {clashes} itself; remove them from "
+            "tools and tool_adapters"
+        )
 
 
 def approval_effects(

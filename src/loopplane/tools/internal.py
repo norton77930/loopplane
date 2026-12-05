@@ -6,11 +6,13 @@ through the Gateway.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
+import os
 import re
-from collections.abc import AsyncIterator, Sequence
-from pathlib import Path
+from collections.abc import AsyncIterator, Iterator, Sequence
+from pathlib import Path, PurePath, PureWindowsPath
 
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
@@ -22,6 +24,54 @@ from loopplane.model.content import TextBlock
 from loopplane.tools.execution import CommandExecutor, HostCommandExecutor
 
 _SEARCH_MATCH_LIMIT = 100
+
+# read_file and edit_file refuse bytes that are not UTF-8 text; the sentence
+# names no path (maintainer ruling, 2026-12-04).
+_NOT_TEXT = "This file is not text (not valid UTF-8), so it was not read."
+
+# A refused path is not repeated: an absolute or `..` input names host folders.
+# Messages repeat `{raw}` only after the scope check passed, so it names a path
+# inside the scope; an absolute in-scope input is repeated as given (accepted:
+# the contract forbids naming a path outside the scope).
+_OUTSIDE_SCOPE = "path resolves outside the working scope"
+
+
+def _is_showable_pattern(pattern: str) -> bool:
+    """Whether a glob pattern may be repeated in a message.
+
+    Decided from the text alone, the same on every platform and without looking
+    at the filesystem: a pattern that could name a place outside the scope (a
+    ``..`` part or a ``:`` in any part, split on both ``/`` and ``\\``; a leading
+    separator or ``~``; a drive, root or anchor) is never repeated.
+    """
+    if pattern.startswith(("/", "\\", "~")):
+        return False
+    if any(part == ".." or ":" in part for part in re.split(r"[\\/]", pattern)):
+        return False
+    return not any(
+        pure.drive or pure.root or pure.anchor
+        for pure in (PurePath(pattern), PureWindowsPath(pattern))
+    )
+
+
+def _os_error_reason(exc: OSError, fallback: str) -> str:
+    """A fixed reason for ``exc`` that names no path and carries no OS text.
+
+    Decided by the exception class (which Python picks from the errno), never by
+    the message: ``str(exc)`` holds the absolute path and localized OS wording.
+    """
+    if isinstance(exc, FileNotFoundError):
+        return "no such file or directory"
+    if isinstance(exc, IsADirectoryError):
+        return "it is a directory"
+    if isinstance(exc, NotADirectoryError):
+        return "a part of the path is not a directory"
+    if isinstance(exc, PermissionError):
+        return "permission denied"
+    if isinstance(exc, FileExistsError):
+        return "a file already exists there"
+    return fallback
+
 
 _MAX_TODO_ITEMS = 100
 
@@ -291,6 +341,180 @@ class _PathOutsideScopeError(ValueError):
     """The requested path resolves outside the run's working scope."""
 
 
+_CASE_SENSITIVE_PATHS = os.path.normcase("Aa") == "Aa"
+
+
+def _is_wildcard(part: str) -> bool:
+    return any(char in part for char in "*?[")
+
+
+# Where a walk stands in a glob pattern: the set of pattern positions the
+# path walked so far can have reached (a non-deterministic matcher's states),
+# so matching never backtracks.
+_GlobState = frozenset[int]
+
+
+class _GlobPattern:
+    """A relative glob with ``Path.glob``'s rules (``**`` = any number of
+    directories, consecutive ``**`` mean one; case-insensitive where the
+    platform's paths are), matched one path part at a time so the walk itself
+    stays confined to the scope.
+
+    ``prefix`` is the leading run of literal directory parts (``..`` included),
+    where the walk starts; ``parts`` is the rest, matched below that start.
+    ``names_directories`` marks a pattern that can match only directories.
+    """
+
+    def __init__(self, pattern: str) -> None:
+        if not pattern:
+            raise ValueError("Unacceptable pattern: the pattern is empty")
+        pure = PurePath(pattern)
+        if pure.drive or pure.root:
+            raise NotImplementedError("Non-relative patterns are unsupported")
+        parts: list[str] = []
+        for part in pure.parts:
+            if part not in ("**", "..") and "**" in part:
+                raise ValueError(
+                    "Invalid pattern: '**' can only be an entire path component"
+                )
+            if not (part == "**" and parts and parts[-1] == "**"):
+                parts.append(part)
+        literal = 0
+        while literal < len(parts) - 1 and not (
+            parts[literal] == "**" or _is_wildcard(parts[literal])
+        ):
+            literal += 1
+        self.prefix = tuple(parts[:literal])
+        self.parts = tuple(parts[literal:])
+        # A trailing ".." after a literal prefix is matched as a name and so
+        # matches nothing, as in Path.glob; after a wildcard it would leave the
+        # directory the walk reached, so it is refused.
+        if ".." in self.parts[1:]:
+            raise ValueError("Invalid pattern: '..' cannot follow a wildcard")
+        self.names_directories = (
+            not parts or parts[-1] == "**" or pattern.endswith(("/", os.sep))
+        )
+        flags = re.NOFLAG if _CASE_SENSITIVE_PATHS else re.IGNORECASE
+        self._regex = {
+            index: re.compile(fnmatch.translate(part), flags)
+            for index, part in enumerate(self.parts)
+            if part != "**"
+        }
+        self.start = self._closure({0})
+
+    def _closure(self, positions: set[int]) -> _GlobState:
+        # A "**" may match no directory at all, so standing before one also
+        # means standing after it.
+        reached = set(positions)
+        for index in sorted(positions):
+            while index < len(self.parts) and self.parts[index] == "**":
+                index += 1
+                reached.add(index)
+        return frozenset(reached)
+
+    def step(self, state: _GlobState, name: str) -> _GlobState:
+        """The state after one more path part named ``name``."""
+        reached: set[int] = set()
+        for index in state:
+            if index >= len(self.parts):
+                continue
+            if self.parts[index] == "**":
+                reached.add(index)
+            elif self._regex[index].match(name) is not None:
+                reached.add(index + 1)
+        return self._closure(reached)
+
+    def accepts(self, state: _GlobState) -> bool:
+        """Whether a file whose path ends in this state matches."""
+        return len(self.parts) in state
+
+    def may_descend(self, state: _GlobState) -> bool:
+        """Whether a file below a directory in this state could match."""
+        return any(index < len(self.parts) for index in state)
+
+
+def _glob_start(base: Path, prefix: Sequence[str], scope: Path) -> Path | None:
+    """The resolved directory a glob's literal ``prefix`` names under ``base``,
+    or None when it names none inside ``scope``.
+
+    As in ``Path.glob``, every part but ``..`` must be an existing directory
+    (so ``nosuch/..`` names nothing) and a drive part (``C:``) is a name that
+    nothing has. Unlike ``Path.glob``, no part — ``..`` included — may lead
+    outside ``scope``, even if a later part comes back in (``../<scope>/``,
+    ``linked/../``): that raises ``_PathOutsideScopeError`` at the first such
+    part, before anything outside is probed, so the answer does not depend on
+    what exists outside. A prefix may name a link inside the scope; the walk
+    then starts where it leads.
+    """
+    current = base
+    try:
+        for part in prefix:
+            if PurePath(part).drive or PurePath(part).root:
+                return None
+            current = current / part
+            if not current.resolve().is_relative_to(scope):
+                raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
+            if part != ".." and not current.is_dir():
+                return None
+        start = current.resolve()
+    except (OSError, RuntimeError):
+        return None
+    return start if start.is_dir() else None
+
+
+def _walk_scope(
+    root: Path, scope: Path, glob: _GlobPattern | None = None
+) -> Iterator[tuple[Path, Path]]:
+    """Yield ``(path, resolved)`` for every file under ``root`` that lies inside
+    ``scope`` (and matches ``glob``, when given), in sorted path order; ``root``
+    and ``scope`` are resolved.
+
+    The walk enters only real child directories — a child whose resolved path
+    is its parent's resolved path joined with its name. A directory link
+    (symbolic link or junction), wherever it points, is never descended into,
+    so each real directory is listed at most once, by its real path, no cycle
+    can form, and the work is linear in the real directories. A link named
+    explicitly is still searched: the caller resolves the ``path`` argument (or
+    a glob's literal prefix) to the walk's ``root``.
+
+    A file link that resolves inside ``scope`` is read and yielded once (the
+    first path in sorted order that reaches its target); any entry resolving
+    outside ``scope`` is skipped silently: never read, listed or reported.
+    """
+    no_glob: _GlobState = frozenset()
+    yielded: set[Path] = set()
+
+    def children(directory: Path, state: _GlobState) -> list[tuple[Path, _GlobState]]:
+        try:
+            entries = sorted(directory.iterdir())
+        except OSError:
+            return []
+        return [(entry, state) for entry in reversed(entries)]
+
+    stack = children(root, glob.start if glob is not None else no_glob)
+    while stack:
+        path, parent_state = stack.pop()
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if not resolved.is_relative_to(scope):
+            continue
+        state = glob.step(parent_state, path.name) if glob is not None else no_glob
+        if resolved.is_dir():
+            # ``path`` is built from a resolved directory, so it equals its own
+            # resolved form exactly when it is a real child, not a link.
+            if resolved == path and (glob is None or glob.may_descend(state)):
+                stack.extend(children(resolved, state))
+        elif (
+            resolved.is_file()
+            and resolved not in yielded
+            and (glob is None or glob.accepts(state))
+        ):
+            yielded.add(resolved)
+            yield path, resolved
+
+
 class InternalToolAdapter:
     def __init__(
         self,
@@ -362,7 +586,7 @@ class InternalToolAdapter:
         candidate = Path(raw)
         target = (candidate if candidate.is_absolute() else scope / candidate).resolve()
         if not target.is_relative_to(scope):
-            raise _PathOutsideScopeError(f"{raw} resolves outside the working scope")
+            raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
         return target
 
     def _snapshot(self, key: tuple[str, str], prior: bytes) -> None:
@@ -387,10 +611,19 @@ class InternalToolAdapter:
         try:
             data = target.read_bytes()
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot read {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be read")
+            yield ErrorOutput(message=f"cannot read {raw}: {reason}")
             return
+        # Recorded even when the content is refused below: the stale-write
+        # guard stops blind or stale overwrites, and a model told this file is
+        # not text that then replaces it is neither.
         self._reads[(context.session_id, str(target))] = _digest(data)
-        yield TextBlock(text=data.decode("utf-8", errors="replace"))
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=_NOT_TEXT)
+            return
+        yield TextBlock(text=text)
 
     async def _write_file(
         self, call_input: dict[str, object], context: RunContext
@@ -419,7 +652,8 @@ class InternalToolAdapter:
             try:
                 prior_bytes = target.read_bytes()
             except OSError as exc:
-                yield ErrorOutput(message=f"cannot write {raw}: {exc}")
+                reason = _os_error_reason(exc, "the file could not be read")
+                yield ErrorOutput(message=f"cannot write {raw}: {reason}")
                 return
             if _digest(prior_bytes) != recorded:
                 yield ErrorOutput(
@@ -430,16 +664,19 @@ class InternalToolAdapter:
                     ),
                 )
                 return
+        encoded = content.encode("utf-8")
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            # Bytes, not write_text: no newline translation on any platform.
+            target.write_bytes(encoded)
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot write {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot write {raw}: {reason}")
             return
         if prior_bytes is not None:
             # Snapshot the overwritten file's prior bytes for undo (spec 054).
             self._snapshot(key, prior_bytes)
-        self._reads[key] = _digest(content.encode("utf-8"))
+        self._reads[key] = _digest(encoded)
         yield TextBlock(text=f"wrote {len(content)} characters to {raw}")
 
     async def _edit_file(
@@ -468,7 +705,8 @@ class InternalToolAdapter:
         try:
             data = target.read_bytes()
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot edit {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be read")
+            yield ErrorOutput(message=f"cannot edit {raw}: {reason}")
             return
         key = (context.session_id, str(target))
         recorded = self._reads.get(key)
@@ -490,7 +728,12 @@ class InternalToolAdapter:
                 ),
             )
             return
-        text = data.decode("utf-8", errors="replace")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            # Decoding with replacement and writing back would corrupt the file.
+            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=_NOT_TEXT)
+            return
         occurrences = text.count(old_string)
         if occurrences == 0:
             yield ErrorOutput(
@@ -507,14 +750,16 @@ class InternalToolAdapter:
                 ),
             )
             return
-        updated = text.replace(old_string, new_string, 1)
+        encoded = text.replace(old_string, new_string, 1).encode("utf-8")
         try:
-            target.write_text(updated, encoding="utf-8")
+            # Bytes, not write_text: no newline translation on any platform.
+            target.write_bytes(encoded)
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot edit {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot edit {raw}: {reason}")
             return
         self._snapshot(key, data)  # prior bytes, for undo (spec 054)
-        self._reads[key] = _digest(updated.encode("utf-8"))
+        self._reads[key] = _digest(encoded)
         yield TextBlock(text=f"edited {raw}: replaced 1 occurrence")
 
     async def _search_files(
@@ -530,12 +775,13 @@ class InternalToolAdapter:
         if not root.is_dir():
             yield ErrorOutput(message=f"not a directory: {raw}")
             return
+        scope = context.working_scope.resolve()
         matches: list[str] = []
-        for path in sorted(root.rglob("*")):
-            if len(matches) >= _SEARCH_MATCH_LIMIT or not path.is_file():
-                continue
+        for path, resolved in _walk_scope(root, scope):
+            if len(matches) >= _SEARCH_MATCH_LIMIT:
+                break
             try:
-                text = path.read_text("utf-8")
+                text = resolved.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
             relative = path.relative_to(root).as_posix()
@@ -563,28 +809,40 @@ class InternalToolAdapter:
             yield ErrorOutput(message=f"not a directory: {raw}")
             return
         scope = context.working_scope.resolve()
-        matches: list[str] = []
+        # Every message below that names the pattern goes through this.
+        shown = f" {pattern!r}" if _is_showable_pattern(pattern) else ""
         try:
-            for path in sorted(base.glob(pattern)):
-                if len(matches) >= _SEARCH_MATCH_LIMIT:
-                    break
-                if not path.is_file():
-                    continue
-                try:
-                    relative = path.resolve().relative_to(scope).as_posix()
-                except ValueError:
-                    continue
-                matches.append(relative)
-        except (ValueError, NotImplementedError) as exc:
+            glob = _GlobPattern(pattern)
+        except NotImplementedError:
+            # An absolute, drive-rooted or root-anchored pattern names a host
+            # path; like a refused `path`, it is not repeated.
+            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=_OUTSIDE_SCOPE)
+            return
+        except ValueError as exc:
             yield ErrorOutput(
                 category=ErrorCategory.VALIDATION,
-                message=f"invalid glob pattern {pattern!r}: {exc}",
+                message=f"invalid glob pattern{shown}: {exc}",
             )
             return
+        matches: list[str] = []
+        try:
+            # Checked for directory-only patterns too, so a prefix that leaves
+            # the scope is refused rather than repeated in "no files match".
+            start = _glob_start(base, glob.prefix, scope)
+        except _PathOutsideScopeError as exc:
+            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+            return
+        if glob.names_directories:
+            start = None
+        if start is not None:
+            for _, resolved in _walk_scope(start, scope, glob):
+                matches.append(resolved.relative_to(scope).as_posix())
+                if len(matches) >= _SEARCH_MATCH_LIMIT:
+                    break
         if matches:
             yield TextBlock(text="\n".join(matches))
         else:
-            yield TextBlock(text=f"no files match {pattern!r}")
+            yield TextBlock(text=f"no files match{shown}")
 
     async def _grep(
         self, call_input: dict[str, object], context: RunContext
@@ -622,14 +880,12 @@ class InternalToolAdapter:
         file_matches: list[str] = []
         counts: list[str] = []
         capped = False
-        for path in sorted(root.rglob("*")):
-            if not path.is_file():
-                continue
+        for _, resolved in _walk_scope(root, scope):
             try:
-                text = path.read_text("utf-8")
+                text = resolved.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            relative = path.resolve().relative_to(scope).as_posix()
+            relative = resolved.relative_to(scope).as_posix()
             per_file = 0
             for line_number, line in enumerate(text.splitlines(), start=1):
                 if regex.search(line):
@@ -666,7 +922,9 @@ class InternalToolAdapter:
         try:
             result = await self._executor.run(command, cwd=context.working_scope)
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot run command: {exc}")
+            # A spawn failure's text names the working folder (the cwd).
+            reason = _os_error_reason(exc, "the command could not be started")
+            yield ErrorOutput(message=f"cannot run command: {reason}")
             return
         stdout = result.stdout.decode("utf-8", errors="replace")
         stderr = result.stderr.decode("utf-8", errors="replace")
@@ -837,7 +1095,8 @@ class InternalToolAdapter:
         try:
             data = target.read_bytes()
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot edit {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be read")
+            yield ErrorOutput(message=f"cannot edit {raw}: {reason}")
             return
         key = (context.session_id, str(target))
         recorded = self._reads.get(key)
@@ -947,13 +1206,16 @@ class InternalToolAdapter:
             )
             return
         serialized = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
+        encoded = serialized.encode("utf-8")
         try:
-            target.write_text(serialized, encoding="utf-8")
+            # Bytes, not write_text: no newline translation on any platform.
+            target.write_bytes(encoded)
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot write {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot write {raw}: {reason}")
             return
         self._snapshot(key, data)  # prior bytes, for undo (spec 054)
-        self._reads[key] = _digest(serialized.encode("utf-8"))
+        self._reads[key] = _digest(encoded)
         yield TextBlock(text=f"{summary} in {raw}")
 
     async def _undo_file(
@@ -980,7 +1242,8 @@ class InternalToolAdapter:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(prior)
         except OSError as exc:
-            yield ErrorOutput(message=f"cannot undo {raw}: {exc}")
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot undo {raw}: {reason}")
             return
         self._reads[key] = _digest(prior)
         yield TextBlock(text=f"reverted {raw} to its previous version")

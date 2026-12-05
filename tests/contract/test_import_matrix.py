@@ -265,6 +265,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.host",
             "loopplane.packs",
             "loopplane.tools.background",
+            "loopplane.tools.internal",
             "loopplane.tools.messaging",
             "loopplane.tools.scheduling",
             "loopplane.tools.subagent",

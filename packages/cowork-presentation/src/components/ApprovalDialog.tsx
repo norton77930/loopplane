@@ -17,6 +17,23 @@ export type ApprovalDialogProps = {
    */
   input?: unknown;
   onDecide: (decision: ApprovalDecision) => void;
+  /**
+   * Offer "always allow this session". Default true. A host turns it off for a
+   * tool whose answer is never remembered, so the dialog offers allow and deny only.
+   */
+  offerSessionScope?: boolean;
+  /**
+   * Which button holds focus when the dialog opens. Default "allow". A host sets
+   * "deny" for a decision that must not be approved by pressing Enter on a fresh dialog.
+   */
+  initialFocus?: "allow" | "deny";
+  /**
+   * End the whole run instead of answering this request. A host passes it when the
+   * dialog's backdrop hides the run's own cancel control; without it no "Stop run"
+   * button is drawn, so a host that never passes it is unchanged. It is not a decision:
+   * `onDecide` is not called.
+   */
+  onStopRun?: () => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
 };
@@ -35,16 +52,21 @@ export function ApprovalDialog({
   toolName,
   input,
   onDecide,
+  offerSessionScope = true,
+  initialFocus = "allow",
+  onStopRun,
   returnFocus,
   fallbackFocus,
 }: ApprovalDialogProps) {
   const allowRef = useRef<HTMLButtonElement>(null);
+  const denyRef = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
   const consequenceKey = toolConsequence(toolName);
   const inputView = describeToolInput(input);
 
   useEffect(() => {
-    focusElement(allowRef.current);
+    focusElement(initialFocus === "deny" ? denyRef.current : allowRef.current);
+    // Only the focus at open matters; a later prop change must not steal focus.
   }, []);
 
   function decide(decision: ApprovalDecision) {
@@ -101,12 +123,27 @@ export function ApprovalDialog({
           <button ref={allowRef} type="button" onClick={() => decide({ allow: true, scope: "once" })}>
             {t("approval.allow")}
           </button>
-          <button type="button" onClick={() => decide({ allow: false })}>
+          <button ref={denyRef} type="button" onClick={() => decide({ allow: false })}>
             {t("approval.deny")}
           </button>
-          <button type="button" onClick={() => decide({ allow: true, scope: "session" })}>
-            {t("approval.alwaysAllow")}
-          </button>
+          {offerSessionScope && (
+            <button type="button" onClick={() => decide({ allow: true, scope: "session" })}>
+              {t("approval.alwaysAllow")}
+            </button>
+          )}
+          {onStopRun && (
+            <button
+              type="button"
+              className="cowork-dialog-stop-run"
+              data-testid="dialog-stop-run"
+              onClick={() => {
+                onStopRun();
+                restoreFocus(returnFocus, fallbackFocus);
+              }}
+            >
+              {t("dialog.stopRun")}
+            </button>
+          )}
         </div>
       </div>
     </div>

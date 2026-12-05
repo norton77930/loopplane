@@ -232,3 +232,9 @@ class RunContext:
     # (the tools return a normalized "not enabled" error). Built by the scope owner from
     # the session's working scope; set only in ``RuntimeController.drive()`` (per-run).
     worktrees: WorktreeManager | None = None
+    # Whether the host caller explicitly bound a workspace folder to this session
+    # (spec 095; ADR 0023 D3). ``False`` leaves workspace-bound tools out of the
+    # descriptor list and makes the gateway deny a call to one. A fallback working scope
+    # never sets it. Set only in ``RuntimeController.drive()`` from the in-memory
+    # session; never checkpointed and never an event.
+    workspace_bound: bool = False

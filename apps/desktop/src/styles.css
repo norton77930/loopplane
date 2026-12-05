@@ -180,6 +180,58 @@
   border-color: var(--accent);
 }
 
+/* The no-folder line (095 FR-018): one strip directly above the composer, at the
+   composer's width, saying why file tools are off. Tinted with the accent tokens
+   so both themes follow; the action reads as a link. */
+.app > .no-folder-line {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(
+    var(--conversation-max-width),
+    calc(100% - (2 * var(--shell-gutter)))
+  );
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.app > .no-folder-line button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.app > .no-folder-line button:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+/* Stop run inside the approval and question dialogs (095 US5): at the far end
+   of the button row and quiet, so it is not mistaken for an answer. */
+.cowork-dialog-actions > .cowork-dialog-stop-run {
+  margin-inline-start: auto;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.cowork-dialog-actions > .cowork-dialog-stop-run:hover {
+  color: var(--text);
+}
+
 /* ---- Session sidebar ---------------------------------------------------- */
 
 .session-sidebar {

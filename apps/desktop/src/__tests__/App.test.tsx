@@ -724,3 +724,559 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     await waitFor(() => expect(status()).toHaveTextContent("已停止：brand-new-reason"));
   });
 });
+
+describe("workspace tool approval dialog (095 T028)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function approvalRun(toolName: string, input: Record<string, unknown>): RawEvent[] {
+    return [
+      {
+        type: "tool-call-started",
+        payload: { call_id: "call-1", tool_name: toolName, input },
+      } as RawEvent,
+      {
+        type: "approval-requested",
+        // The runtime's summary is cut short; the dialog must not depend on it.
+        payload: { request_id: "approval-1", call_id: "call-1", tool_name: toolName, input_summary: "path='x'" },
+      } as RawEvent,
+    ];
+  }
+
+  async function openDialog(events: RawEvent[]) {
+    render(
+      <DesktopI18nProvider>
+        <App transport={stubTransport(events)} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    return within(await screen.findByTestId("approval"));
+  }
+
+  function before(a: HTMLElement, b: HTMLElement) {
+    return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
+  it("reads tool, file and content first, then offers allow and deny, and Stop run apart", async () => {
+    const dialog = await openDialog(
+      approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
+    );
+
+    const tool = dialog.getByText("write_file");
+    const file = dialog.getByText("notes/new.txt");
+    const content = dialog.getByText("hello world");
+    expect(dialog.getByText("File")).toBeInTheDocument();
+    expect(dialog.getByText("New content")).toBeInTheDocument();
+
+    const buttons = dialog.getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual(["Allow", "Deny", "Stop run"]);
+    // U2: tool, file and change come before the buttons, in that order.
+    expect(before(tool, file)).toBe(true);
+    expect(before(file, content)).toBe(true);
+    expect(before(content, buttons[0]!)).toBe(true);
+  });
+
+  it("shows the replaced and the replacing text of an edit", async () => {
+    const dialog = await openDialog(
+      approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
+    );
+
+    expect(dialog.getByText("Replaced text")).toBeInTheDocument();
+    expect(dialog.getByText("Replacing text")).toBeInTheDocument();
+    const file = dialog.getByText("src/a.txt");
+    const replaced = dialog.getByText("old line");
+    const replacing = dialog.getByText("new line");
+    expect(before(file, replaced)).toBe(true);
+    expect(before(replaced, replacing)).toBe(true);
+    expect(dialog.queryByText(/Always allow/)).toBeNull();
+  });
+
+  it("bounds long content and states how much is hidden", async () => {
+    const dialog = await openDialog(
+      approvalRun("write_file", { path: "big.txt", content: "a".repeat(25_000) }),
+    );
+
+    expect(dialog.getByText(/5000 more characters not shown/)).toBeInTheDocument();
+  });
+
+  it("opens with focus on Deny, so Enter on a fresh dialog does not approve a write", async () => {
+    const answerApproval = vi.fn();
+    render(
+      <DesktopI18nProvider>
+        <App
+          transport={stubTransport(
+            approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
+            { answerApproval },
+          )}
+        />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    const dialog = within(await screen.findByTestId("approval"));
+    const deny = dialog.getByRole("button", { name: "Deny" });
+    const allow = dialog.getByRole("button", { name: "Allow" });
+
+    await waitFor(() => expect(document.activeElement).toBe(deny));
+
+    // Allow stays reachable by keyboard and focus stays inside the dialog.
+    allow.focus();
+    expect(document.activeElement).toBe(allow);
+    expect(screen.getByTestId("approval").contains(document.activeElement)).toBe(true);
+    deny.focus();
+
+    // jsdom does not turn Enter into a click, so do what a browser does for a button.
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    if (document.activeElement!.dispatchEvent(enter)) (document.activeElement as HTMLElement).click();
+
+    expect(answerApproval).toHaveBeenCalledTimes(1);
+    expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
+  });
+
+  it("labels the change in zh-TW", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const dialog = await openDialog(
+      approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
+    );
+
+    expect(dialog.getByText("檔案")).toBeInTheDocument();
+    expect(dialog.getByText("被取代的文字")).toBeInTheDocument();
+    expect(dialog.getByText("取代成的文字")).toBeInTheDocument();
+    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["允許", "拒絕", "停止執行"]);
+  });
+});
+
+describe("workspace tool step outcomes (095 T029)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  const started = (callId: string, toolName: string, path: string): RawEvent =>
+    ({ type: "tool-call-started", payload: { call_id: callId, tool_name: toolName, input: { path } } }) as RawEvent;
+  const completed = (callId: string, error?: { category: string; reason: string }): RawEvent =>
+    ({
+      type: "tool-call-completed",
+      payload: error
+        ? { call_id: callId, outcome: "failure", outputs: [], error, duration_seconds: 0 }
+        : { call_id: callId, outcome: "success", outputs: [{ kind: "text", text: "ok" }], duration_seconds: 0 },
+    }) as RawEvent;
+
+  /** One run with four steps; the write waits for the person's answer before the runtime reports it. */
+  async function runFourOutcomes() {
+    let answered!: () => void;
+    const answer = new Promise<void>((resolve) => {
+      answered = resolve;
+    });
+    const transport = stubTransport([], { answerApproval: () => answered() });
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield started("c-read", "read_file", "notes/a.txt");
+      yield completed("c-read");
+      yield started("c-out", "read_file", "../outside.txt");
+      // Exactly what the runtime emits for a path outside the bound folder
+      // (shots/095-us1/run/outside-en-light/model-tool-results.jsonl).
+      yield completed("c-out", { category: "validation", reason: "path resolves outside the working scope" });
+      yield started("c-miss", "read_file", "missing.txt");
+      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: not found" });
+      yield started("c-write", "write_file", "notes/new.txt");
+      yield {
+        type: "approval-requested",
+        payload: { request_id: "approval-1", call_id: "c-write", tool_name: "write_file", input_summary: "" },
+      } as RawEvent;
+      await answer;
+      yield completed("c-write", { category: "policy-denial", reason: "denied by reviewer" });
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent;
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    fireEvent.click(within(await screen.findByTestId("approval")).getByRole("button", { name: /Deny|拒絕/ }));
+    await waitFor(() => expect(screen.queryByTestId("approval")).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(4));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("tool-card").map((card) => card.querySelector(".tool-status")?.getAttribute("data-state"))).not.toContain("running"),
+    );
+    return screen.getAllByTestId("tool-card");
+  }
+
+  function statusOf(card: HTMLElement) {
+    return card.querySelector(".tool-status-text")?.textContent;
+  }
+
+  it("shows each step's tool, its target and four distinct outcomes", async () => {
+    const [read, outside, missing, write] = await runFourOutcomes();
+
+    expect(statusOf(read!)).toBe("success");
+    expect(statusOf(outside!)).toBe("Outside the folder");
+    expect(statusOf(missing!)).toBe("failure");
+    expect(statusOf(write!)).toBe("Denied by you");
+
+    const targets: Array<[HTMLElement, string, string]> = [
+      [read!, "read_file", "notes/a.txt"],
+      [outside!, "read_file", "../outside.txt"],
+      [missing!, "read_file", "missing.txt"],
+      [write!, "write_file", "notes/new.txt"],
+    ];
+    for (const [card, tool, path] of targets) {
+      expect(within(card).getByText(tool, { selector: ".tool-name" })).toBeInTheDocument();
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      expect(within(card).getByText(path)).toBeInTheDocument();
+    }
+  });
+
+  it("words the scope refusal in zh-TW", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const [, outside, missing, write] = await runFourOutcomes();
+
+    expect(statusOf(outside!)).toBe("超出資料夾範圍");
+    expect(statusOf(missing!)).toBe("失敗");
+    expect(statusOf(write!)).toBe("你已拒絕");
+  });
+});
+
+describe("no-folder line above the composer (095 T032)", () => {
+  const STATEMENT_EN = "File tools are off. Bind a folder so I can read and change the files in it.";
+  const STATEMENT_ZH = "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。";
+  const bound = {
+    id: "w1",
+    label: "loopplane",
+    availability: "available",
+    actions: [],
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function renderWith(transport: SidecarTransport) {
+    return render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  /** The line is a sibling directly before the composer form, not a child of it. */
+  function lineBeforeComposer() {
+    const line = screen.getByTestId("no-folder-line");
+    const composer = line.nextElementSibling;
+    expect(composer).toBe(document.querySelector("form.composer"));
+    return line;
+  }
+
+  it("states that file tools are off and offers the bind action, in English", async () => {
+    renderWith(stubTransport([]));
+
+    const line = await screen.findByTestId("no-folder-line");
+    expect(within(line).getByText(STATEMENT_EN)).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "Bind a folder" })).toBeInTheDocument();
+    expect(lineBeforeComposer()).toBe(line);
+    expect(line).toHaveAttribute("role");
+  });
+
+  it("states that file tools are off and offers the bind action, in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    renderWith(stubTransport([]));
+
+    const line = await screen.findByTestId("no-folder-line");
+    expect(within(line).getByText(STATEMENT_ZH)).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "綁定資料夾" })).toBeInTheDocument();
+    expect(line.textContent).not.toMatch(/composer\./);
+  });
+
+  it("is absent when a folder is bound", async () => {
+    const listWorkspaces = vi.fn(async () => [bound]);
+    renderWith(stubTransport([], { listWorkspaces } as never));
+
+    await waitFor(() =>
+      expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("no-folder-line")).not.toBeInTheDocument();
+    expect(screen.queryByText(STATEMENT_EN)).not.toBeInTheDocument();
+  });
+
+  it("starts the same bind flow as the sidebar action", async () => {
+    const chooseAndBindWorkspace = vi.fn(async () => undefined);
+    renderWith(stubTransport([], { chooseAndBindWorkspace } as never));
+
+    const line = await screen.findByTestId("no-folder-line");
+    fireEvent.click(within(line).getByRole("button", { name: "Bind a folder" }));
+
+    expect(chooseAndBindWorkspace).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("bound folder that can no longer be used (095 T035, FR-006)", () => {
+  const bound = { id: "w1", label: "loopplane", availability: "available", actions: [] };
+  // What the sidecar answers when the folder was removed after binding: an
+  // ordinary failed tool step, the same as for one missing file.
+  const failedRead: RawEvent[] = [
+    { type: "tool-call-started", payload: { call_id: "c1", tool_name: "read_file", inputs: {} } },
+    {
+      type: "tool-call-completed",
+      payload: {
+        call_id: "c1",
+        outcome: "failure",
+        outputs: [],
+        error: { category: "execution", reason: "cannot read notes.txt: no such file or directory" },
+      },
+    },
+    { type: "assistant-output-increment", payload: { text: "could not read it", turn_index: 0 } },
+    { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } },
+  ];
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function renderWith(transport: SidecarTransport) {
+    return render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  async function sendPrompt(text: string) {
+    await waitFor(() =>
+      expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: text } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+  }
+
+  it("names the folder and says it cannot be used after a failed tool step, in English", async () => {
+    const revalidateWorkspace = vi.fn(async () => {
+      throw new Error("desktop.error.not_found");
+    });
+    renderWith(
+      stubTransport(failedRead, {
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace,
+      } as never),
+    );
+    await sendPrompt("What does notes.txt say?");
+
+    const line = await screen.findByTestId("folder-unavailable-line");
+    expect(line).toHaveTextContent(
+      "The folder “loopplane” can no longer be used, so file tools are off. Relink it to turn them back on.",
+    );
+    expect(within(line).getByRole("button", { name: "Relink folder" })).toBeInTheDocument();
+    expect(revalidateWorkspace).toHaveBeenCalledWith("w1");
+    expect(screen.queryByTestId("no-folder-line")).not.toBeInTheDocument();
+  });
+
+  it("names the folder and says it cannot be used, in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    renderWith(
+      stubTransport(failedRead, {
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace: async () => {
+          throw new Error("desktop.error.not_found");
+        },
+      } as never),
+    );
+    await sendPrompt("notes.txt 寫什麼?");
+
+    const line = await screen.findByTestId("folder-unavailable-line");
+    expect(line).toHaveTextContent("資料夾「loopplane」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。");
+    expect(within(line).getByRole("button", { name: "重新連結資料夾" })).toBeInTheDocument();
+    expect(line.textContent).not.toMatch(/composer\./);
+  });
+
+  it("shows nothing when the folder still checks out (one missing file only)", async () => {
+    const revalidateWorkspace = vi.fn(async () => ({ workspace: bound }));
+    renderWith(
+      stubTransport(failedRead, {
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace,
+      } as never),
+    );
+    await sendPrompt("What does notes.txt say?");
+
+    await waitFor(() => expect(revalidateWorkspace).toHaveBeenCalledWith("w1"));
+    await waitFor(() => expect(screen.getByText("could not read it")).toBeInTheDocument());
+    expect(screen.queryByTestId("folder-unavailable-line")).not.toBeInTheDocument();
+  });
+
+  it("still answers a plain message when opening the conversation with the folder is refused", async () => {
+    // A follow-up run reopens the conversation with the selected workspace, and
+    // the sidecar refuses that open when the folder is gone. The message is
+    // then sent once more without the folder, so it still gets a reply.
+    const calls: Array<string | undefined> = [];
+    const run = vi.fn(async function* (_prompt: string, options: { workspaceId?: string } = {}) {
+      calls.push(options.workspaceId);
+      if (options.workspaceId) throw new Error("desktop.error.not_found");
+      yield { type: "assistant-output-increment", payload: { text: "plain reply", turn_index: 0 } } as RawEvent;
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } } as RawEvent;
+    });
+    renderWith(
+      stubTransport([], {
+        run,
+        listWorkspaces: async () => [bound],
+        revalidateWorkspace: async () => {
+          throw new Error("desktop.error.not_found");
+        },
+      } as never),
+    );
+    await sendPrompt("hello");
+
+    await waitFor(() => expect(screen.getByText("plain reply")).toBeInTheDocument());
+    expect(calls).toEqual(["w1", undefined]);
+    expect(screen.getAllByText("hello")).toHaveLength(1);
+    expect(await screen.findByTestId("folder-unavailable-line")).toHaveTextContent("loopplane");
+
+    // The next message goes without the folder straight away.
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "again" } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+    await waitFor(() => expect(calls).toEqual(["w1", undefined, undefined]));
+  });
+});
+
+describe("Stop run inside the approval and question dialogs (095 US5)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  const REQUESTS = {
+    approval: {
+      testId: "approval",
+      event: {
+        type: "approval-requested",
+        payload: { request_id: "approval-1", call_id: "call-1", tool_name: "write_file", input_summary: "path='x'" },
+      } as RawEvent,
+    },
+    question: {
+      testId: "question",
+      event: {
+        type: "question-asked",
+        payload: { request_id: "question-1", questions: [{ text: "Pick one", options: ["A", "B"] }] },
+      } as RawEvent,
+    },
+  };
+
+  /** A run that waits on the person; cancelling ends it the way the sidecar does. */
+  async function openDialog(kind: keyof typeof REQUESTS) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cancel = vi.fn(() => release());
+    const answerApproval = vi.fn();
+    const answerQuestion = vi.fn();
+    const transport = stubTransport([], { cancel, answerApproval, answerQuestion });
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield REQUESTS[kind].event;
+      await gate;
+      yield { type: "run-terminated", payload: { reason: "cancelled", turns_taken: 1 } } as RawEvent;
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    const dialog = await screen.findByTestId(REQUESTS[kind].testId);
+    return { dialog, cancel, answerApproval, answerQuestion };
+  }
+
+  it.each([
+    ["approval", "en", "Stop run"],
+    ["approval", "zh-TW", "停止執行"],
+    ["question", "en", "Stop run"],
+    ["question", "zh-TW", "停止執行"],
+  ] as const)("offers the %s dialog's Stop run in %s, last in its button row", async (kind, locale, text) => {
+    localStorage.setItem("loopplane-locale", locale);
+    const { dialog } = await openDialog(kind);
+
+    const stop = within(dialog).getByRole("button", { name: text });
+    expect(stop).toBe(within(dialog).getByTestId("dialog-stop-run"));
+    expect(stop.textContent).toBe(text);
+    expect(stop.getAttribute("type")).toBe("button");
+    const row = dialog.querySelector(".cowork-dialog-actions")!;
+    expect(row.lastElementChild).toBe(stop);
+    expect(row.children.length).toBeGreaterThan(1);
+  });
+
+  it.each(["approval", "question"] as const)(
+    "cancels the run from the %s dialog without answering it",
+    async (kind) => {
+      const { dialog, cancel, answerApproval, answerQuestion } = await openDialog(kind);
+
+      fireEvent.click(within(dialog).getByTestId("dialog-stop-run"));
+
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(answerApproval).not.toHaveBeenCalled();
+      expect(answerQuestion).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByTestId(REQUESTS[kind].testId)).toBeNull());
+      await waitFor(() => expect(screen.getByTestId("runtime-status").textContent).toMatch(/Cancelled/));
+      // Idle again: the next message can be sent.
+      expect(screen.getByLabelText("LoopPlane smoke prompt")).toBeEnabled();
+      expect(screen.getByRole("button", { name: "cancel run" })).toBeDisabled();
+    },
+  );
+
+  it.each(["approval", "question"] as const)(
+    "activates on Enter and Space like any button in the %s dialog",
+    async (kind) => {
+      const { dialog, cancel } = await openDialog(kind);
+      const stop = within(dialog).getByTestId("dialog-stop-run");
+
+      // A native button is activated by Enter and Space; jsdom does not do that
+      // itself, so do what a browser does for a button that is not prevented.
+      stop.focus();
+      expect(document.activeElement).toBe(stop);
+      expect(stop.tagName).toBe("BUTTON");
+      expect(stop).toBeEnabled();
+      const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      if (stop.dispatchEvent(enter)) stop.click();
+
+      expect(cancel).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps focus on Deny when the approval opens, with Stop run reachable by Tab", async () => {
+    const { dialog } = await openDialog("approval");
+    const deny = within(dialog).getByRole("button", { name: "Deny" });
+    const stop = within(dialog).getByTestId("dialog-stop-run");
+
+    await waitFor(() => expect(document.activeElement).toBe(deny));
+    // Tab order inside the dialog: every control, Stop run last, none removed from it.
+    const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input, [tabindex]")].filter(
+      (element) => element.tabIndex >= 0,
+    );
+    expect(tabbable.map((element) => element.textContent)).toEqual(
+      expect.arrayContaining(["Allow", "Deny", "Stop run"]),
+    );
+    expect(tabbable[tabbable.length - 1]).toBe(stop);
+    expect(tabbable.indexOf(stop)).toBeGreaterThan(tabbable.indexOf(deny));
+  });
+
+  it("keeps focus on the question's first option, with Stop run reachable by Tab", async () => {
+    const { dialog } = await openDialog("question");
+    const first = within(dialog).getByRole("checkbox", { name: "A" });
+    const stop = within(dialog).getByTestId("dialog-stop-run");
+
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input")].filter(
+      (element) => element.tabIndex >= 0,
+    );
+    expect(tabbable[tabbable.length - 1]).toBe(stop);
+    expect(tabbable.indexOf(stop)).toBeGreaterThan(tabbable.indexOf(first));
+  });
+
+  it("leaves the backdrop and the composer Cancel as they were", async () => {
+    const { dialog, cancel, answerApproval } = await openDialog("approval");
+
+    // Backdrop click still means Deny (the sidecar hears a plain "no").
+    fireEvent.click(dialog.parentElement!);
+    expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
+    expect(cancel).not.toHaveBeenCalled();
+  });
+});
