@@ -2,8 +2,7 @@
 """Validate that a release tag is synchronized with the repository (unit 082).
 
 Given a ``vX.Y.Z`` ref this script checks the release rules that are
-mechanically checkable from the committed tree, per
-``docs/architecture/RELEASE_SYNC_RULES.md``:
+mechanically checkable from the committed tree:
 
 1. ``__version__`` in ``src/loopplane/__init__.py`` equals the tag's version.
 2. ``CHANGELOG.md`` contains a released, validly dated
@@ -61,8 +60,8 @@ BOARD_FILE = Path("docs") / "loopplane-agent-board.md"
 
 RUNBOOK_REMINDER = (
     "Reminder - the non-mechanical release-sync checks stay with the human "
-    "runbook\n(docs/release-process.md, "
-    "docs/architecture/RELEASE_SYNC_RULES.md):\n"
+    "runbook\n(docs/release-process.md; this script's own checks are the "
+    "version, CHANGELOG section and board status checks):\n"
     "docs/api-reference.md + capabilities + gap-analysis currency, and the ADR "
     "references\nof the CHANGELOG section."
 )

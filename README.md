@@ -31,8 +31,7 @@ After the first publish the same two lines become `pip install loopplane` and
 `pip install "loopplane[web]"`, with no other change. Installing the package
 provides the `loopplane` console script (the CLI host).
 
-For development, `uv sync` installs the test toolchain (ruff, mypy, pytest); see
-[Contributing](CONTRIBUTING.md).
+For development, `uv sync` installs the test toolchain (ruff, mypy, pytest).
 
 ### Extras
 
@@ -123,12 +122,10 @@ uv run pytest
 
 ## Contributing
 
-Issues and pull requests are welcome. Start with
-[CONTRIBUTING.md](CONTRIBUTING.md) — especially its **hazard map**, which lists
-the deliberately kept compromises (two quarantined import boundaries, the
-boundary-guard tests, the default-off rule) that should not be "fixed".
-[GOVERNANCE.md](GOVERNANCE.md) explains who decides what and which changes need
-a maintainer decision before implementation. Security reports go through
+Issues and pull requests are welcome. The checks in `tests/contract` enforce the
+structural rules (the quarantined import boundaries, the boundary-guard tests,
+the default-off rule), and [AGENTS.md](AGENTS.md) lists the changes that need a
+maintainer decision before implementation. Security reports go through
 [SECURITY.md](SECURITY.md), never a public issue.
 
 ## Design principles

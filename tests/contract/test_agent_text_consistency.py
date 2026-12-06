@@ -32,7 +32,6 @@ PATH_CHECKED_DOCUMENTS = (
     "AGENTS.md",
     "CLAUDE.md",
     ".specify/memory/constitution.md",
-    "docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md",
 )
 KNOWN_TOP_LEVEL = frozenset(
     {
@@ -374,3 +373,61 @@ def test_unit_references_in_readme_text_are_reported() -> None:
 def test_versions_ports_and_years_are_not_unit_references() -> None:
     text = "Version 0.5.0 on port 8080 since 2026, ADR 0023, 100% and 3.12-slim."
     assert readme_unit_references(text) == []
+
+
+# --- 6. board unit rows match the table header ----------------------------------
+
+_UNPAIRED_PIPE = re.compile(r"(?<!\\)\|")
+_BOARD_UNIT_ROW = re.compile(r"^\| \*\*(?P<unit>\d{3}-[^*]*)\*\*")
+
+
+def _cell_count(line: str) -> int:
+    """Cells in a table row: pipes not preceded by a backslash, outer pipes dropped."""
+
+    return len(_UNPAIRED_PIPE.split(line.strip()[1:-1]))
+
+
+def board_row_shape_problems(board_text: str) -> list[str]:
+    """`<unit>: <n> cells, header has <m>` for each unit row off the header's width."""
+
+    header = next(
+        (line for line in board_text.splitlines() if line.startswith("| Unit |")), None
+    )
+    if header is None:
+        return ["no table header starting with '| Unit |'"]
+    expected = _cell_count(header)
+    problems: list[str] = []
+    for line in board_text.splitlines():
+        row = _BOARD_UNIT_ROW.match(line)
+        if row and _cell_count(line) != expected:
+            problems.append(
+                f"{row.group('unit')}: {_cell_count(line)} cells, header has {expected}"
+            )
+    return problems
+
+
+def test_board_unit_rows_match_the_header() -> None:
+    problems = board_row_shape_problems(
+        _read(REPO_ROOT, "docs/loopplane-agent-board.md")
+    )
+    assert not problems, "board rows with the wrong number of cells:\n" + "\n".join(
+        problems
+    )
+
+
+def test_a_board_row_with_the_wrong_cell_count_is_reported() -> None:
+    board = (
+        "| Unit | Feature Directory | Status |\n"
+        "| ---- | ----------------- | ------ |\n"
+        "| **001-good** | `specs/001-good` | **Verified** |\n"
+        "| **002-short** | `specs/002-short` |\n"
+        "| **003-extra** | `specs/003-extra` | **Verified** | a | b |\n"
+        "| **004-escaped** | `specs/004-escaped` | `a \\| b` |\n"
+    )
+    assert board_row_shape_problems(board) == [
+        "002-short: 2 cells, header has 3",
+        "003-extra: 5 cells, header has 3",
+    ]
+    assert board_row_shape_problems("| **001-x** | y |\n") == [
+        "no table header starting with '| Unit |'"
+    ]

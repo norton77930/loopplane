@@ -8,7 +8,7 @@
 # (see docs/architecture/TARGET_ARCHITECTURE_BOUNDARIES.md and
 # docs/architecture/RISK_REGISTER.md) or they carry the project's governance and
 # release machinery. Changes to them frequently trip a human approval gate -
-# see GOVERNANCE.md and CONTRIBUTING.md's hazard map before opening a PR.
+# see AGENTS.md and the checks in tests/contract before opening a PR.
 
 # Default owner for everything in the repository.
 *                                       @norton77930
@@ -40,8 +40,6 @@
 /docs/loopplane-agent-board.md          @norton77930
 /.github/                               @norton77930
 /.github/workflows/                     @norton77930
-/GOVERNANCE.md                          @norton77930
-/CONTRIBUTING.md                        @norton77930
 /SECURITY.md                            @norton77930
 /CODE_OF_CONDUCT.md                     @norton77930
 /LICENSE                                @norton77930

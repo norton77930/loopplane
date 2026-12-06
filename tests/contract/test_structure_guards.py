@@ -1,15 +1,15 @@
 """Structural guards for three architecture rules that used to be prose only.
 
 1. The root package re-exports nothing: ``src/loopplane/__init__.py`` binds only
-   ``__version__`` (CONTRIBUTING.md section 4).
+   ``__version__``.
 2. Third-party imports follow G4 (TARGET_ARCHITECTURE_BOUNDARIES.md §0, §1, §3,
    §8, §10): at module level only the base dependencies are imported, apart from
    the two package-level patterns the document sanctions; the core runtime
    packages of §1 import no provider or infrastructure library in any scope,
    apart from the one lazy psycopg import §1 names.
-3. ``RuntimeConfig`` defaults are off (G5; CONTRIBUTING.md section 4;
-   RISK_REGISTER.md R5): every field defaults to None, False, 0 or an empty
-   literal, or is pinned in ``DEFAULT_EXCEPTIONS`` below.
+3. ``RuntimeConfig`` defaults are off (G5; RISK_REGISTER.md R5): every field
+   defaults to None, False, 0 or an empty literal, or is pinned in
+   ``DEFAULT_EXCEPTIONS`` below.
 
 Each guard is a pure function over source text or a source tree; the checks
 read source with ``ast`` and never import an optional extra.
@@ -289,7 +289,7 @@ REQUIRED = object()  # marker: the field has no default and must be passed
 
 # Fields whose default is not "off", with the pinned current value. Changing one
 # of these, or adding a field to this table, is a default-value change: a human
-# approval gate (AGENTS.md "Human Approval Gates"; AI_HANDOFF template §E).
+# approval gate (a default value is on the stop-and-ask list in AGENTS.md).
 DEFAULT_EXCEPTIONS: dict[str, object] = {
     "model": REQUIRED,
 }

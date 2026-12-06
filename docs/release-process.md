@@ -2,16 +2,11 @@
 
 How a LoopPlane release is cut. Cutting a release is a **maintainer-only action**: the
 version bump, the changelog promotion, the tag, and the publish are human-approval gates
-(see [`GOVERNANCE.md`](../GOVERNANCE.md) and §E of
-[`architecture/AI_HANDOFF_OPERATING_TEMPLATE.md`](architecture/AI_HANDOFF_OPERATING_TEMPLATE.md)).
+(a release is on the stop-and-ask list in `AGENTS.md`).
 Automation validates and executes; it never decides that a release should happen.
 
-Two documents sit next to this one:
-
-- [`release-readiness.md`](release-readiness.md) — the gate checklist a release must
-  satisfy.
-- [`architecture/RELEASE_SYNC_RULES.md`](architecture/RELEASE_SYNC_RULES.md) — which
-  artifact must be synchronized at which event. This runbook executes those rules.
+[`release-readiness.md`](release-readiness.md) sits next to this one: it is the gate
+checklist a release must satisfy.
 
 ## What the automation does
 
@@ -84,7 +79,8 @@ and the ADR references of the changelog section — stay in the human preflight 
    This is the single source of truth; `pyproject.toml` reads it through hatch.
 2. **Promote the changelog.** Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and
    open a fresh, empty `## [Unreleased]` above it. Do not reorder existing entries.
-3. **Sync the board** per `docs/architecture/RELEASE_SYNC_RULES.md`.
+3. **Sync the board.** `scripts/release_sync_check.py` (step 4) checks that every unit
+   the release names is **Verified** on `docs/loopplane-agent-board.md`.
 4. **Verify locally, before tagging:**
 
    ```sh
