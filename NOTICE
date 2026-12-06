@@ -42,8 +42,8 @@ Each generated skill file records its upstream origin in its own front matter
 (author: "github-spec-kit", source: "templates/commands/<name>.md").
 
 Files authored by LoopPlane that merely follow a Spec Kit template shape — most
-notably .specify/memory/constitution.md, .specify/workflows/loopplane-roadmap-
-autopilot/workflow.yml, and everything under specs/ — are LoopPlane's own
+notably .specify/memory/constitution.md and everything under specs/ — are
+LoopPlane's own
 content and are covered by LICENSE, not by the notice below.
 
 MIT License

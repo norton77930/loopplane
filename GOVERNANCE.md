@@ -3,8 +3,7 @@
 This document explains who decides what in LoopPlane, what the "maintainer approval"
 gates referenced throughout the repository actually mean, and how decisions are recorded.
 It is the outward-facing companion to the internal working rules in
-[`AGENTS.md`](AGENTS.md) and
-[`docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md`](docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md).
+[`AGENTS.md`](AGENTS.md).
 
 If you are about to open a pull request, read [`CONTRIBUTING.md`](CONTRIBUTING.md) first —
 especially its **hazard map**, which lists the deliberately kept compromises that must not
@@ -38,8 +37,7 @@ the project grows enough to need them, they will be added here first.
 ## The approval gates
 
 Several documents in this repository say a change "requires maintainer approval" or
-"passes the §E gate". Those all refer to the same list, normatively defined in §E of
-[`docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md`](docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md).
+"passes the §E gate". Those all refer to the same list, which is the table below.
 Concretely, a change needs an explicit maintainer decision **before** implementation when
 it touches any of the following:
 
@@ -71,9 +69,7 @@ When two documents disagree, resolve the conflict in this order:
 
 1. `.specify/memory/constitution.md` — the ten principles. The constitution wins over
    everything.
-2. `docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md` and
-   `docs/architecture/TARGET_ARCHITECTURE_BOUNDARIES.md` — the operational rules and the
-   per-package boundaries.
+2. `docs/architecture/TARGET_ARCHITECTURE_BOUNDARIES.md` — the per-package boundaries.
 3. `src/` + `tests/` + `pyproject.toml` — what the code actually does.
 4. `docs/loopplane-agent-board.md` — the **only** authority on whether a unit is complete.
 5. `docs/api-reference.md`, then `specs/`, then `docs/capabilities.md` /

@@ -370,7 +370,7 @@ def test_failure_help_names_the_human_runbook(
     checker.main(["v9.9.9", "--repo-root", str(root)])
     err = capsys.readouterr().err
     assert "docs/release-process.md" in err
-    assert "RELEASE_SYNC_RULES.md" in err
+    assert "version, CHANGELOG section and board status checks" in err
 
 
 # --- script hygiene ------------------------------------------------------

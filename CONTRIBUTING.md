@@ -118,9 +118,8 @@ cannot fail is itself treated as a bug.
 Some changes need an explicit maintainer decision **before** code is written:
 event or checkpoint schema changes, Tool Gateway SPI or stage-order changes, any
 default-value change, new dependencies or install extras, outward
-HTTP/SSE/WebSocket contract changes, and releases. The full list is §E of
-`docs/architecture/AI_HANDOFF_OPERATING_TEMPLATE.md`; what each gate means and
-how a decision is recorded is in [`GOVERNANCE.md`](GOVERNANCE.md).
+HTTP/SSE/WebSocket contract changes, and releases. The full list, what each gate
+means and how a decision is recorded are in [`GOVERNANCE.md`](GOVERNANCE.md).
 
 A high-quality PR that trips a gate without a prior decision will still be asked
 to stop and discuss. Opening the issue first costs you far less than the rework.
