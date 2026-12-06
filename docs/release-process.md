@@ -2,7 +2,7 @@
 
 How a LoopPlane release is cut. Cutting a release is a **maintainer-only action**: the
 version bump, the changelog promotion, the tag, and the publish are human-approval gates
-(a release is on the stop-and-ask list in `AGENTS.md`).
+(see [`GOVERNANCE.md`](../GOVERNANCE.md)).
 Automation validates and executes; it never decides that a release should happen.
 
 [`release-readiness.md`](release-readiness.md) sits next to this one: it is the gate

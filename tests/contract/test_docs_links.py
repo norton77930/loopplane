@@ -20,6 +20,8 @@ GUIDES = DOCS / "guides"
 # public repository lands on.
 ROOT_DOCUMENTS = (
     "README.md",
+    "CONTRIBUTING.md",
+    "GOVERNANCE.md",
     "CHANGELOG.md",
     "SECURITY.md",
     "CODE_OF_CONDUCT.md",

@@ -78,8 +78,8 @@ Long-running work is handed to a per-run supervisor and tracked by handle: the a
 starts a task, keeps working, and collects the result later. ADR 0002 records the boundary
 decision. The controller never imports the tools package — the supervisor is reached
 through a neutral Protocol in `loopplane.context` and constructed by an opaque factory in
-the host assembly. That indirection is deliberate; the boundary-guard tests in
-`tests/contract` enforce it.
+the host assembly. That indirection is deliberate; see the hazard map in
+[`../../CONTRIBUTING.md`](../../CONTRIBUTING.md).
 
 ### Agent-facing scheduling (049)
 
