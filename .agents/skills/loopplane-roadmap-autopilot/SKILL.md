@@ -4,6 +4,7 @@ description: "Run LoopPlane roadmap autopilot when the user asks for /loop, /loo
 compatibility: "Requires the LoopPlane repository, Spec Kit project structure, and Codex Spec Kit skills in .agents/skills."
 metadata:
   author: "loopplane"
+  source: ".claude/loop.md"
 ---
 
 # LoopPlane Roadmap Autopilot
