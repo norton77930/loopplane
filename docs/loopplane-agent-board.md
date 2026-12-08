@@ -604,12 +604,12 @@ git history) — not invented.
 
 | Field | Value |
 | ----- | ----- |
-| Active unit | **095-desktop-workspace-tools** — **Verified** 2026-12-05. |
-| Active feature directory | `specs/095-desktop-workspace-tools`, from `.specify/feature.json`. |
+| Active unit | **096-desktop-tools-polish** — Specified 2026-12-05. |
+| Active feature directory | `specs/096-desktop-tools-polish`, from `.specify/feature.json`. |
 | Current branch | `main`. Units 085–090 merged with PR #10, the repo-wide defect sweep with PR #6, and units 091–094 with the web UI fixes with PR #7 (2026-12-04). Unit 095 merged with PR #13 (2026-12-05). |
-| Current Spec Kit step | Specify, plan, tasks, analyze and implement are recorded for 095. Live acceptance and the planned final verification (T044) passed on the final tree. Quickstart scenario 10 passed with a real provider. |
-| Depends on | 078, 083 (Verified); ADR 0023. |
-| Next command | 095 is Verified. The next unit, such as a polish unit for the 095 follow-ups, opens on maintainer direction. Live-turn migration stays off this board until a maintainer promotes it. |
+| Current Spec Kit step | Specify is recorded for 096 (`spec.md` and the requirements checklist). Plan, tasks, analyze and implement have not started. |
+| Depends on | 095 (Verified). |
+| Next command | Plan for 096. Live-turn migration stays off this board until a maintainer promotes it. |
 | Stop condition status | ADR 0023 Accepted. Opt-in `RuntimeConfig.workspace_tools` (default `None`); no event, checkpoint, desktop request method, gateway stage order, extra, or existing-default change. |
 
 ---
