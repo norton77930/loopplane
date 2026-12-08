@@ -7,17 +7,17 @@
 ## Phase 1: Specify and plan
 
 - [x] T001 Write `specs/096-desktop-tools-polish/spec.md`, `checklists/requirements.md`, `plan.md`, `research.md`, `data-model.md`, `contracts/desktop-tools-polish.md` and `quickstart.md`; record the maintainer's ruling of 2026-12-08 on research R5 in `spec.md` (Clarifications, FR-024).
-- [ ] T002 Write the acceptance file `.claude/acceptance/desktop-tools-polish.json` (git-ignored): one `machine` gate per phase check below; `live` gates for quickstart scenarios 1 to 8 in English and Traditional Chinese, each naming its fixture data and the usability statement it judges (U1 in scenario 1, U2 in scenario 4, U3 in scenario 2, U4 in scenario 7); the `review` gates of T044; a gate for the acceptance report of T041; the `human` gate for merge.
+- [x] T002 Write the acceptance file `.claude/acceptance/desktop-tools-polish.json` (git-ignored): one `machine` gate per phase check below; `live` gates for quickstart scenarios 1 to 8 in English and Traditional Chinese, each naming its fixture data and the usability statement it judges (U1 in scenario 1, U2 in scenario 4, U3 in scenario 2, U4 in scenario 7); the `review` gates of T044; a gate for the acceptance report of T041; the `human` gate for merge.
 
 ## Phase 2: Shared seams (blocks US1 and US5)
 
-- [ ] T003 [P] Add failing tests in `packages/cowork-presentation/src/__tests__/tool-rows.test.tsx`: with `describeToolRow` passed, a tool row shows the returned label and, in its detail, the returned reason; with the prop absent, the rows for success, failure, denied and outside-the-folder show exactly today's words (FR-007).
-- [ ] T004 [P] Add failing tests in `packages/cowork-presentation/src/__tests__/focus-trap.test.tsx` (new): with the new options the hook wraps Tab and Shift+Tab, does not handle Escape and does not move the first focus; with no options it behaves as today.
-- [ ] T005 [P] Add failing tests in `packages/cowork-presentation/src/__tests__/decision-dialogs.test.tsx`: `ApprovalDialog` and `QuestionDialog` with `trapFocus` keep focus inside over twenty Tab and twenty Shift+Tab presses, Escape still denies in the approval dialog and still does what it does today in the question dialog, and the approval dialog still starts on the control named by `initialFocus`; without `trapFocus` both behave as today (FR-022).
-- [ ] T006 Add the optional prop `describeToolRow` to `packages/cowork-presentation/src/components/MessageList.tsx` and export its type from `packages/cowork-presentation/src/index.ts`. Rerun T003.
-- [ ] T007 Add the options to `packages/cowork-presentation/src/hooks/useFocusTrap.ts`, defaults unchanged. Rerun T004.
-- [ ] T008 Add the optional prop `trapFocus` to `packages/cowork-presentation/src/components/ApprovalDialog.tsx` and `packages/cowork-presentation/src/components/QuestionDialog.tsx`. Rerun T005.
-- [ ] T009 Run `npm test -w @loopplane/web` and `npm run typecheck -w @loopplane/web` with no test file of `apps/web` changed; `git diff --stat -- apps/web packages/cowork-presentation/src/vocabulary.ts` must be empty (FR-007, SC-008).
+- [x] T003 [P] Add failing tests in `packages/cowork-presentation/src/__tests__/tool-rows.test.tsx`: with `describeToolRow` passed, a tool row shows the returned label and, in its detail, the returned reason; with the prop absent, the rows for success, failure, denied and outside-the-folder show exactly today's words (FR-007).
+- [x] T004 [P] Add failing tests in `packages/cowork-presentation/src/__tests__/focus-trap.test.tsx` (new): with the new options the hook wraps Tab and Shift+Tab, does not handle Escape and does not move the first focus; with no options it behaves as today.
+- [x] T005 [P] Add failing tests in `packages/cowork-presentation/src/__tests__/decision-dialogs.test.tsx`: `ApprovalDialog` and `QuestionDialog` with `trapFocus` keep focus inside over twenty Tab and twenty Shift+Tab presses, Escape still denies in the approval dialog and still does what it does today in the question dialog, and the approval dialog still starts on the control named by `initialFocus`; without `trapFocus` both behave as today (FR-022).
+- [x] T006 Add the optional prop `describeToolRow` to `packages/cowork-presentation/src/components/MessageList.tsx` and export its type from `packages/cowork-presentation/src/index.ts`. Rerun T003.
+- [x] T007 Add the options to `packages/cowork-presentation/src/hooks/useFocusTrap.ts`, defaults unchanged. Rerun T004.
+- [x] T008 Add the optional prop `trapFocus` to `packages/cowork-presentation/src/components/ApprovalDialog.tsx` and `packages/cowork-presentation/src/components/QuestionDialog.tsx`. Rerun T005.
+- [x] T009 Run `npm test -w @loopplane/web` and `npm run typecheck -w @loopplane/web` with no test file of `apps/web` changed; `git diff --stat -- apps/web packages/cowork-presentation/src/vocabulary.ts` must be empty (FR-007, SC-008).
 
 ## Phase 3: User Story 1 — Know what happened in each tool step (P1)
 

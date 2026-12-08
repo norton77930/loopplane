@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { dismissOnEscape, focusElement, restoreFocus } from "../focus";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useTranslation } from "../i18n/i18n";
 
 export type QuestionDialogProps = {
@@ -22,7 +23,15 @@ export type QuestionDialogProps = {
   onStopRun?: () => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
+  /**
+   * Keep Tab and Shift+Tab inside the dialog. Default false, so a host that does not
+   * ask is unchanged. Escape still closes and the first focus is still the first answer control.
+   */
+  trapFocus?: boolean;
 };
+
+const KEEP_OWN_ESCAPE_AND_FOCUS = { handleEscape: false, moveFocusOnOpen: false } as const;
+const NO_CLOSE = () => undefined;
 
 /** Transport-neutral question dialog with keyboard dismissal and focus return. */
 export function QuestionDialog({
@@ -34,7 +43,10 @@ export function QuestionDialog({
   onStopRun,
   returnFocus,
   fallbackFocus,
+  trapFocus = false,
 }: QuestionDialogProps) {
+  // Focus is restored by `close` and `submit`, and Escape and the first focus stay with this dialog.
+  const trapRef = useFocusTrap<HTMLFormElement>(NO_CLOSE, trapFocus, false, KEEP_OWN_ESCAPE_AND_FOCUS);
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -76,6 +88,7 @@ export function QuestionDialog({
         role="dialog"
         aria-modal="true"
         aria-label={t("question.label")}
+        ref={trapRef}
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import { dismissOnEscape, focusElement, restoreFocus } from "../focus";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useTranslation } from "../i18n/i18n";
 import { describeToolInput } from "../toolInput";
 import { toolConsequence } from "../vocabulary";
@@ -36,7 +37,15 @@ export type ApprovalDialogProps = {
   onStopRun?: () => void;
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
+  /**
+   * Keep Tab and Shift+Tab inside the dialog. Default false, so a host that does not
+   * ask is unchanged. Escape still denies and `initialFocus` still names the first focus.
+   */
+  trapFocus?: boolean;
 };
+
+const KEEP_OWN_ESCAPE_AND_FOCUS = { handleEscape: false, moveFocusOnOpen: false } as const;
+const NO_CLOSE = () => undefined;
 
 function OmittedNote({ count }: { count: number }) {
   const { t } = useTranslation();
@@ -57,7 +66,10 @@ export function ApprovalDialog({
   onStopRun,
   returnFocus,
   fallbackFocus,
+  trapFocus = false,
 }: ApprovalDialogProps) {
+  // Focus is restored by `decide`, and Escape and the first focus stay with this dialog.
+  const trapRef = useFocusTrap<HTMLDivElement>(NO_CLOSE, trapFocus, false, KEEP_OWN_ESCAPE_AND_FOCUS);
   const allowRef = useRef<HTMLButtonElement>(null);
   const denyRef = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
@@ -82,6 +94,7 @@ export function ApprovalDialog({
         role="dialog"
         aria-modal="true"
         aria-label={t("approval.label")}
+        ref={trapRef}
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           dismissOnEscape(event, () => onDecide({ allow: false }), returnFocus, fallbackFocus);
