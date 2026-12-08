@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-08
 **Branch**: `096-desktop-tools-polish` (parent `main` at `0c52fcc`)
-**Status**: Implemented. Not Verified. Local branch, not pushed.
+**Status**: Verified 2026-12-09 on the maintainer's approval. Merged into `main` with pull request #19 (merge commit `3ee8bcf`, 2026-12-08).
 
 ## Behavior in this tree
 
@@ -32,6 +32,15 @@
 | `dda9fcb` | fix: refusal reason as the desktop rules write it, shown once per row (096) |
 
 The commit that adds this file also replaces user-path fixtures in three desktop test files with neutral paths, which the public-safety scan requires.
+
+## After the first push
+
+Two commits followed CI findings on the pull request:
+
+- `bb7611f`: the gate "Verified specs untouched" failed because the branch had added `workspace.probe` to two contract files of unit 078, which is Verified. Both files were restored; the 096 contract is the record of the request.
+- `35fe87d`: `test_a_check_past_its_deadline_is_absent_and_is_not_started_again` failed once on Ubuntu. The test assumed that the probe which reports a folder present had started a new directory test; when the released test returns while that probe waits for the other folder, its answer is reported instead. The behaviour is as intended and only the test changed. With the test's return delayed 15 ms the old assertion failed 12 of 15 runs and the new one 0 of 25.
+
+On `35fe87d` every CI run passed on Ubuntu and Windows (CI, desktop, web).
 
 ## Machine evidence
 
