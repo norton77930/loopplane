@@ -15,6 +15,7 @@ import { initTheme, toggleTheme, type Theme } from "@loopplane/cowork-presentati
 import { useMemo, useState } from "react";
 
 import { DESKTOP_LOCALES, useTranslation } from "../i18n";
+import { WorkspaceName, workspaceDisplayName } from "../workspaceName";
 
 import type {
   ProjectView,
@@ -39,6 +40,8 @@ export type SessionSidebarProps = {
   onBindWorkspace: () => void;
   onRelinkWorkspace: (workspaceId: string) => void;
   onSelectWorkspace: (workspaceId: string | null) => void;
+  /** Takes the folder out of LoopPlane only; omitted hosts get no Remove button. */
+  onRemove?: (workspaceId: string) => void;
   /** Footer actions; omitted hosts simply get no button. */
   onOpenSettings?: () => void;
   onOpenBackup?: () => void;
@@ -71,6 +74,7 @@ export function SessionSidebar({
   onBindWorkspace,
   onRelinkWorkspace,
   onSelectWorkspace,
+  onRemove,
   onOpenSettings,
   onOpenBackup,
 }: SessionSidebarProps) {
@@ -229,7 +233,13 @@ export function SessionSidebar({
         <details className="sidebar-workspaces">
           <summary>
             <span className="workspace-current">
-              {selectedWorkspace ? `⌂ ${selectedWorkspace.label}` : t("sidebar.noFolder")}
+              {selectedWorkspace ? (
+                <>
+                  ⌂ <WorkspaceName label={selectedWorkspace.label} />
+                </>
+              ) : (
+                t("sidebar.noFolder")
+              )}
             </span>
             {selectedWorkspace && (
               <span className="availability">
@@ -251,7 +261,7 @@ export function SessionSidebar({
                   disabled={busy}
                   onClick={() => onSelectWorkspace(workspace.id)}
                 >
-                  {workspace.label}
+                  <WorkspaceName label={workspace.label} />
                   <span className="availability">
                     {" "}
                     ({availabilityLabel(workspace.availability)})
@@ -264,6 +274,18 @@ export function SessionSidebar({
                     onClick={() => onRelinkWorkspace(workspace.id)}
                   >
                     {t("sidebar.relink")}
+                  </button>
+                )}
+                {onRemove && (
+                  <button
+                    type="button"
+                    aria-label={t("sidebar.removeFolderLabel", {
+                      name: workspaceDisplayName(workspace.label, t).full,
+                    })}
+                    disabled={busy}
+                    onClick={() => onRemove(workspace.id)}
+                  >
+                    {t("sidebar.removeFolder")}
                   </button>
                 )}
               </li>

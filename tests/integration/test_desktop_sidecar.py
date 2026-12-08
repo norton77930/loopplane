@@ -3487,3 +3487,182 @@ async def test_the_next_submit_completes_within_two_seconds_of_a_cancel_with_a_d
         )
     assert max(gaps) <= 2.0, _summary(gaps)
     print(f"cancel to the next submit completing: {_summary(gaps)}")
+
+
+# --- 096: removing a folder while a run that uses it is in flight ---
+
+
+async def test_a_workspace_remove_sent_while_the_submit_runs_waits_for_the_run(
+    tmp_path: Path,
+) -> None:
+    """096 FR-013, research R4: through the connection loop a remove is not one
+    of the requests answered beside a submit, so it is read in order and
+    answered only after the run ends; it then removes the reference. The window
+    disables Remove during a run, so this is what a stray request would meet."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+    sent_at: list[float] = []
+    answered_while_parked: list[bool] = []
+
+    def subscription() -> str:
+        return _result(frames, "open")["subscription_id"]
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    def send_remove() -> dict:
+        sent_at.append(time.monotonic())
+        return {"mutation_id": "m4", "workspace_id": workspace_id()}
+
+    def parked_long_enough(_frames: list[dict]) -> bool:
+        return bool(sent_at) and time.monotonic() - sent_at[0] >= 0.3
+
+    def answer_the_dialog() -> dict:
+        answered_while_parked.append(any(f.get("id") == "remove" for f in frames))
+        return {
+            "mutation_id": "m5",
+            "subscription_id": subscription(),
+            "request_id": _request_id(frames, "approval-requested"),
+            "allow": False,
+        }
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {"mutation_id": "m2", "workspace_id": workspace_id()},
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": subscription(),
+                    "prompt": "Write out.txt",
+                },
+            ),
+            (
+                "remove",
+                "workspace.remove",
+                send_remove,
+                _requested("approval-requested"),
+            ),
+            (
+                "answer",
+                "interaction.answerApproval",
+                answer_the_dialog,
+                parked_long_enough,
+            ),
+            ("listed", "workspace.list", {}),
+        ],
+        deadline=10,
+    )
+
+    assert answered_while_parked == [False]
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert _answered_before(frames, "run", "remove")
+    assert _result(frames, "remove") == {
+        "removed": True,
+        "workspace_id": workspace_id(),
+    }
+    assert _result(frames, "listed") == {"workspaces": []}
+    assert list(folder.iterdir()) == []
+
+
+async def test_a_workspace_remove_that_meets_a_running_submit_is_refused_busy(
+    tmp_path: Path,
+) -> None:
+    """096 FR-013, research R4: the run holds the profile lease for as long as it
+    is in flight, so a remove that reaches the method then is refused busy and
+    the reference stays listed. After the run ends the same request removes it."""
+
+    import anyio
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+    dispatcher = rig.dispatcher
+    try:
+        await _rpc_call(dispatcher, 0, "initialize", _initialize_params())
+        bound = await _rpc_call(
+            dispatcher,
+            1,
+            "workspace.bind",
+            {"mutation_id": "m1", "path": str(folder)},
+        )
+        workspace_id = bound["result"]["workspace"]["id"]
+        opened = await _rpc_call(
+            dispatcher,
+            2,
+            "session.createInteractive",
+            {"mutation_id": "m2", "workspace_id": workspace_id},
+        )
+        subscription_id = opened["result"]["subscription_id"]
+        run: dict = {}
+
+        async def submit() -> None:
+            run.update(
+                await _rpc_call(
+                    dispatcher,
+                    3,
+                    "interaction.submit",
+                    {
+                        "mutation_id": "m3",
+                        "subscription_id": subscription_id,
+                        "prompt": "Write out.txt",
+                    },
+                )
+            )
+
+        remove_params = {"mutation_id": "m4", "workspace_id": workspace_id}
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(submit)
+                while not _events(frames, "approval-requested"):
+                    await anyio.sleep(0.01)
+
+                refused = await _rpc_call(
+                    dispatcher, 4, "workspace.remove", remove_params
+                )
+                listed = await _rpc_call(dispatcher, 5, "workspace.list", {})
+
+                await _rpc_call(
+                    dispatcher,
+                    6,
+                    "interaction.answerApproval",
+                    {
+                        "mutation_id": "m5",
+                        "subscription_id": subscription_id,
+                        "request_id": _request_id(frames, "approval-requested"),
+                        "allow": False,
+                    },
+                )
+
+            retried = await _rpc_call(dispatcher, 7, "workspace.remove", remove_params)
+            after = await _rpc_call(dispatcher, 8, "workspace.list", {})
+    finally:
+        await dispatcher.aclose()
+        rig.owner.release()
+
+    assert refused["error"]["data"]["category"] == "busy"
+    assert [w["id"] for w in listed["result"]["workspaces"]] == [workspace_id]
+    assert run["result"]["termination_reason"] == "natural-completion"
+    assert retried["result"] == {"removed": True, "workspace_id": workspace_id}
+    assert after["result"] == {"workspaces": []}
+    assert list(folder.iterdir()) == []

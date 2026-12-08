@@ -1419,3 +1419,224 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
     expect(cancel).not.toHaveBeenCalled();
   });
 });
+
+describe("Remove a bound folder (096 US2, T022)", () => {
+  const inUse = { id: "w1", label: "loopplane", availability: "available", actions: [] };
+  const other = { id: "w2", label: "other-repo", availability: "available", actions: [] };
+  const NOTICE_EN =
+    "The folder “loopplane” was removed from LoopPlane. Its files were not changed.";
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  /** A sidecar whose folder list follows removals and binds, as the real one does. */
+  function withFolders(initial = [inUse, other]) {
+    let current = [...initial];
+    const removeWorkspace = vi.fn(async (id: string) => {
+      current = current.filter((folder) => folder.id !== id);
+      return { removed: true, workspace_id: id };
+    });
+    const chooseAndBindWorkspace = vi.fn(async () => {
+      const fresh = { id: "w3", label: "fresh", availability: "available", actions: [] };
+      current = [...current, fresh];
+      return { workspace: fresh };
+    });
+    const revalidateWorkspace = vi.fn(async () => ({}));
+    const run = vi.fn(async function* (_prompt: string, _options: { workspaceId?: string } = {}) {
+      yield { type: "assistant-output-increment", payload: { text: "plain reply", turn_index: 0 } } as RawEvent;
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } } as RawEvent;
+    });
+    const transport = stubTransport([], {
+      run,
+      listWorkspaces: async () => current.map((folder) => ({ ...folder })),
+      removeWorkspace,
+      chooseAndBindWorkspace,
+      revalidateWorkspace,
+    } as never);
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    return { removeWorkspace, chooseAndBindWorkspace, revalidateWorkspace, run };
+  }
+
+  async function bound(name = "loopplane") {
+    await waitFor(() =>
+      expect(screen.getByText(`⌂ ${name}`, { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+  }
+
+  function send(text: string) {
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: text } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+  }
+
+  it("clears the selection, shows the no-folder line and the notice, and picks no other folder", async () => {
+    const { removeWorkspace } = withFolders();
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+
+    expect(await screen.findByTestId("no-folder-line")).toBeInTheDocument();
+    expect(removeWorkspace).toHaveBeenCalledWith("w1");
+    expect(screen.getByTestId("folder-removed-notice")).toHaveTextContent(NOTICE_EN);
+    expect(
+      screen.getByText("No folder bound", { selector: ".session-context-item" }),
+    ).toBeInTheDocument();
+    // The list was refreshed after the removal and still holds the other ready
+    // folder, which is shown but not selected.
+    expect(screen.queryByRole("button", { name: "Remove folder loopplane" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove folder other-repo" })).toBeInTheDocument();
+    expect(screen.queryByText("⌂ other-repo", { selector: ".session-context-item" })).toBeNull();
+  });
+
+  it("sends the next message without a folder: one run request, no retry, no check", async () => {
+    const { run, revalidateWorkspace } = withFolders();
+    await bound();
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+    await screen.findByTestId("no-folder-line");
+
+    send("hello");
+
+    await waitFor(() => expect(screen.getByText("plain reply")).toBeInTheDocument());
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![1]!.workspaceId).toBeUndefined();
+    expect(revalidateWorkspace).not.toHaveBeenCalled();
+    // The refresh at the end of the run did not pick the other folder either.
+    expect(screen.getByTestId("no-folder-line")).toBeInTheDocument();
+    expect(screen.queryByText("⌂ other-repo", { selector: ".session-context-item" })).toBeNull();
+  });
+
+  it("keeps the selection and file tools on when a folder not in use is removed", async () => {
+    const { run, removeWorkspace } = withFolders();
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder other-repo" }));
+
+    await waitFor(() => expect(removeWorkspace).toHaveBeenCalledWith("w2"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Remove folder other-repo" })).toBeNull(),
+    );
+    expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument();
+    expect(screen.queryByTestId("no-folder-line")).toBeNull();
+    expect(screen.getByTestId("folder-removed-notice")).toHaveTextContent(
+      "The folder “other-repo” was removed from LoopPlane. Its files were not changed.",
+    );
+
+    send("hello");
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(run.mock.calls[0]![1]!.workspaceId).toBe("w1");
+  });
+
+  it("picks a folder automatically again once the person selects one", async () => {
+    withFolders();
+    await bound();
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+    await screen.findByTestId("no-folder-line");
+
+    fireEvent.click(screen.getByRole("button", { name: /^other-repo/ }));
+
+    await bound("other-repo");
+    expect(screen.queryByTestId("no-folder-line")).toBeNull();
+    expect(screen.queryByTestId("folder-removed-notice")).toBeNull();
+  });
+
+  it("picks a folder automatically again once the person binds one", async () => {
+    const { chooseAndBindWorkspace } = withFolders();
+    await bound();
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+    await screen.findByTestId("no-folder-line");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Bind a folder…" })[0]!);
+
+    await waitFor(() => expect(chooseAndBindWorkspace).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("no-folder-line")).toBeNull());
+  });
+
+  it("shows the notice and the Remove name in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    withFolders();
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "移除資料夾 loopplane" }));
+
+    expect(await screen.findByTestId("folder-removed-notice")).toHaveTextContent(
+      "已從 LoopPlane 移除資料夾「loopplane」，裡面的檔案都沒有變動。",
+    );
+    expect(screen.getByTestId("no-folder-line")).toHaveTextContent(
+      "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+    );
+  });
+
+  it("leaves everything as it was when the sidecar refuses the removal", async () => {
+    const { removeWorkspace } = withFolders();
+    removeWorkspace.mockRejectedValueOnce(new Error("desktop.error.busy"));
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+
+    await waitFor(() => expect(removeWorkspace).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument();
+    expect(screen.queryByTestId("no-folder-line")).toBeNull();
+    expect(screen.queryByTestId("folder-removed-notice")).toBeNull();
+  });
+});
+
+describe("Folder names in the window (096 US3, T029)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function showing(label: string, locale: "en" | "zh-TW") {
+    localStorage.setItem("loopplane-locale", locale);
+    render(
+      <DesktopI18nProvider>
+        <App
+          transport={stubTransport([], {
+            listWorkspaces: async () => [{ id: "w1", label, availability: "available", actions: [] }],
+          } as never)}
+        />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  it.each(["en", "zh-TW"] as const)(
+    "names the folder in the header, the sidebar summary and the folder list (%s)",
+    async (locale) => {
+      showing("notes-demo", locale);
+
+      await waitFor(() =>
+        expect(screen.getByText("⌂ notes-demo", { selector: ".session-context-item" })).toBeInTheDocument(),
+      );
+      expect(document.querySelector(".workspace-current")?.textContent).toBe("⌂ notes-demo");
+      expect(screen.getByTestId("workspace-list").textContent).toContain("notes-demo");
+    },
+  );
+
+  it.each([
+    ["en", "Workspace"],
+    ["zh-TW", "工作區"],
+  ] as const)("shows the stored generic label in the window's language (%s)", async (locale, shown) => {
+    showing("Workspace", locale);
+
+    await waitFor(() =>
+      expect(screen.getByText(`⌂ ${shown}`, { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+    expect(document.querySelector(".workspace-current")?.textContent).toBe(`⌂ ${shown}`);
+    expect(screen.getByTestId("workspace-list").textContent).toContain(shown);
+  });
+
+  it("shortens a long name in the header and keeps the whole of it as title and for assistive technology", async () => {
+    const long = "a-very-long-folder-name-that-would-not-fit-in-the-sidebar-at-all";
+    showing(long, "en");
+
+    await waitFor(() => expect(document.querySelector(".session-context-item [title]")).not.toBeNull());
+    const header = document.querySelector(".session-context-item")!;
+    expect(header.querySelector("[aria-hidden='true']")!.textContent).toMatch(/…$/);
+    expect(header.querySelector("[aria-hidden='true']")!.textContent!.length).toBeLessThan(long.length);
+    expect(header.querySelector("[title]")!.getAttribute("title")).toBe(long);
+    expect(header.textContent).toContain(long);
+  });
+});

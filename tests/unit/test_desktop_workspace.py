@@ -558,3 +558,40 @@ async def test_probe_request_needs_no_mutation_id_and_ignores_the_lease(
         "workspaces": [{"id": ref["id"], "present": True}]
     }
     assert lease.owner == owner
+
+
+# --- 096: Remove takes the reference out and touches nothing in the folder ---
+
+
+def test_remove_leaves_every_file_of_the_folder_untouched(tmp_path: Path) -> None:
+    """096 FR-009: same bytes and modification time for each file, and the
+    folder, its sub-folder and an empty folder are all still there."""
+
+    state, store, _ = _two_folders(tmp_path)
+    target = tmp_path / "project"
+    (target / "src" / "deep").mkdir(parents=True)
+    (target / "empty").mkdir()
+    (target / "notes.txt").write_text("first\r\nsecond\n", encoding="utf-8")
+    (target / "src" / "main.py").write_bytes(b"print('\xc3\xa9')\n")
+    (target / "src" / "deep" / "data.bin").write_bytes(bytes(range(256)))
+    ref = store.bind(target, label="project")
+    other = store.bind(tmp_path / "first")
+    files = sorted(p for p in target.rglob("*") if p.is_file())
+    before = {p: _fingerprint(p) for p in files}
+    folders = sorted(p for p in target.rglob("*") if p.is_dir())
+
+    store.remove(ref["id"])
+
+    assert target.is_dir()
+    assert sorted(p for p in target.rglob("*") if p.is_file()) == files
+    assert sorted(p for p in target.rglob("*") if p.is_dir()) == folders
+    assert {p: _fingerprint(p) for p in files} == before
+    # The reference is gone from the list, the profile and the private bindings;
+    # the other folder's reference stays.
+    assert [r["id"] for r in store.list()] == [other["id"]]
+    bindings = (state.root / "device-private" / "workspace-bindings.json").read_text(
+        encoding="utf-8"
+    )
+    assert ref["id"] not in bindings
+    assert ref["id"] not in state.portable_path().read_text(encoding="utf-8")
+    assert other["id"] in bindings

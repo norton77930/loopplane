@@ -52,6 +52,8 @@ const en: Record<string, string> = {
   "sidebar.noFolder": "No folder bound",
   "sidebar.bindFolder": "Bind a folder…",
   "sidebar.relink": "Relink…",
+  "sidebar.removeFolder": "Remove",
+  "sidebar.removeFolderLabel": "Remove folder {name}",
   "sidebar.noWorkspaces": "No workspaces bound",
   "sidebar.settings": "Settings",
   "sidebar.backup": "Backup and restore",
@@ -66,6 +68,10 @@ const en: Record<string, string> = {
   "workspace.ready": "Ready",
   "workspace.moved": "Folder moved",
   "workspace.missing": "Folder missing",
+  // The name shown for a folder stored with the generic label (spec 096 FR-016).
+  "workspace.genericLabel": "Workspace",
+  "workspace.removedNotice":
+    "The folder “{folder}” was removed from LoopPlane. Its files were not changed.",
 
   "header.newSession": "New session",
   "status.ready": "Ready",
@@ -363,6 +369,8 @@ const zhTW: Record<string, string> = {
   "sidebar.noFolder": "尚未綁定資料夾",
   "sidebar.bindFolder": "綁定資料夾…",
   "sidebar.relink": "重新連結…",
+  "sidebar.removeFolder": "移除",
+  "sidebar.removeFolderLabel": "移除資料夾 {name}",
   "sidebar.noWorkspaces": "尚未綁定工作區",
   "sidebar.settings": "設定",
   "sidebar.backup": "備份與還原",
@@ -377,6 +385,8 @@ const zhTW: Record<string, string> = {
   "workspace.ready": "可用",
   "workspace.moved": "資料夾已移動",
   "workspace.missing": "找不到資料夾",
+  "workspace.genericLabel": "工作區",
+  "workspace.removedNotice": "已從 LoopPlane 移除資料夾「{folder}」，裡面的檔案都沒有變動。",
 
   "header.newSession": "新工作階段",
   "status.ready": "就緒",
