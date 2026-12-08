@@ -686,7 +686,8 @@ def test_a_check_past_its_deadline_is_absent_and_is_not_started_again(
     """Review I1: a directory test that does not return (an offline share) is
     reported absent at the deadline. Later probes reuse that one test instead of
     starting another thread for the same folder; the other folder is tested
-    each time. Once the test returns, the next probe tests the folder again."""
+    each time. Once the test has returned, a later probe tests the folder
+    again."""
 
     _, store, folders = _two_folders(tmp_path)
     slow, quick = (store.bind(folder)["id"] for folder in folders)
@@ -702,7 +703,13 @@ def test_a_check_past_its_deadline_is_absent_and_is_not_started_again(
     assert checks.count(folders[1]) == 3
     checks.release.set()
     assert _until_present(store, 0)[0] == {"id": slow, "present": True}
-    assert checks.count(folders[0]) == 2
+    # That answer is the first test's when it returns while the probe is still
+    # waiting for the other folder, and a second test's otherwise. Either way
+    # the test that gave it has returned, so the next answer needs a new one.
+    answered_after = checks.count(folders[0])
+    assert answered_after in (1, 2)
+    assert _until_present(store, 0)[0] == {"id": slow, "present": True}
+    assert checks.count(folders[0]) > answered_after
 
 
 def test_no_new_check_starts_while_too_many_are_past_their_deadline(
