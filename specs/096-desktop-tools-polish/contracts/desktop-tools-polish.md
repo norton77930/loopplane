@@ -26,11 +26,14 @@
 | Parameters | `{}`. No mutation id. |
 | Result | `{ "workspaces": [ { "id": string, "present": boolean } ] }`, one entry per folder reference, in list order. |
 | `present` | true when the reference is not `relink_required`, its binding belongs to this profile and its path is a directory at the time of the call. |
-| Lease | none taken and none required. It answers beside a running submit and while a restore reservation holds the lease. |
+| Time limit | The disk check of each folder runs off the request loop with a limit of one second. A folder whose check has not returned by then is reported `present: false`; the next call tests it again once that check has returned. |
+| Known limit | `present` does not include the use-time check that a folder overlaps the profile directory. Such a folder reads `present: true` until `workspace.revalidate` marks it `relink_required` before a run. |
+| Lease | none taken and none required. It answers beside a running submit, also when it is read just before that submit starts, and while a restore reservation holds the lease. |
 | When it waits | While `backup.create` or `restore.commit` is running it is answered when that request returns, like `workspace.list`. A backup runs without yielding, so no request is read during it; during a restore commit the profile generation is being switched, and a read beside it could see half of each. |
 | Writes | none: neither the profile nor the private bindings. |
 | Privacy | no path, no label. |
-| Errors | only the general ones every request has. A folder that cannot be read is `present: false`, not an error. |
+| Errors | only the general ones every request has. A folder that is gone or is no longer a directory is `present: false`, not an error. A directory that exists but whose contents cannot be listed still reads `present: true`. |
+| Protocol | The exact match of the method set at initialize is the compatibility gate; the protocol minor stays 0, as for the methods added after 078. |
 
 It is added to every list that pins the desktop method names and as one
 additive row in the 078 request contract.

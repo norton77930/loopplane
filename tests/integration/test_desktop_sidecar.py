@@ -2065,6 +2065,70 @@ async def test_serve_rpc_keeps_driving_the_run_when_a_frame_beside_it_fails() ->
     assert [frame["id"] for frame in frames] == ["run"]
 
 
+async def test_a_probe_read_behind_a_queued_submit_still_waits_for_restore_commit() -> (
+    None
+):
+    """Review I2 (096 contract, "When it waits"): a probe read after a submit
+    the lane has not started yet waits for that submit, so it cannot run beside
+    a ``restore.commit`` still ahead of the submit; once the submit starts, the
+    probe answers beside it rather than after the run."""
+
+    import anyio
+
+    log: list[str] = []
+    commit_may_end = anyio.Event()
+    probe_answered = anyio.Event()
+
+    class _Dispatcher:
+        async def handle_frame(self, raw: str) -> list[dict]:
+            msg = json.loads(raw)
+            method = msg["method"]
+            log.append(f"{method} start")
+            if method == "restore.commit":
+                await commit_may_end.wait()
+            elif method == "interaction.submit":
+                await probe_answered.wait()  # the run lasts until the probe answers
+            elif method == "workspace.probe":
+                probe_answered.set()
+            log.append(f"{method} end")
+            return [{"jsonrpc": "2.0", "id": msg["id"], "result": {}}]
+
+    lines = iter(
+        [
+            ("commit", "restore.commit"),
+            ("run", "interaction.submit"),
+            ("probe", "workspace.probe"),
+        ]
+    )
+    frames: list[dict] = []
+
+    async def read_line() -> str | None:
+        line = next(lines, None)
+        if line is None:
+            # Every frame is read: a probe let in at once would have run by now.
+            await anyio.wait_all_tasks_blocked()
+            assert log == ["restore.commit start"]
+            commit_may_end.set()
+            return None
+        req_id, method = line
+        return json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": {}}
+        )
+
+    with anyio.fail_after(5):
+        await bridge.serve_rpc(_Dispatcher(), read_line, write_frame=frames.append)
+
+    assert log == [
+        "restore.commit start",
+        "restore.commit end",
+        "interaction.submit start",
+        "workspace.probe start",
+        "workspace.probe end",
+        "interaction.submit end",
+    ]
+    assert [frame["id"] for frame in frames] == ["commit", "probe", "run"]
+
+
 # --- 095: quitting while a run waits for the person ---
 
 
@@ -2880,6 +2944,113 @@ async def test_a_cancel_read_right_after_its_submit_ends_that_run(
     assert list(folder.iterdir()) == []
     assert _result(frames, "again")["termination_reason"] == "natural-completion"
     assert _reply_text(frames).endswith("follow-up reply")
+
+
+async def test_a_workspace_probe_read_right_after_its_submit_answers_beside_it(
+    tmp_path: Path,
+) -> None:
+    """Review I2 (096): a probe read before the lane starts the submit ahead of
+    it waits for that submit to start, then answers beside it, not when the
+    run ends. RED before the fix: the probe queues behind a run parked on an
+    approval and the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "done")
+    frames = rig.frames
+    sub = _sub(frames)
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            ("probe", "workspace.probe", {}, _now),
+            (
+                "answer",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": sub(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": False,
+                },
+                lambda f: _answered("probe")(f) and _requested("approval-requested")(f),
+            ),
+        ],
+        deadline=10,
+    )
+
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": True}]
+    }
+    assert _answered_before(frames, "probe", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+
+
+async def test_a_slow_folder_check_does_not_hold_up_a_cancel_beside_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review I1 (096): the probe's look at the disk runs off the event loop
+    with a deadline, so a folder on a share that answers slowly does not hold
+    up a cancel sent beside the same run; past the deadline it is reported
+    absent. RED before the fix: the cancel is answered only once the 3 s
+    check returns."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    answered_at: dict[object, float] = {}
+    sent_at: dict[str, float] = {}
+
+    def timed(write: Callable[[dict], None]) -> Callable[[dict], None]:
+        def write_frame(frame: dict) -> None:
+            answered_at.setdefault(frame.get("id"), time.monotonic())
+            write(frame)
+
+        return write_frame
+
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "done", wrap_writer=timed)
+    frames = rig.frames
+    sub = _sub(frames)
+    bound = str(folder.resolve())
+    slow = {"armed": False}
+    real_is_dir = Path.is_dir
+
+    def is_dir(self: Path, *args: object, **kwargs: object) -> bool:
+        if slow["armed"] and str(self) == bound:
+            slow["armed"] = False  # only the probe's check is slow
+            time.sleep(3)
+        return real_is_dir(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+
+    def arm() -> dict:
+        slow["armed"] = True
+        return {}
+
+    def cancel() -> dict:
+        sent_at["stop"] = time.monotonic()
+        return {"mutation_id": "m4", "subscription_id": sub()}
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            ("probe", "workspace.probe", arm, _requested("approval-requested")),
+            ("stop", "interaction.cancel", cancel, _now),
+        ],
+        deadline=15,
+    )
+
+    late = answered_at["stop"] - sent_at["stop"]
+    assert late < 2, f"cancel answered {late:.2f} s after it was sent"
+    assert _answered_before(frames, "stop", "probe")
+    assert _result(frames, "stop")["cancelled"] is True
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": False}]
+    }
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
 
 
 async def test_input_closing_while_a_release_waits_for_its_submit_tears_down(

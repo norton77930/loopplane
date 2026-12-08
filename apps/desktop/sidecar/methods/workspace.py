@@ -81,8 +81,9 @@ class WorkspaceMethods:
 
     async def probe(self, _params: dict[str, Any]) -> dict[str, Any]:
         # A read: no mutation id and no lease, so it answers while a run, a
-        # backup or a restore holds the lease (096 FR-019).
-        return {"workspaces": self._store.probe()}
+        # backup or a restore holds the lease (096 FR-019). The store reads both
+        # files before its first await; only the directory tests wait.
+        return {"workspaces": await self._store.probe()}
 
     async def bind(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation(params)

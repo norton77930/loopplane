@@ -56,6 +56,29 @@ describe("workspaceLabel", () => {
     expect(workspaceLabel("D:\\", ["D:"])).toBe("D: (2)");
   });
 
+  // The sidecar stores the label after Python's `str.strip()`, so the name is
+  // checked for use as it will be stored (review I3).
+  it("trims the last part before checking whether it is in use", () => {
+    expect(workspaceLabel("/b/notes ", [])).toBe("notes");
+    expect(workspaceLabel("/b/notes ", ["notes"])).toBe("notes (2)");
+    expect(workspaceLabel("C:\\b\\\tnotes\u3000\\", ["notes"])).toBe(
+      "notes (2)",
+    );
+  });
+
+  it("trims what Python's strip() trims, and nothing else", () => {
+    expect(workspaceLabel("/b/\x1fnotes\x85", [])).toBe("notes");
+    expect(workspaceLabel("/b/\ufeffnotes", [])).toBe("\ufeffnotes");
+  });
+
+  it("gives the generic name, numbered, for a whitespace-only last part", () => {
+    expect(workspaceLabel("/a/   ", [])).toBe("Workspace");
+    expect(workspaceLabel("/a/   ", ["Workspace"])).toBe("Workspace (2)");
+    expect(workspaceLabel("C:\\a\\ \\", ["Workspace", "Workspace (2)"])).toBe(
+      "Workspace (3)",
+    );
+  });
+
   it("never returns a path separator inside the label", () => {
     const paths = [
       "C:\\a\\b\\c",

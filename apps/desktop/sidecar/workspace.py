@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from pathlib import Path, PurePath
@@ -27,6 +28,7 @@ class WorkspaceStore:
     def __init__(self, state: ProfileState) -> None:
         self._state = state
         self._bindings_path = state.root / "device-private" / "workspace-bindings.json"
+        self._presence = _PresenceChecks()
 
     def list(self) -> list[dict[str, Any]]:
         data = self._state.load_portable()
@@ -35,12 +37,26 @@ class WorkspaceStore:
             return []
         return [_safe_ref(r) for r in refs if isinstance(r, dict)]
 
-    def probe(self) -> list[dict[str, Any]]:
+    async def probe(self) -> list[dict[str, Any]]:
         """Whether each reference's folder is there now, in list order (096).
 
         Reads only and takes no lease: nothing is written, not even the
         availability ``revalidate`` would store. Carries no path or label.
+        Both files and the profile id are read before the first await, so the
+        answer is consistent without a lease; only the directory tests wait,
+        off the event loop and each within a deadline (``_PresenceChecks``).
         """
+
+        targets = self._probe_targets()
+        present = await self._presence.present([path for _, path in targets])
+        return [
+            {"id": workspace_id, "present": is_there}
+            for (workspace_id, _), is_there in zip(targets, present, strict=True)
+        ]
+
+    def _probe_targets(self) -> list[tuple[str, str | None]]:
+        """Each reference's id with the path to test, or ``None`` when the
+        reference alone already says the folder is not usable."""
 
         data = _read_object(self._state.portable_path())
         refs = data.get("workspace_references")
@@ -48,27 +64,24 @@ class WorkspaceStore:
             return []
         bindings = _read_object(self._bindings_path)
         return [
-            {"id": str(r.get("id", "")), "present": self._present(r, bindings)}
+            (str(r.get("id", "")), self._bound_path(r, bindings))
             for r in refs
             if isinstance(r, dict)
         ]
 
-    def _present(self, ref: dict[str, Any], bindings: dict[str, Any]) -> bool:
+    def _bound_path(self, ref: dict[str, Any], bindings: dict[str, Any]) -> str | None:
         # The same order as ``resolve_path``: relink first, ignoring any binding.
         if ref.get("availability") == "relink_required":
-            return False
+            return None
         entry = bindings.get(str(ref.get("id", "")))
         if not isinstance(entry, dict):
-            return False
+            return None
         if entry.get("profile_id") not in (None, self._state.profile_id):
-            return False
+            return None
         path = entry.get("canonical_path")
         if not isinstance(path, str) or not path:
-            return False
-        try:
-            return Path(path).is_dir()
-        except (OSError, ValueError):
-            return False
+            return None
+        return path
 
     def bind(self, path: Path, *, label: str = "Workspace") -> dict[str, Any]:
         resolved = _validate_directory(path)
@@ -273,6 +286,102 @@ def _read_object(path: Path) -> dict[str, Any]:
         data = json.loads(raw)
         return data if isinstance(data, dict) else {}
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+# ``workspace.probe`` tests each bound folder in a thread of its own, because a
+# folder on an offline network share can take many seconds to answer, and the
+# probe is answered beside a running submit on the sidecar's only event loop.
+#
+# Deadline: a test that has not returned within 1 s counts as absent. The window
+# must show the result within 2 s of coming to the front (096 FR-019); 1 s
+# leaves room for the two file reads (up to 0.31 s of retries) and the round
+# trip through Electron. A local folder answers in well under a millisecond.
+_PRESENCE_DEADLINE_SECONDS = 1.0
+# How often a waiting probe looks at its tests. Polling, rather than having the
+# thread wake the event loop, keeps the thread free of any event-loop API.
+_PRESENCE_POLL_SECONDS = 0.01
+# A test that never returns keeps its thread until the process ends. There is at
+# most one test per path at a time, and once this many are past the deadline and
+# still running, no new test starts: a path with none running is reported absent
+# until one of them returns. So stuck threads number at most this many plus one
+# per path the probes test (in practice, one per bound folder).
+_MAX_OVERDUE_CHECKS = 16
+
+
+def _is_directory(path: str) -> bool:
+    try:
+        return Path(path).is_dir()
+    except (OSError, ValueError):
+        return False
+
+
+class _PresenceCheck:
+    """One directory test running in its own daemon thread."""
+
+    __slots__ = ("done", "present", "started_at")
+
+    def __init__(self, path: str) -> None:
+        self.started_at = time.monotonic()
+        self.present = False
+        self.done = threading.Event()  # set after ``present`` is written
+        threading.Thread(
+            target=self._run, args=(path,), name="workspace-probe", daemon=True
+        ).start()
+
+    def _run(self, path: str) -> None:
+        try:
+            self.present = _is_directory(path)
+        finally:
+            self.done.set()
+
+    def overdue(self, now: float) -> bool:
+        return now - self.started_at >= _PRESENCE_DEADLINE_SECONDS
+
+
+class _PresenceChecks:
+    """Directory tests for overlapping probes, shared per path.
+
+    A probe that arrives while a test of the same path is still running waits
+    for that test (for what is left of its deadline) instead of starting
+    another; a test that has finished is never reused by a later probe.
+    """
+
+    def __init__(self) -> None:
+        self._running: dict[str, _PresenceCheck] = {}
+
+    async def present(self, paths: list[str | None]) -> list[bool]:
+        import anyio
+
+        self._running = {
+            path: check
+            for path, check in self._running.items()
+            if not check.done.is_set()
+        }
+        checks = [self._check(path) if path else None for path in paths]
+        while any(
+            check is not None
+            and not check.done.is_set()
+            and not check.overdue(time.monotonic())
+            for check in checks
+        ):
+            await anyio.sleep(_PRESENCE_POLL_SECONDS)
+        return [
+            check is not None and check.done.is_set() and check.present
+            for check in checks
+        ]
+
+    def _check(self, path: str) -> _PresenceCheck | None:
+        check = self._running.get(path)
+        if check is not None and not check.done.is_set():
+            return check
+        now = time.monotonic()
+        overdue = sum(
+            not c.done.is_set() and c.overdue(now) for c in self._running.values()
+        )
+        if overdue >= _MAX_OVERDUE_CHECKS:
+            return None
+        check = self._running[path] = _PresenceCheck(path)
+        return check
 
 
 def _safe_ref(ref: dict[str, Any]) -> dict[str, Any]:

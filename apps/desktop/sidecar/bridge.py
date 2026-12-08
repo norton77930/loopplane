@@ -116,6 +116,25 @@ def _frame_route(raw: bytes | bytearray | str) -> tuple[str | None, str | None]:
     )
 
 
+# Requests answered beside a running ``interaction.submit`` instead of in order
+# behind it (see ``serve_rpc``). The first four belong to the run in flight; the
+# methods decide whether the frame is for that run. ``workspace.probe`` is here
+# for a different reason, which any later addition must meet as well: it never
+# touches the Host or a session, it reads only files that are replaced whole
+# (``os.replace``) and reads them before its first await, and it answers within
+# a bounded time (its disk check has a deadline) -- so running it beside the
+# run cannot change or stall the run (096).
+_BESIDE_SUBMIT = frozenset(
+    {
+        "interaction.cancel",
+        "interaction.answerApproval",
+        "interaction.answerQuestion",
+        "session.releaseInteractive",
+        "workspace.probe",
+    }
+)
+
+
 class _ReadSubmit:
     """An ``interaction.submit`` the reader has read and not yet seen answered.
 
@@ -165,19 +184,9 @@ async def serve_rpc(
     # nobody can answer any more, so it runs beside the submit, cancels that
     # run and waits for it to end (FR-016). The methods themselves decide
     # whether the frame belongs to the run in flight; one that does not is
-    # refused as it would be in order.
+    # refused as it would be in order. The window's ``workspace.probe`` poll
+    # must not wait for the run either (096); ``_BESIDE_SUBMIT`` lists them all.
     submit_running = False
-    beside_submit = frozenset(
-        {
-            "interaction.cancel",
-            "interaction.answerApproval",
-            "interaction.answerQuestion",
-            "session.releaseInteractive",
-            # A read that takes no lease and writes nothing: the window polls
-            # it for missing folders and must not wait for the run (096).
-            "workspace.probe",
-        }
-    )
     # A cancel or release is routed when it is read, which can be before the
     # lane has started the submit it is for: the lane may still be busy with an
     # earlier frame, or ``read_line`` may return the next line without
@@ -187,6 +196,11 @@ async def serve_rpc(
     # registers the run with no await in between (dispatcher to
     # ``InteractionMethods.submit`` up to ``run_active``), so the frame finds
     # the run in flight, or the submit already refused (095 FR-015, FR-016).
+    # A ``workspace.probe`` read in that window waits the same way, for the
+    # oldest submit read and not yet started, then answers beside it (096).
+    # It is not admitted at once: the lane may still be inside, or have queued,
+    # an earlier ``restore.commit`` or ``backup.create``, which a probe must
+    # wait for, and the submit can only start once those have returned.
     stops_run = frozenset({"interaction.cancel", "session.releaseInteractive"})
     read_submits: deque[_ReadSubmit] = deque()
     running_submit: _ReadSubmit | None = None
@@ -274,7 +288,14 @@ async def serve_rpc(
                     elif method in stops_run and (pending := submit_for(target)):
                         tasks.start_soon(answer_beside, raw, pending)
                         continue
-                    if submit_running and method in beside_submit:
+                    elif (
+                        method == "workspace.probe"
+                        and not submit_running
+                        and read_submits
+                    ):
+                        tasks.start_soon(answer_beside, raw, read_submits[0])
+                        continue
+                    if submit_running and method in _BESIDE_SUBMIT:
                         tasks.start_soon(answer_beside, raw)
                         continue
                     await send.send(raw)
