@@ -175,6 +175,24 @@ system directory chooser. A workspace reference records availability, so a relin
 missing directory degrades visibly instead of silently widening scope. The renderer never
 receives a filesystem path for a workspace it did not choose in that session.
 
+A new workspace is named after the last part of the chosen path (a drive root gives the
+drive, for example `D:`); when the name is in use it gets ` (2)`, ` (3)` and so on. The main
+process computes the name, so the path still never reaches the renderer. A workspace stored
+with the older generic name `Workspace` is shown as `Workspace` or `工作區`.
+
+Each workspace row in the sidebar has a **Remove** control, disabled while a run is in
+progress. Removing a workspace forgets it in LoopPlane and does not touch its files. When
+the removed workspace was the one in use, file tools turn off until a workspace is selected
+or bound.
+
+While the window is visible it checks every eight seconds, and when it returns to the front,
+whether each bound directory is still there, and shows one that is gone as missing without
+a message being sent. The check is the read-only request `workspace.probe`: it takes no
+lease, writes nothing, returns only an id and a present flag per workspace, and gives each
+directory one second to answer. It is answered beside a running turn; while a backup or a
+restore commit runs it waits for that request to return. `workspace.revalidate` is still
+what decides, before a run, whether a workspace may be used.
+
 ## Backup, disclosure, and recovery
 
 `backup.describe` returns the disclosure before anything is written: the archive is

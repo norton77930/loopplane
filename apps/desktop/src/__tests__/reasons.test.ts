@@ -48,7 +48,7 @@ describe("reason translation (096 T011, research R2)", () => {
   it.each([
     ["spaces", "notes/my plan v2.txt"],
     ["non-ASCII letters", "筆記/été café.txt"],
-    ["a drive prefix", "C:\\Users\\me\\My Documents\\a.txt"],
+    ["a drive prefix", "C:\\data\\My Documents\\a.txt"],
     ["a replacement pattern", "docs/$&-$1-$$.txt"],
     ["a colon and brackets", "a:b/[x] (1).txt"],
   ])("keeps a path with %s unchanged", (_label, path) => {

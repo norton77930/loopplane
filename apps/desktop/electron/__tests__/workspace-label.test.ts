@@ -8,21 +8,21 @@ import { workspaceLabel } from "../workspace-label";
 
 describe("workspaceLabel", () => {
   it("uses the last part of a Windows path", () => {
-    expect(workspaceLabel("C:\\Users\\someone\\notes-demo", [])).toBe(
+    expect(workspaceLabel("C:\\work\\notes-demo", [])).toBe(
       "notes-demo",
     );
   });
 
   it("uses the last part of a POSIX path", () => {
-    expect(workspaceLabel("/home/someone/notes-demo", [])).toBe("notes-demo");
+    expect(workspaceLabel("/srv/work/notes-demo", [])).toBe("notes-demo");
   });
 
   it("ignores a trailing separator of either style", () => {
-    expect(workspaceLabel("C:\\Users\\someone\\notes-demo\\", [])).toBe(
+    expect(workspaceLabel("C:\\work\\notes-demo\\", [])).toBe(
       "notes-demo",
     );
-    expect(workspaceLabel("/home/someone/notes-demo/", [])).toBe("notes-demo");
-    expect(workspaceLabel("/home/someone/notes-demo//", [])).toBe(
+    expect(workspaceLabel("/srv/work/notes-demo/", [])).toBe("notes-demo");
+    expect(workspaceLabel("/srv/work/notes-demo//", [])).toBe(
       "notes-demo",
     );
   });

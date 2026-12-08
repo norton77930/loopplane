@@ -180,7 +180,7 @@ describe("workspace IPC handlers", () => {
       ...TRUSTED_HANDLER_OPTIONS,
       ipcMain,
       rpc,
-      chooseDirectory: async () => "/home/someone/notes-demo",
+      chooseDirectory: async () => "/srv/work/notes-demo",
     });
     const sender = createIpcSenderFrom(
       createWebContentsDouble({ url: "file:///app/dist/index.html" }),
@@ -207,7 +207,7 @@ describe("workspace IPC handlers", () => {
       "workspace.bind",
     );
     expect(bindReq.params.label).toBe("notes-demo (2)");
-    expect(bindReq.params.path).toBe("/home/someone/notes-demo");
+    expect(bindReq.params.path).toBe("/srv/work/notes-demo");
     child.emitStdout(
       JSON.stringify({
         jsonrpc: "2.0",

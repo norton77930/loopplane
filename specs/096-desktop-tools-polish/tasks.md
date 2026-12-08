@@ -47,7 +47,7 @@
 - [x] T022 [US2] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx`: removing the folder in use clears the selection, shows the no-folder line and the notice, and a later list refresh does not select another ready folder; the next submit sends no workspace id, makes exactly one run request and no retry; removing a folder not in use keeps the selection; selecting or binding a folder afterwards turns the automatic pick back on (FR-010 to FR-012, SC-004).
 - [x] T023 [US2] Add the Remove control and the `onRemove` prop to `apps/desktop/src/components/SessionSidebar.tsx`. Rerun T019.
 - [x] T024 [US2] In `apps/desktop/src/App.tsx`, add the remove handler (calls `removeWorkspace` from `apps/desktop/src/sidecar.ts`), the in-memory "do not pick another folder" flag used by `refreshLists`, and the notice; add the Remove label, its accessible name and the notice sentence in both languages to `apps/desktop/src/i18n.tsx`. Rerun T022.
-- [ ] T025 [US2] Add a `remove-folder` scenario to `.claude/acceptance/tools/desktop_capture.mjs` that records the folder's file list and hashes before and after, timestamps the click and the first frame that shows the no-folder line (within one second, SC-003), and repeats "remove the folder in use, then send a message" ten times, counting run requests and failed attempts (SC-004); capture quickstart scenarios 4, 5 and 6.
+- [x] T025 [US2] Add a `remove-folder` scenario to `.claude/acceptance/tools/desktop_capture.mjs` that records the folder's file list and hashes before and after, timestamps the click and the first frame that shows the no-folder line (within one second, SC-003), and repeats "remove the folder in use, then send a message" ten times, counting run requests and failed attempts (SC-004); capture quickstart scenarios 4, 5 and 6.
 
 **Checkpoint**: desktop Vitest and typecheck green; T020 and T021 green.
 
@@ -61,7 +61,7 @@
 - [x] T028 [US3] Create `apps/desktop/electron/workspace-label.ts` and use it in the bind handler of `apps/desktop/electron/ipc-handlers.ts`. Rerun T026 and T027.
 - [x] T029 [US3] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx` and `apps/desktop/src/__tests__/sessions.test.tsx`: a reference labelled `notes-demo` shows that name in the three places in both languages; a reference labelled `Workspace` shows `Workspace` in English and `工作區` in Traditional Chinese; a long name is shortened on screen and its full text is available as the title and to assistive technology (FR-016, FR-017).
 - [x] T030 [US3] Add `workspace.genericLabel` to `apps/desktop/src/i18n.tsx` and one helper that turns a stored label into the shown name; use it in `apps/desktop/src/App.tsx` and `apps/desktop/src/components/SessionSidebar.tsx`. Rerun T029.
-- [ ] T031 [US3] Add a `folder-names` scenario to `.claude/acceptance/tools/desktop_capture.mjs` (two folders with the same name from two places); capture quickstart scenario 1.
+- [x] T031 [US3] Add a `folder-names` scenario to `.claude/acceptance/tools/desktop_capture.mjs` (two folders with the same name from two places); capture quickstart scenario 1.
 
 **Checkpoint**: desktop Vitest and typecheck green; `tests/unit/test_desktop_backup.py` and `tests/integration/test_desktop_restore.py` unchanged and green with a named folder in the profile.
 
@@ -76,7 +76,7 @@
 - [x] T044 [US4] Review gate: `code-reviewer` and `architecture-reviewer` on the diff of T033 and T043 (a request added to an exposed interface; no lease by design; answered during a submit). Record dispositions; fix Important findings before T035.
 - [x] T034 [US4] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx` with fake timers: the window probes every eight seconds while visible and once on focus or on becoming visible, and not while hidden; a `present: false` entry shows that folder as unavailable with no submit made; `present: true` restores the stored availability; a folder removed while a probe is in flight does not come back; several folders missing at once are all shown; when the folder in use is missing the composer line says it cannot be used (FR-018 to FR-020, spec Edge Cases).
 - [x] T035 [US4] Add the probe schedule to `apps/desktop/src/App.tsx`. Rerun T034.
-- [ ] T036 [US4] Add a `folder-gone` scenario to `.claude/acceptance/tools/desktop_capture.mjs` that renames the folder on disk and timestamps the change and the first frame that shows it; run it ten times in the foreground and ten times with the window brought back to the front; capture quickstart scenario 7 (SC-006).
+- [x] T036 [US4] Add a `folder-gone` scenario to `.claude/acceptance/tools/desktop_capture.mjs` that renames the folder on disk and timestamps the change and the first frame that shows it; run it ten times in the foreground and ten times with the window brought back to the front; capture quickstart scenario 7 (SC-006).
 
 **Checkpoint**: the suites of T032 and T033 green; desktop Vitest, typecheck and build green.
 
@@ -87,13 +87,13 @@
 
 - [x] T037 [US5] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx`: a question with three options renders one-choice controls, choosing a second clears the first, and the hint says to choose one in both languages; a question with one option still uses a one-choice control; in the open question dialog and the open approval dialog, twenty Tab and twenty Shift+Tab presses keep focus inside; Escape and Stop run behave as before (FR-021, FR-022, SC-007).
 - [x] T038 [US5] In `apps/desktop/src/App.tsx`, pass `multiple={false}` to the question dialog and `trapFocus` to both dialogs; add the hint in both languages to `apps/desktop/src/i18n.tsx` if the shared one does not say "choose one". Rerun T037.
-- [ ] T039 [US5] Add a `dialogs` scenario to `.claude/acceptance/tools/desktop_capture.mjs` that logs the focused control after each key press; capture quickstart scenario 8.
+- [x] T039 [US5] Add a `dialogs` scenario to `.claude/acceptance/tools/desktop_capture.mjs` that logs the focused control after each key press; capture quickstart scenario 8.
 
 ## Phase 8: Acceptance and close
 
-- [ ] T040 Run the planned final verification once on the finished tree: `npm run typecheck -w @loopplane/desktop`, `npm test -w @loopplane/desktop`, `npm test -w @loopplane/web`, `npm run build -w @loopplane/desktop`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` with a short `--basetemp`. Confirm `git diff --stat main -- apps/web src/loopplane packages/cowork-presentation/src/vocabulary.ts` is empty (FR-007, FR-025, SC-008).
-- [ ] T041 Have the captured evidence of every `live` gate judged against the spec and U1 to U4, then write the acceptance report as a page under `.claude/acceptance/` with, per state, before and after, the verdict per gate, the result per usability statement and the states nobody captured.
-- [ ] T042 Update `docs/loopplane-agent-board.md`, `CHANGELOG.md` under Unreleased and `docs/desktop-gui.md` (the Remove control, folder names, the availability check and the new request); write `specs/096-desktop-tools-polish/implementation-evidence.md`.
+- [x] T040 Run the planned final verification once on the finished tree: `npm run typecheck -w @loopplane/desktop`, `npm test -w @loopplane/desktop`, `npm test -w @loopplane/web`, `npm run build -w @loopplane/desktop`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy`, `uv run pytest` with a short `--basetemp`. Confirm `git diff --stat main -- apps/web src/loopplane packages/cowork-presentation/src/vocabulary.ts` is empty (FR-007, FR-025, SC-008).
+- [x] T041 Have the captured evidence of every `live` gate judged against the spec and U1 to U4, then write the acceptance report as a page under `.claude/acceptance/` with, per state, before and after, the verdict per gate, the result per usability statement and the states nobody captured.
+- [x] T042 Update `docs/loopplane-agent-board.md`, `CHANGELOG.md` under Unreleased and `docs/desktop-gui.md` (the Remove control, folder names, the availability check and the new request); write `specs/096-desktop-tools-polish/implementation-evidence.md`.
 
 ## Dependencies
 

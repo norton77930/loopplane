@@ -604,12 +604,12 @@ git history) — not invented.
 
 | Field | Value |
 | ----- | ----- |
-| Active unit | **096-desktop-tools-polish** — Specified 2026-12-05. |
+| Active unit | **096-desktop-tools-polish** — Specified 2026-12-05, implemented locally 2026-12-08. |
 | Active feature directory | `specs/096-desktop-tools-polish`, from `.specify/feature.json`. |
 | Current branch | `main`. Units 085–090 merged with PR #10, the repo-wide defect sweep with PR #6, and units 091–094 with the web UI fixes with PR #7 (2026-12-04). Unit 095 merged with PR #13 (2026-12-05). |
-| Current Spec Kit step | Plan is recorded for 096 (`plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`), and the maintainer ruled research R5 on 2026-12-08: one read-only request, `workspace.probe`. Tasks are recorded (`tasks.md`). Analyze and implement have not started. |
+| Current Spec Kit step | 096 is implemented on the local branch `096-desktop-tools-polish` (2026-12-08), not pushed and not Verified. Evidence is in `specs/096-desktop-tools-polish/implementation-evidence.md`. One live check is open: a reopened conversation shows no transcript in the desktop window, so the outcome words after reopening cannot be observed. |
 | Depends on | 095 (Verified). |
-| Next command | Analyze for 096, then implement. Live-turn migration stays off this board until a maintainer promotes it. |
+| Next command | Maintainer rules on reopening for 096 (accept as a known limit with a later unit, or load past conversations in 096), then push and review. Live-turn migration stays off this board until a maintainer promotes it. |
 | Stop condition status | 096 changes no event, checkpoint, gateway stage order, extra, sidecar default or runtime wording, and the web app is unchanged. It adds one read-only desktop request method, `workspace.probe`, which the maintainer approved on 2026-12-08 by rewording FR-024; no existing request changes. |
 
 ---
