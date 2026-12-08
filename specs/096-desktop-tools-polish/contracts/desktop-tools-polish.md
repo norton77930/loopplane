@@ -35,8 +35,9 @@
 | Errors | only the general ones every request has. A folder that is gone or is no longer a directory is `present: false`, not an error. A directory that exists but whose contents cannot be listed still reads `present: true`. |
 | Protocol | The exact match of the method set at initialize is the compatibility gate; the protocol minor stays 0, as for the methods added after 078. |
 
-It is added to every list that pins the desktop method names and as one
-additive row in the 078 request contract.
+It is added to every list in the code and tests that pins the desktop method
+names. The 078 request contract is closed (078 is Verified) and is not edited:
+this table is the record of the request, and it adds to the 078 method set.
 
 ## Shared package: additive, opt-in surface
 

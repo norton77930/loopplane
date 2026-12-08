@@ -92,7 +92,6 @@ interface LoopPlaneDesktop {
     chooseAndRelink(workspaceId: WorkspaceId): Promise<WorkspaceReference | null>;
     remove(workspaceId: WorkspaceId, confirmation: Confirmation): Promise<void>;
     revalidate(workspaceId: WorkspaceId): Promise<WorkspaceReference>;
-    probe(): Promise<Array<{ id: WorkspaceId; present: boolean }>>;
   };
   backup: {
     describe(): Promise<BackupDisclosure>;

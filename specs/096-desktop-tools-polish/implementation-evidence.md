@@ -84,4 +84,4 @@ Compared with a capture of the 095 code: Escape and Stop run act as before in bo
 - Escape on the question dialog closes it and leaves the run waiting with no way to answer. The 095 code does the same.
 - `workspace.remove` sent while a run is in progress is not refused by the sidecar; it waits and then removes. The disabled control is the only guard.
 - Six runtime reason forms have no translation and show in English.
-- The 078 request contract still says a workspace needs "all five `workspace.*` methods"; there are six now. The line was left as it is because it may describe an enforced rule.
+- The 078 request contract is closed because 078 is Verified, so its method list and its "all five `workspace.*` methods" line do not mention `workspace.probe`. The 096 contract is the record of the new request.
