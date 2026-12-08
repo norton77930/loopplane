@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -80,6 +81,76 @@ _INTEGRITY_FAILED_ERROR = {
         "messageKey": "backup.error.integrity_failed",
     },
 }
+
+
+_HEX = "0" * 32
+# The deepest file a restored run writes below tmp_path: an offloaded artifact's
+# metadata in the restored generation of the destination profile.
+_DEEPEST_ARTIFACT_PATH = (
+    "destination-profile",
+    "generation-storage",
+    f"restore-{_HEX}",
+    _HEX,
+    "artifacts",
+    f"{_HEX}.meta.json",
+)
+_PROBE_DIRECTORY = "p" * len(_DEEPEST_ARTIFACT_PATH[0])
+
+
+def artifact_path_room_problem(root: Path) -> str | None:
+    """Why the deepest artifact path cannot be created below root, or None.
+
+    Windows without long-path support refuses a path of 260 characters or more
+    with FileNotFoundError, which reads like a missing directory.
+    """
+
+    # The probe directory stands in for the profile directory, at the same length.
+    probe_root = root / _PROBE_DIRECTORY
+    probe = probe_root.joinpath(*_DEEPEST_ARTIFACT_PATH[1:])
+    try:
+        probe.parent.mkdir(parents=True)
+        probe.write_text("", encoding="utf-8")
+    except OSError as error:
+        return (
+            f"the pytest temporary path is too long for this test: a "
+            f"{len(str(probe))}-character artifact path below {root} cannot be "
+            f"created ({type(error).__name__}). Rerun with a shorter --basetemp."
+        )
+    finally:
+        shutil.rmtree(probe_root, ignore_errors=True)
+    return None
+
+
+@pytest.fixture
+def artifact_path_room(tmp_path: Path) -> None:
+    problem = artifact_path_room_problem(tmp_path)
+    if problem:
+        pytest.fail(problem)
+
+
+def test_a_root_too_deep_for_artifact_paths_is_reported(tmp_path: Path) -> None:
+    if sys.platform != "win32":
+        pytest.skip("the 260-character path limit is a Windows limit")
+    # Deep enough that the artifact path passes 260 characters from any drive
+    # root, shallow enough that the directory itself can still be created.
+    deep = tmp_path / ("d" * 60) / ("d" * 60)
+    try:
+        deep.mkdir(parents=True)
+    except OSError:
+        pytest.skip("the temporary path of this run is itself too long")
+    problem = artifact_path_room_problem(deep)
+    if problem is None:
+        pytest.skip("long paths are enabled on this machine")
+    assert "shorter --basetemp" in problem
+
+
+def test_a_short_root_has_room_for_artifact_paths(tmp_path: Path) -> None:
+    short = tmp_path / "r"
+    short.mkdir()
+    if len(str(short.joinpath(*_DEEPEST_ARTIFACT_PATH))) >= 260:
+        pytest.skip("the temporary path of this run is itself too long")
+    assert artifact_path_room_problem(short) is None
+    assert not (short / _PROBE_DIRECTORY).exists()
 
 
 async def _rpc(dispatcher: object, request_id: int, method: str, params: dict) -> dict:
@@ -1367,6 +1438,7 @@ async def test_restored_project_session_delete_remains_startable(
         restarted.release()
 
 
+@pytest.mark.usefixtures("artifact_path_room")
 async def test_post_effect_session_delete_error_keeps_authority_consistent(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1535,6 +1607,7 @@ async def test_post_effect_session_delete_error_keeps_authority_consistent(
         restarted.release()
 
 
+@pytest.mark.usefixtures("artifact_path_room")
 async def test_artifact_rollback_failure_does_not_restore_project_membership(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1758,6 +1831,7 @@ async def test_restored_runtime_project_assignment_remains_startable(
         second_owner.release()
 
 
+@pytest.mark.usefixtures("artifact_path_room")
 async def test_restored_runtime_artifact_mutation_remains_startable(
     tmp_path: Path,
 ) -> None:
@@ -1840,6 +1914,7 @@ async def test_restored_runtime_artifact_mutation_remains_startable(
         second_owner.release()
 
 
+@pytest.mark.usefixtures("artifact_path_room")
 async def test_unsafe_artifact_delete_preserves_checkpoint_authority(
     tmp_path: Path,
 ) -> None:
@@ -1940,6 +2015,7 @@ async def test_unsafe_artifact_delete_preserves_checkpoint_authority(
         second_owner.release()
 
 
+@pytest.mark.usefixtures("artifact_path_room")
 async def test_artifact_tree_is_detached_before_checkpoint_delete(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
