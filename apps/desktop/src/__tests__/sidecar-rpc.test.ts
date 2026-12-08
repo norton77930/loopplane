@@ -79,6 +79,7 @@ const REQUIRED_METHODS = [
   "workspace.relink",
   "workspace.remove",
   "workspace.revalidate",
+  "workspace.probe",
   "backup.describe",
   "backup.create",
   "restore.validate",
@@ -343,6 +344,30 @@ describe("SidecarRpcClient", () => {
         id: request.id,
         result: initializeResult({
           methods: REQUIRED_METHODS.filter((method) => method !== "backup.create"),
+        }),
+      }),
+    );
+
+    await expect(startP).rejects.toMatchObject({
+      public: { category: "incompatible_protocol" },
+    });
+    expect(client.connectionState).toBe("failed");
+  });
+
+  it("rejects a sidecar that does not offer workspace.probe (096)", async () => {
+    const child = createChildProcessDouble();
+    const client = new SidecarRpcClient({ child });
+    const startP = client.start();
+    await Promise.resolve();
+    const request = JSON.parse(child.written.at(-1)!.trim()) as { id: string };
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: initializeResult({
+          methods: REQUIRED_METHODS.filter(
+            (method) => method !== "workspace.probe",
+          ),
         }),
       }),
     );

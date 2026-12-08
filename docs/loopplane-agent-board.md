@@ -604,13 +604,13 @@ git history) — not invented.
 
 | Field | Value |
 | ----- | ----- |
-| Active unit | **095-desktop-workspace-tools** — **Verified** 2026-12-05. |
-| Active feature directory | `specs/095-desktop-workspace-tools`, from `.specify/feature.json`. |
+| Active unit | **096-desktop-tools-polish** — Specified 2026-12-05, implemented locally 2026-12-08. |
+| Active feature directory | `specs/096-desktop-tools-polish`, from `.specify/feature.json`. |
 | Current branch | `main`. Units 085–090 merged with PR #10, the repo-wide defect sweep with PR #6, and units 091–094 with the web UI fixes with PR #7 (2026-12-04). Unit 095 merged with PR #13 (2026-12-05). |
-| Current Spec Kit step | Specify, plan, tasks, analyze and implement are recorded for 095. Live acceptance and the planned final verification (T044) passed on the final tree. Quickstart scenario 10 passed with a real provider. |
-| Depends on | 078, 083 (Verified); ADR 0023. |
-| Next command | 095 is Verified. The next unit, such as a polish unit for the 095 follow-ups, opens on maintainer direction. Live-turn migration stays off this board until a maintainer promotes it. |
-| Stop condition status | ADR 0023 Accepted. Opt-in `RuntimeConfig.workspace_tools` (default `None`); no event, checkpoint, desktop request method, gateway stage order, extra, or existing-default change. |
+| Current Spec Kit step | 096 is implemented on the local branch `096-desktop-tools-polish` (2026-12-08), not pushed and not Verified. Evidence is in `specs/096-desktop-tools-polish/implementation-evidence.md`. The maintainer ruled on 2026-12-08 that the outcome words after reopening are a known limit of 096: the desktop window does not load a past conversation, and that is left to a later unit. |
+| Depends on | 095 (Verified). |
+| Next command | Maintainer approves push, pull request and merge for 096. A later unit loads past conversations in the desktop window. Live-turn migration stays off this board until a maintainer promotes it. |
+| Stop condition status | 096 changes no event, checkpoint, gateway stage order, extra, sidecar default or runtime wording, and the web app is unchanged. It adds one read-only desktop request method, `workspace.probe`, which the maintainer approved on 2026-12-08 by rewording FR-024; no existing request changes. |
 
 ---
 

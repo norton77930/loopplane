@@ -620,6 +620,7 @@ def test_entrypoint_negotiates_before_profile_bootstrap(tmp_path: Path) -> None:
         "system.status",
         "workspace.bind",
         "workspace.list",
+        "workspace.probe",
         "workspace.relink",
         "workspace.remove",
         "workspace.revalidate",
@@ -788,6 +789,7 @@ async def test_rpc_session_list_star_and_project_workspace(tmp_path: Path) -> No
         "system.status",
         "workspace.bind",
         "workspace.list",
+        "workspace.probe",
         "workspace.relink",
         "workspace.remove",
         "workspace.revalidate",
@@ -1902,6 +1904,127 @@ async def test_a_question_answer_sent_while_the_submit_runs_reaches_that_run(
     assert "teal" in repr(rig.model.requests[-1].context)
 
 
+async def test_a_workspace_probe_sent_while_the_submit_runs_is_answered(
+    tmp_path: Path,
+) -> None:
+    """096 FR-018: the probe is not queued behind a submit parked on a dialog.
+    RED before the fix: the probe waits for the run, so the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+
+    def subscription() -> str:
+        return _result(frames, "open")["subscription_id"]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": subscription(),
+                    "prompt": "Write out.txt",
+                },
+            ),
+            (
+                "probe",
+                "workspace.probe",
+                {},
+                _requested("approval-requested"),
+            ),
+            (
+                "answer",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": subscription(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": False,
+                },
+                lambda frames: any(frame.get("id") == "probe" for frame in frames),
+            ),
+        ],
+        deadline=10,
+    )
+
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": True}]
+    }
+    assert _answered_before(frames, "probe", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+
+
+@pytest.mark.parametrize("owner", ["backup", "restore"])
+async def test_a_workspace_probe_answers_while_another_owner_holds_the_lease(
+    tmp_path: Path, owner: str
+) -> None:
+    """096 FR-019: no mutation id, no lease. Holding the lease as a restore
+    reservation does between ``restore.validate`` and its commit or cancel,
+    a revalidate is refused busy while the probe still answers."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+
+    def hold_the_lease() -> dict:
+        rig.owner.mutation_lease.acquire(owner, "reservation")
+        return {}
+
+    def move_folder_away() -> dict:
+        folder.rename(tmp_path / "away")
+        return {}
+
+    def move_folder_back() -> dict:
+        (tmp_path / "away").rename(folder)
+        return {}
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            ("held", "workspace.probe", hold_the_lease),
+            ("gone", "workspace.probe", move_folder_away),
+            ("back", "workspace.probe", move_folder_back),
+            (
+                "revalidate",
+                "workspace.revalidate",
+                lambda: {"mutation_id": "m2", "workspace_id": workspace_id()},
+            ),
+        ],
+    )
+
+    for req_id, present in (("held", True), ("gone", False), ("back", True)):
+        assert _result(frames, req_id) == {
+            "workspaces": [{"id": workspace_id(), "present": present}]
+        }
+    assert _error(frames, "revalidate")["error"]["data"]["category"] == "busy"
+    assert rig.owner.mutation_lease.held_by(owner, "reservation")
+
+
 async def test_serve_rpc_keeps_driving_the_run_when_a_frame_beside_it_fails() -> None:
     """095 T026: a frame handled beside the submit fails on its own; the loop
     still answers the submit and ends when input closes."""
@@ -1940,6 +2063,70 @@ async def test_serve_rpc_keeps_driving_the_run_when_a_frame_beside_it_fails() ->
         await bridge.serve_rpc(_Dispatcher(), read_line, write_frame=frames.append)
 
     assert [frame["id"] for frame in frames] == ["run"]
+
+
+async def test_a_probe_read_behind_a_queued_submit_still_waits_for_restore_commit() -> (
+    None
+):
+    """Review I2 (096 contract, "When it waits"): a probe read after a submit
+    the lane has not started yet waits for that submit, so it cannot run beside
+    a ``restore.commit`` still ahead of the submit; once the submit starts, the
+    probe answers beside it rather than after the run."""
+
+    import anyio
+
+    log: list[str] = []
+    commit_may_end = anyio.Event()
+    probe_answered = anyio.Event()
+
+    class _Dispatcher:
+        async def handle_frame(self, raw: str) -> list[dict]:
+            msg = json.loads(raw)
+            method = msg["method"]
+            log.append(f"{method} start")
+            if method == "restore.commit":
+                await commit_may_end.wait()
+            elif method == "interaction.submit":
+                await probe_answered.wait()  # the run lasts until the probe answers
+            elif method == "workspace.probe":
+                probe_answered.set()
+            log.append(f"{method} end")
+            return [{"jsonrpc": "2.0", "id": msg["id"], "result": {}}]
+
+    lines = iter(
+        [
+            ("commit", "restore.commit"),
+            ("run", "interaction.submit"),
+            ("probe", "workspace.probe"),
+        ]
+    )
+    frames: list[dict] = []
+
+    async def read_line() -> str | None:
+        line = next(lines, None)
+        if line is None:
+            # Every frame is read: a probe let in at once would have run by now.
+            await anyio.wait_all_tasks_blocked()
+            assert log == ["restore.commit start"]
+            commit_may_end.set()
+            return None
+        req_id, method = line
+        return json.dumps(
+            {"jsonrpc": "2.0", "id": req_id, "method": method, "params": {}}
+        )
+
+    with anyio.fail_after(5):
+        await bridge.serve_rpc(_Dispatcher(), read_line, write_frame=frames.append)
+
+    assert log == [
+        "restore.commit start",
+        "restore.commit end",
+        "interaction.submit start",
+        "workspace.probe start",
+        "workspace.probe end",
+        "interaction.submit end",
+    ]
+    assert [frame["id"] for frame in frames] == ["commit", "probe", "run"]
 
 
 # --- 095: quitting while a run waits for the person ---
@@ -2759,6 +2946,113 @@ async def test_a_cancel_read_right_after_its_submit_ends_that_run(
     assert _reply_text(frames).endswith("follow-up reply")
 
 
+async def test_a_workspace_probe_read_right_after_its_submit_answers_beside_it(
+    tmp_path: Path,
+) -> None:
+    """Review I2 (096): a probe read before the lane starts the submit ahead of
+    it waits for that submit to start, then answers beside it, not when the
+    run ends. RED before the fix: the probe queues behind a run parked on an
+    approval and the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "done")
+    frames = rig.frames
+    sub = _sub(frames)
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            ("probe", "workspace.probe", {}, _now),
+            (
+                "answer",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": sub(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": False,
+                },
+                lambda f: _answered("probe")(f) and _requested("approval-requested")(f),
+            ),
+        ],
+        deadline=10,
+    )
+
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": True}]
+    }
+    assert _answered_before(frames, "probe", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+
+
+async def test_a_slow_folder_check_does_not_hold_up_a_cancel_beside_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review I1 (096): the probe's look at the disk runs off the event loop
+    with a deadline, so a folder on a share that answers slowly does not hold
+    up a cancel sent beside the same run; past the deadline it is reported
+    absent. RED before the fix: the cancel is answered only once the 3 s
+    check returns."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    answered_at: dict[object, float] = {}
+    sent_at: dict[str, float] = {}
+
+    def timed(write: Callable[[dict], None]) -> Callable[[dict], None]:
+        def write_frame(frame: dict) -> None:
+            answered_at.setdefault(frame.get("id"), time.monotonic())
+            write(frame)
+
+        return write_frame
+
+    rig = _desktop_rig(tmp_path, _WRITE_OUT, "done", wrap_writer=timed)
+    frames = rig.frames
+    sub = _sub(frames)
+    bound = str(folder.resolve())
+    slow = {"armed": False}
+    real_is_dir = Path.is_dir
+
+    def is_dir(self: Path, *args: object, **kwargs: object) -> bool:
+        if slow["armed"] and str(self) == bound:
+            slow["armed"] = False  # only the probe's check is slow
+            time.sleep(3)
+        return real_is_dir(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+
+    def arm() -> dict:
+        slow["armed"] = True
+        return {}
+
+    def cancel() -> dict:
+        sent_at["stop"] = time.monotonic()
+        return {"mutation_id": "m4", "subscription_id": sub()}
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write out.txt"),
+            ("probe", "workspace.probe", arm, _requested("approval-requested")),
+            ("stop", "interaction.cancel", cancel, _now),
+        ],
+        deadline=15,
+    )
+
+    late = answered_at["stop"] - sent_at["stop"]
+    assert late < 2, f"cancel answered {late:.2f} s after it was sent"
+    assert _answered_before(frames, "stop", "probe")
+    assert _result(frames, "stop")["cancelled"] is True
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": False}]
+    }
+    assert _result(frames, "run")["termination_reason"] == "cancelled"
+
+
 async def test_input_closing_while_a_release_waits_for_its_submit_tears_down(
     tmp_path: Path,
 ) -> None:
@@ -3364,3 +3658,182 @@ async def test_the_next_submit_completes_within_two_seconds_of_a_cancel_with_a_d
         )
     assert max(gaps) <= 2.0, _summary(gaps)
     print(f"cancel to the next submit completing: {_summary(gaps)}")
+
+
+# --- 096: removing a folder while a run that uses it is in flight ---
+
+
+async def test_a_workspace_remove_sent_while_the_submit_runs_waits_for_the_run(
+    tmp_path: Path,
+) -> None:
+    """096 FR-013, research R4: through the connection loop a remove is not one
+    of the requests answered beside a submit, so it is read in order and
+    answered only after the run ends; it then removes the reference. The window
+    disables Remove during a run, so this is what a stray request would meet."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+    sent_at: list[float] = []
+    answered_while_parked: list[bool] = []
+
+    def subscription() -> str:
+        return _result(frames, "open")["subscription_id"]
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    def send_remove() -> dict:
+        sent_at.append(time.monotonic())
+        return {"mutation_id": "m4", "workspace_id": workspace_id()}
+
+    def parked_long_enough(_frames: list[dict]) -> bool:
+        return bool(sent_at) and time.monotonic() - sent_at[0] >= 0.3
+
+    def answer_the_dialog() -> dict:
+        answered_while_parked.append(any(f.get("id") == "remove" for f in frames))
+        return {
+            "mutation_id": "m5",
+            "subscription_id": subscription(),
+            "request_id": _request_id(frames, "approval-requested"),
+            "allow": False,
+        }
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {"mutation_id": "m2", "workspace_id": workspace_id()},
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": subscription(),
+                    "prompt": "Write out.txt",
+                },
+            ),
+            (
+                "remove",
+                "workspace.remove",
+                send_remove,
+                _requested("approval-requested"),
+            ),
+            (
+                "answer",
+                "interaction.answerApproval",
+                answer_the_dialog,
+                parked_long_enough,
+            ),
+            ("listed", "workspace.list", {}),
+        ],
+        deadline=10,
+    )
+
+    assert answered_while_parked == [False]
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert _answered_before(frames, "run", "remove")
+    assert _result(frames, "remove") == {
+        "removed": True,
+        "workspace_id": workspace_id(),
+    }
+    assert _result(frames, "listed") == {"workspaces": []}
+    assert list(folder.iterdir()) == []
+
+
+async def test_a_workspace_remove_that_meets_a_running_submit_is_refused_busy(
+    tmp_path: Path,
+) -> None:
+    """096 FR-013, research R4: the run holds the profile lease for as long as it
+    is in flight, so a remove that reaches the method then is refused busy and
+    the reference stays listed. After the run ends the same request removes it."""
+
+    import anyio
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+    dispatcher = rig.dispatcher
+    try:
+        await _rpc_call(dispatcher, 0, "initialize", _initialize_params())
+        bound = await _rpc_call(
+            dispatcher,
+            1,
+            "workspace.bind",
+            {"mutation_id": "m1", "path": str(folder)},
+        )
+        workspace_id = bound["result"]["workspace"]["id"]
+        opened = await _rpc_call(
+            dispatcher,
+            2,
+            "session.createInteractive",
+            {"mutation_id": "m2", "workspace_id": workspace_id},
+        )
+        subscription_id = opened["result"]["subscription_id"]
+        run: dict = {}
+
+        async def submit() -> None:
+            run.update(
+                await _rpc_call(
+                    dispatcher,
+                    3,
+                    "interaction.submit",
+                    {
+                        "mutation_id": "m3",
+                        "subscription_id": subscription_id,
+                        "prompt": "Write out.txt",
+                    },
+                )
+            )
+
+        remove_params = {"mutation_id": "m4", "workspace_id": workspace_id}
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(submit)
+                while not _events(frames, "approval-requested"):
+                    await anyio.sleep(0.01)
+
+                refused = await _rpc_call(
+                    dispatcher, 4, "workspace.remove", remove_params
+                )
+                listed = await _rpc_call(dispatcher, 5, "workspace.list", {})
+
+                await _rpc_call(
+                    dispatcher,
+                    6,
+                    "interaction.answerApproval",
+                    {
+                        "mutation_id": "m5",
+                        "subscription_id": subscription_id,
+                        "request_id": _request_id(frames, "approval-requested"),
+                        "allow": False,
+                    },
+                )
+
+            retried = await _rpc_call(dispatcher, 7, "workspace.remove", remove_params)
+            after = await _rpc_call(dispatcher, 8, "workspace.list", {})
+    finally:
+        await dispatcher.aclose()
+        rig.owner.release()
+
+    assert refused["error"]["data"]["category"] == "busy"
+    assert [w["id"] for w in listed["result"]["workspaces"]] == [workspace_id]
+    assert run["result"]["termination_reason"] == "natural-completion"
+    assert retried["result"] == {"removed": True, "workspace_id": workspace_id}
+    assert after["result"] == {"workspaces": []}
+    assert list(folder.iterdir()) == []

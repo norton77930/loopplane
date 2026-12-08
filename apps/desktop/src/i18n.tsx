@@ -52,6 +52,8 @@ const en: Record<string, string> = {
   "sidebar.noFolder": "No folder bound",
   "sidebar.bindFolder": "Bind a folder…",
   "sidebar.relink": "Relink…",
+  "sidebar.removeFolder": "Remove",
+  "sidebar.removeFolderLabel": "Remove folder {name}",
   "sidebar.noWorkspaces": "No workspaces bound",
   "sidebar.settings": "Settings",
   "sidebar.backup": "Backup and restore",
@@ -66,6 +68,10 @@ const en: Record<string, string> = {
   "workspace.ready": "Ready",
   "workspace.moved": "Folder moved",
   "workspace.missing": "Folder missing",
+  // The name shown for a folder stored with the generic label (spec 096 FR-016).
+  "workspace.genericLabel": "Workspace",
+  "workspace.removedNotice":
+    "The folder “{folder}” was removed from LoopPlane. Its files were not changed.",
 
   "header.newSession": "New session",
   "status.ready": "Ready",
@@ -79,6 +85,12 @@ const en: Record<string, string> = {
   "composer.placeholder": "Message LoopPlane…",
   "composer.send": "Send",
   "composer.toolsOff": "File tools are off. Bind a folder so I can read and change the files in it.",
+  // The five outcome words of a tool step row (spec 096 FR-001).
+  "tool.outcome.completed": "Completed",
+  "tool.outcome.refusedByYou": "Refused by you",
+  "tool.outcome.refusedOutside": "Refused: outside the folder",
+  "tool.outcome.failed": "Failed",
+  "tool.outcome.cancelled": "Cancelled",
   "composer.bindFolder": "Bind a folder",
   "composer.folderUnavailable":
     "The folder “{folder}” can no longer be used, so file tools are off. Relink it to turn them back on.",
@@ -357,6 +369,8 @@ const zhTW: Record<string, string> = {
   "sidebar.noFolder": "尚未綁定資料夾",
   "sidebar.bindFolder": "綁定資料夾…",
   "sidebar.relink": "重新連結…",
+  "sidebar.removeFolder": "移除",
+  "sidebar.removeFolderLabel": "移除資料夾 {name}",
   "sidebar.noWorkspaces": "尚未綁定工作區",
   "sidebar.settings": "設定",
   "sidebar.backup": "備份與還原",
@@ -371,6 +385,8 @@ const zhTW: Record<string, string> = {
   "workspace.ready": "可用",
   "workspace.moved": "資料夾已移動",
   "workspace.missing": "找不到資料夾",
+  "workspace.genericLabel": "工作區",
+  "workspace.removedNotice": "已從 LoopPlane 移除資料夾「{folder}」，裡面的檔案都沒有變動。",
 
   "header.newSession": "新工作階段",
   "status.ready": "就緒",
@@ -384,6 +400,12 @@ const zhTW: Record<string, string> = {
   "composer.placeholder": "傳訊息給 LoopPlane…",
   "composer.send": "送出",
   "composer.toolsOff": "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+  // The five outcome words of a tool step row (spec 096 FR-001).
+  "tool.outcome.completed": "已完成",
+  "tool.outcome.refusedByYou": "你已拒絕",
+  "tool.outcome.refusedOutside": "已拒絕：超出資料夾範圍",
+  "tool.outcome.failed": "失敗",
+  "tool.outcome.cancelled": "已取消",
   "composer.bindFolder": "綁定資料夾",
   "composer.folderUnavailable": "資料夾「{folder}」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。",
   "composer.relinkFolder": "重新連結資料夾",

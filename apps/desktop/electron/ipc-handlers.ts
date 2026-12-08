@@ -13,6 +13,7 @@ import {
 } from "./backup-restore-ipc";
 import { IPC } from "./ipc-channels";
 import { buildProviderCatalog } from "./provider-catalog";
+import { workspaceLabel } from "./workspace-label";
 import type {
   ProviderConfig,
   PublicProviderView,
@@ -560,6 +561,7 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     IPC.workspaceChooseAndRelink,
     IPC.workspaceRemove,
     IPC.workspaceRevalidate,
+    IPC.workspaceProbe,
     IPC.interactionSubmit,
     IPC.interactionCancel,
     IPC.interactionAnswerApproval,
@@ -1156,22 +1158,37 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     }
   });
 
-  ipcMain.handle(IPC.workspaceChooseAndBind, async (event, raw) => {
+  ipcMain.handle(IPC.workspaceProbe, async (event) => {
     guard(event);
-    const params = asRecord(raw);
+    try {
+      // Read-only: no mutation id, no lease; the answer carries no path or label.
+      return await rpc.request("workspace.probe", {});
+    } catch (err) {
+      fail(err);
+    }
+  });
+
+  ipcMain.handle(IPC.workspaceChooseAndBind, async (event) => {
+    guard(event);
     if (!options.chooseDirectory) {
       fail(new Error("directory chooser unavailable"));
     }
     const path = await options.chooseDirectory();
     if (path === null) return null;
     try {
+      // The label comes from the chosen path and the labels in use; a label
+      // sent by the renderer is not read (096 FR-014).
+      const listed = asRecord(await rpc.request("workspace.list", {}));
+      const labelsInUse = (
+        Array.isArray(listed.workspaces) ? listed.workspaces : []
+      ).flatMap((ref) => {
+        const label = asRecord(ref).label;
+        return typeof label === "string" ? [label] : [];
+      });
       // Path stays main-private; renderer only receives safe reference.
       return await rpc.request(
         "workspace.bind",
-        {
-          path,
-          label: typeof params.label === "string" ? params.label : "Workspace",
-        },
+        { path, label: workspaceLabel(path, labelsInUse) },
         { mutationId: rpc.newMutationId() },
       );
     } catch (err) {

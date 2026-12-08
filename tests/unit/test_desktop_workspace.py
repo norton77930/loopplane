@@ -417,3 +417,414 @@ def test_a_binding_is_refused_once_the_profile_moved_inside_its_folder(
     moved_store = WorkspaceStore(ProfileState.open(moved))
 
     _assert_relink_required(lambda: moved_store.resolve_path(ref["id"]))
+
+
+# --- 096: ``workspace.probe`` reports which folders are there now -------------
+
+
+def _two_folders(tmp_path: Path) -> tuple[ProfileState, WorkspaceStore, list[Path]]:
+    state = ProfileState.open(tmp_path / "profile")
+    store = WorkspaceStore(state)
+    folders = [tmp_path / "first", tmp_path / "second"]
+    for folder in folders:
+        folder.mkdir()
+    return state, store, folders
+
+
+def _probe(store: WorkspaceStore) -> list[dict[str, Any]]:
+    import anyio
+
+    return anyio.run(store.probe)
+
+
+def test_probe_reports_each_reference_in_list_order_without_path_or_label(
+    tmp_path: Path,
+) -> None:
+    _, store, folders = _two_folders(tmp_path)
+    ids = [store.bind(f, label=f"Label {n}")["id"] for n, f in enumerate(folders)]
+
+    probed = _probe(store)
+
+    assert probed == [{"id": ids[0], "present": True}, {"id": ids[1], "present": True}]
+    assert [ref["id"] for ref in store.list()] == [entry["id"] for entry in probed]
+    blob = json.dumps(probed)
+    assert "Label" not in blob
+    for folder in folders:
+        assert folder.name not in blob
+
+
+def test_probe_follows_a_folder_renamed_away_and_back(tmp_path: Path) -> None:
+    _, store, folders = _two_folders(tmp_path)
+    first, second = (store.bind(folder)["id"] for folder in folders)
+    away = tmp_path / "away"
+
+    folders[0].rename(away)
+    assert _probe(store) == [
+        {"id": first, "present": False},
+        {"id": second, "present": True},
+    ]
+
+    away.rename(folders[0])
+    assert _probe(store) == [
+        {"id": first, "present": True},
+        {"id": second, "present": True},
+    ]
+
+
+def test_probe_reports_absent_for_relink_foreign_and_missing_bindings(
+    tmp_path: Path,
+) -> None:
+    state, store, folders = _two_folders(tmp_path)
+    third = tmp_path / "third"
+    third.mkdir()
+    relink, foreign, missing = (store.bind(f)["id"] for f in (*folders, third))
+    store.mark_relink_required(relink)
+    bindings = state.root / "device-private" / "workspace-bindings.json"
+    data = json.loads(bindings.read_text(encoding="utf-8"))
+    data[foreign]["profile_id"] = "another-profile"
+    del data[missing]
+    bindings.write_text(json.dumps(data), encoding="utf-8")
+
+    # Every folder is still a directory: only the reference decides.
+    assert _probe(store) == [
+        {"id": relink, "present": False},
+        {"id": foreign, "present": False},
+        {"id": missing, "present": False},
+    ]
+
+
+def _fingerprint(path: Path) -> tuple[bytes, int]:
+    return path.read_bytes(), path.stat().st_mtime_ns
+
+
+def test_probe_writes_neither_the_profile_nor_the_bindings(tmp_path: Path) -> None:
+    state, store, folders = _two_folders(tmp_path)
+    for folder in folders:
+        store.bind(folder)
+    store.mark_relink_required(store.list()[1]["id"])
+    folders[0].rename(tmp_path / "away")
+    files = [
+        state.portable_path(),
+        state.root / "device-private" / "workspace-bindings.json",
+    ]
+    before = [_fingerprint(path) for path in files]
+
+    for _ in range(3):
+        _probe(store)
+
+    assert [_fingerprint(path) for path in files] == before
+    assert sorted(p.name for p in files[1].parent.iterdir()) == [files[1].name]
+
+
+@pytest.mark.parametrize("name", ["profile", "bindings"])
+def test_probe_reads_a_file_caught_mid_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """On Windows an ``os.replace`` over the file can deny a reader for a moment
+    (winerror 5 or 32); the probe reads the whole file once the rename is done."""
+
+    state, store, folders = _two_folders(tmp_path)
+    ref = store.bind(folders[0])
+    target = {
+        "profile": state.portable_path(),
+        "bindings": state.root / "device-private" / "workspace-bindings.json",
+    }[name]
+    real_read_bytes = Path.read_bytes
+    denied: list[Path] = []
+
+    def read_bytes(self: Path) -> bytes:
+        if self == target and len(denied) < 2:
+            denied.append(self)
+            exc = PermissionError(13, "Access is denied")
+            exc.winerror = 5 if not denied[1:] else 32  # type: ignore[attr-defined]
+            raise exc
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    assert _probe(store) == [{"id": ref["id"], "present": True}]
+    assert len(denied) == 2
+
+
+def _bindings_path(state: ProfileState) -> Path:
+    return state.root / "device-private" / "workspace-bindings.json"
+
+
+def _general_error(state: ProfileState) -> dict[str, Any]:
+    """The probe's answer through the dispatcher, as the window gets it."""
+
+    import anyio
+    from dispatcher import Dispatcher
+    from methods.workspace import WorkspaceMethods
+
+    dispatcher = Dispatcher(
+        methods=WorkspaceMethods(state, ProfileMutationLease()).handlers()
+    )
+    dispatcher.state.initialized = True
+    frame = json.dumps(
+        {"jsonrpc": "2.0", "id": "p", "method": "workspace.probe", "params": {}}
+    )
+    (answer,) = anyio.run(dispatcher.handle_frame, frame)
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("winerror", "attempts"), [(32, 6), (None, 1)], ids=["sharing", "other"]
+)
+def test_probe_gives_a_general_error_when_a_file_stays_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int | None, attempts: int
+) -> None:
+    """A sharing denial is retried until the backoff runs out; any other
+    ``PermissionError`` is not retried. Either way the request fails with the
+    general error, never a ``present`` value."""
+
+    import workspace
+
+    state, store, folders = _two_folders(tmp_path)
+    store.bind(folders[0])
+    target = _bindings_path(state)
+    real_read_bytes = Path.read_bytes
+    tries: list[Path] = []
+
+    def read_bytes(self: Path) -> bytes:
+        if self == target:
+            tries.append(self)
+            exc = PermissionError(13, "Access is denied")
+            exc.winerror = winerror  # type: ignore[attr-defined]
+            raise exc
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(workspace, "_READ_BACKOFF_SECONDS", (0.0,) * 5)
+
+    answer = _general_error(state)
+
+    assert answer["error"]["data"]["category"] == "internal_failure"
+    assert len(tries) == attempts
+
+
+@pytest.mark.parametrize("name", ["profile", "bindings"])
+def test_probe_gives_a_general_error_for_a_corrupt_file(
+    tmp_path: Path, name: str
+) -> None:
+    state, store, folders = _two_folders(tmp_path)
+    store.bind(folders[0])
+    path = state.portable_path() if name == "profile" else _bindings_path(state)
+    path.write_text('{"cut off', encoding="utf-8")
+
+    assert _general_error(state)["error"]["data"]["category"] == "internal_failure"
+
+
+def test_probe_reports_absent_when_the_bindings_file_is_missing(
+    tmp_path: Path,
+) -> None:
+    state, store, folders = _two_folders(tmp_path)
+    ref = store.bind(folders[0])
+    _bindings_path(state).unlink()
+
+    assert _probe(store) == [{"id": ref["id"], "present": False}]
+
+
+class _GatedChecks:
+    """Stands in for the directory test the probe runs in a worker thread:
+    counts calls per path and holds the ones for ``gated`` paths until
+    ``release`` is set."""
+
+    def __init__(self, gated: list[Path]) -> None:
+        import threading
+
+        self.gated = {str(path.resolve()) for path in gated}
+        self.release = threading.Event()
+        self.calls: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def __call__(self, path: str) -> bool:
+        with self._lock:
+            self.calls[path] = self.calls.get(path, 0) + 1
+        if path in self.gated:
+            self.release.wait(timeout=30)
+        return Path(path).is_dir()
+
+    def count(self, folder: Path) -> int:
+        return self.calls.get(str(folder.resolve()), 0)
+
+
+@pytest.fixture
+def gated_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    import workspace
+
+    made: list[_GatedChecks] = []
+
+    def install(gated: list[Path], deadline: float) -> _GatedChecks:
+        checks = _GatedChecks(gated)
+        made.append(checks)
+        monkeypatch.setattr(workspace, "_is_directory", checks)
+        monkeypatch.setattr(workspace, "_PRESENCE_DEADLINE_SECONDS", deadline)
+        return checks
+
+    yield install
+    for checks in made:  # no test leaves a thread waiting behind it
+        checks.release.set()
+
+
+def _until_present(store: WorkspaceStore, index: int) -> list[dict[str, Any]]:
+    import time
+
+    for _ in range(500):
+        probed = _probe(store)
+        if probed[index]["present"]:
+            return probed
+        time.sleep(0.01)
+    raise AssertionError("the folder was never reported present")
+
+
+def test_a_check_past_its_deadline_is_absent_and_is_not_started_again(
+    tmp_path: Path, gated_checks: Any
+) -> None:
+    """Review I1: a directory test that does not return (an offline share) is
+    reported absent at the deadline. Later probes reuse that one test instead of
+    starting another thread for the same folder; the other folder is tested
+    each time. Once the test has returned, a later probe tests the folder
+    again."""
+
+    _, store, folders = _two_folders(tmp_path)
+    slow, quick = (store.bind(folder)["id"] for folder in folders)
+    checks = gated_checks([folders[0]], deadline=0.1)
+
+    for _ in range(3):
+        assert _probe(store) == [
+            {"id": slow, "present": False},
+            {"id": quick, "present": True},
+        ]
+
+    assert checks.count(folders[0]) == 1
+    assert checks.count(folders[1]) == 3
+    checks.release.set()
+    assert _until_present(store, 0)[0] == {"id": slow, "present": True}
+    # That answer is the first test's when it returns while the probe is still
+    # waiting for the other folder, and a second test's otherwise. Either way
+    # the test that gave it has returned, so the next answer needs a new one.
+    answered_after = checks.count(folders[0])
+    assert answered_after in (1, 2)
+    assert _until_present(store, 0)[0] == {"id": slow, "present": True}
+    assert checks.count(folders[0]) > answered_after
+
+
+def test_no_new_check_starts_while_too_many_are_past_their_deadline(
+    tmp_path: Path, gated_checks: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review I1: threads stuck on folders that never answer are bounded. Once
+    ``_MAX_OVERDUE_CHECKS`` tests are past their deadline and still running, a
+    folder with no test running is reported absent without starting one."""
+
+    import workspace
+
+    monkeypatch.setattr(workspace, "_MAX_OVERDUE_CHECKS", 2)
+    _, store, folders = _two_folders(tmp_path)
+    third = tmp_path / "third"
+    third.mkdir()
+    for folder in (*folders, third):
+        store.bind(folder)
+    checks = gated_checks([*folders, third], deadline=0.05)
+    assert [entry["present"] for entry in _probe(store)] == [False] * 3
+    late = tmp_path / "late"
+    late.mkdir()
+    store.bind(late)
+
+    assert [entry["present"] for entry in _probe(store)] == [False] * 4
+
+    assert checks.count(late) == 0
+    assert [checks.count(folder) for folder in (*folders, third)] == [1, 1, 1]
+    checks.release.set()
+    assert _until_present(store, 3)[3]["present"] is True
+
+
+@pytest.mark.anyio
+async def test_probes_that_overlap_share_one_check_per_folder(
+    tmp_path: Path, gated_checks: Any
+) -> None:
+    """Review I1: a probe that arrives while another one's directory test is
+    still running waits for that test instead of starting a second thread."""
+
+    import anyio
+
+    _, store, folders = _two_folders(tmp_path)
+    first, second = (store.bind(folder)["id"] for folder in folders)
+    checks = gated_checks([folders[0]], deadline=10)
+    answers: list[list[dict[str, Any]]] = []
+
+    async def probe() -> None:
+        answers.append(await store.probe())
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(probe)
+            tasks.start_soon(probe)
+            while checks.count(folders[0]) == 0:
+                await anyio.sleep(0.01)
+            await anyio.wait_all_tasks_blocked()
+            assert answers == []
+            checks.release.set()
+
+    expected = [{"id": first, "present": True}, {"id": second, "present": True}]
+    assert answers == [expected, expected]
+    assert checks.count(folders[0]) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("owner", [None, "backup", "restore", "workspace"])
+async def test_probe_request_needs_no_mutation_id_and_ignores_the_lease(
+    tmp_path: Path, owner: str | None
+) -> None:
+    from methods.workspace import WorkspaceMethods
+
+    state, store, folders = _two_folders(tmp_path)
+    ref = store.bind(folders[0])
+    lease = ProfileMutationLease()
+    if owner is not None:
+        lease.acquire(owner, "held-elsewhere")
+    methods = WorkspaceMethods(state, lease)
+
+    assert await methods.handlers()["workspace.probe"]({}) == {
+        "workspaces": [{"id": ref["id"], "present": True}]
+    }
+    assert lease.owner == owner
+
+
+# --- 096: Remove takes the reference out and touches nothing in the folder ---
+
+
+def test_remove_leaves_every_file_of_the_folder_untouched(tmp_path: Path) -> None:
+    """096 FR-009: same bytes and modification time for each file, and the
+    folder, its sub-folder and an empty folder are all still there."""
+
+    state, store, _ = _two_folders(tmp_path)
+    target = tmp_path / "project"
+    (target / "src" / "deep").mkdir(parents=True)
+    (target / "empty").mkdir()
+    (target / "notes.txt").write_text("first\r\nsecond\n", encoding="utf-8")
+    (target / "src" / "main.py").write_bytes(b"print('\xc3\xa9')\n")
+    (target / "src" / "deep" / "data.bin").write_bytes(bytes(range(256)))
+    ref = store.bind(target, label="project")
+    other = store.bind(tmp_path / "first")
+    files = sorted(p for p in target.rglob("*") if p.is_file())
+    before = {p: _fingerprint(p) for p in files}
+    folders = sorted(p for p in target.rglob("*") if p.is_dir())
+
+    store.remove(ref["id"])
+
+    assert target.is_dir()
+    assert sorted(p for p in target.rglob("*") if p.is_file()) == files
+    assert sorted(p for p in target.rglob("*") if p.is_dir()) == folders
+    assert {p: _fingerprint(p) for p in files} == before
+    # The reference is gone from the list, the profile and the private bindings;
+    # the other folder's reference stays.
+    assert [r["id"] for r in store.list()] == [other["id"]]
+    bindings = (state.root / "device-private" / "workspace-bindings.json").read_text(
+        encoding="utf-8"
+    )
+    assert ref["id"] not in bindings
+    assert ref["id"] not in state.portable_path().read_text(encoding="utf-8")
+    assert other["id"] in bindings

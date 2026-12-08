@@ -45,6 +45,12 @@ export type WorkspaceView = {
   actions?: string[];
 };
 
+/** One `workspace.probe` entry: carries no path and no label (096). */
+export type WorkspacePresence = {
+  id: string;
+  present: boolean;
+};
+
 type InteractionPush = {
   method?: string;
   params?: {
@@ -203,6 +209,13 @@ export class SidecarTransport {
 
   async revalidateWorkspace(workspaceId: string): Promise<unknown> {
     return this.api.workspaces.revalidate(workspaceId);
+  }
+
+  /** Read-only presence check per folder reference (096); never throws a list shape. */
+  async probeWorkspaces(): Promise<WorkspacePresence[]> {
+    const result = await this.api.workspaces.probe();
+    const workspaces = (result as { workspaces?: unknown }).workspaces;
+    return Array.isArray(workspaces) ? (workspaces as WorkspacePresence[]) : [];
   }
 
   /** Resume an existing durable session into the single interactive lease. */

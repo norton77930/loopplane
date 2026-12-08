@@ -63,6 +63,12 @@ function fakeApi(): {
       chooseAndRelink: async () => ({}),
       remove: async () => ({}),
       revalidate: async () => ({}),
+      probe: async () => ({
+        workspaces: [
+          { id: "w1", present: true },
+          { id: "w2", present: false },
+        ],
+      }),
     },
     inspection: {
       get: async () => ({
@@ -283,6 +289,15 @@ describe("SidecarTransport (typed Desktop API)", () => {
     ]);
     const workspaces = await transport.listWorkspaces();
     expect(workspaces[0]?.availability).toBe("available");
+  });
+
+  it("probeWorkspaces returns the id and present list (096)", async () => {
+    const { api } = fakeApi();
+    const transport = new SidecarTransport(api);
+    expect(await transport.probeWorkspaces()).toEqual([
+      { id: "w1", present: true },
+      { id: "w2", present: false },
+    ]);
   });
 
   it("keeps drafts renderer-transient only", () => {

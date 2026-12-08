@@ -12,6 +12,22 @@ const BOTTOM_THRESHOLD = 40;
 /** Web's starter prompts (translation keys); a host with different affordances passes its own. */
 const EXAMPLE_KEYS = ["empty.example.summarize", "empty.example.explain", "empty.example.tools"];
 
+/** A tool record of the conversation, as `MessageList` draws it. */
+export type MessageListToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
+
+/** What a host says about one tool row: the word on the row and, in its detail, why. */
+export interface ToolRowDescription {
+  label: string;
+  reason?: string;
+  /**
+   * The row's result section: `null` leaves it out, a string is shown in place of the
+   * recorded result, absent keeps the recorded result as it always was.
+   */
+  result?: string | null;
+}
+
+export type DescribeToolRow = (tool: MessageListToolEntry) => ToolRowDescription;
+
 export interface MessageListProps {
   entries: ConversationEntry[];
   onRegenerate?: () => void;
@@ -35,6 +51,11 @@ export interface MessageListProps {
    * failure. Off by default, so a host that does not ask keeps its labels.
    */
   showScopeRefusals?: boolean;
+  /**
+   * Let the host word a tool row: its label replaces the shared one and its reason, when
+   * it has one, is shown in the row's detail. Absent, the row reads as it always has.
+   */
+  describeToolRow?: DescribeToolRow;
 }
 
 export function MessageList({
@@ -48,6 +69,7 @@ export function MessageList({
   loading,
   examples,
   showScopeRefusals,
+  describeToolRow,
 }: MessageListProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -92,6 +114,7 @@ export function MessageList({
             onAttachReference={onAttachReference}
             onRetry={index === entries.length - 1 ? onRetry : undefined}
             showScopeRefusals={showScopeRefusals}
+            describeToolRow={describeToolRow}
           />
         ))
       )}
@@ -152,6 +175,7 @@ function Entry({
   onAttachReference,
   onRetry,
   showScopeRefusals,
+  describeToolRow,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
@@ -160,6 +184,7 @@ function Entry({
   onAttachReference?: (reference: string) => void;
   onRetry?: () => void;
   showScopeRefusals?: boolean;
+  describeToolRow?: DescribeToolRow;
 }) {
   const { t } = useTranslation();
   switch (entry.kind) {
@@ -170,7 +195,7 @@ function Entry({
     case "assistant":
       return <article className="message message-assistant" data-kind="assistant" aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
-      return <ToolCard entry={entry} onAttachReference={onAttachReference} showScopeRefusals={showScopeRefusals} />;
+      return <ToolCard entry={entry} onAttachReference={onAttachReference} showScopeRefusals={showScopeRefusals} describeToolRow={describeToolRow} />;
     case "terminated":
       return <RunEnded entry={entry} onRetry={onRetry} />;
   }
@@ -219,22 +244,28 @@ function ReasoningBlock({ text }: { text: string }) {
   </div>;
 }
 
-function ToolCard({ entry, onAttachReference, showScopeRefusals }: { entry: Extract<ConversationEntry, { kind: "tool" }>; onAttachReference?: (reference: string) => void; showScopeRefusals?: boolean }) {
+function ToolCard({ entry, onAttachReference, showScopeRefusals, describeToolRow }: { entry: MessageListToolEntry; onAttachReference?: (reference: string) => void; showScopeRefusals?: boolean; describeToolRow?: DescribeToolRow }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const state = toolRowState(entry, showScopeRefusals);
   const answerText = entry.answer ? t("toolRow.answered").replace("{answer}", entry.answer.join(", ")) : "";
-  const label = state === "answered" ? answerText : t(`toolRow.state.${state}`);
+  const hostRow = describeToolRow?.(entry);
+  const label = hostRow ? hostRow.label : state === "answered" ? answerText : t(`toolRow.state.${state}`);
+  const reason = hostRow?.reason;
   const input = describeToolInput(entry.input);
-  const hasResult = entry.result !== undefined;
+  const hostResult = hostRow?.result;
+  const resultText = typeof hostResult === "string" ? hostResult : entry.result;
+  const hasResult = resultText !== undefined;
   const finished = entry.outcome !== undefined;
+  const showResult = finished && hostResult !== null;
   return <div className="tool-card" data-open={open} data-testid="tool-card">
     <button type="button" className="tool-card-header" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}><span className="caret" aria-hidden="true">▶</span><span className="tool-name">{entry.name}</span><span className="tool-status" data-state={state} title={state === "answered" ? label : undefined}><span className="tool-status-dot" aria-hidden="true" /><span className="tool-status-text">{label}</span></span></button>
     {entry.artifactReference ? <div className="tool-reference" aria-label={t("toolRow.reference")}><code>{entry.artifactReference}</code>{onAttachReference ? <button type="button" onClick={() => onAttachReference(entry.artifactReference as string)}>{t("toolRow.attachReference")}</button> : null}</div> : null}
     {open ? <div id={detailId} className="tool-detail" role="region" aria-label={t("toolRow.details").replace("{name}", entry.name)}>
+      {reason ? <p className="tool-reason">{reason}</p> : null}
       {input ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.input")}</h4>{input.kind === "rows" ? <dl className="tool-io-rows" role="group" aria-label={t("toolRow.input")} tabIndex={0}>{input.rows.map(({ key, value, omitted }, index) => <div key={`${key}-${index}`} className="tool-io-row"><dt>{key}</dt><dd>{value}{omitted > 0 ? <span className="tool-io-omitted">{t("toolInput.omitted").replace("{count}", String(omitted))}</span> : null}</dd></div>)}</dl> : <p className="tool-io-value" role="group" aria-label={t("toolRow.input")} tabIndex={0}>{input.text}{input.omitted > 0 ? <span className="tool-io-omitted">{t("toolInput.omitted").replace("{count}", String(input.omitted))}</span> : null}</p>}</section> : null}
-      {finished ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.result")}</h4><p className="tool-io-value" data-empty={hasResult ? undefined : "true"} {...(hasResult ? { role: "group", "aria-label": t("toolRow.result"), tabIndex: 0 } : {})}>{hasResult ? entry.result : t("toolRow.noResult")}</p></section> : null}
+      {showResult ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.result")}</h4><p className="tool-io-value" data-empty={hasResult ? undefined : "true"} {...(hasResult ? { role: "group", "aria-label": t("toolRow.result"), tabIndex: 0 } : {})}>{hasResult ? resultText : t("toolRow.noResult")}</p></section> : null}
       {!input && !finished ? <p className="tool-io-value">{t("toolRow.state.running")}</p> : null}
     </div> : null}
   </div>;

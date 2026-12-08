@@ -101,6 +101,7 @@ const loopplaneDesktop = Object.freeze({
       ipcRenderer.invoke(IPC.workspaceRemove, { workspaceId }),
     revalidate: (workspaceId: string): Promise<unknown> =>
       ipcRenderer.invoke(IPC.workspaceRevalidate, { workspaceId }),
+    probe: (): Promise<unknown> => ipcRenderer.invoke(IPC.workspaceProbe),
   }),
   inspection: Object.freeze({
     get: (sessionId: string | null): Promise<unknown> =>

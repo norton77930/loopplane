@@ -75,6 +75,22 @@ Semantic Versioning.
   imports no tool or gateway module; no event, checkpoint field, desktop
   request method or gateway stage order changes. Command execution, web tools,
   MCP tools and a permission-rule screen are not offered (ADR 0023).
+- **096** Desktop workspace tools polish (`apps/desktop`,
+  `packages/cowork-presentation`) — in the desktop window every finished tool
+  step reads one of five outcomes (Completed, Refused by you, Refused: outside
+  the folder, Failed, Cancelled) in English and Traditional Chinese, and the
+  Traditional Chinese window translates the runtime's reasons while keeping
+  paths, tool names and numbers as written. A bound folder can be removed from
+  the sidebar; its files are not touched, and file tools turn off until a
+  folder is selected or bound. A new folder is named after the last part of
+  its path, numbered when the name is in use. A folder that disappears from
+  disk is shown as missing within seconds, without a message: the window polls
+  one new read-only desktop request, `workspace.probe`, which takes no lease,
+  writes nothing and returns no path. The question dialog takes one answer, and
+  both decision dialogs keep Tab inside. The shared presentation package gains
+  opt-in props only; the web app, the runtime's wording, events, checkpoints
+  and every existing desktop request are unchanged, and there is no new
+  dependency or default change.
 
 ### Changed
 

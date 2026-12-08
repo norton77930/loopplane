@@ -117,7 +117,12 @@ export type {
 export { AppShell } from "./components/AppShell";
 export type { AppShellProps } from "./components/AppShell";
 export { MessageList } from "./components/MessageList";
-export type { MessageListProps } from "./components/MessageList";
+export type {
+  DescribeToolRow,
+  MessageListProps,
+  MessageListToolEntry,
+  ToolRowDescription,
+} from "./components/MessageList";
 export { InspectionPanel } from "./components/InspectionPanel";
 export type {
   InspectionLoaders,
@@ -145,6 +150,7 @@ export type {
 // adapts its ApiClient to these ports and re-exports the moved primitives.
 export { Modal } from "./components/Modal";
 export { useFocusTrap } from "./hooks/useFocusTrap";
+export type { FocusTrapOptions } from "./hooks/useFocusTrap";
 export {
   CapabilityDetail,
 } from "./components/settings/CapabilityDetail";

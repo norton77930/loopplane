@@ -125,6 +125,8 @@ export type LoopPlaneDesktopApi = {
     chooseAndRelink(workspaceId: string): Promise<unknown>;
     remove(workspaceId: string): Promise<unknown>;
     revalidate(workspaceId: string): Promise<unknown>;
+    /** Read-only: whether each bound folder is present now. No path, no label. */
+    probe(): Promise<{ workspaces: Array<{ id: string; present: boolean }> }>;
   };
   inspection: {
     get(sessionId: string | null): Promise<unknown>;

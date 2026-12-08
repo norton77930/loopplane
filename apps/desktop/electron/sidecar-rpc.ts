@@ -168,6 +168,7 @@ const REQUIRED_METHODS = [
   "workspace.relink",
   "workspace.remove",
   "workspace.revalidate",
+  "workspace.probe",
   "backup.describe",
   "backup.create",
   "restore.validate",

@@ -58,6 +58,9 @@ import {
 import type { RawEvent } from "@web/api/types";
 
 import { useTranslation } from "./i18n";
+import { createToolRowDescriber } from "./toolOutcome";
+import { WorkspaceName, workspaceDisplayName } from "./workspaceName";
+import { useWorkspaceProbe } from "./useWorkspaceProbe";
 import { BackupRestoreView } from "./components/BackupRestoreView";
 import {
   ProviderSettings,
@@ -69,6 +72,7 @@ import type {
   ProjectView,
   SessionSummaryView,
   SidecarTransport,
+  WorkspacePresence,
   WorkspaceView,
 } from "./sidecar";
 
@@ -278,6 +282,8 @@ export function App({
   const [unusableWorkspaceIds, setUnusableWorkspaceIds] = useState<
     ReadonlySet<string>
   >(() => new Set());
+  /** Stored label of the folder just removed, for the notice above the composer (096). */
+  const [removedFolderLabel, setRemovedFolderLabel] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [paneWorkspace, setPaneWorkspace] = useState<PaneWorkspaceState>(() =>
     createEmptyWorkspace(),
@@ -301,11 +307,17 @@ export function App({
   const [runtimeDiagnostic, setRuntimeDiagnostic] = useState<string | null>(null);
   /** Renderer-transient one-run draft; only Host acceptance clears it. */
   const [permissionModeDraft, setPermissionModeDraft] = useState<string | null>(null);
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  /** Tool calls that had no result when the person stopped the run (spec 096 FR-002). */
+  const [cancelledCalls, setCancelledCalls] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const mounted = useRef(true);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const runActive = useRef(false);
   const newPaneSeq = useRef(0);
+  /** Set when the folder in use is removed: no other folder is picked until the person selects or binds one (096 FR-011). */
+  const keepNoFolder = useRef(false);
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
   const focusedPane = getFocusedPane(paneWorkspace);
@@ -330,7 +342,7 @@ export function App({
       setProjects(p);
       setWorkspaces(w);
       const available = w.find((x) => x.availability === "available");
-      if (available) {
+      if (available && !keepNoFolder.current) {
         setSelectedWorkspaceId((current) => current ?? available.id);
       }
     } catch {
@@ -365,6 +377,41 @@ export function App({
     },
     [transport],
   );
+
+  // The folders the window lists now; a probe reply naming another id is ignored.
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const probe = useMemo(
+    () =>
+      typeof transport?.probeWorkspaces === "function"
+        ? () => transport.probeWorkspaces()
+        : undefined,
+    [transport],
+  );
+  // Show a folder that left the disk without the person sending a message (096
+  // FR-018). Absent from a reply means unchanged; `revalidate` stays for runs.
+  const applyPresence = useCallback((entries: WorkspacePresence[]) => {
+    const listed = new Set(workspacesRef.current.map((workspace) => workspace.id));
+    setUnusableWorkspaceIds((current) => {
+      let next: Set<string> | null = null;
+      for (const entry of entries) {
+        if (!entry || typeof entry.id !== "string" || !listed.has(entry.id)) continue;
+        if (entry.present !== true && entry.present !== false) continue;
+        const missing = (next ?? current).has(entry.id);
+        if (entry.present === missing) {
+          next ??= new Set(current);
+          if (entry.present) next.delete(entry.id);
+          else next.add(entry.id);
+        }
+      }
+      return next ?? current;
+    });
+  }, []);
+  useWorkspaceProbe({
+    probe,
+    enabled: workspaces.length > 0,
+    onReply: applyPresence,
+  });
 
   useEffect(() => {
     mounted.current = true;
@@ -686,6 +733,7 @@ export function App({
 
     setPhase("starting");
     setOutcomeLabel(null);
+    setRemovedFolderLabel(null);
     setState((current) => userPrompt(current, prompt));
     runActive.current = true;
     // A folder found unusable is left out until it checks out again, so a
@@ -768,9 +816,54 @@ export function App({
     }
   }
 
+  /** Take a folder out of LoopPlane; its files are not touched (096 FR-009 to FR-012). */
+  async function removeFolder(workspaceId: string) {
+    if (!transport) return;
+    const removed = workspaces.find((workspace) => workspace.id === workspaceId);
+    try {
+      await transport.removeWorkspace(workspaceId);
+    } catch {
+      // Refused (a run holds the profile): the list shows what is still bound.
+      await refreshLists();
+      return;
+    }
+    if (!mounted.current) return;
+    // A probe answered after this point must not bring the folder back.
+    workspacesRef.current = workspacesRef.current.filter(
+      (workspace) => workspace.id !== workspaceId,
+    );
+    if (selectedWorkspaceId === workspaceId) {
+      keepNoFolder.current = true;
+      setSelectedWorkspaceId(null);
+    }
+    setUnusableWorkspaceIds((current) => {
+      if (!current.has(workspaceId)) return current;
+      const next = new Set(current);
+      next.delete(workspaceId);
+      return next;
+    });
+    if (removed) setRemovedFolderLabel(removed.label);
+    await refreshLists();
+  }
+
+  /** Choose a folder and bind it; a bound folder turns the automatic pick back on. */
+  async function bindFolder() {
+    const bound = await transport?.chooseAndBindWorkspace();
+    // A cancelled picker answers nothing, and then nothing changed.
+    if (bound !== null && bound !== undefined) keepNoFolder.current = false;
+    await refreshLists();
+  }
+
   function cancelRun() {
     if (!transport || !runActive.current) return;
     setPhase("cancelling");
+    // A step with no result is cancelled, whether or not its dialog was open.
+    const unfinished = state.entries.flatMap((entry) =>
+      entry.kind === "tool" && entry.outcome === undefined ? [entry.callId] : [],
+    );
+    if (unfinished.length > 0) {
+      setCancelledCalls((current) => new Set([...current, ...unfinished]));
+    }
     setState((current) => ({
       ...current,
       pendingApproval: undefined,
@@ -787,6 +880,7 @@ export function App({
     }
     setActiveSessionId(sessionId);
     setState(initialState);
+    setCancelledCalls(new Set());
     setPhase("ready");
     setOutcomeLabel(null);
   }
@@ -798,6 +892,7 @@ export function App({
     }
     setActiveSessionId(null);
     setState(initialState);
+    setCancelledCalls(new Set());
     setPhase("ready");
     setOutcomeLabel(null);
   }
@@ -880,13 +975,16 @@ export function App({
       onRemoveProject={(id) => {
         void transport?.removeProject(id).then(refreshLists);
       }}
-      onBindWorkspace={() => {
-        void transport?.chooseAndBindWorkspace().then(refreshLists);
-      }}
+      onBindWorkspace={() => void bindFolder()}
       onRelinkWorkspace={(id) => {
         void transport?.chooseAndRelinkWorkspace(id).then(refreshLists);
       }}
-      onSelectWorkspace={setSelectedWorkspaceId}
+      onSelectWorkspace={(id) => {
+        keepNoFolder.current = false;
+        setRemovedFolderLabel(null);
+        setSelectedWorkspaceId(id);
+      }}
+      onRemove={(id) => void removeFolder(id)}
       onOpenSettings={() => {
         setShowBackupRestore(false);
         setShowSettings(true);
@@ -1069,7 +1167,13 @@ export function App({
             // which folder, which model, and how much it may do without asking.
             <span className="session-context">
               <span className="session-context-item">
-                {boundWorkspace ? `⌂ ${boundWorkspace.label}` : t("sidebar.noFolder")}
+                {boundWorkspace ? (
+                  <>
+                    ⌂ <WorkspaceName label={boundWorkspace.label} />
+                  </>
+                ) : (
+                  t("sidebar.noFolder")
+                )}
               </span>
               {providerView && (
                 <span className="session-context-item">
@@ -1148,11 +1252,14 @@ export function App({
         <MessageList
           entries={state.entries}
           showScopeRefusals
+          describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
           loading={phase === "running" || phase === "starting"}
           examples={(boundWorkspace ? WORKSPACE_EXAMPLE_KEYS : NO_WORKSPACE_EXAMPLE_KEYS).map((key) => t(key))}
           emptyHint={
             boundWorkspace
-              ? t("empty.hintFolder", { folder: boundWorkspace.label })
+              ? t("empty.hintFolder", {
+                  folder: workspaceDisplayName(boundWorkspace.label, t).full,
+                })
               : t("empty.hintNoFolder")
           }
           onExample={(prompt) => {
@@ -1190,6 +1297,8 @@ export function App({
             // The dialog's backdrop covers the composer's Cancel, so the run's
             // own stop lives in the dialog too (FR-015). It is not a Deny.
             onStopRun={cancelRun}
+            // Tab stays inside the open dialog (096 FR-022).
+            trapFocus
             onDecide={(decision) => {
               transport?.answerApproval(
                 pendingApproval.requestId,
@@ -1207,6 +1316,9 @@ export function App({
           <QuestionDialog
             prompt={pendingQuestion.prompt}
             options={pendingQuestion.options}
+            // The question event does not say, and the desktop answers with one (096 FR-021).
+            multiple={false}
+            trapFocus
             onStopRun={cancelRun}
             onAnswer={(answers) => {
               transport?.answerQuestion(pendingQuestion.requestId, answers);
@@ -1223,15 +1335,19 @@ export function App({
             }
           />
         )}
+        {removedFolderLabel !== null && (
+          <div className="no-folder-line" role="status" data-testid="folder-removed-notice">
+            <span>
+              {t("workspace.removedNotice", {
+                folder: workspaceDisplayName(removedFolderLabel, t).full,
+              })}
+            </span>
+          </div>
+        )}
         {!boundWorkspace && (
           <div className="no-folder-line" role="status" data-testid="no-folder-line">
             <span>{t("composer.toolsOff")}</span>
-            <button
-              type="button"
-              onClick={() => {
-                void transport?.chooseAndBindWorkspace().then(refreshLists);
-              }}
-            >
+            <button type="button" onClick={() => void bindFolder()}>
               {t("composer.bindFolder")}
             </button>
           </div>
@@ -1243,7 +1359,9 @@ export function App({
             data-testid="folder-unavailable-line"
           >
             <span>
-              {t("composer.folderUnavailable", { folder: boundWorkspace.label })}
+              {t("composer.folderUnavailable", {
+                folder: workspaceDisplayName(boundWorkspace.label, t).full,
+              })}
             </span>
             <button
               type="button"

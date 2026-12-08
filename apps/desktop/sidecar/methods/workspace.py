@@ -1,4 +1,4 @@
-"""Workspace bind/list/relink/remove/revalidate RPC (078 T041).
+"""Workspace bind/list/probe/relink/remove/revalidate RPC (078 T041, 096).
 
 Absolute paths are trusted main-to-sidecar only and never returned.
 """
@@ -69,6 +69,7 @@ class WorkspaceMethods:
     def handlers(self) -> dict[str, MethodHandler]:
         return {
             "workspace.list": self.list_workspaces,
+            "workspace.probe": self.probe,
             "workspace.bind": self.bind,
             "workspace.relink": self.relink,
             "workspace.remove": self.remove,
@@ -77,6 +78,12 @@ class WorkspaceMethods:
 
     async def list_workspaces(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {"workspaces": self._store.list()}
+
+    async def probe(self, _params: dict[str, Any]) -> dict[str, Any]:
+        # A read: no mutation id and no lease, so it answers while a run, a
+        # backup or a restore holds the lease (096 FR-019). The store reads both
+        # files before its first await; only the directory tests wait.
+        return {"workspaces": await self._store.probe()}
 
     async def bind(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation(params)

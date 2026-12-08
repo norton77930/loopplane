@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { generatedCapabilityFixtures, generatedSessionEventFixtures } from "@web/api/generated";
 import type {
@@ -86,7 +86,7 @@ describe("App (desktop single-session composition, T031)", () => {
     render(<App transport={transport} />);
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "ask" } });
     fireEvent.click(screen.getByText("Send"));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "A" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "A" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByText("Send"));
 
     expect(answerQuestion).toHaveBeenCalledWith("question-1", ["A"]);
@@ -853,6 +853,9 @@ describe("workspace tool step outcomes (095 T029)", () => {
     localStorage.clear();
   });
 
+  // The text the runtime records for a write the person refused: the workspace rules word it with the
+  // tool name in quotes (src/loopplane/governance/rule_dsl.py), and the window receives it so.
+  const DENIED_WRITE = "'write_file' denied by reviewer";
   const started = (callId: string, toolName: string, path: string): RawEvent =>
     ({ type: "tool-call-started", payload: { call_id: callId, tool_name: toolName, input: { path } } }) as RawEvent;
   const completed = (callId: string, error?: { category: string; reason: string }): RawEvent =>
@@ -863,8 +866,8 @@ describe("workspace tool step outcomes (095 T029)", () => {
         : { call_id: callId, outcome: "success", outputs: [{ kind: "text", text: "ok" }], duration_seconds: 0 },
     }) as RawEvent;
 
-  /** One run with four steps; the write waits for the person's answer before the runtime reports it. */
-  async function runFourOutcomes() {
+  /** One run with five steps; the write waits for the person's answer before the runtime reports it. */
+  async function runFiveOutcomes() {
     let answered!: () => void;
     const answer = new Promise<void>((resolve) => {
       answered = resolve;
@@ -878,14 +881,17 @@ describe("workspace tool step outcomes (095 T029)", () => {
       // (shots/095-us1/run/outside-en-light/model-tool-results.jsonl).
       yield completed("c-out", { category: "validation", reason: "path resolves outside the working scope" });
       yield started("c-miss", "read_file", "missing.txt");
-      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: not found" });
+      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" });
       yield started("c-write", "write_file", "notes/new.txt");
       yield {
         type: "approval-requested",
         payload: { request_id: "approval-1", call_id: "c-write", tool_name: "write_file", input_summary: "" },
       } as RawEvent;
       await answer;
-      yield completed("c-write", { category: "policy-denial", reason: "denied by reviewer" });
+      yield completed("c-write", { category: "policy-denial", reason: DENIED_WRITE });
+      // What the runtime records for a step whose reviewer went away while it waited.
+      yield started("c-stop", "read_file", "slow.txt");
+      yield completed("c-stop", { category: "policy-denial", reason: "reviewer disconnected" });
       yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent;
     };
     render(
@@ -897,7 +903,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
     fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
     fireEvent.click(within(await screen.findByTestId("approval")).getByRole("button", { name: /Deny|拒絕/ }));
     await waitFor(() => expect(screen.queryByTestId("approval")).toBeNull());
-    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(5));
     await waitFor(() =>
       expect(screen.getAllByTestId("tool-card").map((card) => card.querySelector(".tool-status")?.getAttribute("data-state"))).not.toContain("running"),
     );
@@ -908,19 +914,21 @@ describe("workspace tool step outcomes (095 T029)", () => {
     return card.querySelector(".tool-status-text")?.textContent;
   }
 
-  it("shows each step's tool, its target and four distinct outcomes", async () => {
-    const [read, outside, missing, write] = await runFourOutcomes();
+  it("shows each step's tool, its target and five distinct outcomes (096)", async () => {
+    const [read, outside, missing, write, stopped] = await runFiveOutcomes();
 
-    expect(statusOf(read!)).toBe("success");
-    expect(statusOf(outside!)).toBe("Outside the folder");
-    expect(statusOf(missing!)).toBe("failure");
-    expect(statusOf(write!)).toBe("Denied by you");
+    expect(statusOf(read!)).toBe("Completed");
+    expect(statusOf(outside!)).toBe("Refused: outside the folder");
+    expect(statusOf(missing!)).toBe("Failed");
+    expect(statusOf(write!)).toBe("Refused by you");
+    expect(statusOf(stopped!)).toBe("Cancelled");
 
     const targets: Array<[HTMLElement, string, string]> = [
       [read!, "read_file", "notes/a.txt"],
       [outside!, "read_file", "../outside.txt"],
       [missing!, "read_file", "missing.txt"],
       [write!, "write_file", "notes/new.txt"],
+      [stopped!, "read_file", "slow.txt"],
     ];
     for (const [card, tool, path] of targets) {
       expect(within(card).getByText(tool, { selector: ".tool-name" })).toBeInTheDocument();
@@ -929,13 +937,176 @@ describe("workspace tool step outcomes (095 T029)", () => {
     }
   });
 
-  it("words the scope refusal in zh-TW", async () => {
-    localStorage.setItem("loopplane-locale", "zh-TW");
-    const [, outside, missing, write] = await runFourOutcomes();
+  it("shows the reasons as the runtime wrote them in English", async () => {
+    const [, outside, missing, write, stopped] = await runFiveOutcomes();
 
-    expect(statusOf(outside!)).toBe("超出資料夾範圍");
-    expect(statusOf(missing!)).toBe("失敗");
-    expect(statusOf(write!)).toBe("你已拒絕");
+    const reasons = [outside!, missing!, write!, stopped!].map((card) => {
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      return card.querySelector(".tool-reason")?.textContent;
+    });
+    expect(reasons).toEqual([
+      "path resolves outside the working scope",
+      "cannot read missing.txt: no such file or directory",
+      DENIED_WRITE,
+      "reviewer disconnected",
+    ]);
+  });
+
+  it("words the five outcomes and their reasons in zh-TW (096)", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const [read, outside, missing, write, stopped] = await runFiveOutcomes();
+
+    expect([read!, outside!, missing!, write!, stopped!].map(statusOf)).toEqual([
+      "已完成",
+      "已拒絕：超出資料夾範圍",
+      "失敗",
+      "你已拒絕",
+      "已取消",
+    ]);
+    const reasons = [outside!, missing!, write!, stopped!].map((card) => {
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      return card.querySelector(".tool-reason")?.textContent;
+    });
+    // The file name stays as written inside the Chinese sentence.
+    expect(reasons).toEqual([
+      "路徑超出已綁定資料夾的範圍。",
+      "無法讀取 missing.txt：找不到這個檔案或資料夾。",
+      "你已拒絕這個操作。",
+      "等待你回應時已取消。",
+    ]);
+  });
+
+  it("shows an opened refused, failed or cancelled row's reason once, with no English sentence under 結果 in zh-TW (096 FR-005, FR-006)", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const [read, outside, missing, write, stopped] = await runFiveOutcomes();
+
+    for (const card of [read!, outside!, missing!, write!, stopped!]) {
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+    }
+
+    expect(within(outside!).getByText("路徑超出已綁定資料夾的範圍。")).toBeInTheDocument();
+    expect(outside!.textContent).not.toContain("path resolves outside the working scope");
+    expect(missing!.textContent).not.toContain("cannot read missing.txt: no such file or directory");
+    expect(write!.textContent).not.toContain("denied by reviewer");
+    expect(stopped!.textContent).not.toContain("reviewer disconnected");
+    for (const card of [outside!, missing!, write!, stopped!]) {
+      expect(within(card).queryByText("結果")).toBeNull();
+    }
+    // A completed step keeps its recorded result.
+    expect(within(read!).getByText("結果")).toBeInTheDocument();
+    expect(within(read!).getByText("ok")).toBeInTheDocument();
+  });
+
+  it("shows an opened refused row's English sentence once, as the reason line, in English (096)", async () => {
+    const [, outside] = await runFiveOutcomes();
+    fireEvent.click(within(outside!).getByRole("button", { expanded: false }));
+
+    expect(within(outside!).getAllByText("path resolves outside the working scope")).toHaveLength(1);
+    expect(within(outside!).queryByText("Result")).toBeNull();
+  });
+
+  it("shows the same words when the recorded results are replayed as a reopened conversation (FR-004)", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const live = (await runFiveOutcomes()).map(statusOf);
+    cleanup();
+
+    // No Deny click and no Stop in this window: the words come from the records alone.
+    const transport = stubTransport([
+      started("c-read", "read_file", "notes/a.txt"),
+      completed("c-read"),
+      started("c-out", "read_file", "../outside.txt"),
+      completed("c-out", { category: "validation", reason: "path resolves outside the working scope" }),
+      started("c-miss", "read_file", "missing.txt"),
+      completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" }),
+      started("c-write", "write_file", "notes/new.txt"),
+      completed("c-write", { category: "policy-denial", reason: DENIED_WRITE }),
+      started("c-stop", "read_file", "slow.txt"),
+      completed("c-stop", { category: "policy-denial", reason: "reviewer disconnected" }),
+      { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent,
+    ]);
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(5));
+
+    expect(screen.getAllByTestId("tool-card").map(statusOf)).toEqual(live);
+    expect(live).toEqual(["已完成", "已拒絕：超出資料夾範圍", "失敗", "你已拒絕", "已取消"]);
+  });
+});
+
+describe("a write cancelled while its approval dialog is open (096 FR-002)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  async function stopWithDialogOpen() {
+    let stopped!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const cancel = vi.fn(() => stopped());
+    const transport = stubTransport([], { cancel });
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield {
+        type: "tool-call-started",
+        payload: { call_id: "c-write", tool_name: "write_file", input: { path: "notes/new.txt", content: "x" } },
+      } as RawEvent;
+      yield {
+        type: "approval-requested",
+        payload: { request_id: "approval-1", call_id: "c-write", tool_name: "write_file", input_summary: "" },
+      } as RawEvent;
+      // The run ends on Stop before the runtime reports a result for the write.
+      await gate;
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    const dialog = within(await screen.findByTestId("approval"));
+    fireEvent.click(dialog.getByRole("button", { name: /Stop run|停止執行/ }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("approval")).toBeNull());
+    return screen.getByTestId("tool-card");
+  }
+
+  it("shows Cancelled, not Failed", async () => {
+    const card = await stopWithDialogOpen();
+
+    expect(card.querySelector(".tool-status-text")?.textContent).toBe("Cancelled");
+  });
+
+  it("shows 已取消 in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const card = await stopWithDialogOpen();
+
+    expect(card.querySelector(".tool-status-text")?.textContent).toBe("已取消");
+  });
+
+  it("keeps a step that is still running, in a run nobody stopped, as running", async () => {
+    const transport = stubTransport([]);
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield {
+        type: "tool-call-started",
+        payload: { call_id: "c1", tool_name: "read_file", input: { path: "a.txt" } },
+      } as RawEvent;
+      await new Promise<void>(() => undefined);
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+
+    expect((await screen.findByTestId("tool-card")).querySelector(".tool-status-text")?.textContent).toBe("running");
   });
 });
 
@@ -1260,7 +1431,7 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
 
   it("keeps focus on the question's first option, with Stop run reachable by Tab", async () => {
     const { dialog } = await openDialog("question");
-    const first = within(dialog).getByRole("checkbox", { name: "A" });
+    const first = within(dialog).getByRole("radio", { name: "A" });
     const stop = within(dialog).getByTestId("dialog-stop-run");
 
     await waitFor(() => expect(document.activeElement).toBe(first));
@@ -1278,5 +1449,226 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
     fireEvent.click(dialog.parentElement!);
     expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
     expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("Remove a bound folder (096 US2, T022)", () => {
+  const inUse = { id: "w1", label: "loopplane", availability: "available", actions: [] };
+  const other = { id: "w2", label: "other-repo", availability: "available", actions: [] };
+  const NOTICE_EN =
+    "The folder “loopplane” was removed from LoopPlane. Its files were not changed.";
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  /** A sidecar whose folder list follows removals and binds, as the real one does. */
+  function withFolders(initial = [inUse, other]) {
+    let current = [...initial];
+    const removeWorkspace = vi.fn(async (id: string) => {
+      current = current.filter((folder) => folder.id !== id);
+      return { removed: true, workspace_id: id };
+    });
+    const chooseAndBindWorkspace = vi.fn(async () => {
+      const fresh = { id: "w3", label: "fresh", availability: "available", actions: [] };
+      current = [...current, fresh];
+      return { workspace: fresh };
+    });
+    const revalidateWorkspace = vi.fn(async () => ({}));
+    const run = vi.fn(async function* (_prompt: string, _options: { workspaceId?: string } = {}) {
+      yield { type: "assistant-output-increment", payload: { text: "plain reply", turn_index: 0 } } as RawEvent;
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } } as RawEvent;
+    });
+    const transport = stubTransport([], {
+      run,
+      listWorkspaces: async () => current.map((folder) => ({ ...folder })),
+      removeWorkspace,
+      chooseAndBindWorkspace,
+      revalidateWorkspace,
+    } as never);
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    return { removeWorkspace, chooseAndBindWorkspace, revalidateWorkspace, run };
+  }
+
+  async function bound(name = "loopplane") {
+    await waitFor(() =>
+      expect(screen.getByText(`⌂ ${name}`, { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+  }
+
+  function send(text: string) {
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: text } });
+    fireEvent.submit(document.querySelector("form.composer")!);
+  }
+
+  it("clears the selection, shows the no-folder line and the notice, and picks no other folder", async () => {
+    const { removeWorkspace } = withFolders();
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+
+    expect(await screen.findByTestId("no-folder-line")).toBeInTheDocument();
+    expect(removeWorkspace).toHaveBeenCalledWith("w1");
+    expect(screen.getByTestId("folder-removed-notice")).toHaveTextContent(NOTICE_EN);
+    expect(
+      screen.getByText("No folder bound", { selector: ".session-context-item" }),
+    ).toBeInTheDocument();
+    // The list was refreshed after the removal and still holds the other ready
+    // folder, which is shown but not selected.
+    expect(screen.queryByRole("button", { name: "Remove folder loopplane" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove folder other-repo" })).toBeInTheDocument();
+    expect(screen.queryByText("⌂ other-repo", { selector: ".session-context-item" })).toBeNull();
+  });
+
+  it("sends the next message without a folder: one run request, no retry, no check", async () => {
+    const { run, revalidateWorkspace } = withFolders();
+    await bound();
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+    await screen.findByTestId("no-folder-line");
+
+    send("hello");
+
+    await waitFor(() => expect(screen.getByText("plain reply")).toBeInTheDocument());
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![1]!.workspaceId).toBeUndefined();
+    expect(revalidateWorkspace).not.toHaveBeenCalled();
+    // The refresh at the end of the run did not pick the other folder either.
+    expect(screen.getByTestId("no-folder-line")).toBeInTheDocument();
+    expect(screen.queryByText("⌂ other-repo", { selector: ".session-context-item" })).toBeNull();
+  });
+
+  it("keeps the selection and file tools on when a folder not in use is removed", async () => {
+    const { run, removeWorkspace } = withFolders();
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder other-repo" }));
+
+    await waitFor(() => expect(removeWorkspace).toHaveBeenCalledWith("w2"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Remove folder other-repo" })).toBeNull(),
+    );
+    expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument();
+    expect(screen.queryByTestId("no-folder-line")).toBeNull();
+    expect(screen.getByTestId("folder-removed-notice")).toHaveTextContent(
+      "The folder “other-repo” was removed from LoopPlane. Its files were not changed.",
+    );
+
+    send("hello");
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(run.mock.calls[0]![1]!.workspaceId).toBe("w1");
+  });
+
+  it("picks a folder automatically again once the person selects one", async () => {
+    withFolders();
+    await bound();
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+    await screen.findByTestId("no-folder-line");
+
+    fireEvent.click(screen.getByRole("button", { name: /^other-repo/ }));
+
+    await bound("other-repo");
+    expect(screen.queryByTestId("no-folder-line")).toBeNull();
+    expect(screen.queryByTestId("folder-removed-notice")).toBeNull();
+  });
+
+  it("picks a folder automatically again once the person binds one", async () => {
+    const { chooseAndBindWorkspace } = withFolders();
+    await bound();
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+    await screen.findByTestId("no-folder-line");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Bind a folder…" })[0]!);
+
+    await waitFor(() => expect(chooseAndBindWorkspace).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("no-folder-line")).toBeNull());
+  });
+
+  it("shows the notice and the Remove name in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    withFolders();
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "移除資料夾 loopplane" }));
+
+    expect(await screen.findByTestId("folder-removed-notice")).toHaveTextContent(
+      "已從 LoopPlane 移除資料夾「loopplane」，裡面的檔案都沒有變動。",
+    );
+    expect(screen.getByTestId("no-folder-line")).toHaveTextContent(
+      "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+    );
+  });
+
+  it("leaves everything as it was when the sidecar refuses the removal", async () => {
+    const { removeWorkspace } = withFolders();
+    removeWorkspace.mockRejectedValueOnce(new Error("desktop.error.busy"));
+    await bound();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove folder loopplane" }));
+
+    await waitFor(() => expect(removeWorkspace).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("⌂ loopplane", { selector: ".session-context-item" })).toBeInTheDocument();
+    expect(screen.queryByTestId("no-folder-line")).toBeNull();
+    expect(screen.queryByTestId("folder-removed-notice")).toBeNull();
+  });
+});
+
+describe("Folder names in the window (096 US3, T029)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function showing(label: string, locale: "en" | "zh-TW") {
+    localStorage.setItem("loopplane-locale", locale);
+    render(
+      <DesktopI18nProvider>
+        <App
+          transport={stubTransport([], {
+            listWorkspaces: async () => [{ id: "w1", label, availability: "available", actions: [] }],
+          } as never)}
+        />
+      </DesktopI18nProvider>,
+    );
+  }
+
+  it.each(["en", "zh-TW"] as const)(
+    "names the folder in the header, the sidebar summary and the folder list (%s)",
+    async (locale) => {
+      showing("notes-demo", locale);
+
+      await waitFor(() =>
+        expect(screen.getByText("⌂ notes-demo", { selector: ".session-context-item" })).toBeInTheDocument(),
+      );
+      expect(document.querySelector(".workspace-current")?.textContent).toBe("⌂ notes-demo");
+      expect(screen.getByTestId("workspace-list").textContent).toContain("notes-demo");
+    },
+  );
+
+  it.each([
+    ["en", "Workspace"],
+    ["zh-TW", "工作區"],
+  ] as const)("shows the stored generic label in the window's language (%s)", async (locale, shown) => {
+    showing("Workspace", locale);
+
+    await waitFor(() =>
+      expect(screen.getByText(`⌂ ${shown}`, { selector: ".session-context-item" })).toBeInTheDocument(),
+    );
+    expect(document.querySelector(".workspace-current")?.textContent).toBe(`⌂ ${shown}`);
+    expect(screen.getByTestId("workspace-list").textContent).toContain(shown);
+  });
+
+  it("shortens a long name in the header and keeps the whole of it as title and for assistive technology", async () => {
+    const long = "a-very-long-folder-name-that-would-not-fit-in-the-sidebar-at-all";
+    showing(long, "en");
+
+    await waitFor(() => expect(document.querySelector(".session-context-item [title]")).not.toBeNull());
+    const header = document.querySelector(".session-context-item")!;
+    expect(header.querySelector("[aria-hidden='true']")!.textContent).toMatch(/…$/);
+    expect(header.querySelector("[aria-hidden='true']")!.textContent!.length).toBeLessThan(long.length);
+    expect(header.querySelector("[title]")!.getAttribute("title")).toBe(long);
+    expect(header.textContent).toContain(long);
   });
 });
