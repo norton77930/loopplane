@@ -58,6 +58,7 @@ import {
 import type { RawEvent } from "@web/api/types";
 
 import { useTranslation } from "./i18n";
+import { createToolRowDescriber } from "./toolOutcome";
 import { BackupRestoreView } from "./components/BackupRestoreView";
 import {
   ProviderSettings,
@@ -301,7 +302,11 @@ export function App({
   const [runtimeDiagnostic, setRuntimeDiagnostic] = useState<string | null>(null);
   /** Renderer-transient one-run draft; only Host acceptance clears it. */
   const [permissionModeDraft, setPermissionModeDraft] = useState<string | null>(null);
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  /** Tool calls that had no result when the person stopped the run (spec 096 FR-002). */
+  const [cancelledCalls, setCancelledCalls] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const mounted = useRef(true);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const runActive = useRef(false);
@@ -771,6 +776,13 @@ export function App({
   function cancelRun() {
     if (!transport || !runActive.current) return;
     setPhase("cancelling");
+    // A step with no result is cancelled, whether or not its dialog was open.
+    const unfinished = state.entries.flatMap((entry) =>
+      entry.kind === "tool" && entry.outcome === undefined ? [entry.callId] : [],
+    );
+    if (unfinished.length > 0) {
+      setCancelledCalls((current) => new Set([...current, ...unfinished]));
+    }
     setState((current) => ({
       ...current,
       pendingApproval: undefined,
@@ -787,6 +799,7 @@ export function App({
     }
     setActiveSessionId(sessionId);
     setState(initialState);
+    setCancelledCalls(new Set());
     setPhase("ready");
     setOutcomeLabel(null);
   }
@@ -798,6 +811,7 @@ export function App({
     }
     setActiveSessionId(null);
     setState(initialState);
+    setCancelledCalls(new Set());
     setPhase("ready");
     setOutcomeLabel(null);
   }
@@ -1148,6 +1162,7 @@ export function App({
         <MessageList
           entries={state.entries}
           showScopeRefusals
+          describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
           loading={phase === "running" || phase === "starting"}
           examples={(boundWorkspace ? WORKSPACE_EXAMPLE_KEYS : NO_WORKSPACE_EXAMPLE_KEYS).map((key) => t(key))}
           emptyHint={

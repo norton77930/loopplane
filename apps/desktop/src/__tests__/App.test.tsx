@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { generatedCapabilityFixtures, generatedSessionEventFixtures } from "@web/api/generated";
 import type {
@@ -863,8 +863,8 @@ describe("workspace tool step outcomes (095 T029)", () => {
         : { call_id: callId, outcome: "success", outputs: [{ kind: "text", text: "ok" }], duration_seconds: 0 },
     }) as RawEvent;
 
-  /** One run with four steps; the write waits for the person's answer before the runtime reports it. */
-  async function runFourOutcomes() {
+  /** One run with five steps; the write waits for the person's answer before the runtime reports it. */
+  async function runFiveOutcomes() {
     let answered!: () => void;
     const answer = new Promise<void>((resolve) => {
       answered = resolve;
@@ -878,7 +878,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       // (shots/095-us1/run/outside-en-light/model-tool-results.jsonl).
       yield completed("c-out", { category: "validation", reason: "path resolves outside the working scope" });
       yield started("c-miss", "read_file", "missing.txt");
-      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: not found" });
+      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" });
       yield started("c-write", "write_file", "notes/new.txt");
       yield {
         type: "approval-requested",
@@ -886,6 +886,9 @@ describe("workspace tool step outcomes (095 T029)", () => {
       } as RawEvent;
       await answer;
       yield completed("c-write", { category: "policy-denial", reason: "denied by reviewer" });
+      // What the runtime records for a step whose reviewer went away while it waited.
+      yield started("c-stop", "read_file", "slow.txt");
+      yield completed("c-stop", { category: "policy-denial", reason: "reviewer disconnected" });
       yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent;
     };
     render(
@@ -897,7 +900,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
     fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
     fireEvent.click(within(await screen.findByTestId("approval")).getByRole("button", { name: /Deny|拒絕/ }));
     await waitFor(() => expect(screen.queryByTestId("approval")).toBeNull());
-    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(5));
     await waitFor(() =>
       expect(screen.getAllByTestId("tool-card").map((card) => card.querySelector(".tool-status")?.getAttribute("data-state"))).not.toContain("running"),
     );
@@ -908,19 +911,21 @@ describe("workspace tool step outcomes (095 T029)", () => {
     return card.querySelector(".tool-status-text")?.textContent;
   }
 
-  it("shows each step's tool, its target and four distinct outcomes", async () => {
-    const [read, outside, missing, write] = await runFourOutcomes();
+  it("shows each step's tool, its target and five distinct outcomes (096)", async () => {
+    const [read, outside, missing, write, stopped] = await runFiveOutcomes();
 
-    expect(statusOf(read!)).toBe("success");
-    expect(statusOf(outside!)).toBe("Outside the folder");
-    expect(statusOf(missing!)).toBe("failure");
-    expect(statusOf(write!)).toBe("Denied by you");
+    expect(statusOf(read!)).toBe("Completed");
+    expect(statusOf(outside!)).toBe("Refused: outside the folder");
+    expect(statusOf(missing!)).toBe("Failed");
+    expect(statusOf(write!)).toBe("Refused by you");
+    expect(statusOf(stopped!)).toBe("Cancelled");
 
     const targets: Array<[HTMLElement, string, string]> = [
       [read!, "read_file", "notes/a.txt"],
       [outside!, "read_file", "../outside.txt"],
       [missing!, "read_file", "missing.txt"],
       [write!, "write_file", "notes/new.txt"],
+      [stopped!, "read_file", "slow.txt"],
     ];
     for (const [card, tool, path] of targets) {
       expect(within(card).getByText(tool, { selector: ".tool-name" })).toBeInTheDocument();
@@ -929,13 +934,147 @@ describe("workspace tool step outcomes (095 T029)", () => {
     }
   });
 
-  it("words the scope refusal in zh-TW", async () => {
-    localStorage.setItem("loopplane-locale", "zh-TW");
-    const [, outside, missing, write] = await runFourOutcomes();
+  it("shows the reasons as the runtime wrote them in English", async () => {
+    const [, outside, missing, write, stopped] = await runFiveOutcomes();
 
-    expect(statusOf(outside!)).toBe("超出資料夾範圍");
-    expect(statusOf(missing!)).toBe("失敗");
-    expect(statusOf(write!)).toBe("你已拒絕");
+    const reasons = [outside!, missing!, write!, stopped!].map((card) => {
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      return card.querySelector(".tool-reason")?.textContent;
+    });
+    expect(reasons).toEqual([
+      "path resolves outside the working scope",
+      "cannot read missing.txt: no such file or directory",
+      "denied by reviewer",
+      "reviewer disconnected",
+    ]);
+  });
+
+  it("words the five outcomes and their reasons in zh-TW (096)", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const [read, outside, missing, write, stopped] = await runFiveOutcomes();
+
+    expect([read!, outside!, missing!, write!, stopped!].map(statusOf)).toEqual([
+      "已完成",
+      "已拒絕：超出資料夾範圍",
+      "失敗",
+      "你已拒絕",
+      "已取消",
+    ]);
+    const reasons = [outside!, missing!, write!, stopped!].map((card) => {
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+      return card.querySelector(".tool-reason")?.textContent;
+    });
+    // The file name stays as written inside the Chinese sentence.
+    expect(reasons).toEqual([
+      "路徑超出已綁定資料夾的範圍。",
+      "無法讀取 missing.txt：找不到這個檔案或資料夾。",
+      "你已拒絕這個操作。",
+      "等待你回應時已取消。",
+    ]);
+  });
+
+  it("shows the same words when the recorded results are replayed as a reopened conversation (FR-004)", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const live = (await runFiveOutcomes()).map(statusOf);
+    cleanup();
+
+    // No Deny click and no Stop in this window: the words come from the records alone.
+    const transport = stubTransport([
+      started("c-read", "read_file", "notes/a.txt"),
+      completed("c-read"),
+      started("c-out", "read_file", "../outside.txt"),
+      completed("c-out", { category: "validation", reason: "path resolves outside the working scope" }),
+      started("c-miss", "read_file", "missing.txt"),
+      completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" }),
+      started("c-write", "write_file", "notes/new.txt"),
+      completed("c-write", { category: "policy-denial", reason: "denied by reviewer" }),
+      started("c-stop", "read_file", "slow.txt"),
+      completed("c-stop", { category: "policy-denial", reason: "reviewer disconnected" }),
+      { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent,
+    ]);
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(5));
+
+    expect(screen.getAllByTestId("tool-card").map(statusOf)).toEqual(live);
+    expect(live).toEqual(["已完成", "已拒絕：超出資料夾範圍", "失敗", "你已拒絕", "已取消"]);
+  });
+});
+
+describe("a write cancelled while its approval dialog is open (096 FR-002)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  async function stopWithDialogOpen() {
+    let stopped!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      stopped = resolve;
+    });
+    const cancel = vi.fn(() => stopped());
+    const transport = stubTransport([], { cancel });
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield {
+        type: "tool-call-started",
+        payload: { call_id: "c-write", tool_name: "write_file", input: { path: "notes/new.txt", content: "x" } },
+      } as RawEvent;
+      yield {
+        type: "approval-requested",
+        payload: { request_id: "approval-1", call_id: "c-write", tool_name: "write_file", input_summary: "" },
+      } as RawEvent;
+      // The run ends on Stop before the runtime reports a result for the write.
+      await gate;
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    const dialog = within(await screen.findByTestId("approval"));
+    fireEvent.click(dialog.getByRole("button", { name: /Stop run|停止執行/ }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("approval")).toBeNull());
+    return screen.getByTestId("tool-card");
+  }
+
+  it("shows Cancelled, not Failed", async () => {
+    const card = await stopWithDialogOpen();
+
+    expect(card.querySelector(".tool-status-text")?.textContent).toBe("Cancelled");
+  });
+
+  it("shows 已取消 in Traditional Chinese", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const card = await stopWithDialogOpen();
+
+    expect(card.querySelector(".tool-status-text")?.textContent).toBe("已取消");
+  });
+
+  it("keeps a step that is still running, in a run nobody stopped, as running", async () => {
+    const transport = stubTransport([]);
+    (transport as unknown as { run: () => AsyncGenerator<RawEvent> }).run = async function* () {
+      yield {
+        type: "tool-call-started",
+        payload: { call_id: "c1", tool_name: "read_file", input: { path: "a.txt" } },
+      } as RawEvent;
+      await new Promise<void>(() => undefined);
+    };
+    render(
+      <DesktopI18nProvider>
+        <App transport={transport} />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+
+    expect((await screen.findByTestId("tool-card")).querySelector(".tool-status-text")?.textContent).toBe("running");
   });
 });
 

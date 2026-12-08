@@ -180,6 +180,46 @@ describe("Desktop chrome localization", () => {
     },
   );
 
+  it("holds the five tool outcome words of spec 096 in both languages, exactly as agreed", async () => {
+    const { __messages } = await import("../i18n");
+    const agreed = {
+      "tool.outcome.completed": ["Completed", "已完成"],
+      "tool.outcome.refusedByYou": ["Refused by you", "你已拒絕"],
+      "tool.outcome.refusedOutside": ["Refused: outside the folder", "已拒絕：超出資料夾範圍"],
+      "tool.outcome.failed": ["Failed", "失敗"],
+      "tool.outcome.cancelled": ["Cancelled", "已取消"],
+    } as const;
+
+    for (const [key, [en, zh]] of Object.entries(agreed)) {
+      expect(__messages.en[key], key).toBe(en);
+      expect(__messages["zh-TW"][key], key).toBe(zh);
+    }
+  });
+
+  it("keeps the English no-folder line exactly as 095 worded it", async () => {
+    const { __messages } = await import("../i18n");
+
+    expect(__messages.en["composer.toolsOff"]).toBe(
+      "File tools are off. Bind a folder so I can read and change the files in it.",
+    );
+  });
+
+  it("leaves the shared outcome vocabulary alone: the web app still reads success and failure", () => {
+    // Desktop words the rows through its own keys; the shared map is Web's too.
+    localStorage.setItem("loopplane-locale", "en");
+    const { container } = render(
+      <DesktopI18nProvider>
+        <Probe keys={["toolRow.state.success", "toolRow.state.failure", "toolRow.state.denied"]} own={false} />
+      </DesktopI18nProvider>,
+    );
+
+    expect([...container.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "success",
+      "failure",
+      "Denied by you",
+    ]);
+  });
+
   it("remembers the choice under the key Web also uses", () => {
     sidebar();
 

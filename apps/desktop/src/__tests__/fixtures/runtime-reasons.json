@@ -1,0 +1,124 @@
+{
+  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the runtime writes (checked against the runtime by tests/contract/test_desktop_reason_fixture.py); `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows. `kind` names the reason of spec 096 FR-005 the sample stands for.",
+  "samples": [
+    {
+      "id": "outside-folder",
+      "kind": "outside-folder",
+      "text": "path resolves outside the working scope",
+      "parts": {},
+      "zh": "路徑超出已綁定資料夾的範圍。"
+    },
+    {
+      "id": "no-folder",
+      "kind": "no-folder",
+      "text": "This tool needs a workspace folder bound to the conversation.",
+      "parts": {},
+      "zh": "這個工具需要先替對話綁定一個工作資料夾。"
+    },
+    {
+      "id": "refused-by-person",
+      "kind": "refused-by-person",
+      "text": "denied by reviewer",
+      "parts": {},
+      "zh": "你已拒絕這個操作。"
+    },
+    {
+      "id": "cancelled-waiting",
+      "kind": "cancelled-waiting",
+      "text": "reviewer disconnected",
+      "parts": {},
+      "zh": "等待你回應時已取消。"
+    },
+    {
+      "id": "tool-unavailable-autonomous",
+      "kind": "tool-unavailable",
+      "text": "deploy_site is not available for autonomous use",
+      "parts": { "tool": "deploy_site" },
+      "zh": "deploy_site 不能由助理自行使用。"
+    },
+    {
+      "id": "tool-unavailable-unknown",
+      "kind": "tool-unavailable",
+      "text": "unknown tool: read_everything",
+      "parts": { "name": "read_everything" },
+      "zh": "沒有這個工具：read_everything。"
+    },
+    {
+      "id": "file-not-found-read",
+      "kind": "file-not-found",
+      "text": "cannot read notes/我的 筆記.txt: no such file or directory",
+      "parts": { "path": "notes/我的 筆記.txt" },
+      "zh": "無法讀取 notes/我的 筆記.txt：找不到這個檔案或資料夾。"
+    },
+    {
+      "id": "file-not-found-write",
+      "kind": "file-not-found",
+      "text": "cannot write notes/new file.txt: no such file or directory",
+      "parts": { "path": "notes/new file.txt" },
+      "zh": "無法寫入 notes/new file.txt：找不到這個檔案或資料夾。"
+    },
+    {
+      "id": "file-not-found-edit",
+      "kind": "file-not-found",
+      "text": "cannot edit src/missing.txt: no such file or directory",
+      "parts": { "path": "src/missing.txt" },
+      "zh": "無法編輯 src/missing.txt：找不到這個檔案或資料夾。"
+    },
+    {
+      "id": "not-text",
+      "kind": "not-text",
+      "text": "This file is not text (not valid UTF-8), so it was not read.",
+      "parts": {},
+      "zh": "這個檔案不是文字檔（不是有效的 UTF-8），所以沒有讀取。"
+    },
+    {
+      "id": "changed-since-read-write",
+      "kind": "changed-since-read",
+      "text": "stale write rejected: notes/我的 筆記.txt changed since it was last read in this session",
+      "parts": { "path": "notes/我的 筆記.txt" },
+      "zh": "沒有寫入 notes/我的 筆記.txt：它在這次對話讀取之後已被更動。"
+    },
+    {
+      "id": "changed-since-read-edit",
+      "kind": "changed-since-read",
+      "text": "stale edit rejected: src/a b.txt changed since it was last read in this session",
+      "parts": { "path": "src/a b.txt" },
+      "zh": "沒有編輯 src/a b.txt：它在這次對話讀取之後已被更動。"
+    },
+    {
+      "id": "time-limit",
+      "kind": "time-limit",
+      "text": "slow_tool exceeded its 0.2s execution time limit",
+      "parts": { "tool": "slow_tool", "seconds": "0.2" },
+      "zh": "slow_tool 超過 0.2 秒的執行時間限制。"
+    },
+    {
+      "id": "repaired",
+      "kind": "repaired",
+      "text": "interrupted before completion; repaired on resume",
+      "parts": {},
+      "zh": "這個步驟在完成前被中斷，重新開啟對話時已修復。"
+    },
+    {
+      "id": "no-person-questions",
+      "kind": "no-person",
+      "text": "no user is available to answer questions",
+      "parts": {},
+      "zh": "目前沒有人可以回答問題。"
+    },
+    {
+      "id": "no-person-reviewer",
+      "kind": "no-person",
+      "text": "no reviewer available",
+      "parts": {},
+      "zh": "目前沒有人可以核准。"
+    },
+    {
+      "id": "question-unanswered",
+      "kind": "question-unanswered",
+      "text": "the question was not answered (no user attached or cancelled)",
+      "parts": {},
+      "zh": "這個問題沒有得到回答（沒有使用者在線，或已取消）。"
+    }
+  ]
+}

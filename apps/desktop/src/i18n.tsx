@@ -79,6 +79,12 @@ const en: Record<string, string> = {
   "composer.placeholder": "Message LoopPlane…",
   "composer.send": "Send",
   "composer.toolsOff": "File tools are off. Bind a folder so I can read and change the files in it.",
+  // The five outcome words of a tool step row (spec 096 FR-001).
+  "tool.outcome.completed": "Completed",
+  "tool.outcome.refusedByYou": "Refused by you",
+  "tool.outcome.refusedOutside": "Refused: outside the folder",
+  "tool.outcome.failed": "Failed",
+  "tool.outcome.cancelled": "Cancelled",
   "composer.bindFolder": "Bind a folder",
   "composer.folderUnavailable":
     "The folder “{folder}” can no longer be used, so file tools are off. Relink it to turn them back on.",
@@ -384,6 +390,12 @@ const zhTW: Record<string, string> = {
   "composer.placeholder": "傳訊息給 LoopPlane…",
   "composer.send": "送出",
   "composer.toolsOff": "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+  // The five outcome words of a tool step row (spec 096 FR-001).
+  "tool.outcome.completed": "已完成",
+  "tool.outcome.refusedByYou": "你已拒絕",
+  "tool.outcome.refusedOutside": "已拒絕：超出資料夾範圍",
+  "tool.outcome.failed": "失敗",
+  "tool.outcome.cancelled": "已取消",
   "composer.bindFolder": "綁定資料夾",
   "composer.folderUnavailable": "資料夾「{folder}」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。",
   "composer.relinkFolder": "重新連結資料夾",
