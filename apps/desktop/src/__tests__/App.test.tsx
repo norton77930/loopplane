@@ -86,7 +86,7 @@ describe("App (desktop single-session composition, T031)", () => {
     render(<App transport={transport} />);
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "ask" } });
     fireEvent.click(screen.getByText("Send"));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "A" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "A" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByText("Send"));
 
     expect(answerQuestion).toHaveBeenCalledWith("question-1", ["A"]);
@@ -1399,7 +1399,7 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
 
   it("keeps focus on the question's first option, with Stop run reachable by Tab", async () => {
     const { dialog } = await openDialog("question");
-    const first = within(dialog).getByRole("checkbox", { name: "A" });
+    const first = within(dialog).getByRole("radio", { name: "A" });
     const stop = within(dialog).getByTestId("dialog-stop-run");
 
     await waitFor(() => expect(document.activeElement).toBe(first));

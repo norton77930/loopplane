@@ -60,6 +60,7 @@ import type { RawEvent } from "@web/api/types";
 import { useTranslation } from "./i18n";
 import { createToolRowDescriber } from "./toolOutcome";
 import { WorkspaceName, workspaceDisplayName } from "./workspaceName";
+import { useWorkspaceProbe } from "./useWorkspaceProbe";
 import { BackupRestoreView } from "./components/BackupRestoreView";
 import {
   ProviderSettings,
@@ -71,6 +72,7 @@ import type {
   ProjectView,
   SessionSummaryView,
   SidecarTransport,
+  WorkspacePresence,
   WorkspaceView,
 } from "./sidecar";
 
@@ -375,6 +377,41 @@ export function App({
     },
     [transport],
   );
+
+  // The folders the window lists now; a probe reply naming another id is ignored.
+  const workspacesRef = useRef(workspaces);
+  workspacesRef.current = workspaces;
+  const probe = useMemo(
+    () =>
+      typeof transport?.probeWorkspaces === "function"
+        ? () => transport.probeWorkspaces()
+        : undefined,
+    [transport],
+  );
+  // Show a folder that left the disk without the person sending a message (096
+  // FR-018). Absent from a reply means unchanged; `revalidate` stays for runs.
+  const applyPresence = useCallback((entries: WorkspacePresence[]) => {
+    const listed = new Set(workspacesRef.current.map((workspace) => workspace.id));
+    setUnusableWorkspaceIds((current) => {
+      let next: Set<string> | null = null;
+      for (const entry of entries) {
+        if (!entry || typeof entry.id !== "string" || !listed.has(entry.id)) continue;
+        if (entry.present !== true && entry.present !== false) continue;
+        const missing = (next ?? current).has(entry.id);
+        if (entry.present === missing) {
+          next ??= new Set(current);
+          if (entry.present) next.delete(entry.id);
+          else next.add(entry.id);
+        }
+      }
+      return next ?? current;
+    });
+  }, []);
+  useWorkspaceProbe({
+    probe,
+    enabled: workspaces.length > 0,
+    onReply: applyPresence,
+  });
 
   useEffect(() => {
     mounted.current = true;
@@ -791,6 +828,10 @@ export function App({
       return;
     }
     if (!mounted.current) return;
+    // A probe answered after this point must not bring the folder back.
+    workspacesRef.current = workspacesRef.current.filter(
+      (workspace) => workspace.id !== workspaceId,
+    );
     if (selectedWorkspaceId === workspaceId) {
       keepNoFolder.current = true;
       setSelectedWorkspaceId(null);
@@ -1256,6 +1297,8 @@ export function App({
             // The dialog's backdrop covers the composer's Cancel, so the run's
             // own stop lives in the dialog too (FR-015). It is not a Deny.
             onStopRun={cancelRun}
+            // Tab stays inside the open dialog (096 FR-022).
+            trapFocus
             onDecide={(decision) => {
               transport?.answerApproval(
                 pendingApproval.requestId,
@@ -1273,6 +1316,9 @@ export function App({
           <QuestionDialog
             prompt={pendingQuestion.prompt}
             options={pendingQuestion.options}
+            // The question event does not say, and the desktop answers with one (096 FR-021).
+            multiple={false}
+            trapFocus
             onStopRun={cancelRun}
             onAnswer={(answers) => {
               transport?.answerQuestion(pendingQuestion.requestId, answers);
