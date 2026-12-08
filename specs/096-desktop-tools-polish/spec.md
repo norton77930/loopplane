@@ -15,6 +15,10 @@
 - Q: Is the English no-folder line kept? → A: Yes: "File tools are off. Bind a folder so I can read and change the files in it."
 - Q: Which usability statements decide acceptance? → A: U1 to U4 under "Usability statements", as drafted.
 
+### Session 2026-12-08
+
+- Q: How does the window check that a bound folder is still there, given that the only existing check, `workspace.revalidate`, is a mutation that takes the profile mutation lease and rewrites the profile on every success? → A: Add one read-only desktop request that reports availability without taking the lease and without writing. FR-024 is reworded to allow this one request. Polling the existing mutation was rejected: it would rewrite the profile every few seconds and could not run during a run.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Know what happened in each tool step (Priority: P1)
@@ -167,7 +171,7 @@ The assistant asks a question that takes one answer, or asks to write a file. Th
 
 **Limits**
 
-- **FR-024**: This feature MUST NOT change the event format, checkpoint fields, desktop request methods, the 078 contract or how runtime and gateway word their reasons. It reuses the existing desktop requests to bind, remove, check and list folders.
+- **FR-024**: This feature MUST NOT change the event format, checkpoint fields, existing desktop request methods or how runtime and gateway word their reasons. It reuses the existing desktop requests to bind, remove and list folders. It MAY add exactly one desktop request: a read-only availability check that takes no lease, writes nothing and returns no path. The 078 request contract gains one additive row for it and is otherwise unchanged (owner's ruling, 2026-12-08).
 - **FR-025**: This feature MUST NOT add a dependency, and MUST NOT change behavior outside the desktop app.
 
 ### Usability statements

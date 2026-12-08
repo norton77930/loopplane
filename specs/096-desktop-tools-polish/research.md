@@ -130,7 +130,7 @@ the 096 assumption.
 while a run that uses it holds the lease. The window disables the control; a
 test pins the sidecar's answer.
 
-## R5. Availability without a message (FR-018 to FR-020) — NEEDS OWNER RULING
+## R5. Availability without a message (FR-018 to FR-020) — ruled: option B
 
 **Finding**: nothing in the desktop checks the disk except
 `workspace.revalidate`, and nothing polls or listens for window focus.
@@ -167,7 +167,20 @@ the lease and without writing. The window polls it on the same schedule.
 turns a check that happens a few times a session into thousands of profile
 rewrites a day.
 
-**Status**: undecided. Slice 5 is not broken into tasks until the owner rules.
+**Decision**: option B, by the owner's ruling of 2026-12-08. FR-024 was
+reworded to allow this one request.
+
+Shape of the request:
+
+- name `workspace.probe`, parameters `{}`, no mutation id;
+- result `{ "workspaces": [ { "id", "present" } ] }`, one entry per folder reference, `present` true when the bound path is a directory now;
+- a folder whose stored availability is `relink_required`, or whose binding is missing or stale, is reported `present: false`;
+- it takes no lease, so it answers during a run, a backup and a restore; it writes nothing and returns no path or label.
+
+The window polls it every eight seconds while visible and once when it
+regains focus, and maps `present: false` to its existing "missing" state and
+`present: true` back to the stored availability. `workspace.revalidate` keeps
+its role before a run.
 
 ## R6. Dialogs (FR-021, FR-022)
 

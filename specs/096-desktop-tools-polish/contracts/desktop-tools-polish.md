@@ -3,6 +3,7 @@
 ## What does not change
 
 - Event format, checkpoint fields, tool result fields.
+- Every existing desktop request: name, parameters, result and lease rule.
 - The words and reasons the runtime, the gateway and the sidecar send.
 - The shape of a folder reference: `id`, `label`, `availability`, `actions`.
 - The shared vocabulary of `packages/cowork-presentation` and what the web app and the command line show.
@@ -16,7 +17,22 @@
 | `workspace.bind` | sends the computed `label` | none: the parameter exists |
 | `workspace.remove` | called by the new Remove control | none |
 | `workspace.revalidate` | as today | none |
-| availability check | see research R5 | undecided: none (option A) or one read-only request added (option B) |
+| `workspace.probe` | polled for availability | new, read-only (see below) |
+
+### `workspace.probe` (new)
+
+| | |
+|---|---|
+| Parameters | `{}`. No mutation id. |
+| Result | `{ "workspaces": [ { "id": string, "present": boolean } ] }`, one entry per folder reference, in list order. |
+| `present` | true when the reference is not `relink_required`, its binding belongs to this profile and its path is a directory at the time of the call. |
+| Lease | none taken and none required. It answers while a run, a backup or a restore holds the lease. |
+| Writes | none: neither the profile nor the private bindings. |
+| Privacy | no path, no label. |
+| Errors | only the general ones every request has. A folder that cannot be read is `present: false`, not an error. |
+
+It is added to every list that pins the desktop method names and as one
+additive row in the 078 request contract.
 
 ## Shared package: additive, opt-in surface
 

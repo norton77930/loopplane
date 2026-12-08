@@ -12,24 +12,25 @@ A new folder is named after itself. The sidebar gets a Remove control that
 uses the existing remove request and leaves file tools off afterwards. The
 question dialog takes one answer, and both dialogs keep keyboard focus inside.
 The shared presentation package gains optional props that the web app does not
-pass. One point is open for the owner: how the window learns that a folder is
-gone without sending a message ([research.md](research.md) R5).
+pass. The window learns that a folder is gone by polling one new read-only
+request, `workspace.probe`, which the owner allowed on 2026-12-08 by rewording
+FR-024 ([research.md](research.md) R5).
 
 ## Technical Context
 
-**Language/Version**: TypeScript (Electron main and React renderer); Python 3.12 for one drift test, and for the sidecar only if R5 is ruled as option B
+**Language/Version**: TypeScript (Electron main and React renderer); Python 3.12 for the sidecar's one new read-only request and one drift test
 **Primary Dependencies**: none added
 **Storage**: none changed. A folder's name goes in the existing `label` of its reference.
 **Testing**: Vitest for the renderer, the Electron handlers and the shared package; the web app's tests as the pin for "web unchanged"; pytest for the reason drift check and the desktop suites; capture scenarios on the unpackaged app for live states
 **Target Platform**: the desktop app (Windows first)
 **Project Type**: desktop renderer and Electron main, plus opt-in props in a shared UI package
 **Performance Goals**: removal shown within one second; a missing folder shown within ten seconds, or two seconds after the window returns to the front
-**Constraints**: no change to the event format, checkpoint fields, runtime wording or the shape of a folder reference; no new dependency; the web app and the command line show what they show today; the fixed control names of the packaged smoke stay
-**Scale/Scope**: two new renderer modules, one changed Electron handler, about twenty dictionary strings per language, four optional props in the shared package, one fixture and two tests that guard it
+**Constraints**: no change to the event format, checkpoint fields, runtime wording, the shape of a folder reference or any existing desktop request; exactly one desktop request added, read-only; no new dependency; the web app and the command line show what they show today; the fixed control names of the packaged smoke stay
+**Scale/Scope**: one sidecar method with its bridge entries, two new renderer modules, one changed Electron handler, about twenty dictionary strings per language, four optional props in the shared package, one fixture and two tests that guard it
 
 ## Constitution Check
 
-Pre-research: PASS, with one item held for the owner (R5).
+Pre-research: one item was held for the owner (R5) and ruled on 2026-12-08. PASS.
 
 - I: the owner wrote the gaps, settled the open choices on 2026-12-05 and the spec is committed.
 - II/IX: built on the repository's own components. No private reference material.
@@ -45,7 +46,7 @@ Stop-and-ask items of `AGENTS.md`:
 
 - Default value: the sidecar's default label is not changed. The Electron handler sends a computed label in place of its own literal; the spec asks for this (FR-014).
 - Outward web contract: unchanged. Shared components change only through optional props.
-- Desktop request list: unchanged, unless the owner rules R5 as option B.
+- Desktop request list: one read-only request added, `workspace.probe`, approved by the owner on 2026-12-08. No existing request changes.
 
 ## Project Structure
 
@@ -76,9 +77,13 @@ Electron main (`apps/desktop/electron`):
 
 - `ipc-handlers.ts`: the bind handler computes a distinct label from the chosen path.
 
-Sidecar and request lists: untouched under R5 option A. Under option B, one
-read-only method in `apps/desktop/sidecar/methods/workspace.py`, the store, and
-every list that pins the method names.
+Sidecar and request lists (`workspace.probe`):
+
+- `apps/desktop/sidecar/workspace.py`: a read-only `probe` on the store.
+- `apps/desktop/sidecar/methods/workspace.py`: the method, with no lease and no mutation id.
+- `apps/desktop/sidecar/bridge.py`: the method name list, and the rule that lets a read-only request through while a submit, a backup or a restore runs.
+- `apps/desktop/electron/`: the required-method list, the channel, the handler, the preload entry; `apps/desktop/src/global.d.ts` and `sidecar.ts`.
+- `specs/078-desktop-cowork-parity/contracts/desktop-rpc-v1.md`: one additive row and the method name in the listed set.
 
 Tests:
 
@@ -100,7 +105,7 @@ request to bind.
 2. **Outcome words and reasons**: `toolOutcome.ts`, `reasons.ts`, the fixture and its two tests, dictionary strings, wiring in `App.tsx`. Depends on 1. Evidence: machine, then live (U3).
 3. **Folder names**: the bind handler, the generic label, the three places. Evidence: machine, then live (U1).
 4. **Remove**: the sidebar control, the handler, the flag, the notice, the first run without tools; pin the sidecar's answer to a removal during a run. Evidence: machine, then live (U2), and the files read back unchanged.
-5. **Availability**: waits for the owner's ruling on R5. Evidence: machine, then live (U4). Under option B this slice changes an exposed interface and gets an architecture review and a code review.
+5. **Availability**: `workspace.probe` in the sidecar and through the bridge, every pinned method list, the 078 contract row, then the polling and focus schedule in `App.tsx`. Evidence: machine (the request answers while the lease is held, and the profile and bindings files are byte-identical before and after), then live (U4). This slice adds to an exposed interface, so it gets a code review and an architecture review. The sidecar half touches no file of slices 2 to 4 and can be built alongside them; the `App.tsx` half takes its turn.
 6. **Dialogs**: `multiple={false}`, `trapFocus`. Depends on 1. Evidence: machine, then live.
 7. **Live acceptance** on the unpackaged app, in both languages, and the acceptance report.
 
@@ -117,10 +122,9 @@ one live gate.
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|--------------------------------------|
-| None yet. Option B of R5 would add one request, against FR-024 as written | FR-018 asks for a check every ten seconds; the only existing check is a mutation that rewrites the profile | Option A stays inside FR-024 but writes two files per folder per check, stops during a run and takes the lease each time. Owner's ruling needed before slice 5. |
+| One desktop request added, which FR-024 first forbade | FR-018 asks for a check every ten seconds; the only existing check is a mutation that rewrites the profile | Polling that mutation stays inside the old FR-024 but writes two files per folder per check, stops during a run and takes the lease each time. Owner's ruling 2026-12-08; FR-024 reworded. |
 
 ## Post-design Constitution Check
 
-PASS for slices 1 to 4, 6 and 7. Slice 5 is held: under option A it passes as
-written; under option B, FR-024 must be reworded by the owner first and the
-078 request contract gains one additive row.
+PASS. The one interface change is the approved read-only request; it is
+additive, takes no lease and stores nothing.

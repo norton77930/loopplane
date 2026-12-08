@@ -607,10 +607,10 @@ git history) — not invented.
 | Active unit | **096-desktop-tools-polish** — Specified 2026-12-05. |
 | Active feature directory | `specs/096-desktop-tools-polish`, from `.specify/feature.json`. |
 | Current branch | `main`. Units 085–090 merged with PR #10, the repo-wide defect sweep with PR #6, and units 091–094 with the web UI fixes with PR #7 (2026-12-04). Unit 095 merged with PR #13 (2026-12-05). |
-| Current Spec Kit step | Plan is recorded for 096 (`plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`), with one point held for the maintainer: research R5, how the window checks folder availability. Tasks, analyze and implement have not started. |
+| Current Spec Kit step | Plan is recorded for 096 (`plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`), and the maintainer ruled research R5 on 2026-12-08: one read-only request, `workspace.probe`. Tasks are recorded (`tasks.md`). Analyze and implement have not started. |
 | Depends on | 095 (Verified). |
-| Next command | Maintainer ruling on 096 research R5, then tasks for 096. Live-turn migration stays off this board until a maintainer promotes it. |
-| Stop condition status | 096 changes no event, checkpoint, gateway stage order, extra, sidecar default or runtime wording, and the web app is unchanged. R5 option B would add one read-only desktop request method and needs FR-024 reworded by the maintainer first. |
+| Next command | Analyze for 096, then implement. Live-turn migration stays off this board until a maintainer promotes it. |
+| Stop condition status | 096 changes no event, checkpoint, gateway stage order, extra, sidecar default or runtime wording, and the web app is unchanged. It adds one read-only desktop request method, `workspace.probe`, which the maintainer approved on 2026-12-08 by rewording FR-024; no existing request changes. |
 
 ---
 
