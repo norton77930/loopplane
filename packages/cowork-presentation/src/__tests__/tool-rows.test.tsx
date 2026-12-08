@@ -197,6 +197,69 @@ describe("describeToolRow (096)", () => {
     expect(document.querySelector(".tool-reason")).toBeNull();
   });
 
+  describe("the result section of an opened row", () => {
+    const failed = (extra: Partial<Tool> = {}) =>
+      tool({ name: "write_file", outcome: "failure", input: { path: "a" }, result: "raw runtime text", ...extra });
+    const open = () => {
+      fireEvent.click(screen.getByRole("button", { name: /write_file/ }));
+      return screen.getByRole("region", { name: "write_file tool details" });
+    };
+
+    it("leaves out the result section when the host returns result: null", () => {
+      render(
+        <MessageList
+          entries={[failed()]}
+          describeToolRow={() => ({ label: "Host", reason: "Host reason text", result: null })}
+        />,
+      );
+      const detail = open();
+
+      expect(within(detail).getByText("Host reason text")).toBeInTheDocument();
+      expect(within(detail).queryByText("Result")).toBeNull();
+      expect(within(detail).queryByText("No output")).toBeNull();
+      expect(detail).not.toHaveTextContent("raw runtime text");
+      expect(within(detail).getByText("Input")).toBeInTheDocument();
+    });
+
+    it("shows the string the host returns in place of the recorded result", () => {
+      render(
+        <MessageList entries={[failed()]} describeToolRow={() => ({ label: "Host", result: "Host result text" })} />,
+      );
+      const detail = open();
+
+      expect(within(detail).getByText("Result")).toBeInTheDocument();
+      expect(within(detail).getByText("Host result text")).toBeInTheDocument();
+      expect(detail).not.toHaveTextContent("raw runtime text");
+    });
+
+    it("shows a host result for a row that recorded none", () => {
+      render(
+        <MessageList
+          entries={[failed({ result: undefined })]}
+          describeToolRow={() => ({ label: "Host", result: "Host result text" })}
+        />,
+      );
+
+      expect(within(open()).getByText("Host result text")).toBeInTheDocument();
+    });
+
+    it("shows the recorded result when the host's row has no result key", () => {
+      render(<MessageList entries={[failed()]} describeToolRow={() => ({ label: "Host", reason: "Why" })} />);
+      const detail = open();
+
+      expect(within(detail).getByText("Result")).toBeInTheDocument();
+      expect(within(detail).getByText("raw runtime text")).toBeInTheDocument();
+    });
+
+    it("shows the recorded result when the prop is absent", () => {
+      render(<MessageList entries={[failed()]} />);
+      const detail = open();
+
+      expect(within(detail).getByText("Result")).toBeInTheDocument();
+      expect(within(detail).getByText("raw runtime text")).toBeInTheDocument();
+    });
+  });
+
   it("keeps today's words for success, failure, denied and outside the folder when the prop is absent", () => {
     render(
       <MessageList

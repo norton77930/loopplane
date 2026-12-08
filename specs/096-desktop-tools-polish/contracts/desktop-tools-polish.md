@@ -26,7 +26,7 @@
 | Parameters | `{}`. No mutation id. |
 | Result | `{ "workspaces": [ { "id": string, "present": boolean } ] }`, one entry per folder reference, in list order. |
 | `present` | true when the reference is not `relink_required`, its binding belongs to this profile and its path is a directory at the time of the call. |
-| Time limit | The disk check of each folder runs off the request loop with a limit of one second. A folder whose check has not returned by then is reported `present: false`; the next call tests it again once that check has returned. |
+| Time limit | The disk check of each folder runs off the request loop with a limit of one second. A folder whose check has not returned by then is reported `present: false`; the next call tests it again once that check has returned. While sixteen or more checks are past the limit and still running, no new check starts, and a folder with no check running is reported `present: false` without being tested. |
 | Known limit | `present` does not include the use-time check that a folder overlaps the profile directory. Such a folder reads `present: true` until `workspace.revalidate` marks it `relink_required` before a run. |
 | Lease | none taken and none required. It answers beside a running submit, also when it is read just before that submit starts, and while a restore reservation holds the lease. |
 | When it waits | While `backup.create` or `restore.commit` is running it is answered when that request returns, like `workspace.list`. A backup runs without yielding, so no request is read during it; during a restore commit the profile generation is being switched, and a read beside it could see half of each. |
@@ -44,7 +44,7 @@ Each item is optional. A host that passes none gets today's behaviour.
 
 | Item | Contract |
 |---|---|
-| `MessageList` prop `describeToolRow(tool)` | returns `{ label, reason? }` for a tool record; when absent, the label and reason come from the shared vocabulary as today |
+| `MessageList` prop `describeToolRow(tool)` | returns `{ label, reason?, result? }` for a tool record; `result: null` hides the row's recorded result section, a string replaces the recorded result, an absent `result` keeps today's; when the prop is absent, the label and reason come from the shared vocabulary as today |
 | `useFocusTrap` options | the caller may keep its own Escape handling and its own first focus; defaults are today's |
 | `ApprovalDialog` and `QuestionDialog` prop `trapFocus` | when true, Tab and Shift+Tab wrap inside the dialog; Escape and Stop run behave as today |
 | `QuestionDialog` prop `multiple` | exists; the desktop passes `false` |

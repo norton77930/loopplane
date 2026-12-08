@@ -64,6 +64,25 @@ describe("reason translation (096 T011, research R2)", () => {
     }
   });
 
+  it("translates a refusal with the tool name the runtime puts in quotes, and one without", () => {
+    // The workspace rules' `ask` words it as the Python repr of the tool name.
+    expect(translateReason("'write_file' denied by reviewer", "zh-TW")).toBe("你已拒絕這個操作。");
+    expect(translateReason("'edit_file' denied by reviewer", "zh-TW")).toBe("你已拒絕這個操作。");
+    expect(translateReason("denied by reviewer", "zh-TW")).toBe("你已拒絕這個操作。");
+    expect(translateReason("'write_file' denied by reviewer", "en")).toBe("'write_file' denied by reviewer");
+  });
+
+  it("translates a missing reviewer with the quoted tool name, and one without", () => {
+    expect(translateReason("no reviewer available to approve 'write_file'", "zh-TW")).toBe("目前沒有人可以核准。");
+    expect(translateReason("no reviewer available", "zh-TW")).toBe("目前沒有人可以核准。");
+  });
+
+  it("does not translate a refusal sentence that only contains the quoted form", () => {
+    const longer = "the model said: 'write_file' denied by reviewer";
+    expect(translateReason(longer, "zh-TW")).toBe(longer);
+    expect(translateReason("'' denied by reviewer", "zh-TW")).toBe("'' denied by reviewer");
+  });
+
   it("keeps the seconds of a time limit as the runtime wrote them", () => {
     // The gateway writes a float: its default limit reads "60.0s".
     expect(translateReason("read_file exceeded its 60.0s execution time limit", "zh-TW")).toBe(

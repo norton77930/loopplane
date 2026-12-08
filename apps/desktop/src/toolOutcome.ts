@@ -11,7 +11,7 @@
 
 import type { DescribeToolRow, MessageListToolEntry } from "@loopplane/cowork-presentation";
 
-import { translateReason } from "./reasons";
+import { reasonId, translateReason } from "./reasons";
 
 export type ToolOutcome =
   | "completed"
@@ -20,12 +20,19 @@ export type ToolOutcome =
   | "failed"
   | "cancelled";
 
-/** The runtime's reasons for a step that ended because the person was gone or said no. */
-const DENIED_REASON = "denied by reviewer";
-const CANCELLED_REASONS: readonly string[] = [
-  "reviewer disconnected",
-  "the question was not answered (no user attached or cancelled)",
-];
+/**
+ * The runtime's reasons for a step that ended because the person was gone or said no, named by
+ * the matchers of `reasons.ts` so the sentences are written down once. A refusal comes with and
+ * without the tool name in quotes (`'write_file' denied by reviewer`).
+ */
+const REFUSED_REASON_IDS: ReadonlySet<string> = new Set(["refused-by-person", "refused-by-person-named"]);
+const CANCELLED_REASON_IDS: ReadonlySet<string> = new Set(["cancelled-waiting", "question-unanswered"]);
+
+function reasonIn(ids: ReadonlySet<string>, reason: string | undefined): boolean {
+  if (reason === undefined) return false;
+  const id = reasonId(reason);
+  return id !== undefined && ids.has(id);
+}
 
 export interface ToolStep {
   /** Absent while the step has no result. */
@@ -50,8 +57,8 @@ export function toolOutcome(step: ToolStep): ToolOutcome | "running" {
     return step.denied ? "refusedByYou" : "running";
   }
   const reason = step.outcome === "failure" ? step.reason : undefined;
-  if (reason !== undefined && CANCELLED_REASONS.includes(reason)) return "cancelled";
-  if (step.denied || reason === DENIED_REASON) return "refusedByYou";
+  if (reasonIn(CANCELLED_REASON_IDS, reason)) return "cancelled";
+  if (step.denied || reasonIn(REFUSED_REASON_IDS, reason)) return "refusedByYou";
   if (step.outcome === "failure" && step.outOfScope) return "refusedOutside";
   return step.outcome === "success" ? "completed" : "failed";
 }
@@ -88,8 +95,10 @@ export function createToolRowDescriber(options: {
         };
       default: {
         const label = t(`tool.outcome.${outcome}`);
+        // The reason line is the recorded sentence (translated in Traditional Chinese, as
+        // written in English), so the result section would say it a second time, in English.
         return tool.outcome === "failure" && tool.result
-          ? { label, reason: translateReason(tool.result, locale) }
+          ? { label, reason: translateReason(tool.result, locale), result: null }
           : { label };
       }
     }

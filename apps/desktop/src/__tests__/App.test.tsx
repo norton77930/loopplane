@@ -853,6 +853,9 @@ describe("workspace tool step outcomes (095 T029)", () => {
     localStorage.clear();
   });
 
+  // The text the runtime records for a write the person refused: the workspace rules word it with the
+  // tool name in quotes (src/loopplane/governance/rule_dsl.py), and the window receives it so.
+  const DENIED_WRITE = "'write_file' denied by reviewer";
   const started = (callId: string, toolName: string, path: string): RawEvent =>
     ({ type: "tool-call-started", payload: { call_id: callId, tool_name: toolName, input: { path } } }) as RawEvent;
   const completed = (callId: string, error?: { category: string; reason: string }): RawEvent =>
@@ -885,7 +888,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
         payload: { request_id: "approval-1", call_id: "c-write", tool_name: "write_file", input_summary: "" },
       } as RawEvent;
       await answer;
-      yield completed("c-write", { category: "policy-denial", reason: "denied by reviewer" });
+      yield completed("c-write", { category: "policy-denial", reason: DENIED_WRITE });
       // What the runtime records for a step whose reviewer went away while it waited.
       yield started("c-stop", "read_file", "slow.txt");
       yield completed("c-stop", { category: "policy-denial", reason: "reviewer disconnected" });
@@ -944,7 +947,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
     expect(reasons).toEqual([
       "path resolves outside the working scope",
       "cannot read missing.txt: no such file or directory",
-      "denied by reviewer",
+      DENIED_WRITE,
       "reviewer disconnected",
     ]);
   });
@@ -973,6 +976,35 @@ describe("workspace tool step outcomes (095 T029)", () => {
     ]);
   });
 
+  it("shows an opened refused, failed or cancelled row's reason once, with no English sentence under 結果 in zh-TW (096 FR-005, FR-006)", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const [read, outside, missing, write, stopped] = await runFiveOutcomes();
+
+    for (const card of [read!, outside!, missing!, write!, stopped!]) {
+      fireEvent.click(within(card).getByRole("button", { expanded: false }));
+    }
+
+    expect(within(outside!).getByText("路徑超出已綁定資料夾的範圍。")).toBeInTheDocument();
+    expect(outside!.textContent).not.toContain("path resolves outside the working scope");
+    expect(missing!.textContent).not.toContain("cannot read missing.txt: no such file or directory");
+    expect(write!.textContent).not.toContain("denied by reviewer");
+    expect(stopped!.textContent).not.toContain("reviewer disconnected");
+    for (const card of [outside!, missing!, write!, stopped!]) {
+      expect(within(card).queryByText("結果")).toBeNull();
+    }
+    // A completed step keeps its recorded result.
+    expect(within(read!).getByText("結果")).toBeInTheDocument();
+    expect(within(read!).getByText("ok")).toBeInTheDocument();
+  });
+
+  it("shows an opened refused row's English sentence once, as the reason line, in English (096)", async () => {
+    const [, outside] = await runFiveOutcomes();
+    fireEvent.click(within(outside!).getByRole("button", { expanded: false }));
+
+    expect(within(outside!).getAllByText("path resolves outside the working scope")).toHaveLength(1);
+    expect(within(outside!).queryByText("Result")).toBeNull();
+  });
+
   it("shows the same words when the recorded results are replayed as a reopened conversation (FR-004)", async () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     const live = (await runFiveOutcomes()).map(statusOf);
@@ -987,7 +1019,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       started("c-miss", "read_file", "missing.txt"),
       completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" }),
       started("c-write", "write_file", "notes/new.txt"),
-      completed("c-write", { category: "policy-denial", reason: "denied by reviewer" }),
+      completed("c-write", { category: "policy-denial", reason: DENIED_WRITE }),
       started("c-stop", "read_file", "slow.txt"),
       completed("c-stop", { category: "policy-denial", reason: "reviewer disconnected" }),
       { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 2 } } as RawEvent,

@@ -35,7 +35,15 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
     match: "This tool needs a workspace folder bound to the conversation.",
     zh: "這個工具需要先替對話綁定一個工作資料夾。",
   },
+  // A refusal arrives without the tool name (the approval boundary) or with it in quotes, as
+  // Python writes a repr (the workspace rules). The tool name is already on the row, so the
+  // Chinese sentence leaves it out.
   { id: "refused-by-person", match: "denied by reviewer", zh: "你已拒絕這個操作。" },
+  {
+    id: "refused-by-person-named",
+    match: /^'(?<tool>[^']+)' denied by reviewer$/,
+    zh: "你已拒絕這個操作。",
+  },
   { id: "cancelled-waiting", match: "reviewer disconnected", zh: "等待你回應時已取消。" },
   {
     id: "tool-unavailable-autonomous",
@@ -95,24 +103,41 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
   },
   { id: "no-person-reviewer", match: "no reviewer available", zh: "目前沒有人可以核准。" },
   {
+    id: "no-person-reviewer-named",
+    match: /^no reviewer available to approve '(?<tool>[^']+)'$/,
+    zh: "目前沒有人可以核准。",
+  },
+  {
     id: "question-unanswered",
     match: "the question was not answered (no user attached or cancelled)",
     zh: "這個問題沒有得到回答（沒有使用者在線，或已取消）。",
   },
 ];
 
-/** The reason as the window shows it: translated in Traditional Chinese when known, else as written. */
-export function translateReason(reason: string, locale: string): string {
-  if (locale !== "zh-TW") return reason;
+/** The matcher that accepts this reason, if any. */
+function findMatcher(reason: string): { matcher: ReasonMatcher; groups: Record<string, string> } | undefined {
   for (const matcher of REASON_MATCHERS) {
     if (typeof matcher.match === "string") {
-      if (reason === matcher.match) return matcher.zh;
+      if (reason === matcher.match) return { matcher, groups: {} };
       continue;
     }
     const groups = matcher.match.exec(reason)?.groups;
-    if (!groups) continue;
-    // A function replacer, so a `$&` in a file name is text and not a replacement pattern.
-    return matcher.zh.replace(/\{(\w+)\}/g, (placeholder, name: string) => groups[name] ?? placeholder);
+    if (groups) return { matcher, groups };
   }
-  return reason;
+  return undefined;
+}
+
+/** The id of the matcher that accepts this reason: what the runtime's sentence means, in the window's terms. */
+export function reasonId(reason: string): string | undefined {
+  return findMatcher(reason)?.matcher.id;
+}
+
+/** The reason as the window shows it: translated in Traditional Chinese when known, else as written. */
+export function translateReason(reason: string, locale: string): string {
+  if (locale !== "zh-TW") return reason;
+  const found = findMatcher(reason);
+  if (!found) return reason;
+  const { matcher, groups } = found;
+  // A function replacer, so a `$&` in a file name is text and not a replacement pattern.
+  return matcher.zh.replace(/\{(\w+)\}/g, (placeholder, name: string) => groups[name] ?? placeholder);
 }

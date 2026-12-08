@@ -1,5 +1,5 @@
 {
-  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the runtime writes (checked against the runtime by tests/contract/test_desktop_reason_fixture.py); `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows. `kind` names the reason of spec 096 FR-005 the sample stands for.",
+  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows. `kind` names the reason of spec 096 FR-005 the sample stands for.",
   "samples": [
     {
       "id": "outside-folder",
@@ -19,6 +19,13 @@
       "id": "refused-by-person",
       "kind": "refused-by-person",
       "text": "denied by reviewer",
+      "parts": {},
+      "zh": "你已拒絕這個操作。"
+    },
+    {
+      "id": "refused-by-person-named",
+      "kind": "refused-by-person",
+      "text": "'write_file' denied by reviewer",
       "parts": {},
       "zh": "你已拒絕這個操作。"
     },
@@ -110,6 +117,13 @@
       "id": "no-person-reviewer",
       "kind": "no-person",
       "text": "no reviewer available",
+      "parts": {},
+      "zh": "目前沒有人可以核准。"
+    },
+    {
+      "id": "no-person-reviewer-named",
+      "kind": "no-person",
+      "text": "no reviewer available to approve 'write_file'",
       "parts": {},
       "zh": "目前沒有人可以核准。"
     },
