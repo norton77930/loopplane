@@ -111,7 +111,12 @@ def active_unit_pointers(root: Path) -> dict[str, str | None]:
 
 
 def active_unit_disagreements(root: Path) -> list[str]:
-    """Pointers that are missing, or that name a different unit than the rest."""
+    """Pointers that are missing, or that name a different unit than the rest.
+
+    feature.json and the two board rows must always agree. The two SPECKIT blocks
+    must agree with each other, and with feature.json too once the unit has a
+    plan.md: `specify` moves feature.json before `plan` rewrites the blocks.
+    """
 
     pointers = active_unit_pointers(root)
     problems = [
@@ -119,9 +124,16 @@ def active_unit_disagreements(root: Path) -> list[str]:
         for name, unit in pointers.items()
         if unit is None
     ]
-    named = {unit for unit in pointers.values() if unit is not None}
-    if len(named) > 1:
-        problems.append(f"active unit pointers disagree: {pointers}")
+    blocks = {name: unit for name, unit in pointers.items() if "SPECKIT" in name}
+    others = {name: unit for name, unit in pointers.items() if name not in blocks}
+    feature = pointers[".specify/feature.json"]
+    plan = root / "specs" / feature / "plan.md" if feature else None
+    unplanned = plan is not None and not plan.is_file()
+    groups = (others, blocks) if unplanned else (pointers,)
+    for group in groups:
+        if len({unit for unit in group.values() if unit is not None}) > 1:
+            problems.append(f"active unit pointers disagree: {pointers}")
+            break
     return problems
 
 
@@ -170,6 +182,69 @@ def test_a_stale_speckit_pointer_is_reported(tmp_path: Path) -> None:
         board=unit,
         agents=unit,
         claude="090-subagent-fanout-cap",
+    )
+    problems = active_unit_disagreements(tmp_path)
+    assert len(problems) == 1 and "disagree" in problems[0]
+
+
+PREVIOUS_UNIT = "095-desktop-workspace-tools"
+NEW_UNIT = "096-desktop-tools-polish"
+
+
+def _add_plan(root: Path, unit: str) -> None:
+    (root / "specs" / unit).mkdir(parents=True)
+    (root / "specs" / unit / "plan.md").write_text("# Plan\n", encoding="utf-8")
+
+
+def test_speckit_blocks_may_lag_a_unit_that_has_no_plan_yet(tmp_path: Path) -> None:
+    # Between `specify` and `plan`, feature.json and the board name the new unit
+    # while the SPECKIT blocks, which `plan` rewrites, still name the previous one.
+    _write_unit_tree(
+        tmp_path,
+        feature=NEW_UNIT,
+        board=NEW_UNIT,
+        agents=PREVIOUS_UNIT,
+        claude=PREVIOUS_UNIT,
+    )
+    assert active_unit_disagreements(tmp_path) == []
+
+
+def test_speckit_blocks_lagging_a_planned_unit_are_reported(tmp_path: Path) -> None:
+    _write_unit_tree(
+        tmp_path,
+        feature=NEW_UNIT,
+        board=NEW_UNIT,
+        agents=PREVIOUS_UNIT,
+        claude=PREVIOUS_UNIT,
+    )
+    _add_plan(tmp_path, NEW_UNIT)
+    problems = active_unit_disagreements(tmp_path)
+    assert len(problems) == 1 and "disagree" in problems[0]
+
+
+def test_lagging_speckit_blocks_must_still_agree_with_each_other(
+    tmp_path: Path,
+) -> None:
+    _write_unit_tree(
+        tmp_path,
+        feature=NEW_UNIT,
+        board=NEW_UNIT,
+        agents=PREVIOUS_UNIT,
+        claude="090-subagent-fanout-cap",
+    )
+    problems = active_unit_disagreements(tmp_path)
+    assert len(problems) == 1 and "disagree" in problems[0]
+
+
+def test_a_board_that_disagrees_with_feature_is_reported_without_a_plan(
+    tmp_path: Path,
+) -> None:
+    _write_unit_tree(
+        tmp_path,
+        feature=NEW_UNIT,
+        board=PREVIOUS_UNIT,
+        agents=PREVIOUS_UNIT,
+        claude=PREVIOUS_UNIT,
     )
     problems = active_unit_disagreements(tmp_path)
     assert len(problems) == 1 and "disagree" in problems[0]
