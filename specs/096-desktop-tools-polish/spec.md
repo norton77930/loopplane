@@ -18,6 +18,7 @@
 ### Session 2026-12-08
 
 - Q: How does the window check that a bound folder is still there, given that the only existing check, `workspace.revalidate`, is a mutation that takes the profile mutation lease and rewrites the profile on every success? → A: Add one read-only desktop request that reports availability without taking the lease and without writing. FR-024 is reworded to allow this one request. Polling the existing mutation was rejected: it would rewrite the profile every few seconds and could not run during a run.
+- Q: The desktop window does not load a past conversation, and `session.history` returns role and text only, so a reopened conversation shows no tool rows. How are the "after reopening" clauses of User Story 1 scenario 7, FR-003, FR-004 and SC-001 accepted? → A: As a known limit of 096. The rule that decides the word from the recorded reason is covered by unit tests; it is not observed in the window. Loading a past conversation with its tool rows is a later unit, because it changes what `session.history` returns. Live acceptance of 096 covers the words as they appear live.
 
 ## User Scenarios & Testing *(mandatory)*
 

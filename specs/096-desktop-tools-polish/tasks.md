@@ -32,7 +32,7 @@
 - [x] T015 [US1] Add the five outcome words in both languages to `apps/desktop/src/i18n.tsx` and extend `apps/desktop/src/__tests__/i18n.test.tsx`: both dictionaries hold the five keys with the words of the spec's Clarifications, the fixed control names of the packaged smoke are unchanged, and the English no-folder line is exactly "File tools are off. Bind a folder so I can read and change the files in it." (FR-023).
 - [x] T016 [US1] Add failing tests in `apps/desktop/src/__tests__/App.test.tsx`: a transcript with the five kinds of step shows the five words in each language; a write whose approval dialog was open when Stop run was used shows Cancelled, not Failed; replaying the same recorded results as a reopened conversation shows the same words (FR-002, FR-004, SC-001).
 - [x] T017 [US1] In `apps/desktop/src/App.tsx`, pass `describeToolRow` built from `toolOutcome.ts` and `reasons.ts`, and mark steps without a result as cancelled when the run is cancelled. Rerun T016.
-- [ ] T018 [US1] Add a `five-outcomes` scenario to `.claude/acceptance/tools/desktop_capture.mjs` and its scripted model; capture quickstart scenarios 2 and 3 in both languages, live and after reopening.
+- [x] T018 [US1] Add a `five-outcomes` scenario to `.claude/acceptance/tools/desktop_capture.mjs` and its scripted model; capture quickstart scenarios 2 and 3 in both languages, live and after reopening. (Captured; a reopened conversation shows no tool rows. Accepted as a known limit by the maintainer's ruling of 2026-12-08, see spec.md Clarifications.)
 
 **Checkpoint**: `npm test -w @loopplane/desktop`, `npm run typecheck -w @loopplane/desktop`, T009 and T012 green.
 

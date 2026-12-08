@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-08
 **Branch**: `096-desktop-tools-polish` (parent `main` at `0c52fcc`)
-**Status**: Implemented. Not Verified. Local branch, not pushed. One live check is open (see "Open").
+**Status**: Implemented. Not Verified. Local branch, not pushed.
 
 ## Behavior in this tree
 
@@ -68,7 +68,7 @@ Captured on the unpackaged app with the real sidecar and a scripted model, in En
 | Scenario | Result |
 |----------|--------|
 | 1 Folder name | Pass |
-| 2 Outcome words | Open: the five live words are right; a reopened conversation shows no transcript |
+| 2 Outcome words | Pass for the live words in both languages. The words after reopening are a known limit (see "Open") |
 | 3 Reasons | Pass |
 | 4 Remove | Pass. Click to the no-folder line 49.5 to 615.1 ms over 20 trials (limit 1 s); file hashes identical 20 of 20; the next message got one reply with no tool offered, 20 of 20 |
 | 5 Remove the folder not in use | Pass |
@@ -80,7 +80,7 @@ Compared with a capture of the 095 code: Escape and Stop run act as before in bo
 
 ## Open
 
-- **Reopening.** FR-003, FR-004 and SC-001 ask for the same word after a conversation is reopened. The desktop window does not load a past conversation, and `session.history` returns role and text only, so no reopened row exists to observe. The rule that decides the word from a record is covered by unit tests. The maintainer has to rule: accept this as a known limit and load past conversations in a later unit, or do it in 096, which changes what `session.history` returns.
+- **Reopening, accepted as a known limit (maintainer's ruling, 2026-12-08).** FR-003, FR-004 and SC-001 ask for the same word after a conversation is reopened. The desktop window does not load a past conversation, and `session.history` returns role and text only, so no reopened row exists to observe. The rule that decides the word from a record is covered by unit tests in `apps/desktop/src/__tests__/toolOutcome.test.ts` and `App.test.tsx`. Loading past conversations is left to a later unit.
 - Escape on the question dialog closes it and leaves the run waiting with no way to answer. The 095 code does the same.
 - `workspace.remove` sent while a run is in progress is not refused by the sidecar; it waits and then removes. The disabled control is the only guard.
 - Six runtime reason forms have no translation and show in English.
