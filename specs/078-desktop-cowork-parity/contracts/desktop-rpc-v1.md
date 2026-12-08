@@ -128,7 +128,7 @@ Error `data` is an allowlisted public-safe object. It never echoes request input
     "interaction.submit","interaction.cancel","interaction.answerApproval","interaction.answerQuestion",
     "project.list","project.create","project.rename","project.remove","project.assignSession",
     "inspection.get","agentControls.get","capabilities.list","capabilities.invokeAction","audit.list",
-    "workspace.list","workspace.bind","workspace.relink","workspace.remove","workspace.revalidate",
+    "workspace.list","workspace.bind","workspace.relink","workspace.remove","workspace.revalidate","workspace.probe",
     "backup.describe","backup.create","restore.validate","restore.commit","restore.cancel"
   ],
   "notifications":["runtime.event","runtime.outcome","runtime.state","runtime.subscriptionClosed"],
@@ -246,6 +246,7 @@ Absolute paths are trusted main-to-sidecar parameters only. They are never retur
 | `workspace.relink` | Yes (M) | Validate a new main-selected path and atomically replace a binding while preserving the opaque reference where safe. |
 | `workspace.remove` | Yes (M) | Remove reference/binding metadata only; never delete filesystem contents. |
 | `workspace.revalidate` | Yes (M) | Revalidate the private binding and atomically persist safe availability plus validation timestamps before interactive use. |
+| `workspace.probe` | No | Report, per Workspace Reference, whether its bound folder is present now; reads only, takes no lease, returns no path. |
 
 Cancelled or failed native selection does not call a workspace mutation method. Validation failure returns only a safe category/recovery action.
 

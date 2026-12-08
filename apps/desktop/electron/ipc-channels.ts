@@ -25,6 +25,7 @@ export const IPC = {
   workspaceChooseAndRelink: "lp:workspace:chooseAndRelink",
   workspaceRemove: "lp:workspace:remove",
   workspaceRevalidate: "lp:workspace:revalidate",
+  workspaceProbe: "lp:workspace:probe",
   interactionSubmit: "lp:interaction:submit",
   interactionCancel: "lp:interaction:cancel",
   interactionAnswerApproval: "lp:interaction:answerApproval",

@@ -37,6 +37,7 @@ describe("preload session/project/workspace surface", () => {
     expect(src).toContain("chooseAndBind");
     expect(src).toContain("chooseAndRelink");
     expect(src).toContain("revalidate");
+    expect(src).toContain("IPC.workspaceProbe");
     expect(src).toContain("permissionMode");
 
     expect(src).not.toContain("sidecar:send");
@@ -58,6 +59,7 @@ describe("preload session/project/workspace surface", () => {
     expect(dts).toContain("workspaces");
     expect(dts).toContain("chooseAndBind");
     expect(dts).toContain("chooseAndRelink");
+    expect(dts).toContain("probe");
   });
 
   it("keeps backup/restore native paths behind operation-specific typed methods", () => {

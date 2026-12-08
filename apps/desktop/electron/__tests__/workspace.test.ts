@@ -53,6 +53,32 @@ function ipcMap() {
   };
 }
 
+type Req<P> = { id: string; method: string; params: P };
+
+/** Wait until the sidecar double has been written a request named `method`. */
+async function lastRequest<P = Record<string, unknown>>(
+  child: ReturnType<typeof createChildProcessDouble>,
+  method: string,
+): Promise<Req<P>> {
+  await vi.waitFor(() => {
+    const last = child.written[child.written.length - 1];
+    expect(last && (JSON.parse(last.trim()) as { method: string }).method).toBe(
+      method,
+    );
+  });
+  return JSON.parse(child.written[child.written.length - 1]!.trim()) as Req<P>;
+}
+
+/** Answer the last request, which must be `method`, with `result`. */
+async function answerLast(
+  child: ReturnType<typeof createChildProcessDouble>,
+  method: string,
+  result: unknown,
+): Promise<void> {
+  const req = await lastRequest(child, method);
+  child.emitStdout(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }));
+}
+
 describe("workspace IPC handlers", () => {
   it("chooseAndBind cancels without RPC when picker returns null", async () => {
     const child = createChildProcessDouble();
@@ -89,12 +115,12 @@ describe("workspace IPC handlers", () => {
     const bindP = handlers.get(IPC.workspaceChooseAndBind)!(sender, {
       label: "Docs",
     });
-    await Promise.resolve();
-    const req = JSON.parse(child.written[child.written.length - 1]!.trim()) as {
-      id: string;
-      method: string;
-      params: { path: string; label: string; mutation_id: string };
-    };
+    await answerLast(child, "workspace.list", { workspaces: [] });
+    const req = await lastRequest<{
+      path: string;
+      label: string;
+      mutation_id: string;
+    }>(child, "workspace.bind");
     expect(req.method).toBe("workspace.bind");
     expect(req.params.path).toBe(secretPath);
     expect(req.params.mutation_id).toMatch(/^mut-/);
@@ -144,6 +170,92 @@ describe("workspace IPC handlers", () => {
     );
     const result = await listP;
     expect(JSON.stringify(result)).not.toMatch(/[A-Za-z]:\\/);
+  });
+
+  it("chooseAndBind requests workspace.list then binds with the computed label and ignores the renderer's label", async () => {
+    const child = createChildProcessDouble();
+    const rpc = await readyRpc(child);
+    const { handlers, ipcMain } = ipcMap();
+    registerDesktopIpcHandlers({
+      ...TRUSTED_HANDLER_OPTIONS,
+      ipcMain,
+      rpc,
+      chooseDirectory: async () => "/home/someone/notes-demo",
+    });
+    const sender = createIpcSenderFrom(
+      createWebContentsDouble({ url: "file:///app/dist/index.html" }),
+    );
+    const bindP = handlers.get(IPC.workspaceChooseAndBind)!(sender, {
+      label: "Chosen by the renderer",
+    });
+    const listReq = await lastRequest(child, "workspace.list");
+    expect(listReq.params).toEqual({});
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: listReq.id,
+        result: {
+          workspaces: [
+            { id: "w1", label: "notes-demo", availability: "available" },
+            { id: "w2", label: "Workspace", availability: "available" },
+          ],
+        },
+      }),
+    );
+    const bindReq = await lastRequest<{ path: string; label: string }>(
+      child,
+      "workspace.bind",
+    );
+    expect(bindReq.params.label).toBe("notes-demo (2)");
+    expect(bindReq.params.path).toBe("/home/someone/notes-demo");
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: bindReq.id,
+        result: { workspace: { id: "w3", label: "notes-demo (2)" } },
+      }),
+    );
+    await expect(bindP).resolves.toEqual({
+      workspace: { id: "w3", label: "notes-demo (2)" },
+    });
+  });
+
+  it("answers workspace.probe with no mutation id and returns only id and present", async () => {
+    const child = createChildProcessDouble();
+    const rpc = await readyRpc(child);
+    const { handlers, ipcMain } = ipcMap();
+    registerDesktopIpcHandlers({ ...TRUSTED_HANDLER_OPTIONS, ipcMain, rpc });
+    const sender = createIpcSenderFrom(
+      createWebContentsDouble({ url: "file:///app/dist/index.html" }),
+    );
+    const probeP = handlers.get(IPC.workspaceProbe)!(sender);
+    const req = await lastRequest(child, "workspace.probe");
+    expect(req.params).toEqual({});
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: req.id,
+        result: { workspaces: [{ id: "w1", present: true }] },
+      }),
+    );
+    await expect(probeP).resolves.toEqual({
+      workspaces: [{ id: "w1", present: true }],
+    });
+  });
+
+  it("rejects untrusted senders for workspace.probe", async () => {
+    const child = createChildProcessDouble();
+    const rpc = await readyRpc(child);
+    const { handlers, ipcMain } = ipcMap();
+    registerDesktopIpcHandlers({ ...TRUSTED_HANDLER_OPTIONS, ipcMain, rpc });
+    const evil = createIpcSenderFrom(
+      createWebContentsDouble({ url: "https://evil.example" }),
+    );
+    const writesBefore = child.written.length;
+    await expect(handlers.get(IPC.workspaceProbe)!(evil)).rejects.toThrow(
+      /untrusted/i,
+    );
+    expect(child.written.length).toBe(writesBefore);
   });
 
   it("rejects untrusted senders for workspace.list", async () => {
