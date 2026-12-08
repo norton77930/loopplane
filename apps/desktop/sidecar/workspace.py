@@ -35,6 +35,41 @@ class WorkspaceStore:
             return []
         return [_safe_ref(r) for r in refs if isinstance(r, dict)]
 
+    def probe(self) -> list[dict[str, Any]]:
+        """Whether each reference's folder is there now, in list order (096).
+
+        Reads only and takes no lease: nothing is written, not even the
+        availability ``revalidate`` would store. Carries no path or label.
+        """
+
+        data = _read_object(self._state.portable_path())
+        refs = data.get("workspace_references")
+        if not isinstance(refs, list):
+            return []
+        bindings = _read_object(self._bindings_path)
+        return [
+            {"id": str(r.get("id", "")), "present": self._present(r, bindings)}
+            for r in refs
+            if isinstance(r, dict)
+        ]
+
+    def _present(self, ref: dict[str, Any], bindings: dict[str, Any]) -> bool:
+        # The same order as ``resolve_path``: relink first, ignoring any binding.
+        if ref.get("availability") == "relink_required":
+            return False
+        entry = bindings.get(str(ref.get("id", "")))
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("profile_id") not in (None, self._state.profile_id):
+            return False
+        path = entry.get("canonical_path")
+        if not isinstance(path, str) or not path:
+            return False
+        try:
+            return Path(path).is_dir()
+        except (OSError, ValueError):
+            return False
+
     def bind(self, path: Path, *, label: str = "Workspace") -> dict[str, Any]:
         resolved = _validate_directory(path)
         _refuse_profile_overlap(resolved, self._state.root)
@@ -212,6 +247,32 @@ class WorkspaceStore:
             replace_file(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+# Windows can deny a reader for a moment while ``os.replace`` puts a new file
+# over the one it opens (winerror 5 or 32). The rename itself is atomic, so a
+# retry reads the old or the new whole file. Waits before each retry; their sum
+# (0.31 s) caps the delay this adds.
+_SHARING_DENIALS = frozenset({5, 32})
+_READ_BACKOFF_SECONDS = (0.01, 0.02, 0.04, 0.08, 0.16)
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    """A JSON object file read whole, or ``{}`` when it does not exist."""
+
+    for delay in (*_READ_BACKOFF_SECONDS, None):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            return {}
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in _SHARING_DENIALS:
+                raise
+            time.sleep(delay)
+            continue
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _safe_ref(ref: dict[str, Any]) -> dict[str, Any]:

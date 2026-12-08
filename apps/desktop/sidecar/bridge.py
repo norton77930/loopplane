@@ -173,6 +173,9 @@ async def serve_rpc(
             "interaction.answerApproval",
             "interaction.answerQuestion",
             "session.releaseInteractive",
+            # A read that takes no lease and writes nothing: the window polls
+            # it for missing folders and must not wait for the run (096).
+            "workspace.probe",
         }
     )
     # A cancel or release is routed when it is read, which can be before the
@@ -752,6 +755,7 @@ _DESKTOP_METHOD_NAMES = (
     "skill.write",
     "workspace.bind",
     "workspace.list",
+    "workspace.probe",
     "workspace.relink",
     "workspace.remove",
     "workspace.revalidate",

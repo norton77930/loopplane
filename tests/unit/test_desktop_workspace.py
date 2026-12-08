@@ -417,3 +417,144 @@ def test_a_binding_is_refused_once_the_profile_moved_inside_its_folder(
     moved_store = WorkspaceStore(ProfileState.open(moved))
 
     _assert_relink_required(lambda: moved_store.resolve_path(ref["id"]))
+
+
+# --- 096: ``workspace.probe`` reports which folders are there now -------------
+
+
+def _two_folders(tmp_path: Path) -> tuple[ProfileState, WorkspaceStore, list[Path]]:
+    state = ProfileState.open(tmp_path / "profile")
+    store = WorkspaceStore(state)
+    folders = [tmp_path / "first", tmp_path / "second"]
+    for folder in folders:
+        folder.mkdir()
+    return state, store, folders
+
+
+def test_probe_reports_each_reference_in_list_order_without_path_or_label(
+    tmp_path: Path,
+) -> None:
+    _, store, folders = _two_folders(tmp_path)
+    ids = [store.bind(f, label=f"Label {n}")["id"] for n, f in enumerate(folders)]
+
+    probed = store.probe()
+
+    assert probed == [{"id": ids[0], "present": True}, {"id": ids[1], "present": True}]
+    assert [ref["id"] for ref in store.list()] == [entry["id"] for entry in probed]
+    blob = json.dumps(probed)
+    assert "Label" not in blob
+    for folder in folders:
+        assert folder.name not in blob
+
+
+def test_probe_follows_a_folder_renamed_away_and_back(tmp_path: Path) -> None:
+    _, store, folders = _two_folders(tmp_path)
+    first, second = (store.bind(folder)["id"] for folder in folders)
+    away = tmp_path / "away"
+
+    folders[0].rename(away)
+    assert store.probe() == [
+        {"id": first, "present": False},
+        {"id": second, "present": True},
+    ]
+
+    away.rename(folders[0])
+    assert store.probe() == [
+        {"id": first, "present": True},
+        {"id": second, "present": True},
+    ]
+
+
+def test_probe_reports_absent_for_relink_foreign_and_missing_bindings(
+    tmp_path: Path,
+) -> None:
+    state, store, folders = _two_folders(tmp_path)
+    third = tmp_path / "third"
+    third.mkdir()
+    relink, foreign, missing = (store.bind(f)["id"] for f in (*folders, third))
+    store.mark_relink_required(relink)
+    bindings = state.root / "device-private" / "workspace-bindings.json"
+    data = json.loads(bindings.read_text(encoding="utf-8"))
+    data[foreign]["profile_id"] = "another-profile"
+    del data[missing]
+    bindings.write_text(json.dumps(data), encoding="utf-8")
+
+    # Every folder is still a directory: only the reference decides.
+    assert store.probe() == [
+        {"id": relink, "present": False},
+        {"id": foreign, "present": False},
+        {"id": missing, "present": False},
+    ]
+
+
+def _fingerprint(path: Path) -> tuple[bytes, int]:
+    return path.read_bytes(), path.stat().st_mtime_ns
+
+
+def test_probe_writes_neither_the_profile_nor_the_bindings(tmp_path: Path) -> None:
+    state, store, folders = _two_folders(tmp_path)
+    for folder in folders:
+        store.bind(folder)
+    store.mark_relink_required(store.list()[1]["id"])
+    folders[0].rename(tmp_path / "away")
+    files = [
+        state.portable_path(),
+        state.root / "device-private" / "workspace-bindings.json",
+    ]
+    before = [_fingerprint(path) for path in files]
+
+    for _ in range(3):
+        store.probe()
+
+    assert [_fingerprint(path) for path in files] == before
+    assert sorted(p.name for p in files[1].parent.iterdir()) == [files[1].name]
+
+
+@pytest.mark.parametrize("name", ["profile", "bindings"])
+def test_probe_reads_a_file_caught_mid_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """On Windows an ``os.replace`` over the file can deny a reader for a moment
+    (winerror 5 or 32); the probe reads the whole file once the rename is done."""
+
+    state, store, folders = _two_folders(tmp_path)
+    ref = store.bind(folders[0])
+    target = {
+        "profile": state.portable_path(),
+        "bindings": state.root / "device-private" / "workspace-bindings.json",
+    }[name]
+    real_read_bytes = Path.read_bytes
+    denied: list[Path] = []
+
+    def read_bytes(self: Path) -> bytes:
+        if self == target and len(denied) < 2:
+            denied.append(self)
+            exc = PermissionError(13, "Access is denied")
+            exc.winerror = 5 if not denied[1:] else 32  # type: ignore[attr-defined]
+            raise exc
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    assert store.probe() == [{"id": ref["id"], "present": True}]
+    assert len(denied) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("owner", [None, "backup", "restore", "workspace"])
+async def test_probe_request_needs_no_mutation_id_and_ignores_the_lease(
+    tmp_path: Path, owner: str | None
+) -> None:
+    from methods.workspace import WorkspaceMethods
+
+    state, store, folders = _two_folders(tmp_path)
+    ref = store.bind(folders[0])
+    lease = ProfileMutationLease()
+    if owner is not None:
+        lease.acquire(owner, "held-elsewhere")
+    methods = WorkspaceMethods(state, lease)
+
+    assert await methods.handlers()["workspace.probe"]({}) == {
+        "workspaces": [{"id": ref["id"], "present": True}]
+    }
+    assert lease.owner == owner

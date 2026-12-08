@@ -26,7 +26,8 @@
 | Parameters | `{}`. No mutation id. |
 | Result | `{ "workspaces": [ { "id": string, "present": boolean } ] }`, one entry per folder reference, in list order. |
 | `present` | true when the reference is not `relink_required`, its binding belongs to this profile and its path is a directory at the time of the call. |
-| Lease | none taken and none required. It answers while a run, a backup or a restore holds the lease. |
+| Lease | none taken and none required. It answers beside a running submit and while a restore reservation holds the lease. |
+| When it waits | While `backup.create` or `restore.commit` is running it is answered when that request returns, like `workspace.list`. A backup runs without yielding, so no request is read during it; during a restore commit the profile generation is being switched, and a read beside it could see half of each. |
 | Writes | none: neither the profile nor the private bindings. |
 | Privacy | no path, no label. |
 | Errors | only the general ones every request has. A folder that cannot be read is `present: false`, not an error. |

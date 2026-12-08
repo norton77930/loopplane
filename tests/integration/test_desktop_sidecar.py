@@ -620,6 +620,7 @@ def test_entrypoint_negotiates_before_profile_bootstrap(tmp_path: Path) -> None:
         "system.status",
         "workspace.bind",
         "workspace.list",
+        "workspace.probe",
         "workspace.relink",
         "workspace.remove",
         "workspace.revalidate",
@@ -788,6 +789,7 @@ async def test_rpc_session_list_star_and_project_workspace(tmp_path: Path) -> No
         "system.status",
         "workspace.bind",
         "workspace.list",
+        "workspace.probe",
         "workspace.relink",
         "workspace.remove",
         "workspace.revalidate",
@@ -1900,6 +1902,127 @@ async def test_a_question_answer_sent_while_the_submit_runs_reaches_that_run(
     assert _answered_before(frames, "answer", "run")
     assert _result(frames, "run")["termination_reason"] == "natural-completion"
     assert "teal" in repr(rig.model.requests[-1].context)
+
+
+async def test_a_workspace_probe_sent_while_the_submit_runs_is_answered(
+    tmp_path: Path,
+) -> None:
+    """096 FR-018: the probe is not queued behind a submit parked on a dialog.
+    RED before the fix: the probe waits for the run, so the deadline expires."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "out.txt", "content": "written"}),
+        "done",
+    )
+    frames = rig.frames
+
+    def subscription() -> str:
+        return _result(frames, "open")["subscription_id"]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": subscription(),
+                    "prompt": "Write out.txt",
+                },
+            ),
+            (
+                "probe",
+                "workspace.probe",
+                {},
+                _requested("approval-requested"),
+            ),
+            (
+                "answer",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "m4",
+                    "subscription_id": subscription(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": False,
+                },
+                lambda frames: any(frame.get("id") == "probe" for frame in frames),
+            ),
+        ],
+        deadline=10,
+    )
+
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": True}]
+    }
+    assert _answered_before(frames, "probe", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+
+
+@pytest.mark.parametrize("owner", ["backup", "restore"])
+async def test_a_workspace_probe_answers_while_another_owner_holds_the_lease(
+    tmp_path: Path, owner: str
+) -> None:
+    """096 FR-019: no mutation id, no lease. Holding the lease as a restore
+    reservation does between ``restore.validate`` and its commit or cancel,
+    a revalidate is refused busy while the probe still answers."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+
+    def hold_the_lease() -> dict:
+        rig.owner.mutation_lease.acquire(owner, "reservation")
+        return {}
+
+    def move_folder_away() -> dict:
+        folder.rename(tmp_path / "away")
+        return {}
+
+    def move_folder_back() -> dict:
+        (tmp_path / "away").rename(folder)
+        return {}
+
+    def workspace_id() -> str:
+        return _result(frames, "bind")["workspace"]["id"]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            ("held", "workspace.probe", hold_the_lease),
+            ("gone", "workspace.probe", move_folder_away),
+            ("back", "workspace.probe", move_folder_back),
+            (
+                "revalidate",
+                "workspace.revalidate",
+                lambda: {"mutation_id": "m2", "workspace_id": workspace_id()},
+            ),
+        ],
+    )
+
+    for req_id, present in (("held", True), ("gone", False), ("back", True)):
+        assert _result(frames, req_id) == {
+            "workspaces": [{"id": workspace_id(), "present": present}]
+        }
+    assert _error(frames, "revalidate")["error"]["data"]["category"] == "busy"
+    assert rig.owner.mutation_lease.held_by(owner, "reservation")
 
 
 async def test_serve_rpc_keeps_driving_the_run_when_a_frame_beside_it_fails() -> None:

@@ -175,7 +175,9 @@ Shape of the request:
 - name `workspace.probe`, parameters `{}`, no mutation id;
 - result `{ "workspaces": [ { "id", "present" } ] }`, one entry per folder reference, `present` true when the bound path is a directory now;
 - a folder whose stored availability is `relink_required`, or whose binding is missing or stale, is reported `present: false`;
-- it takes no lease, so it answers during a run, a backup and a restore; it writes nothing and returns no path or label.
+- it takes no lease, writes nothing and returns no path or label;
+- it answers beside a running submit (it is in the bridge's set of requests admitted during a submit) and during a restore reservation;
+- found while building it: while `backup.create` or `restore.commit` runs it waits for that request to return, as `workspace.list` does. A backup runs without yielding, and a restore commit switches the profile generation, so answering beside either was not attempted. A folder that disappears during one of them is shown a few seconds late.
 
 The window polls it every eight seconds while visible and once when it
 regains focus, and maps `present: false` to its existing "missing" state and
