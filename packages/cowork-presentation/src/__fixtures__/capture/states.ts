@@ -100,6 +100,20 @@ const SETTINGS: ControlName = {
   desktop: { en: "Settings", "zh-TW": "設定" },
   web: { en: "Settings", "zh-TW": "設定" },
 };
+/** A section's name in the settings list; `surfaces` leaves out the window that does not list it. */
+const section = (en: string, zh: string, surfaces: CaptureSurface[] = BOTH): ControlName =>
+  Object.fromEntries(surfaces.map((surface) => [surface, { en, "zh-TW": zh }]));
+const PROVIDER_SECTION = section("Model provider", "模型供應商", ["desktop"]);
+const SETTINGS_SECTIONS: Array<{ view: string; name: ControlName; surfaces: CaptureSurface[] }> = [
+  { view: "settings-capabilities", name: section("Capabilities", "功能", ["desktop"]), surfaces: ["desktop"] },
+  { view: "settings-agent-controls", name: section("Agent controls", "代理控制"), surfaces: BOTH },
+  { view: "settings-memory", name: section("Memory", "記憶"), surfaces: BOTH },
+  { view: "settings-skills", name: section("Skills", "技能"), surfaces: BOTH },
+  { view: "settings-mcp", name: section("MCP", "MCP"), surfaces: BOTH },
+  { view: "settings-workspace", name: section("Workspace", "工作區"), surfaces: BOTH },
+  { view: "settings-schedules", name: section("Schedules", "排程"), surfaces: BOTH },
+  { view: "settings-model-default", name: section("Model default", "預設模型"), surfaces: BOTH },
+];
 const CONVERSATIONS: ControlName = {
   desktop: { en: "Conversations", "zh-TW": "對話" },
   web: { en: "Conversations", "zh-TW": "對話" },
@@ -231,10 +245,25 @@ export const CAPTURE_STATES: CaptureState[] = [
     },
   },
   {
+    // The first section of the window: the provider on desktop (the web has none and opens on Memory).
     view: "settings",
     surfaces: BOTH,
-    then: (driver) => driver.click(SETTINGS),
+    then: async (driver) => {
+      await driver.click(SETTINGS);
+      await driver.click(PROVIDER_SECTION);
+    },
   },
+  // Every other section of the settings screen, once each.
+  ...SETTINGS_SECTIONS.map(
+    ({ view, name, surfaces }): CaptureState => ({
+      view,
+      surfaces,
+      then: async (driver) => {
+        await driver.click(SETTINGS);
+        await driver.click(name);
+      },
+    }),
+  ),
   {
     view: "sidebar",
     surfaces: BOTH,

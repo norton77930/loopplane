@@ -4,6 +4,7 @@
 
 import type { RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
 import { fixtureConversationId, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
 import type { CaptureRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
 import type { LoopPlaneDesktopApi } from "../global";
 
@@ -59,6 +60,22 @@ export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefi
     providers: withFallback({
       get: async () => ({ provider: "anthropic", modelId: fix.current.model, hasKey: true, keyHint: "7Q2c" }),
       catalog: async () => [],
+    }),
+    // The settings sections: a few rows each, all editable.
+    capabilityManagement: withFallback({
+      mcp: withFallback({ list: async () => ({ items: settings.SETTINGS_MCP }) }),
+      skills: withFallback({ list: async () => ({ items: settings.SETTINGS_SKILLS }) }),
+      memory: withFallback({ list: async () => ({ items: settings.SETTINGS_MEMORY }) }),
+    }),
+    governance: withFallback({
+      schedules: withFallback({ list: async () => ({ items: settings.SETTINGS_SCHEDULES }) }),
+      contexts: withFallback({ list: async () => ({ items: settings.SETTINGS_CONTEXTS }) }),
+      modelDefault: withFallback({
+        get: async () => ({
+          models: [{ id: fix.current.model, label: fix.current.model }],
+          default: settings.SETTINGS_MODEL_DEFAULT,
+        }),
+      }),
     }),
     interaction: withFallback({
       subscribe: (subscriptionId: string, handler: Handler) => {

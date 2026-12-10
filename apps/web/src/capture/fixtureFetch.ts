@@ -3,6 +3,7 @@
 // states do not need answer 404, which the app already handles.
 
 import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
 import type { CaptureRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
 import type { RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
 import type { RawEvent } from "../api/types";
@@ -53,6 +54,14 @@ export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined):
       return json({ accepted: true, ...(await playRun(run, emit)) });
     }
     if (path.endsWith("/history")) return json([]);
+    // The settings sections: a few rows each, all editable.
+    if (path === "/v1/capabilities/settings") return json(settings.SETTINGS_STATUS);
+    if (path === "/v1/capabilities/memory") return json(settings.SETTINGS_MEMORY);
+    if (path === "/v1/capabilities/skills") return json(settings.SETTINGS_SKILLS);
+    if (path === "/v1/capabilities/mcp") return json(settings.SETTINGS_MCP);
+    if (path === "/v1/capabilities/contexts") return json(settings.SETTINGS_CONTEXTS);
+    if (path === "/v1/capabilities/schedules") return json(settings.SETTINGS_SCHEDULES);
+    if (path === "/v1/capabilities/model-default") return json(settings.SETTINGS_MODEL_DEFAULT);
     // The inspection panel: the fixture lists none, so it shows its own empty state.
     if (path === "/v1/inspect/skills") return json({ skills: [], problems: [] });
     if (path.startsWith("/v1/inspect/")) return json([]);
