@@ -299,6 +299,7 @@ export const CAPTURE_STATES: CaptureState[] = [
     run: (fix) => ({
       prompt: fix.longCode.user,
       events: [
+        advance(41_000),
         text("```" + fix.longCode.lang + "\n" + fix.longCode.code + "\n```\n\nlog\n\n```\n" + fix.longCode.longLine + "\n```"),
       ],
       end: { reason: "natural-completion", turns: 1 },
