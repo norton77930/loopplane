@@ -638,6 +638,43 @@ describe("host commands (083 Wave 6)", () => {
     fireEvent.change(prompt, { target: { value: "hello" } });
     expect(screen.queryByText(/\/cost/)).toBeNull();
   });
+
+  it("opens settings across the whole width beside the rail, with the open section marked", () => {
+    render(<App transport={stubTransport([])} />);
+    expect(screen.getByRole("complementary", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(screen.queryByRole("complementary", { name: "Activity" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Open sessions" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    const list = screen.getByRole("tablist", { name: "Settings categories" });
+    // The desktop window has the provider and capability sections the web does not.
+    expect(within(list).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Model provider",
+      "Capabilities",
+      "Agent controls",
+      "Memory",
+      "Skills",
+      "MCP",
+      "Workspace",
+      "Schedules",
+      "Model default",
+    ]);
+    expect(within(list).getByRole("tab", { selected: true })).toHaveTextContent("Capabilities");
+  });
+
+  it("goes from settings to the conversation list with the rail's list button", () => {
+    render(<App transport={stubTransport([])} />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+
+    expect(screen.queryByRole("tablist", { name: "Settings categories" })).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+  });
 });
 
 describe("zh-TW chrome (hard-coded English routed through t)", () => {
@@ -664,7 +701,7 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     expect(document.body.textContent).not.toMatch(/empty\.title|agentControls\./);
 
     fireEvent.click(screen.getByRole("button", { name: "設定" }));
-    expect(screen.getByRole("heading", { name: "功能設定" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "設定" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /回到對話/ })).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: "設定分類" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "功能" })).toBeInTheDocument();

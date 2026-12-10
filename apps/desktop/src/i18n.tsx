@@ -268,7 +268,7 @@ const en: Record<string, string> = {
   // Strings the renderer used to hard-code. The English is unchanged: packaged
   // smoke matches some of it literally.
   "dialog.cancel": "Cancel",
-  "settings.title": "Capability settings",
+  "settings.title": "Settings",
   "settings.categories": "Settings categories",
   "settings.back": "Back to chat",
   "settings.tab.capabilities": "Capabilities",
@@ -627,7 +627,7 @@ const zhTW: Record<string, string> = {
   "command.unavailable": "無法回應這個指令。",
 
   "dialog.cancel": "取消",
-  "settings.title": "功能設定",
+  "settings.title": "設定",
   "settings.categories": "設定分類",
   "settings.back": "回到對話",
   "settings.tab.capabilities": "功能",

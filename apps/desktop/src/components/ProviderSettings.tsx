@@ -192,6 +192,9 @@ export function ProviderSettings({
 
   return (
     <div className="provider-settings">
+      <div className="capability-section-heading">
+        <h2>{t("provider.tab")}</h2>
+      </div>
       <p className="provider-current">
         {!loaded
           ? t("provider.checking")

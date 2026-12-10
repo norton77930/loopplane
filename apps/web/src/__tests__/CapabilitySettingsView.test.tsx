@@ -109,7 +109,7 @@ describe("CapabilitySettingsView", () => {
     );
 
     expect(
-      await screen.findByRole("heading", { name: "Capability settings" }),
+      await screen.findByRole("heading", { name: "Settings" }),
     ).toBeInTheDocument();
     for (const name of [
       "Agent controls",
@@ -669,7 +669,7 @@ describe("CapabilitySettingsView", () => {
     );
 
     expect(
-      await screen.findByRole("heading", { name: "\u529f\u80fd\u8a2d\u5b9a" }),
+      await screen.findByRole("heading", { name: "\u8a2d\u5b9a" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "\u8a18\u61b6" }),

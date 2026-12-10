@@ -970,8 +970,16 @@ export function App({
         void newSession();
       }}
       newConversationCurrent={!showSettings && !showBackupRestore && activeSessionId === null}
-      onToggleConversations={conversationPanel.toggle}
-      conversationsOpen={conversationPanel.open}
+      onToggleConversations={() => {
+        // Settings has no conversation panel; the list button leaves it for the list.
+        if (showSettings) {
+          setShowSettings(false);
+          conversationPanel.setOpen(true);
+        } else {
+          conversationPanel.toggle();
+        }
+      }}
+      conversationsOpen={conversationPanel.open && !showSettings}
       onOpenSettings={() => {
         setShowBackupRestore(false);
         setShowSettings((open) => !open);
@@ -1520,6 +1528,7 @@ export function App({
         leftSidebar={leftSidebar}
         leftSidebarOpen={conversationPanel.open}
         leftSidebarOverlay={conversationPanel.overlay}
+        bare={showSettings}
         onDismissLeftSidebar={() => conversationPanel.setOpen(false)}
         rightSidebar={
           <ActivityColumn
@@ -1627,6 +1636,7 @@ export function App({
             ]}
             initialTabId={settingsTabId}
             capabilities={displayCapabilities}
+            capabilitiesTabId="capabilities"
             onCapabilityAction={invokeCapabilityAction}
             onBack={() => setShowSettings(false)}
             renderTab={(tab) =>
