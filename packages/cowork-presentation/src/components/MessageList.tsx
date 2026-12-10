@@ -1,4 +1,4 @@
-import { isValidElement, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from "react";
+import { isValidElement, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -6,40 +6,29 @@ import remarkGfm from "remark-gfm";
 import { useTranslation } from "../i18n/i18n";
 import type { ConversationEntry } from "../state/chat";
 import { useShowActivity } from "./ShellFrame";
-import { terminationReasonLabel } from "../vocabulary";
 
 const BOTTOM_THRESHOLD = 40;
-/** Web's starter prompts (translation keys); a host with different affordances passes its own. */
-const EXAMPLE_KEYS = ["empty.example.summarize", "empty.example.explain", "empty.example.tools"];
 
 export interface MessageListProps {
   entries: ConversationEntry[];
   onRegenerate?: () => void;
   canRegenerate?: boolean;
-  onExample?: (prompt: string) => void;
   onFork?: (sequence: number) => void;
-  /** Send the last message again; offered on the run-ended line of a run that ended in an error. */
-  onRetry?: () => void;
   loading?: boolean;
-  /**
-   * Starter prompts for the empty state. Defaults to Web's set, which offers to
-   * summarize an attachment — a host without an attach control passes its own
-   * rather than showing a chip for something the user cannot do.
-   */
-  examples?: readonly string[];
-  /** Accepted for existing hosts. The empty page no longer shows an instruction line. */
+  /** The one line of what to do next in a new conversation. Absent, the shared line is used. */
   emptyHint?: string;
+  /** What else a new conversation needs said, drawn under that line (the desktop's no-folder notice). */
+  emptyNotice?: ReactNode;
 }
 
 export function MessageList({
   entries,
   onRegenerate,
   canRegenerate,
-  onExample,
   onFork,
-  onRetry,
   loading,
-  examples,
+  emptyHint,
+  emptyNotice,
 }: MessageListProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -87,7 +76,7 @@ export function MessageList({
         onScroll={onScroll}
       >
         {loading && entries.length === 0 ? <Skeleton /> : entries.length === 0 ? (
-          <EmptyState onExample={onExample} examples={examples} />
+          <EmptyState hint={emptyHint} notice={emptyNotice} />
         ) : (
           blocks.map((block) =>
             "tools" in block ? (
@@ -99,7 +88,6 @@ export function MessageList({
                 onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
                 canRegenerate={canRegenerate}
                 onFork={onFork ? () => onFork(block.index + 1) : undefined}
-                onRetry={block.index === entries.length - 1 ? onRetry : undefined}
               />
             ),
           )
@@ -143,34 +131,14 @@ function UsedTools({ count, onOpen }: { count: number; onOpen: (() => void) | nu
   );
 }
 
-function EmptyState({
-  onExample,
-  examples,
-}: {
-  onExample?: (prompt: string) => void;
-  examples?: readonly string[];
-}) {
+/** A new conversation: its name, one calm line of what to do next, and nothing to pick from. */
+function EmptyState({ hint, notice }: { hint?: string; notice?: ReactNode }) {
   const { t } = useTranslation();
-  const prompts = examples ?? EXAMPLE_KEYS.map((key) => t(key));
   return (
     <div className="empty-state">
       <h2 className="empty-title">{t("empty.title")}</h2>
-      {/* A prompt with no handler is a button that does nothing, so a host that
-          does not wire `onExample` gets no prompts rather than dead ones. */}
-      {onExample && (
-        <div className="empty-examples">
-          {prompts.map((example) => (
-            <button
-              key={example}
-              type="button"
-              className="example-line"
-              onClick={() => onExample(example)}
-            >
-              {example}
-            </button>
-          ))}
-        </div>
-      )}
+      <p className="empty-hint">{hint ?? t("empty.hint")}</p>
+      {notice}
     </div>
   );
 }
@@ -180,13 +148,11 @@ function Entry({
   onRegenerate,
   canRegenerate,
   onFork,
-  onRetry,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
   onFork?: () => void;
-  onRetry?: () => void;
 }) {
   const { t } = useTranslation();
   switch (entry.kind) {
@@ -200,31 +166,9 @@ function Entry({
       // Drawn by the activity column; the transcript groups these before it gets here.
       return null;
     case "terminated":
-      return <RunEnded entry={entry} onRetry={onRetry} />;
+      // The run's ending is written once, in the activity column; repeating it here would say it twice.
+      return null;
   }
-}
-
-function RunEnded({ entry, onRetry }: { entry: Extract<ConversationEntry, { kind: "terminated" }>; onRetry?: () => void }) {
-  const { t } = useTranslation();
-  const { reason, turns } = entry;
-  const count = turns === undefined ? null : t(turns === 1 ? "terminated.turn.one" : "terminated.turn.other").replace("{n}", String(turns));
-  if (reason === "unrecoverable-error") {
-    // An error ending is not a normal ending: it says the reply is incomplete and offers to
-    // send the same message again. The event carries no cause, so none is named.
-    return <div className="terminated-marker run-failed" data-reason={reason}>
-      <span className="run-failed-text">
-        <span className="run-failed-message">
-          <svg className="run-failed-icon" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="M8 1.5 15 14H1L8 1.5Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /><path d="M8 6v3.5M8 11.5v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
-          <span className="reason">{t("terminated.failed.title")}</span>
-          <span className="run-failed-detail">{t("terminated.failed.detail")}</span>
-          {count ? <span className="run-failed-count">({count})</span> : null}
-        </span>
-        {onRetry ? <button type="button" className="run-failed-retry" onClick={onRetry}>{t("terminated.failed.retry")}</button> : null}
-      </span>
-    </div>;
-  }
-  const label = entry.byUser ? "terminated.reason.stoppedByUser" : terminationReasonLabel(reason);
-  return <div className="terminated-marker" data-reason={reason}>{t("terminated.label")} &mdash; <span className="reason">{t(label)}</span>{count ? <> ({count})</> : null}</div>;
 }
 
 /** Copy text and say so for a moment: the button reads "Copied" before it goes back to "Copy". */

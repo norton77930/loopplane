@@ -81,7 +81,7 @@ describe("zh-TW is complete (F3)", () => {
   const ENGLISH =
     /Log out|Attach|Fork|Run ended|natural-completion|Summarize the attached file|Explain what this project does|List the available tools/;
 
-  it("translates Log out, the example prompts and Attach in the empty state", async () => {
+  it("translates Log out, the empty-state line and Attach", async () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     render(
       <I18nProvider>
@@ -93,10 +93,11 @@ describe("zh-TW is complete (F3)", () => {
       expect(screen.getByRole("button", { name: "登出" })).toBeInTheDocument(),
     );
     expect(document.body.textContent ?? "").not.toMatch(ENGLISH);
-    expect(document.querySelectorAll("button.example-line")).toHaveLength(3);
+    expect(screen.getByText("直接發問,或告訴我你想完成什麼。")).toBeInTheDocument();
+    expect(document.querySelectorAll("button.example-line")).toHaveLength(0);
   });
 
-  it("translates Fork and the run-end line after a finished turn", async () => {
+  it("translates Fork and the run's ending after a finished turn", async () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     const client = makeClient({
       streamSession: async function* (): AsyncGenerator<RawEvent> {
@@ -114,31 +115,16 @@ describe("zh-TW is complete (F3)", () => {
     fireEvent.click(screen.getByRole("button", { name: /傳送/ }));
 
     await screen.findByText("an answer");
-    await waitFor(() => expect(document.querySelector(".terminated-marker")).not.toBeNull());
-    const marker = document.querySelector(".terminated-marker")?.textContent ?? "";
-    expect(marker).not.toMatch(/Run ended|natural-completion|turn/);
-    expect(marker).toContain("執行已結束");
+    const ending = (await screen.findByTestId("run-ending")).textContent ?? "";
+    expect(ending).not.toMatch(/Run ended|natural-completion|[Tt]urn/);
+    expect(ending).toContain("已完成");
     expect(screen.getAllByText("分支").length).toBeGreaterThan(0);
     expect(screen.queryByText("Fork")).toBeNull();
   });
 });
 
 describe("empty state (F6)", () => {
-  it("puts an example prompt into the composer instead of sending it", async () => {
-    const openSession = vi.fn().mockResolvedValue({ session_id: "s1" });
-    render(<App client={makeClient({ openSession })} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Explain what this project does" }));
-
-    await waitFor(() =>
-      expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("Explain what this project does"),
-    );
-    expect(openSession).not.toHaveBeenCalled();
-  });
-
-  it("styles the prompts as bordered buttons on the composer's column", () => {
-    expect(webStyles).toMatch(/\.example-line\s*\{[^}]*border:\s*1px solid/);
-    expect(webStyles).toMatch(/\.example-line:hover\s*\{[^}]*border-color/);
+  it("centres the greeting on the composer's column", () => {
     expect(webStyles).toMatch(
       /\.shell\[data-chat-stage="empty"\] \.messages\s*\{[^}]*flex:\s*1 1 auto/,
     );

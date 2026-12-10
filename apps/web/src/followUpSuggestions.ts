@@ -5,8 +5,7 @@ export type FollowUpSuggestionReason =
   | "attachment"
   | "artifact"
   | "context"
-  | "settled"
-  | "empty";
+  | "settled";
 
 export interface FollowUpSuggestionDefinition {
   id: string;
@@ -71,13 +70,6 @@ export function deriveFollowUpSuggestions(
       id: "continue-after-run",
       reason: "settled",
       textKey: "suggestions.continue",
-    });
-  }
-  if (input.empty) {
-    suggestions.push({
-      id: "start-conversation",
-      reason: "empty",
-      textKey: "suggestions.start",
     });
   }
   return suggestions.slice(0, MAX_SUGGESTIONS);

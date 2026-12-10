@@ -331,14 +331,4 @@ describe("transcript in Traditional Chinese", () => {
     fireEvent.click(screen.getByRole("button", { name: /思考過程/ }));
     expect(screen.getByRole("region", { name: "思考內容" })).toBeInTheDocument();
   });
-
-  it("translates the starter prompts it supplies itself", () => {
-    render(
-      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
-        <MessageList entries={[]} onExample={() => undefined} />
-      </PresentationI18nProvider>,
-    );
-
-    expect(screen.getByRole("button", { name: "摘要附加的檔案" })).toBeInTheDocument();
-  });
 });

@@ -83,24 +83,6 @@ import type {
 } from "./sidecar";
 
 /**
- * Starter prompts for the empty state. Desktop has no attach control, so the
- * shared default — which offers to summarize an attachment — would be a chip for
- * something the user cannot do. What Desktop does have is a bound folder, so the
- * prompts differ by whether one is chosen.
- */
-const WORKSPACE_EXAMPLE_KEYS = [
-  "example.whatProject",
-  "example.recentFiles",
-  "example.listTools",
-] as const;
-
-const NO_WORKSPACE_EXAMPLE_KEYS = [
-  "example.whatHelp",
-  "example.listTools",
-  "example.whenEdit",
-] as const;
-
-/**
  * 083 Wave 6 (ADR 0017): the composer's slash-command hint. Must stay in sync
  * with `default_registry()` in `src/loopplane/commands` — the registry is the
  * authority; this list only renders the hint.
@@ -1176,6 +1158,18 @@ export function App({
     transport?.clearDraft?.();
   }
 
+  // A new conversation with no folder says so under its one line; otherwise the same
+  // notice sits above the composer, where it has always been.
+  const emptyStage = state.entries.length === 0 && phase !== "running" && phase !== "starting";
+  const noFolderLine = boundWorkspace ? null : (
+    <div className="no-folder-line" role="status" data-testid="no-folder-line">
+      <span>{t("composer.toolsOff")}</span>
+      <button type="button" onClick={() => void bindFolder()}>
+        {t("composer.bindFolder")}
+      </button>
+    </div>
+  );
+
   const mainBody = (
       <main className="app">
         <header className="desktop-topbar">
@@ -1303,7 +1297,7 @@ export function App({
         <MessageList
           entries={state.entries}
           loading={phase === "running" || phase === "starting"}
-          examples={(boundWorkspace ? WORKSPACE_EXAMPLE_KEYS : NO_WORKSPACE_EXAMPLE_KEYS).map((key) => t(key))}
+          emptyNotice={emptyStage ? noFolderLine : null}
           emptyHint={
             boundWorkspace
               ? t("empty.hintFolder", {
@@ -1311,11 +1305,6 @@ export function App({
                 })
               : t("empty.hintNoFolder")
           }
-          onExample={(prompt) => {
-            setInput(prompt);
-            promptRef.current?.focus();
-            growTextarea(promptRef.current);
-          }}
           // The shared list has supported these since it was extracted; Desktop
           // simply never passed them, so the controls were hidden.
           onFork={
@@ -1393,14 +1382,7 @@ export function App({
             </span>
           </div>
         )}
-        {!boundWorkspace && (
-          <div className="no-folder-line" role="status" data-testid="no-folder-line">
-            <span>{t("composer.toolsOff")}</span>
-            <button type="button" onClick={() => void bindFolder()}>
-              {t("composer.bindFolder")}
-            </button>
-          </div>
-        )}
+        {emptyStage ? null : noFolderLine}
         {boundWorkspace && unusableWorkspaceIds.has(boundWorkspace.id) && (
           <div
             className="no-folder-line"
@@ -1536,6 +1518,8 @@ export function App({
             model={providerView?.modelId}
             showScopeRefusals
             describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
+            onRetry={regenerate}
+            onFollowUp={() => promptRef.current?.focus()}
           >
           <InspectionSidebar
             sessionId={focusedPane?.sessionId ?? activeSessionId}

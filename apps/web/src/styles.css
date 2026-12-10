@@ -80,27 +80,6 @@
   padding-inline: 0;
 }
 
-.empty-examples {
-  width: 100%;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.example-line {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg-elev);
-  color: var(--text);
-  padding: 10px 14px;
-  text-align: center;
-}
-
-.example-line:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
-}
-
 /* F7: `display: flex` on the conversation view beat the `hidden` attribute, so it stayed
    beside the settings page and squeezed it into a narrow column. */
 .conversation-view[hidden] {

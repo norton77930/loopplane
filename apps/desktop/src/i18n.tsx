@@ -164,8 +164,8 @@ const en: Record<string, string> = {
   "example.whatHelp": "What can you help me with?",
   "example.whenEdit": "What happens when you edit a file?",
 
-  "empty.hintFolder": "Ask about {folder}, or choose a starting point.",
-  "empty.hintNoFolder": "Ask a question, or bind a folder for LoopPlane to work in.",
+  "empty.hintFolder": "Ask about {folder}, or anything else.",
+  "empty.hintNoFolder": "Ask a question, or tell me what you want done.",
 
   "cost.sessionLabel": "Session spend",
   "cost.partial": "partially priced",
@@ -463,8 +463,8 @@ const zhTW: Record<string, string> = {
   "example.whatHelp": "你可以幫我做什麼?",
   "example.whenEdit": "你編輯檔案的時候會發生什麼事?",
 
-  "empty.hintFolder": "問問關於 {folder} 的事,或從下面挑一個開始。",
-  "empty.hintNoFolder": "直接發問,或先綁定一個資料夾讓 LoopPlane 在裡面工作。",
+  "empty.hintFolder": "可以問 {folder} 裡的檔案,或任何其他事情。",
+  "empty.hintNoFolder": "直接發問,或告訴我你想完成什麼。",
 
   // Shared vocabulary (packages/cowork-presentation/src/vocabulary.ts). The
   // approval wording matters most: it is where someone decides what the agent

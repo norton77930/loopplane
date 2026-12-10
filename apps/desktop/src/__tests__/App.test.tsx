@@ -1185,8 +1185,19 @@ describe("no-folder line above the composer (095 T032)", () => {
     const line = await screen.findByTestId("no-folder-line");
     expect(within(line).getByText(STATEMENT_EN)).toBeInTheDocument();
     expect(within(line).getByRole("button", { name: "Bind a folder" })).toBeInTheDocument();
-    expect(lineBeforeComposer()).toBe(line);
+    // A new conversation says it under its one line; the strip above the composer is for later.
+    expect(line.closest(".empty-state")).not.toBeNull();
     expect(line).toHaveAttribute("role");
+  });
+
+  it("sits directly above the composer once the conversation has a message", async () => {
+    renderWith(stubTransport([{ type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } }]));
+
+    fireEvent.change(await screen.findByLabelText("LoopPlane smoke prompt"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByText("Send"));
+
+    await waitFor(() => expect(document.querySelector(".empty-state")).toBeNull());
+    expect(lineBeforeComposer()).toBe(screen.getByTestId("no-folder-line"));
   });
 
   it("states that file tools are off and offers the bind action, in Traditional Chinese", async () => {
