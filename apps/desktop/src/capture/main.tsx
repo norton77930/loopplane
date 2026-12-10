@@ -14,7 +14,7 @@ import { fixtureDesktopApi } from "./fixtureDesktopApi";
 
 const request = readCaptureRequest("desktop");
 seedConversationNotes(request.fix.conversations, { folders: true });
-window.loopplaneDesktop = fixtureDesktopApi(request.fix, request.state.run?.(request.fix));
+window.loopplaneDesktop = fixtureDesktopApi(request.fix, request.state.run?.(request.fix), request.state.unbound === true);
 
 const root = document.getElementById("root");
 const transport = createTransportFromWindow();

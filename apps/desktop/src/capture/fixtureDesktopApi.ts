@@ -22,14 +22,14 @@ function withFallback<T extends object>(known: T): T {
   });
 }
 
-export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefined): LoopPlaneDesktopApi {
+export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefined, unbound = false): LoopPlaneDesktopApi {
   const handlers = new Map<string, Set<Handler>>();
   const sessions = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
     title: conversation.title,
     starred: false,
   }));
-  const workspaces = fix.folders.map((folder, index) => ({
+  const workspaces = (unbound ? [] : fix.folders).map((folder, index) => ({
     id: `folder-${index + 1}`,
     label: folder.name,
     availability: index === fix.folders.length - 1 ? "missing" : "available",
