@@ -44,7 +44,8 @@ describe("MessageList", () => {
     );
     expect(screen.getByText("hello")).toBeInTheDocument();
     expect(screen.getByText("hi").tagName).toBe("STRONG"); // assistant rendered as markdown
-    expect(screen.getByText("echo")).toBeInTheDocument(); // tool card
+    expect(screen.queryByText("echo")).toBeNull(); // tool calls are the activity column's
+    expect(screen.getByText("used 1 tool")).toBeInTheDocument();
     // terminal marker: the known reason code is shown as a label, not the raw code
     expect(screen.getByText("completed")).toBeInTheDocument();
     expect(screen.queryByText(/natural-completion/)).toBeNull();

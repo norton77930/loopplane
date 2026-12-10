@@ -19,28 +19,35 @@ const PATHS: Record<RunState, ReactElement> = {
   limited: <path d="M15.5 4v12M3.5 10h8M8 6l4 4-4 4" />,
 };
 
+/** The state's shape on its own, for a line of text that already has its colour. */
+export function StateGlyph({ state, size = 12 }: { state: RunState; size?: number }) {
+  return (
+    <svg
+      className={state === "tool" ? "spin" : undefined}
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+    >
+      {PATHS[state]}
+    </svg>
+  );
+}
+
 /**
  * The state's icon in its colour pair. Decorative: the state's word sits beside it
  * wherever it is drawn, so the mark is hidden from assistive technology.
  */
 export function StateMark({ state, size = "md" }: { state: RunState; size?: "sm" | "md" }) {
-  const px = size === "sm" ? 12 : 16;
   return (
     <span className={`state-mark state-${state}${size === "sm" ? " sm" : ""}`} data-state={state} aria-hidden="true">
-      <svg
-        className={state === "tool" ? "spin" : undefined}
-        width={px}
-        height={px}
-        viewBox="0 0 20 20"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        focusable="false"
-      >
-        {PATHS[state]}
-      </svg>
+      <StateGlyph state={state} size={size === "sm" ? 12 : 16} />
     </span>
   );
 }

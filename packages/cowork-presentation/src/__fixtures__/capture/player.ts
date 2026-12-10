@@ -2,6 +2,7 @@
 
 import { writeConversationNotes, type ConversationNotes } from "../../conversations";
 import type { RawEvent } from "../../state/chat";
+import { ADVANCE, advanceClock } from "./clock";
 import type { CaptureRun } from "./states";
 
 export interface PlayedEnd {
@@ -15,6 +16,10 @@ export interface PlayedEnd {
  */
 export async function playRun(run: CaptureRun, emit: (event: RawEvent) => void): Promise<PlayedEnd> {
   for (const event of run.events) {
+    if (event.type === ADVANCE) {
+      advanceClock((event.payload as { ms: number }).ms);
+      continue;
+    }
     emit(event);
     await new Promise((resolve) => setTimeout(resolve, 15));
   }

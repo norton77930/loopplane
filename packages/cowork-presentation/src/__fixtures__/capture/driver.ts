@@ -7,6 +7,7 @@
 
 import { persistTheme, type Theme } from "../../theme";
 import { REDESIGN_FIXTURES, type FixtureLocale, type RedesignFixture } from "../redesign";
+import { installClock } from "./clock";
 import {
   captureState,
   type CaptureDriver,
@@ -92,11 +93,29 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
       button.click();
       await wait(300);
     },
+    async scrollToTop(selector: string) {
+      const element = await waitFor(() => document.querySelector<HTMLElement>(selector), selector);
+      element.scrollTop = 0;
+      element.dispatchEvent(new Event("scroll"));
+      await wait(300);
+    },
+    async clickIfExpanded(name: ControlName) {
+      const label = name[surface]?.[lang];
+      if (!label) return;
+      const button = await waitFor(
+        () => [...document.querySelectorAll("button")].find((b) => accessibleName(b) === label),
+        `button "${label}"`,
+      );
+      if (button.getAttribute("aria-expanded") !== "true") return;
+      button.click();
+      await wait(300);
+    },
   };
   try {
     await wait(400);
     const run = state.run?.(fix);
     if (run) {
+      installClock();
       await send(run.prompt);
       await wait(800);
     }

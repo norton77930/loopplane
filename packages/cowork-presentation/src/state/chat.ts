@@ -16,6 +16,8 @@ type ToolCompletedPayload = {
   artifact_reference?: string | null;
   outputs?: Array<{ kind?: string; text?: string }>;
   error?: { category?: unknown; reason?: unknown } | null;
+  /** How long the runtime says the call ran. */
+  duration_seconds?: number;
 };
 type ApprovalPayload = {
   request_id: string;
@@ -70,6 +72,21 @@ export type ConversationEntry =
       byUser?: true;
     };
 
+/**
+ * When things happened, on this client's own clock: the time a frame arrived, never a
+ * server timestamp, so a client whose clock is off still shows true elapsed times. Kept
+ * beside the entries, not in them, so the entries stay exactly what the events carry. A
+ * conversation reopened from its record has none of this, and shows no elapsed time.
+ */
+export interface RunTiming {
+  /** When the person sent the message that started the run (ms since the epoch). */
+  runStartedAt?: number;
+  /** When the run ended; absent while it runs. */
+  runEndedAt?: number;
+  /** Per tool call: when it started and, once finished, how long it ran. */
+  calls: Record<string, { startedAt: number; durationMs?: number }>;
+}
+
 export interface UsageState {
   last?: TokenUsage;
   total: TokenUsage;
@@ -96,6 +113,7 @@ export interface ChatState {
   };
   usage: UsageState;
   status: "idle" | "running" | "terminated" | "error";
+  timing?: RunTiming;
 }
 
 export const ZERO_USAGE: TokenUsage = {
@@ -111,8 +129,21 @@ export const initialState: ChatState = {
   status: "idle",
 };
 
-export function userPrompt(state: ChatState, text: string): ChatState {
-  return { ...state, entries: [...state.entries, { kind: "user", text }], status: "running" };
+const NO_TIMING: RunTiming = { calls: {} };
+
+function withTiming(state: ChatState, change: (timing: RunTiming) => RunTiming): ChatState {
+  return { ...state, timing: change(state.timing ?? NO_TIMING) };
+}
+
+/** `now` is the time the message was sent; tests pass their own. */
+export function userPrompt(state: ChatState, text: string, now: number = Date.now()): ChatState {
+  const { runEndedAt: _ended, ...earlier } = state.timing ?? NO_TIMING;
+  return {
+    ...state,
+    entries: [...state.entries, { kind: "user", text }],
+    status: "running",
+    timing: { ...earlier, runStartedAt: now },
+  };
 }
 
 export function errored(state: ChatState): ChatState {
@@ -125,6 +156,8 @@ export interface RunSettlement {
   turns?: number;
   source: "stop" | "outcome";
   byUser?: boolean;
+  /** When the client learned it (ms since the epoch); the time of the call when absent. */
+  at?: number;
 }
 
 /**
@@ -142,22 +175,25 @@ export function runSettled(state: ChatState, settlement: RunSettlement): ChatSta
     }
     return state;
   }
-  return {
-    ...state,
-    status: "terminated",
-    pendingApproval: undefined,
-    pendingQuestion: undefined,
-    entries: [
-      ...state.entries,
-      {
-        kind: "terminated",
-        reason: settlement.reason,
-        ...(settlement.turns !== undefined ? { turns: settlement.turns } : {}),
-        source: settlement.source,
-        ...(settlement.byUser ? { byUser: true as const } : {}),
-      },
-    ],
-  };
+  return withTiming(
+    {
+      ...state,
+      status: "terminated",
+      pendingApproval: undefined,
+      pendingQuestion: undefined,
+      entries: [
+        ...state.entries,
+        {
+          kind: "terminated",
+          reason: settlement.reason,
+          ...(settlement.turns !== undefined ? { turns: settlement.turns } : {}),
+          source: settlement.source,
+          ...(settlement.byUser ? { byUser: true as const } : {}),
+        },
+      ],
+    },
+    (timing) => ({ ...timing, runEndedAt: settlement.at ?? Date.now() }),
+  );
 }
 
 /** The run-ended line the client inferred for the run just shown, if it is the last entry. */
@@ -199,7 +235,8 @@ export function streamOpened(state: ChatState): ChatState {
   };
 }
 
-export function reduce(state: ChatState, event: RawEvent): ChatState {
+/** `now` is the time the frame arrived; tests pass their own. */
+export function reduce(state: ChatState, event: RawEvent, now: number = Date.now()): ChatState {
   switch (event.type) {
     case "assistant-output-increment":
       return placeOutput(state, (entries) => appendText(entries, "assistant", (event.payload as OutputPayload).text));
@@ -207,19 +244,22 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
       return placeOutput(state, (entries) => appendText(entries, "reasoning", (event.payload as ReasoningPayload).text));
     case "tool-call-started": {
       const payload = event.payload as ToolStartedPayload;
-      return placeOutput(state, (entries) => [
-        ...entries,
-        {
-          kind: "tool",
-          callId: payload.call_id,
-          name: payload.tool_name,
-          ...(payload.input ? { input: payload.input } : {}),
-        },
-      ]);
+      return withTiming(
+        placeOutput(state, (entries) => [
+          ...entries,
+          {
+            kind: "tool",
+            callId: payload.call_id,
+            name: payload.tool_name,
+            ...(payload.input ? { input: payload.input } : {}),
+          },
+        ]),
+        (timing) => ({ ...timing, calls: { ...timing.calls, [payload.call_id]: { startedAt: now } } }),
+      );
     }
     case "tool-call-completed": {
       const payload = event.payload as ToolCompletedPayload;
-      return {
+      return withTiming({
         ...state,
         entries: state.entries.map((entry) =>
           entry.kind === "tool" && entry.callId === payload.call_id && entry.outcome === undefined
@@ -232,7 +272,15 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
               }
             : entry,
         ),
-      };
+      }, (timing) => {
+        const call = timing.calls[payload.call_id];
+        if (!call || call.durationMs !== undefined) return timing;
+        const reported = payload.duration_seconds;
+        const durationMs = typeof reported === "number" && Number.isFinite(reported) && reported >= 0
+          ? Math.round(reported * 1000)
+          : Math.max(0, now - call.startedAt);
+        return { ...timing, calls: { ...timing.calls, [payload.call_id]: { ...call, durationMs } } };
+      });
     }
     case "approval-requested": {
       const payload = event.payload as ApprovalPayload;
@@ -287,13 +335,16 @@ export function reduce(state: ChatState, event: RawEvent): ChatState {
           ],
         };
       }
-      return {
-        ...state,
-        status: "terminated",
-        pendingApproval: undefined,
-        pendingQuestion: undefined,
-        entries: [...state.entries, ended],
-      };
+      return withTiming(
+        {
+          ...state,
+          status: "terminated",
+          pendingApproval: undefined,
+          pendingQuestion: undefined,
+          entries: [...state.entries, ended],
+        },
+        (timing) => ({ ...timing, runEndedAt: now }),
+      );
     }
     default:
       return state;

@@ -14,6 +14,20 @@ interface FrameContext {
 const FrameContext = createContext<FrameContext | null>(null);
 
 /**
+ * Open the activity column and move focus into it, wherever it sits: a link from the
+ * conversation to the work behind it. Absent a frame, or a column, it does nothing.
+ */
+export function useShowActivity(): (() => void) | null {
+  const frame = useContext(FrameContext);
+  if (!frame || !frame.hasActivity) return null;
+  return () => {
+    if (!frame.activityOpen) frame.toggleActivity();
+    // The column folds in below the fold width, so it may not be drawn until after this render.
+    setTimeout(() => document.getElementById(frame.activityId)?.focus(), 0);
+  };
+}
+
+/**
  * The button that opens and closes the activity column where it has been folded away
  * (a narrow window). Where the column sits beside the conversation it is not drawn.
  * Place it in the conversation column, above the transcript.
@@ -117,11 +131,8 @@ export function ShellFrame({
         </aside>
         <section className="chat-column">{children}</section>
         {activity ? (
-          <aside id={activityId} className="activity-column" aria-label={t("activity.label")}>
-            <div className="activity-head">
-              <h2>{t("activity.label")}</h2>
-            </div>
-            <div className="activity-body">{activity}</div>
+          <aside id={activityId} className="activity-column" aria-label={t("activity.label")} tabIndex={-1}>
+            {activity}
           </aside>
         ) : null}
       </div>

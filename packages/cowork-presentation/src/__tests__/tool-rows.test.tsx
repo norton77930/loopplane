@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { ActivityColumn, type ActivityColumnProps } from "../components/ActivityColumn";
 import { MessageList } from "../components/MessageList";
 import { PresentationI18nProvider } from "../i18n/i18n";
-import type { ConversationEntry } from "../state/chat";
+import { initialState, type ConversationEntry } from "../state/chat";
 
 const styles = readFileSync("src/styles.css", "utf8");
 
@@ -16,6 +17,11 @@ const tool = (extra: Partial<Tool> = {}): ConversationEntry => ({
   ...extra,
 });
 
+/** The activity column for a run that is still going, so an unfinished call reads as running. */
+function Rows({ entries, ...props }: { entries: ConversationEntry[] } & Partial<ActivityColumnProps>) {
+  return <ActivityColumn chat={{ ...initialState, status: "running", entries }} {...props} />;
+}
+
 function status() {
   return document.querySelector(".tool-status") as HTMLElement;
 }
@@ -23,20 +29,20 @@ function status() {
 function inZh(entries: ConversationEntry[], props: Record<string, unknown> = {}) {
   return render(
     <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
-      <MessageList entries={entries} {...props} />
+      <Rows entries={entries} {...props} />
     </PresentationI18nProvider>,
   );
 }
 
 describe("tool row states", () => {
   it("reads a denial as the user's own, apart from a failure and without opening the row", () => {
-    const { rerender } = render(<MessageList entries={[tool({ outcome: "failure", denied: true })]} />);
+    const { rerender } = render(<Rows entries={[tool({ outcome: "failure", denied: true })]} />);
 
     expect(status()).toHaveTextContent("Denied by you");
     expect(status()).toHaveAttribute("data-state", "denied");
     expect(status()).not.toHaveTextContent("failure");
 
-    rerender(<MessageList entries={[tool({ outcome: "failure" })]} />);
+    rerender(<Rows entries={[tool({ outcome: "failure" })]} />);
     expect(status()).toHaveTextContent("failure");
     expect(status()).toHaveAttribute("data-state", "failure");
   });
@@ -53,7 +59,7 @@ describe("tool row states", () => {
 
   it("shows what the user answered on the row, with the full answer on hover", () => {
     const long = "A".repeat(200);
-    render(<MessageList entries={[tool({ name: "ask_user", outcome: "success", answer: [long] })]} />);
+    render(<Rows entries={[tool({ name: "ask_user", outcome: "success", answer: [long] })]} />);
 
     expect(status()).toHaveTextContent(`You answered: ${long}`);
     expect(status()).toHaveAttribute("data-state", "answered");
@@ -65,13 +71,13 @@ describe("tool row states", () => {
   });
 
   it("joins several answers", () => {
-    render(<MessageList entries={[tool({ name: "ask_user", outcome: "success", answer: ["A", "B"] })]} />);
+    render(<Rows entries={[tool({ name: "ask_user", outcome: "success", answer: ["A", "B"] })]} />);
 
     expect(status()).toHaveTextContent("You answered: A, B");
   });
 
   it("still shows a failure for a question that failed after it was answered", () => {
-    render(<MessageList entries={[tool({ name: "ask_user", outcome: "failure", answer: ["A"] })]} />);
+    render(<Rows entries={[tool({ name: "ask_user", outcome: "failure", answer: ["A"] })]} />);
 
     expect(status()).toHaveTextContent("failure");
   });
@@ -80,7 +86,7 @@ describe("tool row states", () => {
 describe("opened tool row", () => {
   it("shows the input and the result in place of the call id", () => {
     render(
-      <MessageList
+      <Rows
         entries={[
           tool({
             name: "todo_write",
@@ -107,7 +113,7 @@ describe("opened tool row", () => {
   it("shows every key and the whole of a long value, and says when a huge one is cut", () => {
     const body = "word ".repeat(400);
     render(
-      <MessageList
+      <Rows
         entries={[tool({ input: { title: "t", body, tags: ["a"], overwrite: true, blob: "q".repeat(20_003) } })]}
       />,
     );
@@ -128,7 +134,7 @@ describe("opened tool row", () => {
 
   it("makes the scrolling input and result blocks reachable by keyboard and named", () => {
     const { rerender } = render(
-      <MessageList entries={[tool({ outcome: "success", input: { a: 1 }, result: "done" })]} />,
+      <Rows entries={[tool({ outcome: "success", input: { a: 1 }, result: "done" })]} />,
     );
     fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
 
@@ -139,12 +145,12 @@ describe("opened tool row", () => {
     expect(text).toHaveAttribute("tabindex", "0");
     expect(text).toHaveClass("tool-io-value");
 
-    rerender(<MessageList entries={[tool({ outcome: "success", input: { a: 1 } })]} />);
+    rerender(<Rows entries={[tool({ outcome: "success", input: { a: 1 } })]} />);
     expect(screen.queryByRole("group", { name: "Result" })).toBeNull();
   });
 
   it("omits the input section when the call had none, and says when a call returned nothing", () => {
-    render(<MessageList entries={[tool({ outcome: "success", input: {} })]} />);
+    render(<Rows entries={[tool({ outcome: "success", input: {} })]} />);
     fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
 
     const detail = screen.getByRole("region", { name: "publish_note tool details" });
@@ -153,7 +159,7 @@ describe("opened tool row", () => {
   });
 
   it("does not claim a result while the call is still running", () => {
-    render(<MessageList entries={[tool({ input: { title: "t" } })]} />);
+    render(<Rows entries={[tool({ input: { title: "t" } })]} />);
     fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
 
     const detail = screen.getByRole("region", { name: "publish_note tool details" });
@@ -168,7 +174,7 @@ describe("describeToolRow (096)", () => {
   it("shows the label the host returns and, in the opened detail, its reason", () => {
     const describeToolRow = vi.fn((record: Tool) => ({ label: `Host: ${record.name}`, reason: "Host reason text" }));
     render(
-      <MessageList
+      <Rows
         entries={[tool({ name: "write_file", outcome: "failure", result: "raw runtime text" })]}
         describeToolRow={describeToolRow}
       />,
@@ -186,7 +192,7 @@ describe("describeToolRow (096)", () => {
 
   it("shows no reason line when the host returns none", () => {
     render(
-      <MessageList
+      <Rows
         entries={[tool({ outcome: "success", input: { a: 1 }, result: "done" })]}
         describeToolRow={() => ({ label: "Done" })}
       />,
@@ -207,7 +213,7 @@ describe("describeToolRow (096)", () => {
 
     it("leaves out the result section when the host returns result: null", () => {
       render(
-        <MessageList
+        <Rows
           entries={[failed()]}
           describeToolRow={() => ({ label: "Host", reason: "Host reason text", result: null })}
         />,
@@ -223,7 +229,7 @@ describe("describeToolRow (096)", () => {
 
     it("shows the string the host returns in place of the recorded result", () => {
       render(
-        <MessageList entries={[failed()]} describeToolRow={() => ({ label: "Host", result: "Host result text" })} />,
+        <Rows entries={[failed()]} describeToolRow={() => ({ label: "Host", result: "Host result text" })} />,
       );
       const detail = open();
 
@@ -234,7 +240,7 @@ describe("describeToolRow (096)", () => {
 
     it("shows a host result for a row that recorded none", () => {
       render(
-        <MessageList
+        <Rows
           entries={[failed({ result: undefined })]}
           describeToolRow={() => ({ label: "Host", result: "Host result text" })}
         />,
@@ -244,7 +250,7 @@ describe("describeToolRow (096)", () => {
     });
 
     it("shows the recorded result when the host's row has no result key", () => {
-      render(<MessageList entries={[failed()]} describeToolRow={() => ({ label: "Host", reason: "Why" })} />);
+      render(<Rows entries={[failed()]} describeToolRow={() => ({ label: "Host", reason: "Why" })} />);
       const detail = open();
 
       expect(within(detail).getByText("Result")).toBeInTheDocument();
@@ -252,7 +258,7 @@ describe("describeToolRow (096)", () => {
     });
 
     it("shows the recorded result when the prop is absent", () => {
-      render(<MessageList entries={[failed()]} />);
+      render(<Rows entries={[failed()]} />);
       const detail = open();
 
       expect(within(detail).getByText("Result")).toBeInTheDocument();
@@ -260,9 +266,9 @@ describe("describeToolRow (096)", () => {
     });
   });
 
-  it("keeps today's words for success, failure, denied and outside the folder when the prop is absent", () => {
+  it("keeps the words for a call that returned nothing, a failure, denied and outside the folder when the prop is absent", () => {
     render(
-      <MessageList
+      <Rows
         showScopeRefusals
         entries={[
           tool({ callId: "a", outcome: "success" }),
@@ -273,33 +279,50 @@ describe("describeToolRow (096)", () => {
       />,
     );
 
-    expect(rowsOf()).toEqual(["success", "failure", "Denied by you", "Outside the folder"]);
+    expect(rowsOf()).toEqual(["Done", "failure", "Denied by you", "Outside the folder"]);
   });
 });
 
 describe("transcript in Traditional Chinese", () => {
-  it("has no English left in a tool row, a reasoning block or a message", () => {
-    inZh(
-      [
-        { kind: "user", text: "hi" },
-        { kind: "reasoning", text: "thinking text" },
-        tool({ name: "read_file", outcome: "success", artifactReference: "artifact://a", input: { path: "a" }, result: "ok" }),
-        tool({ callId: "c2", name: "publish_note", outcome: "failure", denied: true }),
-        tool({ callId: "c3", name: "ask_user", outcome: "success", answer: ["A"] }),
-        tool({ callId: "c4", name: "write_file" }),
-        tool({ callId: "c5", name: "edit_file", outcome: "failure" }),
-        { kind: "assistant", text: "hello" },
-      ],
-      { onAttachReference: () => undefined, onRegenerate: () => undefined },
-    );
+  it("has no English left in the activity column's tool entries", () => {
+    inZh([
+      tool({ name: "read_file", outcome: "success", artifactReference: "artifact://a", input: { path: "a" }, result: "ok" }),
+      tool({ callId: "c2", name: "publish_note", outcome: "failure", denied: true }),
+      tool({ callId: "c3", name: "ask_user", outcome: "success", answer: ["A"] }),
+      tool({ callId: "c4", name: "write_file" }),
+      tool({ callId: "c5", name: "edit_file", outcome: "failure" }),
+    ], { onAttachReference: () => undefined });
 
-    expect(screen.getByText("思考過程")).toBeInTheDocument();
-    expect(screen.getByText("成功")).toBeInTheDocument();
+    expect(screen.getByText("1 行")).toBeInTheDocument();
     expect(screen.getByText("失敗")).toBeInTheDocument();
     expect(screen.getByText("執行中")).toBeInTheDocument();
     expect(screen.getByText("你已拒絕")).toBeInTheDocument();
     expect(screen.getByText("你回答：A")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "附加參照" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
+    expect(screen.getByRole("region", { name: "read_file 工具詳細資料" })).toHaveTextContent("輸入");
+    expect(screen.getByRole("region", { name: "read_file 工具詳細資料" })).toHaveTextContent("結果");
+  });
+
+  it("has no English left in a reasoning block, a message or the line that stands for the tools", () => {
+    render(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
+        <MessageList
+          entries={[
+            { kind: "user", text: "hi" },
+            { kind: "reasoning", text: "thinking text" },
+            tool({ name: "read_file", outcome: "success" }),
+            tool({ callId: "c2", name: "write_file" }),
+            { kind: "assistant", text: "hello" },
+          ]}
+          onRegenerate={() => undefined}
+        />
+      </PresentationI18nProvider>,
+    );
+
+    expect(screen.getByText("思考過程")).toBeInTheDocument();
+    expect(screen.getByText("用了 2 個工具")).toBeInTheDocument();
     expect(screen.getByRole("log", { name: "對話" })).toBeInTheDocument();
     expect(screen.getByLabelText("你的訊息")).toBeInTheDocument();
     expect(screen.getByLabelText("LoopPlane 的訊息")).toBeInTheDocument();
@@ -307,13 +330,14 @@ describe("transcript in Traditional Chinese", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /思考過程/ }));
     expect(screen.getByRole("region", { name: "思考內容" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /read_file/ }));
-    expect(screen.getByRole("region", { name: "read_file 工具詳細資料" })).toHaveTextContent("輸入");
-    expect(screen.getByRole("region", { name: "read_file 工具詳細資料" })).toHaveTextContent("結果");
   });
 
   it("translates the starter prompts it supplies itself", () => {
-    inZh([], { onExample: () => undefined });
+    render(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
+        <MessageList entries={[]} onExample={() => undefined} />
+      </PresentationI18nProvider>,
+    );
 
     expect(screen.getByRole("button", { name: "摘要附加的檔案" })).toBeInTheDocument();
   });

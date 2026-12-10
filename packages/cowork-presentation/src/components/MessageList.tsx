@@ -1,32 +1,16 @@
-import { useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from "react";
+import { isValidElement, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
 import { useTranslation } from "../i18n/i18n";
 import type { ConversationEntry } from "../state/chat";
-import { describeToolInput } from "../toolInput";
+import { useShowActivity } from "./ShellFrame";
 import { terminationReasonLabel } from "../vocabulary";
 
 const BOTTOM_THRESHOLD = 40;
 /** Web's starter prompts (translation keys); a host with different affordances passes its own. */
 const EXAMPLE_KEYS = ["empty.example.summarize", "empty.example.explain", "empty.example.tools"];
-
-/** A tool record of the conversation, as `MessageList` draws it. */
-export type MessageListToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
-
-/** What a host says about one tool row: the word on the row and, in its detail, why. */
-export interface ToolRowDescription {
-  label: string;
-  reason?: string;
-  /**
-   * The row's result section: `null` leaves it out, a string is shown in place of the
-   * recorded result, absent keeps the recorded result as it always was.
-   */
-  result?: string | null;
-}
-
-export type DescribeToolRow = (tool: MessageListToolEntry) => ToolRowDescription;
 
 export interface MessageListProps {
   entries: ConversationEntry[];
@@ -34,7 +18,6 @@ export interface MessageListProps {
   canRegenerate?: boolean;
   onExample?: (prompt: string) => void;
   onFork?: (sequence: number) => void;
-  onAttachReference?: (reference: string) => void;
   /** Send the last message again; offered on the run-ended line of a run that ended in an error. */
   onRetry?: () => void;
   loading?: boolean;
@@ -46,16 +29,6 @@ export interface MessageListProps {
   examples?: readonly string[];
   /** Accepted for existing hosts. The empty page no longer shows an instruction line. */
   emptyHint?: string;
-  /**
-   * Label a call the working scope refused as its own outcome rather than as a
-   * failure. Off by default, so a host that does not ask keeps its labels.
-   */
-  showScopeRefusals?: boolean;
-  /**
-   * Let the host word a tool row: its label replaces the shared one and its reason, when
-   * it has one, is shown in the row's detail. Absent, the row reads as it always has.
-   */
-  describeToolRow?: DescribeToolRow;
 }
 
 export function MessageList({
@@ -64,16 +37,14 @@ export function MessageList({
   canRegenerate,
   onExample,
   onFork,
-  onAttachReference,
   onRetry,
   loading,
   examples,
-  showScopeRefusals,
-  describeToolRow,
 }: MessageListProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
+  const showActivity = useShowActivity();
   let lastAssistant = -1;
   entries.forEach((entry, index) => {
     if (entry.kind === "assistant") lastAssistant = index;
@@ -89,49 +60,86 @@ export function MessageList({
     if (pinned && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [entries, pinned]);
 
+  // Tool calls are not part of the conversation's prose: they live in the activity column.
+  // A run of them leaves one line here that says how many and opens the column.
+  const blocks: Array<{ index: number; entry: ConversationEntry } | { index: number; tools: number }> = [];
+  entries.forEach((entry, index) => {
+    if (entry.kind !== "tool") {
+      blocks.push({ index, entry });
+      return;
+    }
+    const last = blocks[blocks.length - 1];
+    if (last && "tools" in last) last.tools += 1;
+    else blocks.push({ index, tools: 1 });
+  });
+
   return (
-    <div
-      className="messages"
-      data-testid="messages"
-      role="log"
-      aria-label={t("conversation.label")}
-      aria-live="polite"
-      aria-atomic="false"
-      aria-relevant="additions"
-      ref={ref}
-      onScroll={onScroll}
-    >
-      {loading && entries.length === 0 ? <Skeleton /> : entries.length === 0 ? (
-        <EmptyState onExample={onExample} examples={examples} />
-      ) : (
-        entries.map((entry, index) => (
-          <Entry
-            key={index}
-            entry={entry}
-            onRegenerate={index === lastAssistant ? onRegenerate : undefined}
-            canRegenerate={canRegenerate}
-            onFork={onFork ? () => onFork(index + 1) : undefined}
-            onAttachReference={onAttachReference}
-            onRetry={index === entries.length - 1 ? onRetry : undefined}
-            showScopeRefusals={showScopeRefusals}
-            describeToolRow={describeToolRow}
-          />
-        ))
-      )}
-      {!pinned ? (
-        <button
-          type="button"
-          className="jump-latest"
-          onClick={() => {
-            if (!ref.current) return;
-            ref.current.scrollTop = ref.current.scrollHeight;
-            setPinned(true);
-          }}
-        >
-          {t("jump.latest")}
-        </button>
+    <>
+      <div
+        className="messages"
+        data-testid="messages"
+        role="log"
+        aria-label={t("conversation.label")}
+        aria-live="polite"
+        aria-atomic="false"
+        aria-relevant="additions"
+        ref={ref}
+        onScroll={onScroll}
+      >
+        {loading && entries.length === 0 ? <Skeleton /> : entries.length === 0 ? (
+          <EmptyState onExample={onExample} examples={examples} />
+        ) : (
+          blocks.map((block) =>
+            "tools" in block ? (
+              <UsedTools key={block.index} count={block.tools} onOpen={showActivity} />
+            ) : (
+              <Entry
+                key={block.index}
+                entry={block.entry}
+                onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
+                canRegenerate={canRegenerate}
+                onFork={onFork ? () => onFork(block.index + 1) : undefined}
+                onRetry={block.index === entries.length - 1 ? onRetry : undefined}
+              />
+            ),
+          )
+        )}
+      </div>
+      {/* A strip of its own above the composer, in the layout rather than over the text:
+          the control is only ever drawn where no transcript line is. */}
+      {entries.length > 0 ? (
+        <div className="jump-strip">
+          {!pinned ? (
+            <button
+              type="button"
+              className="jump-latest"
+              onClick={() => {
+                if (!ref.current) return;
+                ref.current.scrollTop = ref.current.scrollHeight;
+                setPinned(true);
+              }}
+            >
+              <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M10 4v12M5 11l5 5 5-5" /></svg>
+              {t("jump.latest")}
+            </button>
+          ) : null}
+        </div>
       ) : null}
-    </div>
+    </>
+  );
+}
+
+/** "used 3 tools": what the run did, one line, with the way to its detail. */
+function UsedTools({ count, onOpen }: { count: number; onOpen: (() => void) | null }) {
+  const { t } = useTranslation();
+  const label = t(count === 1 ? "transcript.usedTools.one" : "transcript.usedTools.other").replace("{n}", String(count));
+  const arrow = (
+    <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
+  );
+  return onOpen ? (
+    <button type="button" className="used-tools" onClick={onOpen}>{label}{arrow}</button>
+  ) : (
+    <span className="used-tools">{label}</span>
   );
 }
 
@@ -172,19 +180,13 @@ function Entry({
   onRegenerate,
   canRegenerate,
   onFork,
-  onAttachReference,
   onRetry,
-  showScopeRefusals,
-  describeToolRow,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
   onFork?: () => void;
-  onAttachReference?: (reference: string) => void;
   onRetry?: () => void;
-  showScopeRefusals?: boolean;
-  describeToolRow?: DescribeToolRow;
 }) {
   const { t } = useTranslation();
   switch (entry.kind) {
@@ -195,7 +197,8 @@ function Entry({
     case "assistant":
       return <article className="message message-assistant" data-kind="assistant" aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
-      return <ToolCard entry={entry} onAttachReference={onAttachReference} showScopeRefusals={showScopeRefusals} describeToolRow={describeToolRow} />;
+      // Drawn by the activity column; the transcript groups these before it gets here.
+      return null;
     case "terminated":
       return <RunEnded entry={entry} onRetry={onRetry} />;
   }
@@ -224,10 +227,27 @@ function RunEnded({ entry, onRetry }: { entry: Extract<ConversationEntry, { kind
   return <div className="terminated-marker" data-reason={reason}>{t("terminated.label")} &mdash; <span className="reason">{t(label)}</span>{count ? <> ({count})</> : null}</div>;
 }
 
+/** Copy text and say so for a moment: the button reads "Copied" before it goes back to "Copy". */
+function useCopy(): { copied: boolean; copy: (text: string) => Promise<void> } {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return {
+    copied,
+    async copy(text) {
+      if (!(await copyText(text))) return;
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1500);
+    },
+  };
+}
+
 function MessageActions({ text, onRegenerate, canRegenerate, onFork }: { text: string; onRegenerate?: () => void; canRegenerate?: boolean; onFork?: () => void }) {
   const { t } = useTranslation();
+  const { copied, copy } = useCopy();
   return <div className="message-actions">
-    <button type="button" onClick={() => void copyText(text)}>{t("action.copy")}</button>
+    <button type="button" onClick={() => void copy(text)}>{copied ? t("action.copied") : t("action.copy")}</button>
     {onFork ? <button type="button" onClick={onFork}>{t("action.fork")}</button> : null}
     {onRegenerate ? <button type="button" disabled={canRegenerate === false} onClick={onRegenerate}>{t("action.regenerate")}</button> : null}
   </div>;
@@ -244,45 +264,6 @@ function ReasoningBlock({ text }: { text: string }) {
   </div>;
 }
 
-function ToolCard({ entry, onAttachReference, showScopeRefusals, describeToolRow }: { entry: MessageListToolEntry; onAttachReference?: (reference: string) => void; showScopeRefusals?: boolean; describeToolRow?: DescribeToolRow }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const detailId = useId();
-  const state = toolRowState(entry, showScopeRefusals);
-  const answerText = entry.answer ? t("toolRow.answered").replace("{answer}", entry.answer.join(", ")) : "";
-  const hostRow = describeToolRow?.(entry);
-  const label = hostRow ? hostRow.label : state === "answered" ? answerText : t(`toolRow.state.${state}`);
-  const reason = hostRow?.reason;
-  const input = describeToolInput(entry.input);
-  const hostResult = hostRow?.result;
-  const resultText = typeof hostResult === "string" ? hostResult : entry.result;
-  const hasResult = resultText !== undefined;
-  const finished = entry.outcome !== undefined;
-  const showResult = finished && hostResult !== null;
-  return <div className="tool-card" data-open={open} data-testid="tool-card">
-    <button type="button" className="tool-card-header" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}><span className="caret" aria-hidden="true">▶</span><span className="tool-name">{entry.name}</span><span className="tool-status" data-state={state} title={state === "answered" ? label : undefined}><span className="tool-status-dot" aria-hidden="true" /><span className="tool-status-text">{label}</span></span></button>
-    {entry.artifactReference ? <div className="tool-reference" aria-label={t("toolRow.reference")}><code>{entry.artifactReference}</code>{onAttachReference ? <button type="button" onClick={() => onAttachReference(entry.artifactReference as string)}>{t("toolRow.attachReference")}</button> : null}</div> : null}
-    {open ? <div id={detailId} className="tool-detail" role="region" aria-label={t("toolRow.details").replace("{name}", entry.name)}>
-      {reason ? <p className="tool-reason">{reason}</p> : null}
-      {input ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.input")}</h4>{input.kind === "rows" ? <dl className="tool-io-rows" role="group" aria-label={t("toolRow.input")} tabIndex={0}>{input.rows.map(({ key, value, omitted }, index) => <div key={`${key}-${index}`} className="tool-io-row"><dt>{key}</dt><dd>{value}{omitted > 0 ? <span className="tool-io-omitted">{t("toolInput.omitted").replace("{count}", String(omitted))}</span> : null}</dd></div>)}</dl> : <p className="tool-io-value" role="group" aria-label={t("toolRow.input")} tabIndex={0}>{input.text}{input.omitted > 0 ? <span className="tool-io-omitted">{t("toolInput.omitted").replace("{count}", String(input.omitted))}</span> : null}</p>}</section> : null}
-      {showResult ? <section className="tool-io"><h4 className="tool-io-label">{t("toolRow.result")}</h4><p className="tool-io-value" data-empty={hasResult ? undefined : "true"} {...(hasResult ? { role: "group", "aria-label": t("toolRow.result"), tabIndex: 0 } : {})}>{hasResult ? resultText : t("toolRow.noResult")}</p></section> : null}
-      {!input && !finished ? <p className="tool-io-value">{t("toolRow.state.running")}</p> : null}
-    </div> : null}
-  </div>;
-}
-
-/**
- * What the row says it is. A denial or an answer is the user's own act, so it outranks "success".
- * A scope refusal is a failure the host asked to see apart from a broken tool.
- */
-function toolRowState(entry: Extract<ConversationEntry, { kind: "tool" }>, showScopeRefusals?: boolean): "running" | "success" | "failure" | "denied" | "outOfScope" | "answered" {
-  if (entry.denied) return "denied";
-  if (entry.outcome === "failure" && showScopeRefusals && entry.outOfScope) return "outOfScope";
-  if (entry.outcome === "failure") return "failure";
-  if (entry.answer) return "answered";
-  return entry.outcome ?? "running";
-}
-
 function Markdown({ children }: { children: string }) {
   return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{children}</ReactMarkdown></div>;
 }
@@ -290,7 +271,16 @@ function Markdown({ children }: { children: string }) {
 function CodeBlock({ children, ...props }: ComponentPropsWithoutRef<"pre">) {
   const { t } = useTranslation();
   const ref = useRef<HTMLPreElement>(null);
-  return <div className="code-block"><button type="button" className="code-copy" aria-label={t("action.copyCode")} onClick={() => void copyText(ref.current?.textContent ?? "")}>{t("action.copy")}</button><pre {...props} ref={ref}>{children}</pre></div>;
+  const { copied, copy } = useCopy();
+  const className = isValidElement<{ className?: string }>(children) ? children.props.className : undefined;
+  const language = /language-([^\s]+)/.exec(className ?? "")?.[1] ?? "";
+  return <div className="code-block">
+    <div className="code-head">
+      <span className="code-lang">{language}</span>
+      <button type="button" className="code-copy" aria-label={t("action.copyCode")} onClick={() => void copy(ref.current?.textContent ?? "")}>{copied ? t("action.copied") : t("action.copy")}</button>
+    </div>
+    <pre {...props} ref={ref}>{children}</pre>
+  </div>;
 }
 
 function Skeleton() {

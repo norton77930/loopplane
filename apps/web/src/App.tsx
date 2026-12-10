@@ -1,4 +1,5 @@
 import {
+  ActivityColumn,
   IconRail,
   chatRunState,
   useConversationNotes,
@@ -779,7 +780,6 @@ export function App({
           status={state.status}
           usage={state.usage}
           cost={sessionCostFailed ? null : sessionCost?.usd_spent ?? null}
-          onStop={() => void stop()}
           inspectOpen={showInspect}
           onToggleInspect={() => setShowInspect((value) => !value)}
           inspectButtonRef={inspectButtonRef}
@@ -807,7 +807,9 @@ export function App({
         ) : undefined
       }
       panel={
-        showInspect ? <InspectionPanel host={host} /> : <p className="activity-hint">{t("activity.hint")}</p>
+        <ActivityColumn chat={state} model={activeModel} onAttachReference={attachArtifactReference}>
+          {showInspect ? <InspectionPanel host={host} /> : null}
+        </ActivityColumn>
       }
       composerHidden={showSettings}
       chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
@@ -827,6 +829,8 @@ export function App({
           />
           <Composer
             disabled={state.status === "running" || conversationEnded}
+            running={state.status === "running"}
+            onStop={() => void stop()}
             unavailable={conversationEnded}
             sendDisabled={attachmentUploading}
             onSend={(text) => void send(text)}
@@ -873,7 +877,6 @@ export function App({
             setComposerFocusToken((current) => current + 1);
           }}
           onFork={(sequence) => void forkFrom(sequence)}
-          onAttachReference={attachArtifactReference}
           onRetry={state.status === "running" ? undefined : regenerate}
           loading={loadingHistory}
         />

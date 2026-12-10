@@ -154,7 +154,7 @@ describe("App (desktop single-session composition, T031)", () => {
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
     fireEvent.click(screen.getByText("Send"));
     await screen.findByText("partial");
-    fireEvent.click(screen.getByLabelText("cancel run"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(cancel).toHaveBeenCalled();
     release();
   });
@@ -932,8 +932,10 @@ describe("workspace tool step outcomes (095 T029)", () => {
     ];
     for (const [card, tool, path] of targets) {
       expect(within(card).getByText(tool, { selector: ".tool-name" })).toBeInTheDocument();
+      // The target is on the entry itself, and again in its opened input.
+      expect(within(card).getByText(path, { selector: ".tool-target" })).toBeInTheDocument();
       fireEvent.click(within(card).getByRole("button", { expanded: false }));
-      expect(within(card).getByText(path)).toBeInTheDocument();
+      expect(within(card).getByText(path, { selector: "dd" })).toBeInTheDocument();
     }
   });
 
@@ -1389,7 +1391,8 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
       await waitFor(() => expect(screen.getByTestId("runtime-status").textContent).toMatch(/Cancelled/));
       // Idle again: the next message can be sent.
       expect(screen.getByLabelText("LoopPlane smoke prompt")).toBeEnabled();
-      expect(screen.getByRole("button", { name: "cancel run" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      expect(screen.getByRole("button", { name: "LoopPlane smoke submit" })).toBeInTheDocument();
     },
   );
 

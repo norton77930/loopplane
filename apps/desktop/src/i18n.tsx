@@ -87,7 +87,7 @@ const en: Record<string, string> = {
   "composer.folderUnavailable":
     "The folder “{folder}” can no longer be used, so file tools are off. Relink it to turn them back on.",
   "composer.relinkFolder": "Relink folder",
-  "composer.cancel": "Cancel",
+  "composer.stop": "Stop",
 
   "provider.bannerText": "No model provider is set up, so replies are placeholders.",
   "provider.bannerAction": "Set up a provider",
@@ -393,7 +393,7 @@ const zhTW: Record<string, string> = {
   "composer.bindFolder": "綁定資料夾",
   "composer.folderUnavailable": "資料夾「{folder}」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。",
   "composer.relinkFolder": "重新連結資料夾",
-  "composer.cancel": "取消",
+  "composer.stop": "停止",
 
   "provider.bannerText": "尚未設定模型供應商,目前的回覆只是預留的範例文字。",
   "provider.bannerAction": "設定供應商",

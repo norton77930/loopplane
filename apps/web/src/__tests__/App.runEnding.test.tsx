@@ -3,7 +3,7 @@
 // closes the session, which unbinds the event sink and closes the SSE body before
 // the loop emits its terminal event; the pending POST /submit then answers with
 // the run's outcome (RunResult). Nothing here fakes the client or the host.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ApiClient } from "../api/client";
 import { App } from "../App";
@@ -123,7 +123,7 @@ describe("App run ending (N1)", () => {
     await waitFor(() => expect(status()).not.toHaveTextContent("Running"));
     expect(server.cancels).toBe(1);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(screen.getByText(/stopped by you/i)).toBeInTheDocument();
+    expect(within(screen.getByRole("log")).getByText(/stopped by you/i)).toBeInTheDocument();
     // Cancel closed the session: the app says so and offers a new chat.
     expect(screen.getByText(/has ended and cannot take new messages/)).toBeInTheDocument();
   });
@@ -140,10 +140,10 @@ describe("App run ending (N1)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(status()).toHaveTextContent("Ended"));
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(screen.getByText(/stopped by you/i).closest(".terminated-marker")).not.toHaveTextContent("turn");
+    expect(within(screen.getByRole("log")).getByText(/stopped by you/i).closest(".terminated-marker")).not.toHaveTextContent("turn");
 
     server.settleSubmit(runResult("cancelled", 2));
-    await waitFor(() => expect(screen.getByText(/stopped by you/i).closest(".terminated-marker")).toHaveTextContent("2 turns"));
+    await waitFor(() => expect(within(screen.getByRole("log")).getByText(/stopped by you/i).closest(".terminated-marker")).toHaveTextContent("2 turns"));
     expect(screen.getAllByText("Run ended", { exact: false })).toHaveLength(1);
   });
 

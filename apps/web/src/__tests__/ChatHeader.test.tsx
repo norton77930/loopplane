@@ -20,7 +20,6 @@ describe("ChatHeader", () => {
       <ChatHeader
         status="running"
         usage={{ total: ZERO_USAGE }}
-        onStop={noop}
         inspectOpen={false}
         onToggleInspect={noop}
       />,
@@ -35,7 +34,6 @@ describe("ChatHeader", () => {
       <ChatHeader
         status="idle"
         usage={{ total: ZERO_USAGE }}
-        onStop={noop}
         inspectOpen={false}
         onToggleInspect={noop}
         title="Fix the login redirect"
@@ -47,7 +45,6 @@ describe("ChatHeader", () => {
       <ChatHeader
         status="idle"
         usage={{ total: ZERO_USAGE }}
-        onStop={noop}
         inspectOpen={false}
         onToggleInspect={noop}
       />,
@@ -55,29 +52,10 @@ describe("ChatHeader", () => {
     expect(screen.getByRole("heading", { level: 1, name: "New conversation" })).toBeInTheDocument();
   });
 
-  it("offers Stop only while running and fires it", () => {
-    const onStop = vi.fn();
-    const { rerender } = render(
-      <ChatHeader
-        status="idle"
-        usage={{ total: ZERO_USAGE }}
-        onStop={onStop}
-        inspectOpen={false}
-        onToggleInspect={noop}
-      />,
-    );
+  it("leaves Stop to the composer, where it takes the place of Send", () => {
+    render(<ChatHeader status="running" usage={{ total: ZERO_USAGE }} inspectOpen={false} onToggleInspect={noop} />);
+
     expect(screen.queryByText("Stop")).not.toBeInTheDocument();
-    rerender(
-      <ChatHeader
-        status="running"
-        usage={{ total: ZERO_USAGE }}
-        onStop={onStop}
-        inspectOpen={false}
-        onToggleInspect={noop}
-      />,
-    );
-    fireEvent.click(screen.getByText("Stop"));
-    expect(onStop).toHaveBeenCalled();
   });
 
   it("toggles the inspection panel", () => {
@@ -86,7 +64,6 @@ describe("ChatHeader", () => {
       <ChatHeader
         status="idle"
         usage={{ total: ZERO_USAGE }}
-        onStop={noop}
         inspectOpen={false}
         onToggleInspect={onToggleInspect}
       />,

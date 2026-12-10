@@ -23,6 +23,7 @@ import {
   getFocusedPane,
   growTextarea,
   IconRail,
+  ActivityColumn,
   InspectionSidebar,
   resetTextareaHeight,
   RuntimeUnavailable,
@@ -1293,8 +1294,6 @@ export function App({
         )}
         <MessageList
           entries={state.entries}
-          showScopeRefusals
-          describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
           loading={phase === "running" || phase === "starting"}
           examples={(boundWorkspace ? WORKSPACE_EXAMPLE_KEYS : NO_WORKSPACE_EXAMPLE_KEYS).map((key) => t(key))}
           emptyHint={
@@ -1452,24 +1451,25 @@ export function App({
               submitPrompt();
             }}
           />
-          <button
-            type="submit"
-            aria-label="LoopPlane smoke submit"
-            disabled={blocked || !transport}
-          >
-            {t("composer.send")}
-          </button>
-          <button
-            type="button"
-            aria-label="cancel run"
-            disabled={
-              !transport ||
-              (phase !== "running" && phase !== "starting")
-            }
-            onClick={() => cancelRun()}
-          >
-            {t("composer.cancel")}
-          </button>
+          {phase === "running" || phase === "starting" ? (
+            // Stop takes the place of Send while a run is going.
+            <button
+              type="button"
+              className="composer-stop"
+              disabled={!transport}
+              onClick={() => cancelRun()}
+            >
+              {t("composer.stop")}
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="LoopPlane smoke submit"
+              disabled={blocked || !transport}
+            >
+              {t("composer.send")}
+            </button>
+          )}
         </form>
       </main>
   );
@@ -1522,6 +1522,12 @@ export function App({
         leftSidebarOverlay={conversationPanel.overlay}
         onDismissLeftSidebar={() => conversationPanel.setOpen(false)}
         rightSidebar={
+          <ActivityColumn
+            chat={state}
+            model={providerView?.modelId}
+            showScopeRefusals
+            describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
+          >
           <InspectionSidebar
             sessionId={focusedPane?.sessionId ?? activeSessionId}
             title={focusedPane?.title}
@@ -1570,6 +1576,7 @@ export function App({
               ...(monthlyLine ? [monthlyLine] : []),
             ]}
           />
+          </ActivityColumn>
         }
         onFocusPane={(paneId) => {
           setPaneWorkspace((ws) => focusPane(ws, paneId));

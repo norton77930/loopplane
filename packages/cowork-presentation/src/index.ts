@@ -127,7 +127,14 @@ export {
   SlidersMark,
 } from "./components/IconRail";
 export type { IconRailProps } from "./components/IconRail";
-export { ActivityToggle, ShellFrame } from "./components/ShellFrame";
+export { ActivityToggle, ShellFrame, useShowActivity } from "./components/ShellFrame";
+export { ActivityColumn } from "./components/ActivityColumn";
+export type {
+  ActivityColumnProps,
+  DescribeToolRow,
+  MessageListToolEntry,
+  ToolRowDescription,
+} from "./components/ActivityColumn";
 export type { ShellFrameProps } from "./components/ShellFrame";
 export { StateMark } from "./components/StateMark";
 export { FOLD_QUERY, useConversationPanel } from "./hooks/useConversationPanel";
@@ -161,10 +168,7 @@ export { AppShell } from "./components/AppShell";
 export type { AppShellProps } from "./components/AppShell";
 export { MessageList } from "./components/MessageList";
 export type {
-  DescribeToolRow,
   MessageListProps,
-  MessageListToolEntry,
-  ToolRowDescription,
 } from "./components/MessageList";
 export { InspectionPanel } from "./components/InspectionPanel";
 export type {

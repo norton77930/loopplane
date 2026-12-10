@@ -17,7 +17,6 @@ interface Props {
   status: ChatState["status"];
   usage: UsageState;
   cost?: string | null;
-  onStop: () => void;
   inspectOpen: boolean;
   onToggleInspect: () => void;
   contextName?: string | null;
@@ -31,7 +30,6 @@ export function ChatHeader({
   status,
   usage,
   cost,
-  onStop,
   inspectOpen,
   onToggleInspect,
   contextName,
@@ -61,11 +59,6 @@ export function ChatHeader({
         )}
       </div>
       <div className="chat-header-actions">
-        {status === "running" && (
-          <button type="button" className="danger" onClick={onStop}>
-            {t("header.stop")}
-          </button>
-        )}
         <button
           type="button"
           ref={inspectButtonRef}

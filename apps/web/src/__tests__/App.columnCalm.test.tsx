@@ -71,8 +71,8 @@ describe("App column calm", () => {
   });
 
   it("shows a running turn and opens a tool line into a frame", async () => {
-    expect(presentationStyles).toMatch(/\.tool-card \{[^}]*border:\s*0/);
-    expect(presentationStyles).toMatch(/\.tool-card\[data-open="true"\] \{[^}]*border:\s*1px solid/);
+    // A tool entry is a bordered card in the activity column, open or closed.
+    expect(presentationStyles).toMatch(/\.tool-card \{[^}]*border:\s*1px solid/);
 
     render(
       <App
@@ -111,7 +111,8 @@ describe("App column calm", () => {
     expect(tool).toHaveAttribute("data-open", "false");
     expect(tool.querySelector(".tool-detail")).toBeNull();
     expect(screen.getByText("echo")).toBeInTheDocument();
-    expect(screen.getByText("running")).toBeInTheDocument();
+    // A call with no result in a conversation reopened from its record is not still running.
+    expect(screen.getByText("Interrupted")).toBeInTheDocument();
     expect(screen.getByTestId("usage")).toHaveTextContent("session 2 in / 3 out");
 
     fireEvent.click(screen.getByRole("button", { name: /echo/ }));

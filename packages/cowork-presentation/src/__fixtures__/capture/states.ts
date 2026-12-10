@@ -6,6 +6,7 @@
 // when the fixture has none yet), then `npm run capture -- --view <name>`.
 
 import type { RawEvent } from "../../state/chat";
+import { ADVANCE } from "./clock";
 import type { FixtureLocale, RedesignFixture } from "../redesign";
 
 export type CaptureSurface = "desktop" | "web";
@@ -28,6 +29,10 @@ export interface CaptureDriver {
   fix: RedesignFixture;
   /** Click the button whose accessible name or text is this control's name. */
   click(name: ControlName): Promise<void>;
+  /** Scroll the element to its top, as a person reading earlier text does. */
+  scrollToTop(selector: string): Promise<void>;
+  /** Click it only when it reports itself expanded (`aria-expanded="true"`): a panel that is open is closed, one that is closed is left. */
+  clickIfExpanded(name: ControlName): Promise<void>;
   /** Let pending renders and timers settle. */
   settle(ms?: number): Promise<void>;
 }
@@ -51,7 +56,8 @@ const text = (value: string): RawEvent => ({ type: "assistant-output-increment",
 const toolInputs = (fix: RedesignFixture): Record<string, unknown>[] => {
   const [grep, read, run] = fix.current.tools;
   const [pattern, path] = grep!.target.split(/\s{2,}\S+\s{2,}/);
-  return [{ pattern, path }, { path: read!.target }, { command: run!.target }];
+  // The command names its limit, as a host that sets one for its commands would send it.
+  return [{ pattern, path }, { path: read.target }, { command: run!.target, timeout_seconds: run!.limitMs! / 1000 }];
 };
 
 const started = (fix: RedesignFixture, index: number): RawEvent => ({
@@ -59,17 +65,48 @@ const started = (fix: RedesignFixture, index: number): RawEvent => ({
   payload: { call_id: `call-${index + 1}`, tool_name: fix.current.tools[index]!.name, input: toolInputs(fix)[index] },
 });
 
-const completed = (index: number, result: string, outcome: "success" | "failure" = "success"): RawEvent => ({
+/** Time passes in the scripted run: the held clock moves on (see ./clock). */
+const advance = (ms: number): RawEvent => ({ type: ADVANCE, payload: { ms } });
+
+/** What each tool returns, in the form the runtime writes it, so the one-line result is read from it. */
+function toolOutput(fix: RedesignFixture, index: number): string {
+  const read = fix.current.tools[1]!;
+  switch (index) {
+    case 0:
+      return [
+        `${read.target}:88: os.replace(tmp, target)`,
+        `${read.target}:131: os.replace(staged, final)`,
+        `tests/desktop/test_restore.py:42: monkeypatch.setattr(os, "replace", flaky_replace)`,
+      ].join("\n");
+    case 1:
+      return Array.from({ length: 212 }, (_, line) => `# ${read.target} line ${line + 1}`).join("\n");
+    default:
+      return ["collecting ... collected 200 items", "tests/desktop/test_restore.py ........F", fix.labels.testResult].join("\n");
+  }
+}
+
+const completed = (
+  fix: RedesignFixture,
+  index: number,
+  seconds: number,
+  outcome: "success" | "failure" = "success",
+  output = toolOutput(fix, index),
+): RawEvent => ({
   type: "tool-call-completed",
-  payload: { call_id: `call-${index + 1}`, outcome, outputs: [{ kind: "text", text: result }] },
+  payload: { call_id: `call-${index + 1}`, outcome, duration_seconds: seconds, outputs: [{ kind: "text", text: output }] },
 });
 
-/** The two finished look-ups every run in the fixture starts with. */
+/** The two finished look-ups every run in the fixture starts with: about two seconds of work. */
 const lookups = (fix: RedesignFixture): RawEvent[] => [
+  advance(600),
   started(fix, 0),
-  completed(0, fix.current.tools[0]!.result),
+  advance(fix.current.tools[0]!.ms),
+  completed(fix, 0, fix.current.tools[0]!.ms / 1000),
+  advance(400),
   started(fix, 1),
-  completed(1, fix.current.tools[1]!.result),
+  advance(fix.current.tools[1]!.ms),
+  completed(fix, 1, fix.current.tools[1]!.ms / 1000),
+  advance(40),
 ];
 
 const usage = (input: number, output: number): RawEvent => ({
@@ -90,7 +127,11 @@ const conversation = (fix: RedesignFixture, events: RawEvent[], end?: CaptureRun
   ...(end ? { end } : {}),
 });
 
-const finishedTest = (fix: RedesignFixture): RawEvent[] => [started(fix, 2), completed(2, fix.labels.testResult)];
+const finishedTest = (fix: RedesignFixture): RawEvent[] => [
+  started(fix, 2),
+  advance(31_200),
+  completed(fix, 2, 31.2),
+];
 
 // ---- The states ------------------------------------------------------------
 
@@ -123,12 +164,38 @@ export const CAPTURE_STATES: CaptureState[] = [
     view: "streaming",
     surfaces: BOTH,
     run: (fix) =>
-      conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), text(partialReply(fix.current.replyMore))]),
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        ...lookups(fix),
+        advance(2_050),
+        text(partialReply(fix.current.replyMore)),
+      ]),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "tool",
     surfaces: BOTH,
-    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    run: (fix) =>
+      // Two seconds of look-ups, then the test run has been going for 47 s of its 120 s.
+      conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2), advance(47_000)]),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    // Not one of the design's states: the transcript scrolled up while a long reply streams,
+    // which is when "Jump to latest" is offered, so its strip and the text beside it can be looked at.
+    view: "jump-latest",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        ...lookups(fix),
+        ...Array.from({ length: 8 }, () => text(fix.current.replyMore + "\n\n")),
+        text(partialReply(fix.current.replyDone)),
+      ]),
+    then: async (driver) => {
+      await driver.clickIfExpanded(CONVERSATIONS);
+      await driver.scrollToTop(".messages");
+    },
   },
   {
     view: "approval",
@@ -184,7 +251,8 @@ export const CAPTURE_STATES: CaptureState[] = [
           text(fix.current.replyStart + "\n\n"),
           ...lookups(fix),
           started(fix, 2),
-          completed(2, fix.labels.cancelled, "failure"),
+          advance(9_000),
+          completed(fix, 2, 9, "failure", fix.labels.cancelled),
           text(fix.current.replyMore),
         ],
         { reason: "cancelled", turns: 1 },
@@ -221,6 +289,7 @@ export const CAPTURE_STATES: CaptureState[] = [
       ],
       end: { reason: "natural-completion", turns: 1 },
     }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "inspection",
