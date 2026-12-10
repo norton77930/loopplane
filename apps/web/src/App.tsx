@@ -1,5 +1,7 @@
 import {
   ActivityColumn,
+  InspectionFoot,
+  inspectionFootItems,
   IconRail,
   chatRunState,
   useConversationNotes,
@@ -668,6 +670,14 @@ export function App({
   const pendingQuestion = state.pendingQuestion;
   const activeSession = sessions.find((session) => session.session_id === activeId);
   const activeModel = sessionModel ?? activeSession?.model ?? null;
+  // The web knows the model and the cost of this conversation; the rest of the section is the
+  // lists the person opens (skills, tools, MCP servers, memory).
+  const footItems = inspectionFootItems({
+    t,
+    model: activeModel,
+    cost: sessionCost && !sessionCostFailed && sessionCost.usd_spent !== null ? { status: "priced", usd: sessionCost.usd_spent } : null,
+  }).filter((item) => item.id === "model" || item.id === "cost");
+  const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
   const attachmentUploading = attachments.some((item) => item.status === "uploading");
   const suggestionInput = useMemo(() => {
     const terminated = [...state.entries]
@@ -816,7 +826,15 @@ export function App({
       }
       panel={
         <ActivityColumn chat={state} model={activeModel} onAttachReference={attachArtifactReference}>
-          {showInspect ? <InspectionPanel host={host} /> : null}
+          <InspectionFoot
+            model={activeModel}
+            cost={footCost}
+            items={footItems}
+            open={showInspect}
+            onOpenChange={setShowInspect}
+          >
+            {showInspect ? <InspectionPanel host={host} /> : null}
+          </InspectionFoot>
         </ActivityColumn>
       }
       composerHidden={showSettings}

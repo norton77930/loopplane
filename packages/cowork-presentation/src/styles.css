@@ -269,8 +269,8 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .run-state-word { font-size: 21px; font-weight: 700; line-height: 1.25; color: var(--c, var(--ink)); }
 .run-state-model { flex-basis: 100%; font-size: 12px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
 .activity-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-.activity-body .inspection { background: none; border-left: 0; overflow: visible; }
-.activity-body .inspection-tabs { background: var(--bg2); }
+.inspection-foot .inspection { background: none; border-left: 0; overflow: visible; }
+.inspection-foot .inspection-tabs { background: var(--bg2); position: static; }
 .activity-hint { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted); }
 .activity-toggle { display: none; flex: none; align-items: center; gap: 6px; align-self: flex-start; margin: 6px var(--shell-gutter) 0; padding: 4px 10px; font-size: 13px; }
 .activity-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
@@ -633,6 +633,38 @@ input:focus { border-color: var(--accent); }
 /* ---- Question options (026) ---- */
 .dialog-options { display: flex; flex-direction: column; gap: 6px; }
 .option-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+
+/* ---- Inspection at the foot of the activity column (#77) ----
+   Folded it is one line: the model, the cost and a small context bar. Opened it lists what is
+   available, and the unavailable items sit behind one line with their count. */
+.inspection-foot { flex: none; max-height: 62%; overflow-y: auto; border-top: 1px solid var(--rule); background: var(--bg); }
+.inspection-foot-head { display: grid; gap: 6px; padding: 10px 16px; cursor: pointer; }
+.inspection-foot-title { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.inspection-foot-title:hover { border-color: transparent; }
+.inspection-foot-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.inspection-foot-chevron { display: inline-flex; transition: transform 0.15s; }
+.inspection-foot[data-open="true"] .inspection-foot-title .inspection-foot-chevron,
+.inspection-foot-unavailable[data-open="true"] > button .inspection-foot-chevron { transform: rotate(180deg); }
+.inspection-foot-summary { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
+.inspection-foot-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
+.inspection-foot-cost { font-family: var(--mono); }
+.inspection-foot-context { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-family: var(--mono); }
+.inspection-foot-bar { display: block; width: 54px; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
+.inspection-foot-bar i { display: block; height: 100%; background: var(--accent); }
+.inspection-foot-bar[data-hot="true"] i { background: var(--warn); }
+.inspection-foot-note { margin: 0; padding: 0 16px 10px; font-size: 12.5px; color: var(--warn); }
+.inspection-foot-items { margin: 0; padding: 0 16px 8px; }
+.inspection-foot-items > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 13px; }
+.inspection-foot-items dt { color: var(--muted); }
+.inspection-foot-items dd { margin: 0; font-family: var(--mono); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.inspection-foot-unavailable { margin: 0 16px 12px; border: 1px solid var(--rule); border-radius: 8px; }
+.inspection-foot-unavailable > button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 12.5px; font-weight: 600; text-align: left; }
+.inspection-foot-unavailable ul { margin: 0; padding: 0 10px 8px 26px; color: var(--muted); font-size: 12.5px; }
+@media (forced-colors: active) {
+  .inspection-foot-bar { border: 1px solid CanvasText; forced-color-adjust: none; background: Canvas; }
+  .inspection-foot-bar i { background: Highlight; }
+  .inspection-foot-bar[data-hot="true"] i { background: Mark; }
+}
 
 /* ---- Inspection panel (027) ---- */
 .inspection { background: var(--bg-sidebar); border-left: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; }
