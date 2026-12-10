@@ -11,7 +11,7 @@
  * Renderer-only draft note: unsent composer text is never listed here.
  */
 
-import { initTheme, toggleTheme, type Theme } from "@loopplane/cowork-presentation";
+import { useTheme } from "@loopplane/cowork-presentation";
 import { useMemo, useState } from "react";
 
 import { DESKTOP_LOCALES, useTranslation } from "../i18n";
@@ -85,8 +85,8 @@ export function SessionSidebar({
     return key ? t(key) : availability;
   };
   const [query, setQuery] = useState("");
-  // Resolved once from the stored choice, falling back to the OS preference.
-  const [theme, setTheme] = useState<Theme>(() => initTheme());
+  // The stored choice, else the OS theme, followed live until a choice is stored.
+  const { theme, toggle: toggleTheme } = useTheme();
 
   // Grouping is starred-first rather than by recency: `session.list` projects
   // only id, title, starred and principal, so the renderer has no timestamp to
@@ -337,7 +337,7 @@ export function SessionSidebar({
               theme === "dark" ? t("sidebar.toLight") : t("sidebar.toDark")
             }
             title={theme === "dark" ? t("sidebar.toLight") : t("sidebar.toDark")}
-            onClick={() => setTheme((current) => toggleTheme(current))}
+            onClick={toggleTheme}
           >
             {theme === "dark" ? "☀" : "☾"}
           </button>

@@ -46,6 +46,7 @@ export {
 } from "./vocabulary";
 export {
   applyTheme,
+  followSystemTheme,
   initTheme,
   persistTheme,
   resolveTheme,
@@ -54,6 +55,7 @@ export {
   toggleTheme,
 } from "./theme";
 export type { StoredTheme, Theme } from "./theme";
+export { useTheme } from "./hooks/useTheme";
 export { CoworkShell } from "./components/CoworkShell";
 export type { CoworkShellProps } from "./components/CoworkShell";
 export { RuntimeUnavailable } from "./components/RuntimeUnavailable";

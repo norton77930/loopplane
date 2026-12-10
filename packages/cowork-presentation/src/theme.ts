@@ -58,3 +58,25 @@ export function toggleTheme(current: Theme): Theme {
   applyTheme(next);
   return next;
 }
+
+/**
+ * While no choice is stored, apply the OS theme whenever it changes; returns the stop
+ * function. An explicit choice wins: changes after one is stored are ignored.
+ */
+export function followSystemTheme(onChange: (theme: Theme) => void): () => void {
+  let media: MediaQueryList;
+  try {
+    media = window.matchMedia("(prefers-color-scheme: dark)");
+  } catch {
+    return () => undefined;
+  }
+  if (!media || typeof media.addEventListener !== "function") return () => undefined;
+  const listener = () => {
+    if (storedTheme() !== null) return;
+    const theme = systemTheme();
+    applyTheme(theme);
+    onChange(theme);
+  };
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}

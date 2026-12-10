@@ -1,27 +1,49 @@
 /* LoopPlane web — unit 025 overhaul. Theme tokens (CSS custom properties) + layout + components.
    Light is the default (:root); dark overrides under [data-theme="dark"]. Written fresh (VII). */
 
+/* Colours: direction B "Activity column" (#71). One light block and one dark block of
+   6-digit hex tokens; the style contract test reads them and checks their contrast.
+   The legacy names below the palette alias it until the layout tickets move off them. */
 :root {
-  --bg: #f7f7f5;
-  --bg-elev: #ffffff;
-  --bg-sidebar: #efeeec;
-  --bg-input: #ffffff;
-  --bg-code: #f0f0ed;
-  --text: #1f1e1d;
-  --text-muted: #6b6a67;
-  --text-placeholder: #6b6a67;
-  --border: #e2e0db;
-  --border-strong: #cfcdc7;
-  --accent: #b15c2e;
-  --accent-fg: #ffffff;
-  --accent-soft: #f3e6dc;
-  --success: #2f7d4f;
-  --danger: #b3261e;
-  --running: #b8860b;
-  --denied: #6b4fb0;
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg2: #f3f4fa;
+  --code: #f1f2f8;
+  --ink: #0a0b14;
+  --muted: #4b4f69;
+  --accent: #1d3bd1;
+  --accent-ink: #ffffff;
+  --accent-soft: #e7ebfd;
+  --rule: #cfd2e2;
+  --edge: #7a7f9b;
+  --ok: #0b7a3b;
+  --ok-soft: #e5f5ec;
+  --err: #c1121f;
+  --err-soft: #fdebec;
+  --warn: #8f5700;
+  --warn-soft: #fff3d6;
+  --brand: #1d3bd1;
+  --brand-ink: #ffffff;
+  --shadow: 0 1px 3px rgba(10, 11, 20, 0.08), 0 4px 16px rgba(10, 11, 20, 0.04);
+
+  /* Legacy names, resolved from the palette above. */
+  --bg-elev: var(--bg);
+  --bg-sidebar: var(--bg2);
+  --bg-input: var(--bg);
+  --bg-code: var(--code);
+  --text: var(--ink);
+  --text-muted: var(--muted);
+  --text-placeholder: var(--muted);
+  --border: var(--rule);
+  --border-strong: var(--edge);
+  --accent-fg: var(--accent-ink);
+  --success: var(--ok);
+  --danger: var(--err);
+  --running: var(--accent);
+  --denied: var(--warn);
+
   --radius: 10px;
   --radius-sm: 6px;
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.04);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
   --shell-sidebar-width: 272px;
   --shell-sidebar-collapsed-width: 72px;
@@ -31,28 +53,31 @@
   --z-header: 10;
   --z-backdrop: 20;
   --z-drawer: 30;
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  /* System fonts only: no web fonts are loaded. */
+  --font: "Segoe UI", "Microsoft JhengHei UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
 [data-theme="dark"] {
-  --bg: #1f1e1d;
-  --bg-elev: #2a2826;
-  --bg-sidebar: #191817;
-  --bg-input: #2a2826;
-  --bg-code: #14130f;
-  --text: #f2f0ea;
-  --text-muted: #a8a59d;
-  --text-placeholder: #a8a59d;
-  --border: #393734;
-  --border-strong: #4a4845;
-  --accent: #cc7a4d;
-  --accent-fg: #1f1e1d;
-  --accent-soft: #3a2c22;
-  --success: #5fb37e;
-  --danger: #e0695f;
-  --running: #d8a84b;
-  --denied: #b9a2ec;
+  color-scheme: dark;
+  --bg: #0d1024;
+  --bg2: #141838;
+  --code: #090b1b;
+  --ink: #eceeff;
+  --muted: #a6abd0;
+  --accent: #8196ff;
+  --accent-ink: #0d1024;
+  --accent-soft: #1a2150;
+  --rule: #2b3162;
+  --edge: #6a72ae;
+  --ok: #4fd88c;
+  --ok-soft: #10301f;
+  --err: #ff8085;
+  --err-soft: #35141e;
+  --warn: #f2b552;
+  --warn-soft: #2f240d;
+  --brand: #1a2370;
+  --brand-ink: #eceeff;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.25);
 }
 
@@ -1043,7 +1068,7 @@ body {
 .confirm-dialog-title { margin: 0; font-size: 16px; }
 .confirm-dialog-body { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .confirm-dialog .dialog-actions { justify-content: flex-end; }
-.danger-button { background: var(--danger); border-color: var(--danger); color: #fff; }
+.danger-button { background: var(--danger); border-color: var(--danger); color: var(--bg); }
 
 /* ---- Run that ended in an error (N5, web-ui-states-fixes) ----
    Set apart from a normal run-ended line by the failure colour, an icon and a Retry
