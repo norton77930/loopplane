@@ -726,8 +726,16 @@ export function App({
             setShowSettings(false);
           }}
           newConversationCurrent={!showSettings && activeId === null}
-          onToggleConversations={conversationPanel.toggle}
-          conversationsOpen={conversationPanel.open}
+          onToggleConversations={() => {
+            // Settings has no conversation panel; the list button leaves it for the list.
+            if (showSettings) {
+              setShowSettings(false);
+              conversationPanel.setOpen(true);
+            } else {
+              conversationPanel.toggle();
+            }
+          }}
+          conversationsOpen={conversationPanel.open && !showSettings}
           onOpenSettings={() => {
             const next = !showSettings;
             setShowSettings(next);
@@ -810,6 +818,7 @@ export function App({
         showInspect ? <InspectionPanel host={host} /> : <p className="activity-hint">{t("activity.hint")}</p>
       }
       composerHidden={showSettings}
+      bare={showSettings}
       chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
       composer={
         <>

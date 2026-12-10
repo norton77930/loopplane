@@ -17,6 +17,11 @@ export interface AppShellProps {
   /** The activity column's content; the column folds into a toggle in a narrow window. */
   panel?: ReactNode;
   composerHidden?: boolean;
+  /**
+   * A full-width screen that is not a conversation (settings): the rail stays, but the
+   * conversation panel, the header, banner and activity column are left out.
+   */
+  bare?: boolean;
   /** `empty` centers the conversation stage; omitted leaves the existing column. */
   chatStage?: "empty" | "thread";
   children: ReactNode;
@@ -34,6 +39,7 @@ export function AppShell({
   composer,
   panel,
   composerHidden = false,
+  bare = false,
   chatStage,
   children,
 }: AppShellProps) {
@@ -41,15 +47,15 @@ export function AppShell({
     <ShellFrame
       rail={rail}
       conversationPanel={sidebar}
-      conversationPanelOpen={sidebarOpen}
+      conversationPanelOpen={sidebarOpen && !bare}
       conversationPanelOverlay={sidebarOverlay}
       onDismissConversationPanel={onDismissSidebar}
-      activity={panel}
+      activity={bare ? undefined : panel}
       stage={chatStage}
     >
-      {header}
+      {bare ? null : header}
       <ActivityToggle />
-      {banner}
+      {bare ? null : banner}
       <div className="chat-content">{children}</div>
       <div className="composer-slot" hidden={composerHidden}>
         {composer}

@@ -27,6 +27,11 @@ export type CoworkShellProps = {
   onDismissLeftSidebar?: () => void;
   /** The activity column's content; the column folds into a toggle in a narrow window. */
   rightSidebar?: ReactNode;
+  /**
+   * A full-width screen that is not a conversation (settings): the rail stays, but the
+   * conversation panel, the pane tabs and the activity column are left out.
+   */
+  bare?: boolean;
   children: ReactNode;
   onFocusPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
@@ -44,6 +49,7 @@ export function CoworkShell({
   leftSidebarOverlay = false,
   onDismissLeftSidebar,
   rightSidebar,
+  bare = false,
   children,
   onFocusPane,
   onClosePane,
@@ -90,14 +96,14 @@ export function CoworkShell({
     <ShellFrame
       rail={rail}
       conversationPanel={leftSidebar}
-      conversationPanelOpen={leftSidebarOpen}
+      conversationPanelOpen={leftSidebarOpen && !bare}
       conversationPanelOverlay={leftSidebarOverlay}
       onDismissConversationPanel={onDismissLeftSidebar}
-      activity={rightSidebar}
+      activity={bare ? undefined : rightSidebar}
       testId="cowork-shell"
     >
       <div className="cowork-center">
-        <div className="pane-tabs" role="tablist" aria-label={t("shell.openSessions")}>
+        <div className="pane-tabs" role="tablist" aria-label={t("shell.openSessions")} hidden={bare}>
           {workspace.order.map((paneId) => {
             const pane = workspace.panes.find((p) => p.paneId === paneId);
             if (!pane) return null;
@@ -151,7 +157,7 @@ export function CoworkShell({
           })}
         </div>
         <ActivityToggle />
-        {focused && focused.mode === "read_only" && (
+        {!bare && focused && focused.mode === "read_only" && (
           <div className="pane-banner" role="status">
             {t("pane.readOnlyBanner")}
             {workspace.leaseOwnerPaneId &&

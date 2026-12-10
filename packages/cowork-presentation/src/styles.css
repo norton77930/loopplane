@@ -615,37 +615,54 @@ input:focus { border-color: var(--accent); }
     outline-offset: 2px;
   }
   .status-dot, .badge { forced-color-adjust: none; }
+  /* The open section is marked by a tint and a bar, which this mode drops: give it an edge. */
+  .capability-settings-tabs button.active { border-color: Highlight; outline: 1px solid Highlight; }
 }
 
-/* ---- Capability settings (076) ---- */
-.capability-settings { display: flex; min-width: 0; min-height: 0; height: 100%; flex: 1; flex-direction: column; overflow: hidden; background: var(--bg); }
-.capability-settings-header { display: flex; min-height: 68px; flex: none; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--bg-elev); }
-.capability-settings-header h1 { margin: 0; font-size: 20px; letter-spacing: 0; }
-.settings-title-group { display: flex; min-width: 0; align-items: center; gap: 10px; }
-.settings-back { display: inline-flex; flex: none; align-items: center; gap: 6px; }
-.capability-settings-workspace { display: grid; min-height: 0; flex: 1; grid-template-columns: 220px minmax(0, 1fr); overflow: hidden; }
-.capability-settings-tabs { display: flex; min-width: 0; flex-direction: column; gap: 4px; padding: 16px 12px; overflow-y: auto; border-right: 1px solid var(--border); background: var(--bg-sidebar); }
-.capability-settings-tabs button { width: 100%; white-space: nowrap; text-align: left; }
-.capability-settings-tabs button.active { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-.capability-settings-body { min-width: 0; min-height: 0; width: 100%; overflow-y: auto; padding: 24px; }
-.capability-section { display: grid; width: min(980px, 100%); margin: 0 auto; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 20px; align-items: start; }
-.capability-section-heading { grid-column: 1 / -1; border-bottom: 1px solid var(--border); }
-.capability-section-heading h2 { margin: 0 0 8px; font-size: 16px; letter-spacing: 0; }
+/* ---- Settings (076, restyled in #78) ----
+   The section list on the left, the open section on the right, beside the rail. The screen has
+   no conversation panel and no activity column (the shell leaves them out), so it takes the width. */
+.capability-settings { display: grid; min-width: 0; min-height: 0; height: 100%; flex: 1; grid-template-columns: 240px minmax(0, 1fr); overflow: hidden; background: var(--bg); }
+.capability-settings-side { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow-y: auto; border-right: 1px solid var(--rule); background: var(--bg); }
+.capability-settings-header { display: flex; flex: none; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px 12px 10px 18px; }
+.capability-settings-header h1 { margin: 0; font-size: 18px; line-height: 1.3; letter-spacing: 0; overflow-wrap: anywhere; }
+.settings-title-group { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 4px; }
+.settings-back { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 2px 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 13px; }
+.settings-back:hover { background: none; color: var(--accent); }
+.capability-settings-tabs { display: flex; min-width: 0; flex-direction: column; gap: 2px; padding: 4px 10px 16px; }
+.capability-settings-tabs button { width: 100%; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+.capability-settings-tabs button:hover { background: var(--bg2); color: var(--ink); border-color: transparent; }
+.capability-settings-tabs button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+.capability-settings-content { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow-y: auto; }
+.capability-settings-body { min-width: 0; width: 100%; flex: none; padding: 24px 40px 40px; }
+.capability-settings-content > .settings-state { padding: 16px 40px 0; }
+.capability-settings-status { display: grid; margin: 0; padding: 16px 40px 0; }
+.capability-settings-status > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.capability-settings-status dt { color: var(--muted); }
+.capability-settings-status dd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+/* Buttons in a section: outlined, rounded as in the rail and the panel. */
+.capability-settings-content button { border-radius: 8px; border-color: var(--edge); background: var(--bg); color: var(--ink); font-size: 13px; font-weight: 600; }
+.capability-settings-content button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.capability-settings-content button.danger { color: var(--err); border-color: var(--err); }
+.capability-section { display: grid; width: min(680px, 100%); margin: 0; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.capability-section-heading { grid-column: 1 / -1; }
+.capability-section-heading h2 { margin: 0 0 4px; font-size: 20px; line-height: 1.3; letter-spacing: 0; }
 .capability-form { display: flex; flex-direction: column; gap: 10px; }
-.capability-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
-.capability-form input, .capability-form textarea, .capability-form select { width: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--bg-input); color: var(--text); font: inherit; }
+.capability-form label, .capability-search { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
+.capability-search input, .capability-form input, .capability-form textarea, .capability-form select { width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; background: var(--bg-input); color: var(--text); font: inherit; }
 .capability-form textarea { min-height: 100px; resize: vertical; }
 .capability-form .capability-checkbox { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
 .capability-form .capability-checkbox input { width: auto; margin: 0; }
 .capability-form-actions, .capability-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 /* Why the controls above are dimmed; sits right under the buttons it explains. */
 .capability-reason { margin: 0; font-size: 13px; color: var(--text-muted); }
-.capability-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.capability-item { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev); }
+.capability-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--rule); }
+.capability-item { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.capability-item > .settings-state { margin-left: auto; }
 .capability-item-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .capability-item-copy strong { font-size: 14px; overflow-wrap: anywhere; }
 .capability-item-copy span { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
-.settings-state { display: inline-flex; align-items: center; width: fit-content; color: var(--text-muted); font-size: 12px; }
+.settings-state { display: inline-flex; align-items: center; width: fit-content; color: var(--text-muted); font-size: 13px; }
 .settings-state-error { color: var(--danger); }
 .capability-problem { grid-column: 1 / -1; color: var(--danger); font-size: 13px; }
 .capability-loading, .capability-empty { color: var(--text-muted); font-size: 13px; padding: 10px 0; }
@@ -657,28 +674,29 @@ input:focus { border-color: var(--accent); }
 .capability-detail-fields dt { color: var(--text-muted); font-size: 12px; }
 .capability-detail-fields dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .capability-detail-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-.agent-controls-settings { grid-template-columns: minmax(0, 1fr); }
+.agent-controls-settings { width: min(920px, 100%); }
 .agent-controls-settings .capability-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 12px; }
 .agent-controls-settings .capability-section-heading p { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .agent-controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
-.agent-control-card { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; background: var(--bg-elev); }
+.agent-control-card { min-width: 0; border: 1px solid var(--rule); border-radius: var(--radius); padding: 16px; background: var(--bg2); }
 .agent-control-card h3 { margin: 0 0 14px; font-size: 15px; }
 .agent-control-facts { display: grid; gap: 10px; margin: 0; }
 .agent-control-facts div { display: grid; grid-template-columns: minmax(120px, 0.45fr) minmax(0, 1fr); gap: 10px; }
 .agent-control-facts dt { color: var(--text-muted); font-size: 12px; }
 .agent-control-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .agent-control-field { display: grid; gap: 5px; margin-top: 16px; color: var(--text-muted); font-size: 13px; }
-.agent-control-field select { width: 100%; min-width: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--bg-input); color: var(--text); font: inherit; }
+.agent-control-field select { width: 100%; min-width: 0; border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; background: var(--bg-input); color: var(--text); font: inherit; }
 .agent-control-draft, .agent-control-note { margin: 14px 0 0; overflow-wrap: anywhere; font-size: 13px; }
 .agent-control-draft { color: var(--accent); }
 .agent-control-note { color: var(--text-muted); }
 @media (max-width: 760px) {
-  .capability-settings-header { min-height: 56px; padding: 12px 14px; }
-  .settings-back span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .settings-back { width: 38px; height: 38px; justify-content: center; padding: 0; }
-  .capability-settings-workspace { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
-  .capability-settings-tabs { flex: none; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border); }
+  .capability-settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .capability-settings-side { overflow: visible; border-right: 0; border-bottom: 1px solid var(--rule); }
+  .capability-settings-header { padding: 12px 14px 6px; }
+  .capability-settings-tabs { flex-direction: row; flex-wrap: wrap; padding: 4px 10px 10px; }
+  .capability-settings-tabs button { width: auto; }
   .capability-settings-body { padding: 14px; }
+  .capability-settings-content > .settings-state, .capability-settings-status { padding-inline: 14px; }
   .capability-section { grid-template-columns: 1fr; }
   .capability-item { align-items: flex-start; flex-direction: column; }
   .capability-actions { width: 100%; }
