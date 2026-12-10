@@ -23,6 +23,8 @@ export function AppRoot({
   const [token, setToken] = useState<string | null>(() =>
     sessionStorage.getItem(TOKEN_KEY),
   );
+  // True only when the backend refused the token (a 401), not after a voluntary log out.
+  const [rejected, setRejected] = useState(false);
   const client = useMemo(
     () => (token === null ? null : makeClient(token)),
     [token, makeClient],
@@ -30,19 +32,21 @@ export function AppRoot({
 
   function login(next: string) {
     sessionStorage.setItem(TOKEN_KEY, next);
+    setRejected(false);
     setToken(next);
   }
 
-  function logout() {
+  function logout(wasRejected = false) {
     sessionStorage.removeItem(TOKEN_KEY);
+    setRejected(wasRejected);
     setToken(null);
   }
 
   if (token === null || client === null) {
-    return <Login onSubmit={login} />;
+    return <Login onSubmit={login} rejected={rejected} />;
   }
 
   // Log out lives in the app's own sidebar footer, inside the shell, so it never sits
   // above the layout and pushes it past the viewport.
-  return <App client={client} onUnauthorized={logout} onLogout={logout} />;
+  return <App client={client} onUnauthorized={() => logout(true)} onLogout={() => logout()} />;
 }

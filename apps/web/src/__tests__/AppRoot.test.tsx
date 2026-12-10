@@ -48,7 +48,7 @@ describe("AppRoot", () => {
     fireEvent.change(screen.getByLabelText("access token"), {
       target: { value: "tok-alice" },
     });
-    fireEvent.click(screen.getByText("Log in"));
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
     expect(captured).toBe("tok-alice");
     expect(await screen.findByLabelText("prompt")).toBeInTheDocument();
@@ -106,5 +106,16 @@ describe("AppRoot", () => {
     );
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     expect(document.body.textContent).not.toContain("tok-secret");
+    expect(screen.getByRole("alert")).toHaveTextContent("This access token was not accepted.");
+  });
+
+  it("does not call a voluntary log out a failed sign-in", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-secret");
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+
+    expect(screen.getByLabelText("access token")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
