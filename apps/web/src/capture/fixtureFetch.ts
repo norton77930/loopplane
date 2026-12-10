@@ -55,6 +55,7 @@ export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined):
     }
     if (path.endsWith("/history")) return json([]);
     // The settings sections: a few rows each, all editable.
+    if (path === `/v1/sessions/${CURRENT}/cost`) return json({ session_id: CURRENT, usd_spent: "0.042" });
     if (path === "/v1/capabilities/settings") return json(settings.SETTINGS_STATUS);
     if (path === "/v1/capabilities/memory") return json(settings.SETTINGS_MEMORY);
     if (path === "/v1/capabilities/skills") return json(settings.SETTINGS_SKILLS);
