@@ -13,10 +13,19 @@ import { useTranslation } from "../i18n/i18n";
 import { getFocusedPane } from "../panes/state";
 import type { PaneWorkspaceState } from "../panes/types";
 import { paneStateLabel } from "../vocabulary";
+import { ActivityToggle, ShellFrame } from "./ShellFrame";
 
 export type CoworkShellProps = {
   workspace: PaneWorkspaceState;
+  /** The icon rail. */
+  rail?: ReactNode;
+  /** The conversation panel's content. */
   leftSidebar?: ReactNode;
+  leftSidebarOpen?: boolean;
+  /** The panel opens over the conversation (a narrow window). */
+  leftSidebarOverlay?: boolean;
+  onDismissLeftSidebar?: () => void;
+  /** The activity column's content; the column folds into a toggle in a narrow window. */
   rightSidebar?: ReactNode;
   children: ReactNode;
   onFocusPane: (paneId: string) => void;
@@ -29,7 +38,11 @@ export type CoworkShellProps = {
 
 export function CoworkShell({
   workspace,
+  rail,
   leftSidebar,
+  leftSidebarOpen = true,
+  leftSidebarOverlay = false,
+  onDismissLeftSidebar,
   rightSidebar,
   children,
   onFocusPane,
@@ -74,14 +87,17 @@ export function CoworkShell({
   }
 
   return (
-    <div className="cowork-shell" data-testid="cowork-shell">
-      {leftSidebar}
+    <ShellFrame
+      rail={rail}
+      conversationPanel={leftSidebar}
+      conversationPanelOpen={leftSidebarOpen}
+      conversationPanelOverlay={leftSidebarOverlay}
+      onDismissConversationPanel={onDismissLeftSidebar}
+      activity={rightSidebar}
+      testId="cowork-shell"
+    >
       <div className="cowork-center">
-        <div
-          className="pane-tabs"
-          role="tablist"
-          aria-label={t("shell.openSessions")}
-        >
+        <div className="pane-tabs" role="tablist" aria-label={t("shell.openSessions")}>
           {workspace.order.map((paneId) => {
             const pane = workspace.panes.find((p) => p.paneId === paneId);
             if (!pane) return null;
@@ -134,6 +150,7 @@ export function CoworkShell({
             );
           })}
         </div>
+        <ActivityToggle />
         {focused && focused.mode === "read_only" && (
           <div className="pane-banner" role="status">
             {t("pane.readOnlyBanner")}
@@ -158,7 +175,6 @@ export function CoworkShell({
           {children}
         </div>
       </div>
-      {rightSidebar}
-    </div>
+    </ShellFrame>
   );
 }

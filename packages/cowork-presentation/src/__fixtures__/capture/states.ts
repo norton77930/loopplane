@@ -100,12 +100,25 @@ const SETTINGS: ControlName = {
   desktop: { en: "Settings", "zh-TW": "設定" },
   web: { en: "Settings", "zh-TW": "設定" },
 };
+const CONVERSATIONS: ControlName = {
+  desktop: { en: "Conversations", "zh-TW": "對話" },
+  web: { en: "Conversations", "zh-TW": "對話" },
+};
+const ACTIVITY: ControlName = {
+  desktop: { en: "Activity", "zh-TW": "活動" },
+  web: { en: "Activity", "zh-TW": "活動" },
+};
 const INSPECT: ControlName = {
   web: { en: "Inspect", "zh-TW": "檢視" },
 };
 
 export const CAPTURE_STATES: CaptureState[] = [
-  { view: "empty", surfaces: BOTH },
+  {
+    // The conversation panel is closed in the design's empty state: only the rail shows.
+    view: "empty",
+    surfaces: BOTH,
+    then: (driver) => driver.click(CONVERSATIONS),
+  },
   {
     view: "streaming",
     surfaces: BOTH,
@@ -226,7 +239,20 @@ export const CAPTURE_STATES: CaptureState[] = [
     view: "sidebar",
     surfaces: BOTH,
     run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
-    stub: "The current layout always shows the conversation list, so this is the tool state with the list in view.",
+  },
+  {
+    // Meant for narrow widths (--width 800): the panel is closed there until the rail opens it as an overlay.
+    view: "narrow-panel",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    then: (driver) => driver.click(CONVERSATIONS),
+  },
+  {
+    // Meant for narrow widths: the folded activity column opened under the conversation.
+    view: "narrow-activity",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    then: (driver) => driver.click(ACTIVITY),
   },
   { view: "login", surfaces: ["web"], signedOut: true },
 ];

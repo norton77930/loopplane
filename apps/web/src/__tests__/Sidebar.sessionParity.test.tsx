@@ -55,10 +55,10 @@ describe("Sidebar session parity controls", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "star session Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Star conversation Alpha" }));
     expect(onToggleStar).toHaveBeenCalledWith("s1", true);
 
-    fireEvent.change(screen.getByLabelText("search sessions"), {
+    fireEvent.change(screen.getByLabelText("Search conversations"), {
       target: { value: "beta" },
     });
     expect(onSearch).toHaveBeenCalledWith("beta");

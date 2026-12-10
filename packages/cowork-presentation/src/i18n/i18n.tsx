@@ -14,8 +14,8 @@ const fallbackMessages: TranslationMessages = {
   en: {
     // Consequence wording shared by every host (see ../vocabulary).
     ...VOCABULARY_EN,
-    "navigation.label": "Session navigation",
-    "navigation.close": "Close session navigation",
+    "navigation.label": "Conversations",
+    "navigation.close": "Close conversations",
     "inspection.panel": "Inspection panel",
     "inspection.dismiss": "Dismiss inspection panel",
     "inspection.close": "Close inspection panel",

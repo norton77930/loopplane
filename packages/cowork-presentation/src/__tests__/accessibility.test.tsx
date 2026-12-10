@@ -56,7 +56,7 @@ describe("focus helpers (T050 unit subset)", () => {
       ".messages {",
       ".modal-backdrop {",
       ".capability-settings {",
-      ".cowork-shell {",
+      ".icon-rail {",
     ]) {
       expect(sharedStyles).toContain(selector);
     }

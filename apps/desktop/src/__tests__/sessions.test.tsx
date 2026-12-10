@@ -4,125 +4,66 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionSidebar } from "../components/SessionSidebar";
 import { DesktopI18nProvider } from "../i18n";
 
-describe("SessionSidebar (T038/T045)", () => {
-  it("renders sessions projects workspaces and fires actions", () => {
+const noop = () => undefined;
+
+function sidebar(props: Partial<Parameters<typeof SessionSidebar>[0]> = {}) {
+  return render(
+    <SessionSidebar
+      sessions={[
+        { session_id: "s1", title: "Fix the CI failure", starred: true },
+        { session_id: "s2", title: "Explain the gateway", starred: false },
+        { session_id: "s3", title: "Read the audit log", starred: false },
+      ]}
+      workspaces={[{ id: "w1", label: "loopplane", availability: "available", actions: [] }]}
+      selectedWorkspaceId="w1"
+      onSelectSession={noop}
+      onNewSession={noop}
+      onToggleStar={noop}
+      onDeleteSession={noop}
+      onForkSession={noop}
+      onBindWorkspace={noop}
+      onRelinkWorkspace={noop}
+      onSelectWorkspace={noop}
+      {...props}
+    />,
+  );
+}
+
+const hours = (date: Date) =>
+  `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+
+describe("SessionSidebar conversation list (T038/T045, redesign #73)", () => {
+  it("fires the row actions and keeps the labelled list", () => {
     const onSelectSession = vi.fn();
     const onToggleStar = vi.fn();
     const onDeleteSession = vi.fn();
-    const onRemoveProject = vi.fn();
-    const onRelinkWorkspace = vi.fn();
+    const onForkSession = vi.fn();
+    sidebar({ activeSessionId: "s1", onSelectSession, onToggleStar, onDeleteSession, onForkSession });
 
-    render(
-      <SessionSidebar
-        sessions={[
-          { session_id: "s1", title: "First", starred: true },
-          { session_id: "s2", title: "Second", starred: false },
-        ]}
-        projects={[{ id: "p1", label: "Alpha", session_ids: ["s1"] }]}
-        workspaces={[
-          {
-            id: "w1",
-            label: "Docs",
-            availability: "relink_required",
-            actions: ["relink"],
-          },
-        ]}
-        activeSessionId="s1"
-        selectedWorkspaceId="w1"
-        onSelectSession={onSelectSession}
-        onNewSession={() => undefined}
-        onToggleStar={onToggleStar}
-        onDeleteSession={onDeleteSession}
-        onForkSession={() => undefined}
-        onCreateProject={() => undefined}
-        onRemoveProject={onRemoveProject}
-        onBindWorkspace={() => undefined}
-        onRelinkWorkspace={onRelinkWorkspace}
-        onSelectWorkspace={() => undefined}
-      />,
-    );
+    expect(screen.getByTestId("session-list").textContent).toContain("Fix the CI failure");
 
-    expect(screen.getByTestId("session-list").textContent).toContain("First");
-    expect(screen.getByTestId("project-list").textContent).toContain("Alpha");
-    expect(screen.getByText(/Removing a project ungroups/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("Second"));
+    fireEvent.click(screen.getByRole("button", { name: /Explain the gateway/ }));
     expect(onSelectSession).toHaveBeenCalledWith("s2");
 
-    fireEvent.click(screen.getByLabelText("Unstar session"));
+    fireEvent.click(screen.getByLabelText("Unstar conversation"));
     expect(onToggleStar).toHaveBeenCalledWith("s1", false);
 
-    fireEvent.click(screen.getAllByLabelText("Delete session")[0]!);
+    fireEvent.click(screen.getAllByLabelText("Fork conversation")[1]!);
+    expect(onForkSession).toHaveBeenCalledWith("s2");
+
+    fireEvent.click(screen.getAllByLabelText("Delete conversation")[0]!);
     expect(onDeleteSession).toHaveBeenCalledWith("s1");
-
-    fireEvent.click(screen.getByLabelText("Remove project Alpha"));
-    expect(onRemoveProject).toHaveBeenCalledWith("p1");
-
-    fireEvent.click(screen.getByText("Relink…"));
-    expect(onRelinkWorkspace).toHaveBeenCalledWith("w1");
   });
 
-  it("does not render absolute paths", () => {
-    const { container } = render(
-      <SessionSidebar
-        sessions={[]}
-        projects={[]}
-        workspaces={[
-          { id: "w1", label: "Docs", availability: "available", actions: [] },
-        ]}
-        onSelectSession={() => undefined}
-        onNewSession={() => undefined}
-        onToggleStar={() => undefined}
-        onDeleteSession={() => undefined}
-        onForkSession={() => undefined}
-        onCreateProject={() => undefined}
-        onRemoveProject={() => undefined}
-        onBindWorkspace={() => undefined}
-        onRelinkWorkspace={() => undefined}
-        onSelectWorkspace={() => undefined}
-      />,
+  it("marks the open conversation as current", () => {
+    sidebar({ activeSessionId: "s2" });
+
+    expect(screen.getByRole("button", { name: /Explain the gateway/ })).toHaveAttribute(
+      "aria-current",
+      "true",
     );
-    expect(container.textContent).not.toMatch(/[A-Za-z]:\\/);
-    expect(container.textContent).not.toContain("/Users/");
-    expect(container.textContent).not.toContain("C:\\");
-  });
-
-  function sidebar(props: Partial<Parameters<typeof SessionSidebar>[0]> = {}) {
-    return render(
-      <SessionSidebar
-        sessions={[
-          { session_id: "s1", title: "Fix the CI failure", starred: true },
-          { session_id: "s2", title: "Explain the gateway", starred: false },
-          { session_id: "s3", title: "Read the audit log", starred: false },
-        ]}
-        projects={[]}
-        workspaces={[
-          { id: "w1", label: "loopplane", availability: "available", actions: [] },
-        ]}
-        selectedWorkspaceId="w1"
-        onSelectSession={() => undefined}
-        onNewSession={() => undefined}
-        onToggleStar={() => undefined}
-        onDeleteSession={() => undefined}
-        onForkSession={() => undefined}
-        onCreateProject={() => undefined}
-        onRemoveProject={() => undefined}
-        onBindWorkspace={() => undefined}
-        onRelinkWorkspace={() => undefined}
-        onSelectWorkspace={() => undefined}
-        {...props}
-      />,
-    );
-  }
-
-  it("puts starred sessions above the rest under their own heading", () => {
-    sidebar();
-
-    const list = screen.getByTestId("session-list");
-    const text = list.textContent ?? "";
-    expect(text.indexOf("Starred")).toBeLessThan(text.indexOf("All sessions"));
-    expect(text.indexOf("Fix the CI failure")).toBeLessThan(
-      text.indexOf("Explain the gateway"),
+    expect(screen.getByRole("button", { name: /Read the audit log/ })).not.toHaveAttribute(
+      "aria-current",
     );
   });
 
@@ -131,15 +72,96 @@ describe("SessionSidebar (T038/T045)", () => {
     // carries this name, so headings are rows rather than separate lists.
     sidebar();
 
+    expect(screen.getAllByRole("list", { name: "LoopPlane smoke session list" })).toHaveLength(1);
+  });
+
+  it("keeps the new-conversation button the packaged smoke looks for", () => {
+    const onNewSession = vi.fn();
+    sidebar({ onNewSession });
+
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke new session" }));
+    expect(onNewSession).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "LoopPlane smoke new session" })).toHaveTextContent(
+      "New conversation",
+    );
+  });
+
+  describe("grouped by when the conversation was last active", () => {
+    const now = Date.now();
+    const DAY = 24 * 60 * 60 * 1000;
+    const notes = {
+      s1: { at: now, state: "completed" as const, folder: "loopplane" },
+      s2: { at: now - DAY, state: "failed" as const },
+      s3: { at: now - 5 * DAY, state: "limited" as const, folder: "notes" },
+    };
+
+    it("puts each conversation under Today, Yesterday or Earlier, in that order", () => {
+      sidebar({ notes });
+
+      const list = screen.getByTestId("session-list");
+      const headings = within(list)
+        .getAllByRole("presentation")
+        .map((heading) => heading.textContent);
+      expect(headings).toEqual(["Today", "Yesterday", "Earlier"]);
+      const text = list.textContent ?? "";
+      expect(text.indexOf("Fix the CI failure")).toBeLessThan(text.indexOf("Explain the gateway"));
+      expect(text.indexOf("Explain the gateway")).toBeLessThan(text.indexOf("Read the audit log"));
+    });
+
+    it("shows each row's state word, folder label and time", () => {
+      sidebar({ notes });
+
+      const today = screen.getByRole("button", { name: /Fix the CI failure/ });
+      expect(within(today).getByText("Completed")).toBeInTheDocument();
+      expect(within(today).getByText("loopplane")).toHaveClass("folder-label");
+      expect(within(today).getByText(hours(new Date(notes.s1.at)))).toBeInTheDocument();
+
+      const yesterday = screen.getByRole("button", { name: /Explain the gateway/ });
+      expect(within(yesterday).getByText("Failed")).toBeInTheDocument();
+      expect(yesterday.querySelector(".folder-label")).toBeNull();
+
+      const earlier = screen.getByRole("button", { name: /Read the audit log/ });
+      expect(within(earlier).getByText("Stopped at a limit")).toBeInTheDocument();
+      expect(within(earlier).getByText("notes")).toHaveClass("folder-label");
+    });
+
+    it("shows the open conversation's live state over the one last noted", () => {
+      sidebar({ notes, activeSessionId: "s1", activeRunState: "tool" });
+
+      const open = screen.getByRole("button", { name: /Fix the CI failure/ });
+      expect(within(open).getByText("Running a tool")).toBeInTheDocument();
+      expect(within(open).queryByText("Completed")).toBeNull();
+    });
+
+    it("draws a state mark that is not colour alone: an icon and a word", () => {
+      sidebar({ notes });
+
+      const row = screen.getByRole("button", { name: /Explain the gateway/ });
+      const mark = row.querySelector(".state-mark");
+      expect(mark).toHaveAttribute("data-state", "failed");
+      expect(mark?.querySelector("svg")).not.toBeNull();
+      expect(within(row).getByText("Failed")).toBeInTheDocument();
+    });
+  });
+
+  it("puts a conversation this device has not seen under Earlier, without a time", () => {
+    sidebar();
+
+    const list = screen.getByTestId("session-list");
     expect(
-      screen.getAllByRole("list", { name: "LoopPlane smoke session list" }),
-    ).toHaveLength(1);
+      within(list)
+        .getAllByRole("presentation")
+        .map((heading) => heading.textContent),
+    ).toEqual(["Earlier"]);
+    const row = screen.getByRole("button", { name: /Explain the gateway/ });
+    expect(row.querySelector(".conversation-time")).toBeNull();
+    expect(row.querySelector(".conversation-state")).toBeNull();
   });
 
   it("filters the list as the user types", () => {
     sidebar();
 
-    fireEvent.change(screen.getByLabelText("Search sessions"), {
+    fireEvent.change(screen.getByLabelText("Search conversations"), {
       target: { value: "audit" },
     });
 
@@ -151,30 +173,111 @@ describe("SessionSidebar (T038/T045)", () => {
   it("says so when a search matches nothing", () => {
     sidebar();
 
-    fireEvent.change(screen.getByLabelText("Search sessions"), {
+    fireEvent.change(screen.getByLabelText("Search conversations"), {
       target: { value: "nothing here" },
     });
 
-    expect(screen.getByText("No sessions match")).toBeInTheDocument();
+    expect(screen.getByText("No conversations match")).toBeInTheDocument();
   });
 
-  it("keeps the bound folder and its settings in the footer", () => {
-    const onOpenSettings = vi.fn();
-    sidebar({ onOpenSettings });
+  it("says so when there are no conversations yet", () => {
+    sidebar({ sessions: [] });
 
-    expect(screen.getByText("⌂ loopplane")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Settings"));
-    expect(onOpenSettings).toHaveBeenCalled();
+    expect(screen.getByText("No conversations yet")).toBeInTheDocument();
   });
 
-  it("names the workspace state in words rather than the enum", () => {
+  it("reaches the new button, the search box and the rows in reading order", () => {
+    sidebar();
+
+    const newButton = screen.getByRole("button", { name: "LoopPlane smoke new session" });
+    const search = screen.getByLabelText("Search conversations");
+    const firstRow = screen.getByRole("button", { name: /Fix the CI failure/ });
+    const folder = screen.getByRole("button", { name: "loopplane" });
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(newButton, search)).toBe(true);
+    expect(follows(search, firstRow)).toBe(true);
+    expect(follows(firstRow, folder)).toBe(true);
+  });
+});
+
+describe("Folder block (redesign #73)", () => {
+  const folders = [
+    { id: "w1", label: "notes-demo", availability: "available", actions: [] },
+    { id: "w2", label: "Docs", availability: "relink_required", actions: ["relink"] },
+    { id: "w3", label: "old-site", availability: "missing", actions: [] },
+  ];
+
+  it("lists each folder with its state in words and a mark that is not colour alone", () => {
+    sidebar({ workspaces: folders, selectedWorkspaceId: "w1" });
+
+    const block = screen.getByRole("region", { name: "Folders" });
+    const rows = within(block).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]!).getByText("Ready")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("Moved")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Missing")).toBeInTheDocument();
+    expect(rows[2]).toHaveAttribute("data-availability", "missing");
+    expect(rows[2]!.querySelector(".folder-status")).toHaveAttribute("data-missing", "true");
+    expect(rows[0]!.querySelector(".folder-status")).toHaveAttribute("data-missing", "false");
+    expect(within(rows[2]!).getByText("✕")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByText("relink_required")).not.toBeInTheDocument();
+  });
+
+  it("marks the folder the next run uses and selects another on click", () => {
+    const onSelectWorkspace = vi.fn();
+    sidebar({ workspaces: folders, selectedWorkspaceId: "w1", onSelectWorkspace });
+
+    expect(screen.getByRole("button", { name: "notes-demo" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Docs" })).not.toHaveAttribute("aria-current");
+
+    fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+    expect(onSelectWorkspace).toHaveBeenCalledWith("w2");
+  });
+
+  it("offers Relink only for a moved folder and calls it with the folder's id", () => {
+    const onRelinkWorkspace = vi.fn();
+    sidebar({ workspaces: folders, onRelinkWorkspace });
+
+    const relink = screen.getAllByText("Relink…");
+    expect(relink).toHaveLength(1);
+    fireEvent.click(relink[0]!);
+    expect(onRelinkWorkspace).toHaveBeenCalledWith("w2");
+  });
+
+  it("binds another folder", () => {
+    const onBindWorkspace = vi.fn();
+    sidebar({ onBindWorkspace });
+
+    fireEvent.click(screen.getByRole("button", { name: /Bind a folder…/ }));
+    expect(onBindWorkspace).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not render absolute paths", () => {
+    const { container } = sidebar({ workspaces: folders });
+
+    expect(container.textContent).not.toMatch(/[A-Za-z]:\\/);
+    expect(container.textContent).not.toContain("/Users/");
+    expect(container.textContent).not.toContain("C:\\");
+  });
+
+  it("offers Backup and restore only where the host wires it", () => {
+    const onOpenBackup = vi.fn();
+    const { unmount } = sidebar();
+    expect(screen.queryByRole("button", { name: "Backup and restore" })).toBeNull();
+    unmount();
+
+    sidebar({ onOpenBackup });
+    fireEvent.click(screen.getByRole("button", { name: "Backup and restore" }));
+    expect(onOpenBackup).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the folder state in words rather than the enum", () => {
     sidebar({
-      workspaces: [
-        { id: "w1", label: "loopplane", availability: "relink_required", actions: [] },
-      ],
+      workspaces: [{ id: "w1", label: "loopplane", availability: "relink_required", actions: [] }],
     });
 
-    expect(screen.getByText("Folder moved")).toBeInTheDocument();
+    expect(screen.getByText("Moved")).toBeInTheDocument();
     expect(screen.queryByText("relink_required")).not.toBeInTheDocument();
   });
 });
@@ -185,29 +288,8 @@ describe("Remove beside each folder (096 US2, T019)", () => {
     { id: "w2", label: "Docs", availability: "relink_required", actions: ["relink"] },
   ];
 
-  function withFolders(
-    props: Partial<Parameters<typeof SessionSidebar>[0]> = {},
-  ) {
-    return render(
-      <SessionSidebar
-        sessions={[]}
-        projects={[]}
-        workspaces={folders}
-        selectedWorkspaceId="w1"
-        onSelectSession={() => undefined}
-        onNewSession={() => undefined}
-        onToggleStar={() => undefined}
-        onDeleteSession={() => undefined}
-        onForkSession={() => undefined}
-        onCreateProject={() => undefined}
-        onRemoveProject={() => undefined}
-        onBindWorkspace={() => undefined}
-        onRelinkWorkspace={() => undefined}
-        onSelectWorkspace={() => undefined}
-        onRemove={() => undefined}
-        {...props}
-      />,
-    );
+  function withFolders(props: Partial<Parameters<typeof SessionSidebar>[0]> = {}) {
+    return sidebar({ sessions: [], workspaces: folders, selectedWorkspaceId: "w1", onRemove: noop, ...props });
   }
 
   it("puts a Remove control on every folder row, named after the folder", () => {
@@ -215,12 +297,8 @@ describe("Remove beside each folder (096 US2, T019)", () => {
 
     const rows = within(screen.getByTestId("workspace-list")).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
-    expect(
-      within(rows[0]!).getByRole("button", { name: "Remove folder notes-demo" }),
-    ).toHaveTextContent("Remove");
-    expect(
-      within(rows[1]!).getByRole("button", { name: "Remove folder Docs" }),
-    ).toHaveTextContent("Remove");
+    expect(within(rows[0]!).getByRole("button", { name: "Remove folder notes-demo" })).toHaveTextContent("Remove");
+    expect(within(rows[1]!).getByRole("button", { name: "Remove folder Docs" })).toHaveTextContent("Remove");
   });
 
   it("sits in the same row as the relink control", () => {
@@ -256,13 +334,13 @@ describe("Remove beside each folder (096 US2, T019)", () => {
   it("keeps the empty text and the bind control when no folder is left", () => {
     withFolders({ workspaces: [], selectedWorkspaceId: null });
 
-    expect(screen.getByText("No workspaces bound")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Bind a folder…" })).toBeEnabled();
+    expect(screen.getByText("No folders bound")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Bind a folder…/ })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /^Remove folder / })).toBeNull();
   });
 });
 
-describe("Folder names in the sidebar (096 US3, T029)", () => {
+describe("Folder names in the folder block (096 US3, T029)", () => {
   afterEach(() => {
     localStorage.clear();
   });
@@ -273,70 +351,62 @@ describe("Folder names in the sidebar (096 US3, T029)", () => {
       <DesktopI18nProvider>
         <SessionSidebar
           sessions={[]}
-          projects={[]}
           workspaces={[{ id: "w1", label, availability: "available", actions: [] }]}
           selectedWorkspaceId="w1"
-          onSelectSession={() => undefined}
-          onNewSession={() => undefined}
-          onToggleStar={() => undefined}
-          onDeleteSession={() => undefined}
-          onForkSession={() => undefined}
-          onCreateProject={() => undefined}
-          onRemoveProject={() => undefined}
-          onBindWorkspace={() => undefined}
-          onRelinkWorkspace={() => undefined}
-          onSelectWorkspace={() => undefined}
-          onRemove={() => undefined}
+          onSelectSession={noop}
+          onNewSession={noop}
+          onToggleStar={noop}
+          onDeleteSession={noop}
+          onForkSession={noop}
+          onBindWorkspace={noop}
+          onRelinkWorkspace={noop}
+          onSelectWorkspace={noop}
+          onRemove={noop}
         />
       </DesktopI18nProvider>,
     );
   }
 
-  it.each(["en", "zh-TW"] as const)(
-    "shows a folder's own name in the summary, the list and the Remove name (%s)",
-    (locale) => {
-      showing("notes-demo", locale);
+  it.each(["en", "zh-TW"] as const)("shows a folder's own name in the list and the Remove name (%s)", (locale) => {
+    showing("notes-demo", locale);
 
-      expect(
-        document.querySelector(".workspace-current")?.textContent,
-      ).toBe("⌂ notes-demo");
-      expect(screen.getByTestId("workspace-list").textContent).toContain("notes-demo");
-      const remove = screen.getByRole("button", {
+    expect(screen.getByTestId("workspace-list").textContent).toContain("notes-demo");
+    expect(
+      screen.getByRole("button", {
         name: locale === "en" ? "Remove folder notes-demo" : "移除資料夾 notes-demo",
-      });
-      expect(remove).toBeInTheDocument();
-    },
-  );
+      }),
+    ).toBeInTheDocument();
+  });
 
   it.each([
-    ["en", "Workspace"],
-    ["zh-TW", "工作區"],
+    ["en", "Folder"],
+    ["zh-TW", "資料夾"],
   ] as const)("shows the stored generic label in the window's language (%s)", (locale, shown) => {
     showing("Workspace", locale);
 
-    expect(document.querySelector(".workspace-current")?.textContent).toBe(`⌂ ${shown}`);
-    expect(screen.getByTestId("workspace-list").textContent).toContain(shown);
-    expect(screen.getByRole("button", { name: new RegExp(`${shown}$`) })).toBeInTheDocument();
-    expect(screen.queryByText(locale === "en" ? "工作區" : "Workspace", { exact: false })).toBeNull();
+    const name = within(screen.getByTestId("workspace-list")).getByRole("button", { name: shown });
+    expect(name).toBeInTheDocument();
+    expect(screen.queryByText("Workspace")).toBeNull();
+    expect(screen.queryByText("工作區")).toBeNull();
   });
 
   it("shows only an exact match of the generic label that way", () => {
     showing("workspace", "zh-TW");
 
-    expect(document.querySelector(".workspace-current")?.textContent).toBe("⌂ workspace");
+    expect(screen.getByTestId("workspace-list").textContent).toContain("workspace");
   });
 
   it("shortens a long name on screen and keeps the whole of it as title and for assistive technology", () => {
     const long = "a-very-long-folder-name-that-would-not-fit-in-the-sidebar-at-all";
     showing(long, "en");
 
-    const summary = document.querySelector(".workspace-current")!;
-    const shown = summary.querySelector("[aria-hidden='true']")!;
+    const row = screen.getByTestId("workspace-list").querySelector(".folder-row")!;
+    const shown = row.querySelector(".folder-name-text [aria-hidden='true']")!;
     expect(shown.textContent!.length).toBeLessThan(long.length);
     expect(shown.textContent).toMatch(/…$/);
-    expect(summary.querySelector(`[title="${long}"]`)).not.toBeNull();
+    expect(row.querySelector(`[title="${long}"]`)).not.toBeNull();
     // The full name is read by assistive technology and is the Remove name.
-    expect(summary.textContent).toContain(long);
+    expect(row.textContent).toContain(long);
     expect(screen.getByRole("button", { name: `Remove folder ${long}` })).toBeInTheDocument();
     expect(
       within(screen.getByTestId("workspace-list")).getByRole("button", {

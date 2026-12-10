@@ -3,7 +3,7 @@
 // Methods the captured states do not need answer an empty object.
 
 import type { RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
-import { playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import { fixtureConversationId, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import type { CaptureRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
 import type { LoopPlaneDesktopApi } from "../global";
 
@@ -24,7 +24,7 @@ function withFallback<T extends object>(known: T): T {
 export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefined): LoopPlaneDesktopApi {
   const handlers = new Map<string, Set<Handler>>();
   const sessions = fix.conversations.map((conversation, index) => ({
-    session_id: `conversation-${index + 1}`,
+    session_id: fixtureConversationId(index),
     title: conversation.title,
     starred: false,
   }));

@@ -116,6 +116,47 @@ export type {
   TokenUsage,
   UsageState,
 } from "./state/chat";
+export {
+  ActivityMark,
+  BrandMark,
+  FolderMark,
+  IconRail,
+  ListMark,
+  LogoutMark,
+  PlusMark,
+  SlidersMark,
+} from "./components/IconRail";
+export type { IconRailProps } from "./components/IconRail";
+export { ActivityToggle, ShellFrame } from "./components/ShellFrame";
+export type { ShellFrameProps } from "./components/ShellFrame";
+export { StateMark } from "./components/StateMark";
+export { FOLD_QUERY, useConversationPanel } from "./hooks/useConversationPanel";
+export { useConversationNotes, useRunNotes } from "./hooks/useConversationNotes";
+export { useMediaQuery } from "./hooks/useMediaQuery";
+export {
+  CONVERSATION_GROUP_KEY,
+  CONVERSATION_NOTES_KEY,
+  conversationGroupOf,
+  formatConversationTime,
+  groupConversations,
+  readConversationNotes,
+  writeConversationNotes,
+} from "./conversations";
+export type {
+  ConversationGroup,
+  ConversationGroupKey,
+  ConversationNote,
+  ConversationNotes,
+} from "./conversations";
+export {
+  ENDED_STATES,
+  RUN_STATES,
+  chatRunState,
+  endedStateOf,
+  isEndedState,
+  runStateKey,
+} from "./runState";
+export type { RunState } from "./runState";
 export { AppShell } from "./components/AppShell";
 export type { AppShellProps } from "./components/AppShell";
 export { MessageList } from "./components/MessageList";

@@ -44,9 +44,9 @@ describe("App column calm", () => {
     }) as unknown as typeof window.matchMedia;
   });
 
-  it("keeps account controls in the sidebar and the greeting free of an instruction line", async () => {
+  it("keeps account controls in the icon rail and the greeting free of an instruction line", async () => {
     render(<App client={makeClient()} />);
-    const sidebar = await screen.findByRole("navigation", { name: "Sessions" });
+    const rail = await screen.findByRole("navigation", { name: "Main navigation" });
     const header = document.querySelector(".chat-header");
     if (!header) throw new Error("conversation header missing");
 
@@ -54,9 +54,9 @@ describe("App column calm", () => {
     const language = screen.getByLabelText("language");
     const theme = screen.getByRole("button", { name: "toggle theme" });
     const inspect = screen.getByRole("button", { name: "Inspect" });
-    expect(sidebar.contains(settings)).toBe(true);
-    expect(sidebar.contains(language)).toBe(true);
-    expect(sidebar.contains(theme)).toBe(true);
+    expect(rail.contains(settings)).toBe(true);
+    expect(rail.contains(language)).toBe(true);
+    expect(rail.contains(theme)).toBe(true);
     expect(header.contains(settings)).toBe(false);
     expect(header.contains(language)).toBe(false);
     expect(header.contains(theme)).toBe(false);

@@ -30,25 +30,29 @@ describe("ChatHeader", () => {
     expect(screen.getByRole("status")).toHaveAttribute("aria-atomic", "true");
   });
 
-  it("offers a semantic session-navigation toggle", () => {
-    const onToggleNavigation = vi.fn();
-    render(
+  it("names the open conversation, and a new one says so", () => {
+    const { rerender } = render(
       <ChatHeader
         status="idle"
         usage={{ total: ZERO_USAGE }}
         onStop={noop}
         inspectOpen={false}
         onToggleInspect={noop}
-        onToggleNavigation={onToggleNavigation}
-        navigationOpen={false}
+        title="Fix the login redirect"
       />,
     );
+    expect(screen.getByRole("heading", { level: 1, name: "Fix the login redirect" })).toBeInTheDocument();
 
-    const toggle = screen.getByRole("button", { name: "Open session navigation" });
-    expect(toggle).toHaveAttribute("aria-controls", "session-navigation");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(onToggleNavigation).toHaveBeenCalledOnce();
+    rerender(
+      <ChatHeader
+        status="idle"
+        usage={{ total: ZERO_USAGE }}
+        onStop={noop}
+        inspectOpen={false}
+        onToggleInspect={noop}
+      />,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "New conversation" })).toBeInTheDocument();
   });
 
   it("offers Stop only while running and fires it", () => {

@@ -1,15 +1,25 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import {
+  CONVERSATION_GROUP_KEY,
+  ListMark,
+  StateMark,
+  formatConversationTime,
+  groupConversations,
+  runStateKey,
+  type RunState,
+} from "@loopplane/cowork-presentation";
+
 import type { SessionSummary } from "../api/types";
 import { useTranslation } from "../i18n/i18n";
-import { groupSessions, type GroupKey } from "../lib/sessionGroups";
 import { Modal } from "./Modal";
 import { Skeleton } from "./Skeleton";
 import { MoreHorizontalIcon, PlusIcon, StarIcon } from "./icons/Icons";
 
-// The sessions sidebar (FR-008; 030): lists sessions by a human title (label, with a short-id
-// fallback), grouped Today / Yesterday / Earlier, each with a rename + delete affordance.
+// The conversation panel (FR-008; 030; #73): new conversation and search on top, then the
+// conversations by a human title (label, with a short-id fallback), grouped Today / Yesterday /
+// Earlier, each with its state mark, state word and time, and a rename + delete affordance.
 interface Props {
   sessions: SessionSummary[];
   activeId: string | null;
@@ -22,13 +32,9 @@ interface Props {
   onBulkDelete?: (ids: string[]) => void;
   loading?: boolean;
   footer?: ReactNode;
+  /** How the conversation last looked here (its run state); unknown conversations show none. */
+  stateOf?: (session: SessionSummary) => RunState | undefined;
 }
-
-const GROUP_LABEL: Record<GroupKey, string> = {
-  today: "sidebar.today",
-  yesterday: "sidebar.yesterday",
-  earlier: "sidebar.earlier",
-};
 
 /** What the delete dialog is asking about: one named conversation, or several. */
 type PendingDelete =
@@ -50,10 +56,13 @@ export function Sidebar({
   onBulkDelete,
   loading,
   footer,
+  stateOf,
 }: Props) {
   const { t } = useTranslation();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const groups = groupSessions(sessions);
+  const groups = groupConversations(
+    sessions.map((session) => ({ session, at: new Date(session.last_active_at) })),
+  );
   const navRef = useRef<HTMLElement>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [query, setQuery] = useState("");
@@ -127,6 +136,7 @@ export function Sidebar({
       <SessionRow
         key={session.session_id}
         session={session}
+        state={stateOf?.(session)}
         active={session.session_id === activeId}
         onOpen={onOpen}
         onRename={onRename}
@@ -143,73 +153,73 @@ export function Sidebar({
   const newChatLabel = t("sidebar.newChat").replace(/^\+\s*/, "");
 
   return (
-    <nav className="sidebar-content" aria-label={t("sidebar.navLabel")} ref={navRef}>
+    <nav className="conversation-nav" aria-label={t("sidebar.navLabel")} ref={navRef}>
+      <div className="conversation-panel-top">
+        <button type="button" className="new-chat panel-new" aria-label={newChatLabel} onClick={onNew}>
+          <PlusIcon width={16} height={16} />
+          <span>{newChatLabel}</span>
+        </button>
+        {onSearch && (
+          <label className="panel-search">
+            <ListMark size={14} />
+            <input
+              ref={searchRef}
+              className="session-search"
+              aria-label={t("sidebar.searchLabel")}
+              type="search"
+              placeholder={t("sidebar.search")}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                onSearch(event.target.value);
+              }}
+            />
+          </label>
+        )}
+      </div>
       {onSearch && (
-        <>
-          <input
-            ref={searchRef}
-            className="session-search"
-            aria-label={t("sidebar.searchLabel")}
-            type="search"
-            placeholder={t("sidebar.search")}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              onSearch(event.target.value);
-            }}
-          />
-          {/* Always mounted so a screen reader hears the count change; the open conversation may be
-              absent from the matches, and this line says why. */}
-          <div className="session-search-status" data-testid="search-status" aria-live="polite">
-            {searching ? (
-              <>
-                <span>
-                  {t(sessions.length === 1 ? "sidebar.results.one" : "sidebar.results.other").replace(
-                    "{n}",
-                    String(sessions.length),
-                  )}
-                </span>
-                <button type="button" className="session-search-clear" onClick={clearSearch}>
-                  {t("sidebar.clearSearch")}
-                </button>
-              </>
-            ) : null}
-          </div>
-        </>
-      )}
-      <button
-        type="button"
-        className="new-chat"
-        aria-label={newChatLabel}
-        onClick={onNew}
-      >
-        <PlusIcon />
-        <span>{newChatLabel}</span>
-      </button>
-      {pinnedCurrent ? (
-        // Not one of the matches, so not counted in "N results".
-        <div className="session-group session-current" role="group" aria-labelledby={currentLabelId}>
-          <div className="session-group-title" id={currentLabelId}>
-            {t("sidebar.currentConversation")}
-          </div>
-          <ul>{renderRow(pinnedCurrent)}</ul>
+        // Always mounted so a screen reader hears the count change; the open conversation may be
+        // absent from the matches, and this line says why.
+        <div className="session-search-status" data-testid="search-status" aria-live="polite">
+          {searching ? (
+            <>
+              <span>
+                {t(sessions.length === 1 ? "sidebar.results.one" : "sidebar.results.other").replace(
+                  "{n}",
+                  String(sessions.length),
+                )}
+              </span>
+              <button type="button" className="session-search-clear" onClick={clearSearch}>
+                {t("sidebar.clearSearch")}
+              </button>
+            </>
+          ) : null}
         </div>
-      ) : null}
-      {loading && sessions.length === 0 ? (
-        <Skeleton rows={4} />
-      ) : sessions.length === 0 ? (
-        // While searching, "0 results" above already says it; "No sessions yet" would be untrue.
-        searching ? null : <div className="sidebar-empty">{t("sidebar.empty")}</div>
-      ) : (
-        <div className="session-list" data-testid="sessions">
-          {groups.map((group) => (
-            <div key={group.key} className="session-group">
-              <div className="session-group-title">{t(GROUP_LABEL[group.key])}</div>
-              <ul>{group.sessions.map(renderRow)}</ul>
+      )}
+        {pinnedCurrent ? (
+          // Not one of the matches, so not counted in "N results".
+          <div className="conversation-group session-current" role="group" aria-labelledby={currentLabelId}>
+            <h3 className="conversation-group-title" id={currentLabelId}>
+              {t("sidebar.currentConversation")}
+            </h3>
+            <ul>{renderRow(pinnedCurrent)}</ul>
+          </div>
+        ) : null}
+      <div className="conversation-list" data-testid="sessions">
+        {loading && sessions.length === 0 ? (
+          <Skeleton rows={4} />
+        ) : sessions.length === 0 ? (
+          // While searching, "0 results" above already says it; "No conversations yet" would be untrue.
+          searching ? null : <div className="conversation-empty sidebar-empty">{t("sidebar.empty")}</div>
+        ) : (
+          groups.map((group) => (
+            <div key={group.key} className="conversation-group">
+              <h3 className="conversation-group-title">{t(CONVERSATION_GROUP_KEY[group.key])}</h3>
+              <ul>{group.items.map((item) => renderRow(item.session))}</ul>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
       {/* After the list, so showing it never moves the rows above; it sticks to the bottom of a long list. */}
       {onBulkDelete && selectedIds.size > 0 && (
         <div className="bulk-delete-bar">
@@ -219,7 +229,7 @@ export function Sidebar({
         </div>
       )}
       {footer ? <div className="sidebar-footer">{footer}</div> : null}
-      {/* Portalled out of the sidebar: on a phone the sidebar is a transformed drawer, which would trap and clip a fixed backdrop. */}
+      {/* Portalled out of the panel: it may be an overlay with its own stacking, which would trap and clip a fixed backdrop. */}
       {pendingDelete
         ? createPortal(
             <DeleteDialog
@@ -281,6 +291,7 @@ function selectTitleFromStart(input: HTMLInputElement | null) {
 
 interface RowProps {
   session: SessionSummary;
+  state?: RunState;
   active: boolean;
   onOpen: (id: string) => void;
   onRename?: (id: string, title: string) => void;
@@ -294,6 +305,7 @@ interface RowProps {
 
 function SessionRow({
   session,
+  state,
   active,
   onOpen,
   onRename,
@@ -304,7 +316,7 @@ function SessionRow({
   selected,
   onSelect,
 }: RowProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState("");
@@ -318,31 +330,14 @@ function SessionRow({
     setRenaming(false);
   }
 
+  const stateWord = state ? t(runStateKey(state)) : null;
+  const time = formatConversationTime(new Date(session.last_active_at), locale);
+
   return (
-    <li className="session-item">
-      {selectable && (
-        <input
-          type="checkbox"
-          aria-label={t("sidebar.selectLabel").replace("{title}", title)}
-          checked={Boolean(selected)}
-          onChange={(event) => onSelect?.(session.session_id, event.target.checked)}
-        />
-      )}
-      {onToggleStar && !renaming && (
-        <button
-          type="button"
-          className="session-star"
-          data-starred={session.starred ? "true" : "false"}
-          aria-label={t(session.starred ? "sidebar.unstarLabel" : "sidebar.starLabel").replace("{title}", title)}
-          onClick={() => onToggleStar(session.session_id, !session.starred)}
-        >
-          <StarIcon fill={session.starred ? "currentColor" : "none"} />
-        </button>
-      )}
-      {/* While renaming, the star and the menu step aside so the input has the row's whole width.
-          The input takes the title's place in the row. It must be a new element there: had it
-          replaced the whole row, React would reuse the row's checkbox <input> for it, and
-          autoFocus (applied only on mount) would leave the focus — and Escape — elsewhere. */}
+    <li className="conversation-row session-item" data-keep-actions={selected || session.starred ? "true" : undefined}>
+      {/* While renaming, the actions step aside so the input has the row's whole width.
+          The input takes the title button's place in the row. It must be a new element there, so
+          that autoFocus (applied only on mount) puts the focus — and Escape — on it. */}
       {renaming ? (
         <input
           className="session-rename"
@@ -361,14 +356,41 @@ function SessionRow({
       ) : (
         <button
           type="button"
-          className="session-open"
+          className="session-open conversation-open"
           aria-current={active}
+          aria-label={stateWord ? `${title} — ${stateWord}` : title}
           onClick={() => onOpen(session.session_id)}
         >
-          {title}
+          {state ? <StateMark state={state} size="sm" /> : <span className="conversation-mark-empty" aria-hidden="true" />}
+          <span className="conversation-title">{title}</span>
+          <span className="conversation-meta">
+            {stateWord ? <span className="conversation-state">{stateWord}</span> : null}
+            {time ? <span className="conversation-time">{time}</span> : null}
+          </span>
         </button>
       )}
-      {!renaming && (onRename || canDelete) && (
+      {(selectable || (!renaming && (onToggleStar || onRename || canDelete))) && (
+        <div className="conversation-actions">
+          {selectable && (
+            <input
+              type="checkbox"
+              aria-label={t("sidebar.selectLabel").replace("{title}", title)}
+              checked={Boolean(selected)}
+              onChange={(event) => onSelect?.(session.session_id, event.target.checked)}
+            />
+          )}
+          {!renaming && onToggleStar && (
+            <button
+              type="button"
+              className="session-star"
+              data-starred={session.starred ? "true" : "false"}
+              aria-label={t(session.starred ? "sidebar.unstarLabel" : "sidebar.starLabel").replace("{title}", title)}
+              onClick={() => onToggleStar(session.session_id, !session.starred)}
+            >
+              <StarIcon fill={session.starred ? "currentColor" : "none"} />
+            </button>
+          )}
+          {!renaming && (onRename || canDelete) && (
         <div className="session-menu">
           <button
             type="button"
@@ -411,6 +433,8 @@ function SessionRow({
                 </li>
               )}
             </ul>
+          )}
+        </div>
           )}
         </div>
       )}

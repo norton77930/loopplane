@@ -14,6 +14,10 @@ const sourcePath = decodeURIComponent(import.meta.url.replace(/^file:\/\//, ""))
 );
 const sourceDir = sourcePath.slice(0, Math.max(sourcePath.lastIndexOf("/"), sourcePath.lastIndexOf("\\")));
 const webStyles = readFileSync(`${sourceDir}/../styles.css`, "utf8");
+const presentationStyles = readFileSync(
+  `${sourceDir}/../../../../packages/cowork-presentation/src/styles.css`,
+  "utf8",
+);
 
 const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   session_id: "s1",
@@ -53,12 +57,12 @@ beforeEach(() => {
 });
 
 describe("Log out lives inside the app shell (F2)", () => {
-  it("renders Log out in the sidebar footer and calls the handler", async () => {
+  it("renders Log out in the icon rail and calls the handler", async () => {
     const onLogout = vi.fn();
     render(<App client={makeClient()} onLogout={onLogout} />);
 
-    const sidebar = await screen.findByRole("navigation", { name: "Sessions" });
-    const logout = within(sidebar).getByRole("button", { name: "Log out" });
+    const rail = await screen.findByRole("navigation", { name: "Main navigation" });
+    const logout = within(rail).getByRole("button", { name: "Log out" });
     expect(document.querySelector(".shell")?.contains(logout)).toBe(true);
     fireEvent.click(logout);
 
@@ -67,7 +71,7 @@ describe("Log out lives inside the app shell (F2)", () => {
 
   it("offers no Log out when the host wires no handler", async () => {
     render(<App client={makeClient()} />);
-    await screen.findByRole("navigation", { name: "Sessions" });
+    await screen.findByRole("navigation", { name: "Main navigation" });
 
     expect(screen.queryByRole("button", { name: "Log out" })).toBeNull();
   });
@@ -166,11 +170,11 @@ describe("session rows (F5)", () => {
   });
 
   it("styles rows as list items, not input-like boxes, with a distinct active style", () => {
-    expect(webStyles).toMatch(
-      /\.session-item \.session-open\s*\{[^}]*border-color:\s*transparent[^}]*background:\s*transparent/,
+    expect(presentationStyles).toMatch(
+      /\.conversation-open\s*\{[^}]*border:\s*1px solid transparent[^}]*background:\s*none/,
     );
-    expect(webStyles).toMatch(
-      /\.session-item \.session-open\[aria-current="true"\]\s*\{[^}]*background:\s*var\(--accent-soft\)/,
+    expect(presentationStyles).toMatch(
+      /\.conversation-open\[aria-current="true"\]\s*\{[^}]*background:\s*var\(--accent-soft\)/,
     );
   });
 });

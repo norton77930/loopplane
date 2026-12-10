@@ -79,7 +79,7 @@ describe("Desktop multi-pane shell (T049/T053)", () => {
     // label, so a screen reader heard punctuation and a sighted reader saw a
     // footnote. The words are the accessible name; the dot is decoration.
     expect(
-      screen.getByRole("tab", { name: "Owner — Driving this session" }),
+      screen.getByRole("tab", { name: "Owner — Driving this conversation" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("tab", { name: "Watcher — Read-only" }),

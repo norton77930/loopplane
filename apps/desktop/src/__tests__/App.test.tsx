@@ -682,10 +682,10 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     } as never);
     renderZh(transport);
 
-    fireEvent.click(await screen.findByRole("button", { name: "刪除這個工作階段" }));
+    fireEvent.click(await screen.findByRole("button", { name: "刪除這個對話" }));
     const dialog = screen.getByRole("dialog", { name: "確認刪除" });
     expect(
-      within(dialog).getByText("要刪除這個工作階段嗎？歷史紀錄將會被移除。"),
+      within(dialog).getByText("要刪除這個對話嗎？它的歷史紀錄將會被移除。"),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "確認刪除" })).toBeInTheDocument();
@@ -1635,28 +1635,28 @@ describe("Folder names in the window (096 US3, T029)", () => {
   }
 
   it.each(["en", "zh-TW"] as const)(
-    "names the folder in the header, the sidebar summary and the folder list (%s)",
+    "names the folder in the header, the context strip and the folder block (%s)",
     async (locale) => {
       showing("notes-demo", locale);
 
       await waitFor(() =>
         expect(screen.getByText("⌂ notes-demo", { selector: ".session-context-item" })).toBeInTheDocument(),
       );
-      expect(document.querySelector(".workspace-current")?.textContent).toBe("⌂ notes-demo");
+      expect(document.querySelector(".desktop-topbar .folder-label")?.textContent).toBe("notes-demo");
       expect(screen.getByTestId("workspace-list").textContent).toContain("notes-demo");
     },
   );
 
   it.each([
-    ["en", "Workspace"],
-    ["zh-TW", "工作區"],
+    ["en", "Folder"],
+    ["zh-TW", "資料夾"],
   ] as const)("shows the stored generic label in the window's language (%s)", async (locale, shown) => {
     showing("Workspace", locale);
 
     await waitFor(() =>
       expect(screen.getByText(`⌂ ${shown}`, { selector: ".session-context-item" })).toBeInTheDocument(),
     );
-    expect(document.querySelector(".workspace-current")?.textContent).toBe(`⌂ ${shown}`);
+    expect(document.querySelector(".desktop-topbar .folder-label")?.textContent).toBe(shown);
     expect(screen.getByTestId("workspace-list").textContent).toContain(shown);
   });
 

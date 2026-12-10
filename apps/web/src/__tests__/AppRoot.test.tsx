@@ -67,7 +67,7 @@ describe("AppRoot", () => {
     render(<AppRoot makeClient={() => stubClient()} />);
 
     await screen.findByLabelText("prompt");
-    fireEvent.click(screen.getByText("Log out"));
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
 
     expect(screen.getByLabelText("access token")).toBeInTheDocument();
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
@@ -80,7 +80,7 @@ describe("AppRoot", () => {
     await screen.findByLabelText("prompt");
     const logout = screen.getByRole("button", { name: "Log out" });
 
-    expect(logout.closest(".sidebar")).not.toBeNull();
+    expect(logout.closest(".icon-rail")).not.toBeNull();
     expect(logout.closest(".shell")).not.toBeNull();
   });
 

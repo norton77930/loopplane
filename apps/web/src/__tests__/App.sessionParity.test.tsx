@@ -89,7 +89,7 @@ describe("App session parity wiring", () => {
     expect(screen.getByText("Active model: claude-opus")).toBeInTheDocument();
     expect(screen.getByTestId("usage")).not.toHaveTextContent("$");
 
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]);
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(openSession).toHaveBeenCalledWith("gpt-4o"));
@@ -112,7 +112,7 @@ describe("App session parity wiring", () => {
     render(<App client={client} />);
 
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "star session Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Star conversation Alpha" }));
     await waitFor(() => expect(starSession).toHaveBeenCalledWith("s1"));
 
     fireEvent.click(screen.getByLabelText("select Alpha"));
@@ -121,7 +121,7 @@ describe("App session parity wiring", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(bulkDeleteSessions).toHaveBeenCalledWith(["s1"]));
 
-    fireEvent.change(screen.getByLabelText("search sessions"), {
+    fireEvent.change(screen.getByLabelText("Search conversations"), {
       target: { value: "alpha" },
     });
     await waitFor(() => expect(searchSessions).toHaveBeenCalledWith("alpha"));

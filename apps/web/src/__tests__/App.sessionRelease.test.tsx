@@ -92,7 +92,7 @@ describe("App session release", () => {
     sendPrompt("first");
     await waitFor(() => expect(submitted(client)).toContainEqual(["s1", "first"]));
 
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]);
     await waitFor(() => expect(client.cancel).toHaveBeenCalledWith("s1"));
 
     sendPrompt("second");

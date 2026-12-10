@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SessionSidebar } from "../components/SessionSidebar";
+import { RailPrefs } from "../components/RailPrefs";
 
 type Listener = (event: { matches: boolean }) => void;
 
@@ -26,23 +26,7 @@ function osScheme(prefersDark: boolean) {
 const shown = () => document.documentElement.getAttribute("data-theme");
 
 function sidebar() {
-  return render(
-    <SessionSidebar
-      sessions={[]}
-      projects={[]}
-      workspaces={[]}
-      onSelectSession={() => undefined}
-      onNewSession={() => undefined}
-      onToggleStar={() => undefined}
-      onDeleteSession={() => undefined}
-      onForkSession={() => undefined}
-      onCreateProject={() => undefined}
-      onRemoveProject={() => undefined}
-      onBindWorkspace={() => undefined}
-      onRelinkWorkspace={() => undefined}
-      onSelectWorkspace={() => undefined}
-    />,
-  );
+  return render(<RailPrefs />);
 }
 
 describe("desktop theme", () => {

@@ -22,6 +22,7 @@ import {
   focusPane,
   getFocusedPane,
   growTextarea,
+  IconRail,
   InspectionSidebar,
   resetTextareaHeight,
   RuntimeUnavailable,
@@ -30,6 +31,10 @@ import {
   releaseLease,
   setPaneDraft,
   shouldSubmitOnKey,
+  chatRunState,
+  useConversationNotes,
+  useConversationPanel,
+  useRunNotes,
   type AuditEntry,
   type PaneWorkspaceState,
   type PresentationAgentControls,
@@ -66,10 +71,10 @@ import {
   ProviderSettings,
   type ProviderSettingsPort,
 } from "./components/ProviderSettings";
+import { RailPrefs } from "./components/RailPrefs";
 import { SessionSidebar } from "./components/SessionSidebar";
 import type { ProviderView } from "./global";
 import type {
-  ProjectView,
   SessionSummaryView,
   SidecarTransport,
   WorkspacePresence,
@@ -270,7 +275,6 @@ export function App({
   );
   const [outcomeLabel, setOutcomeLabel] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummaryView[]>([]);
-  const [projects, setProjects] = useState<ProjectView[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
     resumeSessionId,
@@ -284,6 +288,14 @@ export function App({
   >(() => new Set());
   /** Stored label of the folder just removed, for the notice above the composer (096). */
   const [removedFolderLabel, setRemovedFolderLabel] = useState<string | null>(null);
+  const conversationPanel = useConversationPanel();
+  const conversationNotes = useConversationNotes();
+  // What the open conversation's run is doing; the list shows it beside the title, and the
+  // device remembers how the run ended for the list to show once another one is open.
+  const runState = chatRunState(state);
+  useRunNotes(conversationNotes, activeSessionId, runState, {
+    folder: workspaces.find((workspace) => workspace.id === selectedWorkspaceId)?.label ?? null,
+  });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [paneWorkspace, setPaneWorkspace] = useState<PaneWorkspaceState>(() =>
     createEmptyWorkspace(),
@@ -332,14 +344,12 @@ export function App({
   const refreshLists = useCallback(async () => {
     if (!transport) return;
     try {
-      const [s, p, w] = await Promise.all([
+      const [s, w] = await Promise.all([
         transport.listSessions(),
-        transport.listProjects(),
         transport.listWorkspaces(),
       ]);
       if (!mounted.current) return;
       setSessions(s);
-      setProjects(p);
       setWorkspaces(w);
       const available = w.find((x) => x.availability === "available");
       if (available && !keepNoFolder.current) {
@@ -762,6 +772,11 @@ export function App({
           : { permissionMode: permissionModeDraft }),
       })) {
         if (!mounted.current) break;
+        // The run's conversation exists from its first event: the list marks it as open
+        // while it runs, not only once the run has ended.
+        if (seen.lastEvent === null && transport.activeSessionId) {
+          setActiveSessionId(transport.activeSessionId);
+        }
         seen.lastEvent = event;
         if (
           event.type === "tool-call-completed" &&
@@ -945,10 +960,33 @@ export function App({
       (await window.loopplaneDesktop?.providers?.catalog()) ?? [],
   };
 
+  const rail = (
+    <IconRail
+      onNewConversation={() => {
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void newSession();
+      }}
+      newConversationCurrent={!showSettings && !showBackupRestore && activeSessionId === null}
+      onToggleConversations={conversationPanel.toggle}
+      conversationsOpen={conversationPanel.open}
+      onOpenSettings={() => {
+        setShowBackupRestore(false);
+        setShowSettings((open) => !open);
+        conversationPanel.dismissIfOverlay();
+      }}
+      settingsOpen={showSettings}
+    >
+      <RailPrefs />
+    </IconRail>
+  );
+
   const leftSidebar = (
     <SessionSidebar
       sessions={sessions}
-      projects={projects}
+      notes={conversationNotes.notes}
+      activeRunState={runState}
       // A folder found unusable shows the existing "Folder missing" state
       // instead of the stale "Ready" the list still reports.
       workspaces={workspaces.map((workspace) =>
@@ -959,21 +997,24 @@ export function App({
       activeSessionId={activeSessionId}
       selectedWorkspaceId={selectedWorkspaceId}
       busy={blocked}
-      onSelectSession={(id) => void selectSession(id)}
-      onNewSession={() => void newSession()}
+      onSelectSession={(id) => {
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void selectSession(id);
+      }}
+      onNewSession={() => {
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void newSession();
+      }}
       onToggleStar={(id, starred) => {
         void transport?.setSessionStarred(id, starred).then(refreshLists);
       }}
       onDeleteSession={(id) => setConfirmDeleteId(id)}
       onForkSession={(id) => {
         void transport?.forkSession(id, true, 0).then(refreshLists);
-      }}
-      onCreateProject={() => {
-        const label = window.prompt(t("sidebar.projectPrompt"));
-        if (label) void transport?.createProject(label).then(refreshLists);
-      }}
-      onRemoveProject={(id) => {
-        void transport?.removeProject(id).then(refreshLists);
       }}
       onBindWorkspace={() => void bindFolder()}
       onRelinkWorkspace={(id) => {
@@ -985,10 +1026,6 @@ export function App({
         setSelectedWorkspaceId(id);
       }}
       onRemove={(id) => void removeFolder(id)}
-      onOpenSettings={() => {
-        setShowBackupRestore(false);
-        setShowSettings(true);
-      }}
       onOpenBackup={() => {
         setShowSettings(false);
         setShowBackupRestore(true);
@@ -1137,6 +1174,11 @@ export function App({
               window title; repeating it here spends the most prominent line in
               the pane on something that never changes. */}
           <h1>{activeSessionTitle}</h1>
+          {boundWorkspace ? (
+            <span className="folder-label">
+              <WorkspaceName label={boundWorkspace.label} />
+            </span>
+          ) : null}
           <div
             className="runtime-status"
             role="group"
@@ -1474,7 +1516,11 @@ export function App({
       )}
       <CoworkShell
         workspace={paneWorkspace}
+        rail={rail}
         leftSidebar={leftSidebar}
+        leftSidebarOpen={conversationPanel.open}
+        leftSidebarOverlay={conversationPanel.overlay}
+        onDismissLeftSidebar={() => conversationPanel.setOpen(false)}
         rightSidebar={
           <InspectionSidebar
             sessionId={focusedPane?.sessionId ?? activeSessionId}

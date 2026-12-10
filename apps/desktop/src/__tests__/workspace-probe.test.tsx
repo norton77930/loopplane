@@ -77,7 +77,7 @@ async function answer(pending: Pending[], index: number, entries: WorkspacePrese
   });
 }
 
-const missingLabel = () => screen.queryAllByText(/Folder missing/);
+const missingLabel = () => screen.queryAllByText("Missing");
 
 beforeEach(() => {
   visibility = "visible";
@@ -208,7 +208,7 @@ describe("what a reply shows (096 FR-018 to FR-020)", () => {
 
     const sidebar = document.querySelector(".session-sidebar") ?? document.body;
     const other = within(sidebar as HTMLElement).getByText("other-repo");
-    expect(other.parentElement).toHaveTextContent(/Folder missing/);
+    expect(other.closest("li")).toHaveTextContent(/Missing/);
     expect(screen.getByTestId("folder-unavailable-line")).toBeInTheDocument();
   });
 

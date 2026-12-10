@@ -1,5 +1,6 @@
 // Plays a capture run into a surface's scripted host (issue #72).
 
+import { writeConversationNotes, type ConversationNotes } from "../../conversations";
 import type { RawEvent } from "../../state/chat";
 import type { CaptureRun } from "./states";
 
@@ -27,4 +28,33 @@ export function fixtureTime(group: string, index: number): string {
   const minute = 60_000;
   const back = group === "today" ? (index + 1) * 5 : group === "yesterday" ? (24 + index) * 60 : (24 * 6 + index) * 60;
   return new Date(Date.now() - back * minute).toISOString();
+}
+
+/** Id of the fixture conversation the scripted run plays in: the first one in the list. */
+export const CURRENT_CONVERSATION = "conversation-current";
+
+/** The id a fixture conversation has in the scripted host's list. */
+export function fixtureConversationId(index: number): string {
+  return index === 0 ? CURRENT_CONVERSATION : `conversation-${index + 1}`;
+}
+
+/**
+ * What a device that had used these conversations would have noted about them (time, how
+ * their runs ended, and for the desktop the folder), stored where the app reads it. The
+ * first one is the open conversation: its run is the one the scripted host plays.
+ */
+export function seedConversationNotes(
+  conversations: { group: string; state: string; folder: string | null }[],
+  options: { folders: boolean },
+): void {
+  const notes: ConversationNotes = {};
+  conversations.forEach((conversation, index) => {
+    const ended = ["completed", "stopped", "failed", "limited"].includes(conversation.state);
+    notes[fixtureConversationId(index)] = {
+      at: Date.parse(fixtureTime(conversation.group, index)),
+      ...(ended ? { state: conversation.state as "completed" } : {}),
+      ...(options.folders && conversation.folder ? { folder: conversation.folder } : {}),
+    };
+  });
+  writeConversationNotes(notes);
 }

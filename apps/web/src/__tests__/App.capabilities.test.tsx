@@ -92,7 +92,7 @@ describe("App capability settings routing", () => {
     expect(screen.getByLabelText("prompt")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Inspect" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /New chat/ }),
+      screen.getAllByRole("button", { name: "New conversation" })[0],
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to chat" })).toBeInTheDocument();
 

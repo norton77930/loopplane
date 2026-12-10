@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { driveCapture, readCaptureRequest } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/driver";
+import { seedConversationNotes } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import { ApiClient } from "../api/client";
 import { AppRoot } from "../AppRoot";
 import { ToastProvider } from "../components/Toast";
@@ -14,6 +15,7 @@ import "../styles.css";
 import { fixtureFetch } from "./fixtureFetch";
 
 const request = readCaptureRequest("web");
+seedConversationNotes(request.fix.conversations, { folders: false });
 const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix));
 if (request.state.signedOut) sessionStorage.removeItem("loopplane.token");
 else sessionStorage.setItem("loopplane.token", "capture");

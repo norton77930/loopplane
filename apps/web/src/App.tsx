@@ -1,3 +1,11 @@
+import {
+  IconRail,
+  chatRunState,
+  useConversationNotes,
+  useConversationPanel,
+  useRunNotes,
+  type RunState,
+} from "@loopplane/cowork-presentation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApprovalDecision } from "./api/client";
@@ -24,7 +32,6 @@ import { QuestionDialog } from "./components/QuestionDialog";
 import { SessionNotice, type SessionNoticeKind } from "./components/SessionNotice";
 import { Sidebar } from "./components/Sidebar";
 import { ThemeToggle } from "./components/ThemeToggle";
-import { SettingsIcon } from "./components/icons/Icons";
 import { useToast } from "./components/Toast";
 import {
   deriveFollowUpSuggestions,
@@ -84,7 +91,9 @@ export function App({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showInspect, setShowInspect] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const conversationPanel = useConversationPanel();
+  const conversationNotes = useConversationNotes();
+  const { notes } = conversationNotes;
   const [selectedModel, setSelectedModel] = useState<string | null>(() =>
     loadPreferredModel(),
   );
@@ -649,6 +658,11 @@ export function App({
     };
   }, [host]);
 
+  // What this device last saw of how a conversation's run ended: the list shows it for the
+  // conversations that are not open, where no run is being watched.
+  const runState = chatRunState(state);
+  useRunNotes(conversationNotes, activeId, runState, { enabled: !loadingHistory });
+
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
   const activeSession = sessions.find((session) => session.session_id === activeId);
@@ -704,18 +718,52 @@ export function App({
 
   return (
     <AppShell
-      mobileSidebarOpen={mobileSidebarOpen}
-      onDismissSidebar={() => setMobileSidebarOpen(false)}
+      rail={
+        <IconRail
+          onNewConversation={() => {
+            conversationPanel.dismissIfOverlay();
+            newChat();
+            setShowSettings(false);
+          }}
+          newConversationCurrent={!showSettings && activeId === null}
+          onToggleConversations={conversationPanel.toggle}
+          conversationsOpen={conversationPanel.open}
+          onOpenSettings={() => {
+            const next = !showSettings;
+            setShowSettings(next);
+            if (next) {
+              conversationPanel.dismissIfOverlay();
+              void refreshAgentControls();
+              refreshCosts();
+            }
+          }}
+          settingsOpen={showSettings}
+          settingsButtonRef={settingsButtonRef}
+          onLogout={onLogout}
+        >
+          <LanguageSwitcher />
+          <ThemeToggle />
+        </IconRail>
+      }
+      sidebarOpen={conversationPanel.open}
+      sidebarOverlay={conversationPanel.overlay}
+      onDismissSidebar={() => conversationPanel.setOpen(false)}
       sidebar={
         <Sidebar
           sessions={sessions}
           activeId={activeId}
+          stateOf={(session): RunState | undefined => {
+            if (session.session_id === activeId && runState !== "idle") return runState;
+            return notes[session.session_id]?.state;
+          }}
           onOpen={(id) => {
-            setMobileSidebarOpen(false);
+            conversationPanel.dismissIfOverlay();
+            setShowSettings(false);
             void selectSession(id);
           }}
           onNew={() => {
-            setMobileSidebarOpen(false);
+            conversationPanel.dismissIfOverlay();
+            setShowSettings(false);
             newChat();
           }}
           onRename={(id, title) => void renameSession(id, title)}
@@ -724,34 +772,6 @@ export function App({
           onSearch={(query) => void searchSessions(query)}
           onBulkDelete={(ids) => void bulkDeleteSessions(ids)}
           loading={loadingSessions}
-          footer={
-            <>
-              <button
-                type="button"
-                ref={settingsButtonRef}
-                className={showSettings ? "active" : ""}
-                aria-pressed={showSettings}
-                onClick={() => {
-                  const next = !showSettings;
-                  setShowSettings(next);
-                  if (next) {
-                    void refreshAgentControls();
-                    refreshCosts();
-                  }
-                }}
-              >
-                <SettingsIcon />
-                <span className="action-label">{t("header.settings")}</span>
-              </button>
-              <LanguageSwitcher />
-              <ThemeToggle />
-              {onLogout ? (
-                <button type="button" className="logout" onClick={onLogout}>
-                  {t("sidebar.logout")}
-                </button>
-              ) : null}
-            </>
-          }
         />
       }
       header={
@@ -764,8 +784,7 @@ export function App({
           onToggleInspect={() => setShowInspect((value) => !value)}
           inspectButtonRef={inspectButtonRef}
           contextName={activeSession?.context_name ?? undefined}
-          onToggleNavigation={() => setMobileSidebarOpen((open) => !open)}
-          navigationOpen={mobileSidebarOpen}
+          title={activeSession?.label ?? undefined}
         />
       }
       banner={
@@ -787,9 +806,9 @@ export function App({
           />
         ) : undefined
       }
-      panel={showInspect ? <InspectionPanel host={host} /> : undefined}
-      onDismissPanel={() => setShowInspect(false)}
-      panelReturnFocusRef={inspectButtonRef}
+      panel={
+        showInspect ? <InspectionPanel host={host} /> : <p className="activity-hint">{t("activity.hint")}</p>
+      }
       composerHidden={showSettings}
       chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
       composer={

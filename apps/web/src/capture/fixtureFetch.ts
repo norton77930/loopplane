@@ -2,19 +2,19 @@
 // real ApiClient answers from fixture data instead of a host. Routes the captured
 // states do not need answer 404, which the app already handles.
 
-import { fixtureTime, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import type { CaptureRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
 import type { RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
 import type { RawEvent } from "../api/types";
 
-const CURRENT = "conversation-current";
+const CURRENT = CURRENT_CONVERSATION;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined): typeof fetch {
   const sessions = fix.conversations.map((conversation, index) => ({
-    session_id: `conversation-${index + 1}`,
+    session_id: fixtureConversationId(index),
     label: conversation.title,
     created_at: fixtureTime(conversation.group, index),
     last_active_at: fixtureTime(conversation.group, index),

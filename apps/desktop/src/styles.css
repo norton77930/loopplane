@@ -232,273 +232,34 @@
   color: var(--text);
 }
 
-/* ---- Session sidebar ---------------------------------------------------- */
+/* ---- Conversation panel -------------------------------------------------- */
 
-.session-sidebar {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  gap: 14px;
-  padding: 12px;
-  overflow-y: auto;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border);
-}
-
-.sidebar-top {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.sidebar-new-session {
-  width: 100%;
-  background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
-  font-weight: 600;
-}
-
-.sidebar-search {
-  width: 100%;
-  min-width: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 6px 9px;
-  background: var(--bg-input);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-}
-
-.sidebar-section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sidebar-section-header button {
-  flex: none;
-  font-size: 12px;
-  padding: 3px 9px;
-}
-
-.session-sidebar ul {
-  list-style: none;
-  margin: 0;
+/* The panel, its rows and its folder block are the shared stylesheet's. What is left here is
+   what only this window has: the language and theme controls on the icon rail, until the
+   settings screen takes them. */
+.rail-extras .sidebar-theme-toggle {
+  box-sizing: border-box;
+  width: 44px;
+  height: 30px;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-/* The session list is the one thing here that grows; everything else keeps its
-   size so the list gets the column. */
-.session-sidebar > ul[data-testid="session-list"] {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.session-group-heading {
-  padding: 10px 9px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-/* Three buttons on every row competed with the titles. They collapse to zero
-   width rather than only fading: at `opacity: 0` they still occupy the row, so
-   every title stayed truncated to a few characters for a control nobody was
-   looking at. They remain in the accessibility tree and in keyboard order, and
-   `:focus-within` expands them for anyone arriving without a mouse. */
-.session-row-actions {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  max-width: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition:
-    max-width 120ms ease,
-    opacity 120ms ease;
-}
-
-.session-row:hover .session-row-actions,
-.session-row:focus-within .session-row-actions {
-  max-width: 160px;
-  opacity: 1;
-}
-
-.session-row-actions button {
-  flex: none;
-  font-size: 11px;
-  padding: 2px 6px;
-}
-
-/* Without hover there is no way to reveal them, so they stay. */
-@media (hover: none) {
-  .session-row-actions {
-    max-width: 160px;
-    opacity: 1;
-  }
-}
-
-.sidebar-projects,
-.sidebar-workspaces {
-  flex: none;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.sidebar-projects > summary,
-.sidebar-workspaces > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.sidebar-projects > summary:hover,
-.sidebar-workspaces > summary:hover {
-  background: var(--bg-elev);
-}
-
-.sidebar-count {
-  margin-left: auto;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-
-.sidebar-footer {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
-.sidebar-workspaces > summary {
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.workspace-current {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sidebar-workspaces > summary .availability {
-  margin-left: auto;
-  flex: none;
-}
-
-.sidebar-footer-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.sidebar-footer-actions button {
-  flex: 1 1 auto;
-  font-size: 12px;
-  padding: 5px 9px;
-}
-
-.sidebar-footer-prefs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sidebar-theme-toggle {
-  flex: none;
-  width: 32px;
-  padding: 5px 0;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 15px;
   text-align: center;
 }
 
-.sidebar-language {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 4px 6px;
-  background: var(--bg-input);
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
+.rail-extras .sidebar-theme-toggle:hover {
+  color: var(--ink);
+  border-color: var(--accent);
 }
 
-.session-sidebar li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
+/* The language select takes the shared rail sizing (`.rail-extras select`). */
 
-.session-sidebar li > button:first-child {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-color: transparent;
-  background: transparent;
-  padding: 5px 9px;
-}
-
-.session-sidebar li > button:first-child:hover {
-  background: var(--bg-elev);
-  border-color: var(--border);
-}
-
-.session-sidebar li > button.selected {
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-  font-weight: 600;
-}
-
-.session-sidebar li > button:not(:first-child) {
+/* The folder label beside the conversation's name in the header. */
+.desktop-topbar .folder-label {
   flex: none;
-  font-size: 12px;
-  padding: 3px 8px;
-}
-
-.session-sidebar li.empty {
-  display: block;
-  padding: 4px 9px;
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.session-sidebar .availability {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.session-sidebar .hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-muted);
 }
 
 /* ---- Confirmation dialogs ----------------------------------------------- */

@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { driveCapture, readCaptureRequest } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/driver";
+import { seedConversationNotes } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import { App } from "../App";
 import { DesktopI18nProvider } from "../i18n";
 import { createTransportFromWindow } from "../sidecar";
@@ -12,6 +13,7 @@ import "../styles.css";
 import { fixtureDesktopApi } from "./fixtureDesktopApi";
 
 const request = readCaptureRequest("desktop");
+seedConversationNotes(request.fix.conversations, { folders: true });
 window.loopplaneDesktop = fixtureDesktopApi(request.fix, request.state.run?.(request.fix));
 
 const root = document.getElementById("root");

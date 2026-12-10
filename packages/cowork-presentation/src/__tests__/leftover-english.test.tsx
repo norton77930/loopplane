@@ -104,7 +104,7 @@ describe("shared components in zh-TW", () => {
         <main>x</main>
       </CoworkShell>,
     );
-    expect(screen.getByRole("tablist", { name: "已開啟的工作階段" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "已開啟的對話" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "關閉 One" })).toBeInTheDocument();
   });
 

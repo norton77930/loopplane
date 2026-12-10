@@ -1,7 +1,7 @@
 // @ts-ignore Vitest provides Node built-ins at runtime; the Web tsconfig intentionally omits Node types.
 import { readFileSync } from "node:fs";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { ApiClient } from "../api/client";
 import type { SessionSummary } from "../api/types";
@@ -75,9 +75,11 @@ describe("App chat stage", () => {
     expect(screen.getByLabelText("prompt").closest(".composer-slot")).not.toBeNull();
     expect(screen.getByRole("heading", { name: "Start a conversation" }).closest(".chat-content")).not.toBeNull();
 
-    const search = screen.getByLabelText("search sessions");
-    const newChat = screen.getByRole("button", { name: "New chat" });
-    expect(search.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const search = screen.getByLabelText("Search conversations");
+    const newChat = within(screen.getByRole("navigation", { name: "Conversations" })).getByRole("button", {
+      name: "New conversation",
+    });
+    expect(newChat.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -124,11 +126,10 @@ describe("App chat stage", () => {
     expect(model.closest(".composer-extras")).not.toBeNull();
     expect(screen.getByTestId("usage")).toHaveTextContent("session 3 in / 4 out");
     expect(shell().querySelector(".chat-header")?.contains(screen.getByTestId("usage"))).toBe(true);
-    expect(document.querySelector(".session-group-title")).toHaveTextContent("Today");
+    expect(document.querySelector(".conversation-group-title")).toHaveTextContent("Today");
   });
 
   it("keeps run controls reachable while the standing header text is reduced", async () => {
-    expect(webStyles).toContain(".chat-header .brand");
     expect(webStyles).toContain('.chat-header .status[data-status="idle"]');
     expect(webStyles).toContain('.chat-header .status[data-status="terminated"]');
     expect(webStyles).toContain(".chat-header .action-label");
@@ -136,7 +137,7 @@ describe("App chat stage", () => {
     expect(webStyles).not.toContain('data-status="error"');
     expect(webStyles).toContain('.shell[data-chat-stage="empty"] .chat-column');
     expect(webStyles).toContain("justify-content: center");
-    expect(webStyles).toMatch(/\.session-group-title\s*\{[^}]*text-transform:\s*none/);
+    expect(presentationStyles).toMatch(/\.conversation-group-title\s*\{[^}]*text-transform:\s*uppercase/);
     const narrowHeader = "@media (max-width: 768px)";
     const narrowStart = presentationStyles.indexOf(narrowHeader);
     if (narrowStart < 0) throw new Error("narrow layout rule is missing");
@@ -162,8 +163,7 @@ describe("App chat stage", () => {
     const idle = await screen.findByRole("status");
     expect(idle).toHaveAttribute("data-status", "idle");
     expect(idle).toHaveTextContent("Idle");
-    expect(shell().querySelector(".chat-header .brand")).toHaveTextContent("LoopPlane");
-    expect(screen.getByRole("button", { name: "Settings" }).querySelector(".action-label")).toHaveTextContent("Settings");
+    expect(shell().querySelector(".chat-header .chat-title")).toHaveTextContent("New conversation");
     expect(screen.getByRole("button", { name: "Inspect" }).querySelector(".action-label")).toHaveTextContent("Inspect");
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 
