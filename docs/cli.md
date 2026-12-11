@@ -35,7 +35,7 @@ When the agent asks permission to use a tool, the request appears in the termina
 your next line answers it:
 
 ```
-[approve] read_file — <input summary>  [y/n/a/never]
+[approve] read_file  [y/n/a/never]
 ```
 
 | Answer | Meaning |

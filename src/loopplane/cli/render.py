@@ -8,8 +8,9 @@ outcome only.
 
 Unit 079 adds two more renderable events: a permission request and an agent
 question. Both carry only what an operator needs to decide — for an approval,
-the tool's name and the runtime's own input summary; for a question, its text
-and options. Neither renders raw tool input. The renderer only *shows* these;
+the tool's name; for a question, its text and options. Neither renders raw
+tool input: the runtime's ``input_summary`` quotes input values, so it is not
+shown either, locally or remotely (issue #67). The renderer only *shows* these;
 answering them belongs to the interactive loop (``loopplane.cli.session``),
 which is the component that holds the input source and the session handle.
 """
@@ -48,10 +49,7 @@ class EventRenderer:
             self._out.write(f" {event.payload.outcome}\n")
         elif isinstance(event, ApprovalRequestedEvent):
             request = event.payload
-            self._out.write(
-                f"\n[approve] {request.tool_name} — {request.input_summary}"
-                f"  [{APPROVAL_ANSWERS}]\n"
-            )
+            self._out.write(f"\n[approve] {request.tool_name}  [{APPROVAL_ANSWERS}]\n")
         elif isinstance(event, QuestionAskedEvent):
             for question in event.payload.questions:
                 self._out.write(f"\n[question] {question.text}\n")

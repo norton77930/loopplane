@@ -97,13 +97,16 @@ async def test_renders_an_approval_request_with_only_what_is_needed() -> None:
                 request_id="r1",
                 call_id="c1",
                 tool_name="write_file",
-                input_summary="1 field",
+                input_summary="path='notes.txt', content='draft'",
             ),
         )
     )
     text = out.getvalue()
     assert "[approve] write_file" in text
-    assert "1 field" in text
+    # The runtime's summary carries raw input values; the CLI shows the tool
+    # name only (issue #67, case 4), the same locally and remotely.
+    assert "notes.txt" not in text
+    assert "draft" not in text
     assert "y/n/a/never" in text  # the answer legend is shown
     assert "r1" not in text  # the request id is machinery, not operator detail
     assert "c1" not in text
