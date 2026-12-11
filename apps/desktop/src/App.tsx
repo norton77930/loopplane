@@ -341,10 +341,18 @@ export function App({
   const keepNoFolder = useRef(false);
   /**
    * The last conversation switch (#20). Opening a past conversation opens it in the runtime
-   * before its history is read, so switches run one after another, and a message waits for
-   * the switch before it: it never goes to a conversation that was still opening.
+   * before its history is read, so switches run one after another.
    */
   const conversationSwitch = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * Switches not finished yet (#20). Set before a switch starts, so a message typed while a
+   * conversation opens is not sent, and no other conversation is opened, until it is open:
+   * the composer and the list are off meanwhile.
+   */
+  const switchesPending = useRef(0);
+  const [switching, setSwitching] = useState(false);
+  /** A past conversation that could not be opened, or not read; said above the composer (#20). */
+  const [transcriptProblem, setTranscriptProblem] = useState<"open" | "read" | null>(null);
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
   /**
@@ -746,11 +754,8 @@ export function App({
 
   async function send(prompt: string) {
     if (!transport || !prompt.trim()) return;
-    for (let pending = conversationSwitch.current; ; pending = conversationSwitch.current) {
-      await pending;
-      if (pending === conversationSwitch.current) break;
-    }
-    if (!mounted.current) return;
+    // Read now, not from this render: a switch or a run may have started since (#20).
+    if (switchesPending.current > 0 || runActive.current) return;
     if (
       phase === "unavailable" ||
       phase === "incompatible" ||
@@ -799,6 +804,7 @@ export function App({
     stopPressed.current = false;
     setOutcomeLabel(null);
     setRemovedFolderLabel(null);
+    setTranscriptProblem(null);
     setState((current) => userPrompt(current, prompt));
     runActive.current = true;
     // A folder found unusable is left out until it checks out again, so a
@@ -1036,7 +1042,12 @@ export function App({
 
   /** Run a conversation switch after the one before it (see `conversationSwitch`). */
   function switchConversation(task: () => Promise<void>): Promise<void> {
-    const next = conversationSwitch.current.then(task);
+    switchesPending.current += 1;
+    setSwitching(true);
+    const next = conversationSwitch.current.then(task).finally(() => {
+      switchesPending.current -= 1;
+      if (switchesPending.current === 0 && mounted.current) setSwitching(false);
+    });
     conversationSwitch.current = next.catch(() => undefined);
     return next;
   }
@@ -1053,6 +1064,7 @@ export function App({
       setCancelledCalls(new Set());
       setPhase("ready");
       setOutcomeLabel(null);
+      setTranscriptProblem(null);
       await showTranscript(sessionId);
     });
   }
@@ -1060,23 +1072,36 @@ export function App({
   /**
    * Show what was said in a past conversation (#20). The runtime has the history of a
    * conversation it has open, which after a relaunch is none, so the conversation is opened
-   * first; the next message then goes on in it. Without a history the empty view stays.
+   * first and let go once read: an open conversation holds the profile, and backup and
+   * restore wait for it. The next message opens it again, with the folder then bound.
+   * A conversation that can be neither opened nor read is said so and left unselected; one
+   * that opens but cannot be read is said so and stays selected.
    */
   async function showTranscript(sessionId: string) {
     if (!transport) return;
+    let opened = true;
     try {
       await transport.resume(sessionId);
     } catch {
       // A conversation still open in this runtime can be read without it.
+      opened = false;
     }
-    let said: ConversationEntry[];
+    let said: ConversationEntry[] | null = null;
     try {
       said = transcriptEntries(await transport.sessionHistory(sessionId));
     } catch {
+      said = null;
+    }
+    if (transport.activeSubscriptionId) await transport.release();
+    if (!mounted.current) return;
+    if (said === null) {
+      setTranscriptProblem(opened ? "read" : "open");
+      if (!opened) setActiveSessionId(null);
       return;
     }
-    if (!mounted.current || said.length === 0) return;
-    setState((current) => (current.entries.length > 0 ? current : { ...current, entries: said }));
+    if (said.length === 0) return;
+    const entries = said;
+    setState((current) => (current.entries.length > 0 ? current : { ...current, entries }));
   }
 
   function newSession(): Promise<void> {
@@ -1090,6 +1115,7 @@ export function App({
       setCancelledCalls(new Set());
       setPhase("ready");
       setOutcomeLabel(null);
+      setTranscriptProblem(null);
     });
   }
 
@@ -1098,7 +1124,8 @@ export function App({
     phase === "incompatible" ||
     phase === "running" ||
     phase === "cancelling" ||
-    phase === "starting";
+    phase === "starting" ||
+    switching;
 
   /** Which ending the status chip's dot shows once a run is over; the words beside it say it too. */
   const endingKind =
@@ -1562,6 +1589,17 @@ export function App({
               {t("workspace.removedNotice", {
                 folder: workspaceDisplayName(removedFolderLabel, t).full,
               })}
+            </span>
+          </div>
+        )}
+        {transcriptProblem !== null && (
+          <div
+            className="no-folder-line"
+            role="status"
+            data-testid={`conversation-${transcriptProblem}-failed`}
+          >
+            <span>
+              {t(transcriptProblem === "open" ? "session.openFailed" : "session.readFailed")}
             </span>
           </div>
         )}

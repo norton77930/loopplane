@@ -1325,6 +1325,131 @@ async def test_history_returns_the_conversation_text_also_after_a_relaunch(
     assert [(entry["role"], entry["text"]) for entry in entries] == said
 
 
+async def test_a_shown_conversation_let_go_stays_readable_and_backup_can_run(
+    tmp_path: Path,
+) -> None:
+    """#20: the window opens a past conversation, reads it and lets it go; the
+    history still reads and the profile is no longer busy for a backup."""
+
+    rig = _desktop_rig(tmp_path, "hi back")
+    frames = rig.frames
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m2",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "hello",
+                },
+            ),
+            (
+                "close",
+                "session.releaseInteractive",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                },
+            ),
+            (
+                "reopen",
+                "session.resumeInteractive",
+                lambda: {
+                    "mutation_id": "m4",
+                    "session_id": _result(frames, "open")["session_id"],
+                },
+            ),
+            (
+                "hist",
+                "session.history",
+                lambda: {"session_id": _result(frames, "open")["session_id"]},
+            ),
+            (
+                "letgo",
+                "session.releaseInteractive",
+                lambda: {
+                    "mutation_id": "m5",
+                    "subscription_id": _result(frames, "reopen")["subscription_id"],
+                },
+            ),
+            (
+                "hist2",
+                "session.history",
+                lambda: {"session_id": _result(frames, "open")["session_id"]},
+            ),
+            (
+                "backup",
+                "backup.create",
+                {
+                    "mutation_id": "m6",
+                    "acknowledgement": True,
+                    "destination_path": str(tmp_path / "after-view.zip"),
+                },
+            ),
+        ],
+    )
+
+    said = [("user", "hello"), ("assistant", "hi back")]
+    for request in ("hist", "hist2"):
+        entries = _result(frames, request)["entries"]
+        assert [(entry["role"], entry["text"]) for entry in entries] == said
+    assert _result(frames, "backup")
+
+
+async def test_history_shows_a_tool_call_as_no_text_and_caps_a_long_reply(
+    tmp_path: Path,
+) -> None:
+    """#20: only what was said is shown; a tool call reads '' and a reply is capped."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("hello from the folder", encoding="utf-8")
+    long_reply = "x" * 5000
+    rig = _desktop_rig(tmp_path, ("c1", "read_file", {"path": "notes.txt"}), long_reply)
+    frames = rig.frames
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "open",
+                "session.createInteractive",
+                lambda: {
+                    "mutation_id": "m2",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m3",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "What does notes.txt say?",
+                },
+            ),
+            (
+                "hist",
+                "session.history",
+                lambda: {"session_id": _result(frames, "open")["session_id"]},
+            ),
+        ],
+    )
+
+    said = [(e["role"], e["text"]) for e in _result(frames, "hist")["entries"]]
+    assert said[0] == ("user", "What does notes.txt say?")
+    assert said[-1] == ("assistant", "x" * 4096)
+    between = said[1:-1]
+    assert ("assistant", "") in between
+    assert all(text == "" for _, text in between)
+    assert "hello from the folder" not in json.dumps(said)
+
+
 async def test_bound_session_reads_a_file_and_unbound_session_is_offered_no_tools(
     tmp_path: Path,
 ) -> None:
