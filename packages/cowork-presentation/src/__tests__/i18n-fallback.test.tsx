@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ApprovalDock } from "../components/ApprovalDock";
-import { PresentationI18nProvider, useTranslation } from "../i18n/i18n";
+import { __fallbackMessages, PresentationI18nProvider, useTranslation } from "../i18n/i18n";
 
 describe("shared vocabulary fallback", () => {
   it("reaches a host that supplies its own messages", () => {
@@ -52,5 +52,17 @@ describe("shared vocabulary fallback", () => {
 
     expect(screen.getByText("Permit")).toBeInTheDocument();
     expect(screen.queryByText("Allow")).not.toBeInTheDocument();
+  });
+
+  it("names no session, workspace or project in the default map either", () => {
+    // A host with no English of its own (Desktop) shows these as they are.
+    const OUT_EN = /\b(session|workspace|project)s?\b/i;
+    const OUT_ZH = /工作階段|工作區|專案|會話/;
+    const bad = Object.entries(__fallbackMessages).flatMap(([locale, map]) =>
+      Object.entries(map)
+        .filter(([, value]) => (locale === "en" ? OUT_EN : OUT_ZH).test(value))
+        .map(([key]) => `${locale}:${key}`),
+    );
+    expect(bad).toEqual([]);
   });
 });
