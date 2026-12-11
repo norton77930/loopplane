@@ -40,6 +40,15 @@ describe("Login", () => {
     expect(alert).toHaveTextContent("This access token was not accepted.");
     expect(alert).toHaveTextContent("Paste the token your host printed at start-up, then log in again.");
     expect(screen.getByLabelText("access token")).toHaveAttribute("aria-invalid", "true");
+    expect(alert).not.toHaveTextContent("Your message is kept");
+  });
+
+  it("says a typed message is kept when the token was rejected", () => {
+    render(<Login onSubmit={vi.fn()} rejected messageKept />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Your message is kept and will be back in the message box after you log in.",
+    );
   });
 
   describe("in zh-TW", () => {
@@ -56,6 +65,19 @@ describe("Login", () => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent("存取權杖未被接受。");
       expect(alert).toHaveTextContent("請貼上主機啟動時印出的權杖，再登入一次。");
+      expect(alert.textContent).not.toMatch(/[A-Za-z]{3}/);
+    });
+
+    it("says a typed message is kept in Chinese only", () => {
+      localStorage.setItem("loopplane-locale", "zh-TW");
+      render(
+        <I18nProvider>
+          <Login onSubmit={vi.fn()} rejected messageKept />
+        </I18nProvider>,
+      );
+
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("你輸入的訊息已保留，登入後會放回輸入框。");
       expect(alert.textContent).not.toMatch(/[A-Za-z]{3}/);
     });
   });
