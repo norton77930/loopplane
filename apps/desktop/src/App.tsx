@@ -324,6 +324,11 @@ export function App({
   const keepNoFolder = useRef(false);
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
+  /**
+   * The question the person closed with Escape (#21). The run still waits for its answer,
+   * so it stays on screen as a line that opens it again; a new question shows as a dialog.
+   */
+  const [closedQuestionId, setClosedQuestionId] = useState<string | null>(null);
   const focusedPane = getFocusedPane(paneWorkspace);
   // The presentation lease marks the pane driving a run. With no run active
   // nothing is being driven, so whichever pane the user acts in may take it.
@@ -962,6 +967,30 @@ export function App({
         setState((current) => approvalDecided(current, decision, pendingApproval.callId));
       }}
     />
+  ) : pendingQuestion && closedQuestionId === pendingQuestion.requestId ? (
+    // Closing the question does not answer it: the run waits until it is answered or stopped.
+    <section
+      className="dock dock-question-waiting"
+      data-testid="question-waiting"
+      role="group"
+      aria-label={t("question.label")}
+    >
+      <div className="dock-head">
+        <span className="dock-label">{t("question.label")}</span>
+        <span>{t("question.closedWaiting")}</span>
+      </div>
+      <div className="dock-body">
+        <p className="dock-prompt">{pendingQuestion.prompt}</p>
+        <div className="dock-actions">
+          <button type="button" className="dock-allow" onClick={() => setClosedQuestionId(null)}>
+            {t("question.reopen")}
+          </button>
+          <button type="button" className="dock-stop" onClick={cancelRun}>
+            {t("dialog.stopRun")}
+          </button>
+        </div>
+      </div>
+    </section>
   ) : pendingQuestion ? (
     <QuestionDock
       prompt={pendingQuestion.prompt}
@@ -973,7 +1002,7 @@ export function App({
         transport?.answerQuestion(pendingQuestion.requestId, answers);
         setState((current) => ({ ...current, pendingQuestion: undefined }));
       }}
-      onClose={() => setState((current) => ({ ...current, pendingQuestion: undefined }))}
+      onClose={() => setClosedQuestionId(pendingQuestion.requestId)}
     />
   ) : null;
 

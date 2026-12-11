@@ -83,6 +83,8 @@ const en: Record<string, string> = {
   "tool.outcome.failed": "Failed",
   "tool.outcome.cancelled": "Cancelled",
   "composer.bindFolder": "Bind a folder",
+  "question.closedWaiting": "The run is waiting for your answer.",
+  "question.reopen": "Answer the question",
   "composer.folderUnavailable":
     "The folder “{folder}” can no longer be used, so file tools are off. Relink it to turn them back on.",
   "composer.relinkFolder": "Relink folder",
@@ -375,6 +377,8 @@ const zhTW: Record<string, string> = {
   "tool.outcome.failed": "失敗",
   "tool.outcome.cancelled": "已取消",
   "composer.bindFolder": "綁定資料夾",
+  "question.closedWaiting": "執行正在等你回答。",
+  "question.reopen": "回答問題",
   "composer.folderUnavailable": "資料夾「{folder}」已無法使用，所以檔案工具已關閉。重新連結後即可再次開啟。",
   "composer.relinkFolder": "重新連結資料夾",
   "composer.stop": "停止",
