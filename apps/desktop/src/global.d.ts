@@ -83,6 +83,8 @@ export type LoopPlaneDesktopApi = {
   app: {
     status(): Promise<DesktopStatus>;
     shutdown(): Promise<{ ok?: boolean } | unknown>;
+    /** Start a fresh local runtime after the last one stopped (#58). */
+    restartRuntime?(): Promise<{ ok: boolean }>;
     subscribeStatus(handler: (event: unknown) => void): () => void;
   };
   sessions: {

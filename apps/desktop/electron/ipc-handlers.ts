@@ -496,6 +496,11 @@ export type RegisterHandlersOptions = {
   expectedSenderUrl: string;
   status?: StatusProvider;
   onShutdown?: () => Promise<void> | void;
+  /**
+   * Main-owned restart of a local runtime that stopped (#58): a fresh sidecar,
+   * then the window's handlers bound to it. Answers whether it came back.
+   */
+  restartRuntime?: () => Promise<{ ok: boolean }>;
   /** Main-owned native directory picker; returns absolute path or null. */
   chooseDirectory?: DirectoryChooser;
   /** Main-owned native save picker; the renderer never receives its path. */
@@ -542,6 +547,7 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
   const channels = [
     IPC.appStatus,
     IPC.appShutdown,
+    IPC.appRestartRuntime,
     IPC.sessionCreateInteractive,
     IPC.sessionResumeInteractive,
     IPC.sessionReleaseInteractive,
@@ -652,6 +658,13 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     } catch (err) {
       fail(err);
     }
+  });
+
+  ipcMain.handle(IPC.appRestartRuntime, async (event) => {
+    guard(event);
+    if (!options.restartRuntime) return { ok: false };
+    const result = await options.restartRuntime();
+    return { ok: result.ok === true };
   });
 
   // Provider settings (Unit A). These four never reach the sidecar over RPC:

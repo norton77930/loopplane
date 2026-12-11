@@ -858,6 +858,7 @@ export class SidecarRpcClient {
   private shutdownResolve: (() => void) | null = null;
   private stdoutEnded = false;
   private failed = false;
+  private failureCause: string | null = null;
 
   constructor(options: SidecarRpcOptions) {
     this.child = options.child;
@@ -917,6 +918,15 @@ export class SidecarRpcClient {
 
   get connectionState(): ConnectionState {
     return this.state;
+  }
+
+  /**
+   * Why the connection failed (`init_timeout`, `child_exit`, `stdout_eof`, ...),
+   * or null while it has not. Main-process only: it picks the public wording,
+   * and this value never crosses to the renderer.
+   */
+  get failureReason(): string | null {
+    return this.failureCause;
   }
 
   /** Spawn-adjacent start: run initialize handshake. */
@@ -1348,9 +1358,10 @@ export class SidecarRpcClient {
     return valid;
   }
 
-  private failConnection(_reason: string): void {
+  private failConnection(reason: string): void {
     if (this.failed || this.state === "closed") return;
     this.failed = true;
+    this.failureCause = reason;
     if (this.initTimer !== null) {
       this.cancelSchedule(this.initTimer);
       this.initTimer = null;

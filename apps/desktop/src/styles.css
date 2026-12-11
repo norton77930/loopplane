@@ -248,6 +248,34 @@
   border-radius: var(--radius-sm);
 }
 
+/* Restart inside the runtime diagnostic banner (#58): the banner's one action,
+   drawn as a button beside the sentence that says the runtime stopped. */
+.runtime-unavailable .runtime-restart {
+  margin-inline-start: 10px;
+  min-height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.runtime-unavailable .runtime-restart:disabled {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.runtime-unavailable .runtime-restart:focus-visible {
+  outline: 0;
+  box-shadow: var(--focus-ring);
+}
+
 /* Stop run inside the approval and question dialogs (095 US5): at the far end
    of the button row and quiet, so it is not mistaken for an answer. */
 .cowork-dialog-actions > .cowork-dialog-stop-run {

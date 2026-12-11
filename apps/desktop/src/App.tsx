@@ -63,6 +63,7 @@ import {
   errored,
   initialState,
   reduce,
+  runSettled,
   userPrompt,
 } from "@web/state/chat";
 import type { RawEvent } from "@web/api/types";
@@ -293,6 +294,9 @@ export function App({
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditFailed, setAuditFailed] = useState(false);
   const [runtimeDiagnostic, setRuntimeDiagnostic] = useState<string | null>(null);
+  /** What main says brings a failed runtime back; only `restart_runtime` offers the button (#58). */
+  const [runtimeRecovery, setRuntimeRecovery] = useState<string | null>(null);
+  const [restartingRuntime, setRestartingRuntime] = useState(false);
   /** Renderer-transient one-run draft; only Host acceptance clears it. */
   const [permissionModeDraft, setPermissionModeDraft] = useState<string | null>(null);
   const { t, locale } = useTranslation();
@@ -305,6 +309,8 @@ export function App({
   const runActive = useRef(false);
   /** The person pressed Stop on the run now going; read when the run's "cancelled" ending arrives. */
   const stopPressed = useRef(false);
+  /** The local runtime stopped and has not come back; nothing from the old one is shown (#58). */
+  const runtimeDown = useRef(false);
   const newPaneSeq = useRef(0);
   /** Set when the folder in use is removed: no other folder is picked until the person selects or binds one (096 FR-011). */
   const keepNoFolder = useRef(false);
@@ -431,6 +437,17 @@ export function App({
     void refreshProvider();
   }, [refreshProvider]);
 
+  // The local runtime stopped under a run (#58): the run ends on screen with an
+  // ending now, and nothing still on its way from the old runtime is added.
+  const endRunForLostRuntime = useCallback(() => {
+    if (!runActive.current) return;
+    runActive.current = false;
+    stopPressed.current = false;
+    setState((current) =>
+      runSettled(current, { reason: "unrecoverable-error", source: "outcome" }),
+    );
+  }, []);
+
   useEffect(() => {
     const api = window.loopplaneDesktop;
     if (!api?.app?.subscribeStatus) {
@@ -448,6 +465,12 @@ export function App({
         return;
       }
       if (value.params?.state === "ready") {
+        // A runtime that comes back is a new process: the conversation handle
+        // the transport held belonged to the one that stopped.
+        if (runtimeDown.current) transport?.resetConnection?.();
+        runtimeDown.current = false;
+        setRuntimeRecovery(null);
+        setRestartingRuntime(false);
         setPhase("ready");
         setRuntimeDiagnostic(null);
         void refreshLists();
@@ -456,6 +479,11 @@ export function App({
       if (value.params?.state !== "failed") {
         return;
       }
+      runtimeDown.current = true;
+      endRunForLostRuntime();
+      setRestartingRuntime(false);
+      const recovery = (value.params as { recovery?: unknown }).recovery;
+      setRuntimeRecovery(typeof recovery === "string" ? recovery : null);
       const publicDiagnostic = value.params.diagnostic;
       const diagnostic =
         typeof publicDiagnostic === "string" && publicDiagnostic.trim()
@@ -468,7 +496,7 @@ export function App({
       );
       setRuntimeDiagnostic(diagnostic);
     });
-  }, [transport, refreshLists]);
+  }, [transport, refreshLists, endRunForLostRuntime]);
 
   useEffect(() => {
     if (
@@ -749,7 +777,7 @@ export function App({
           ? {}
           : { permissionMode: permissionModeDraft }),
       })) {
-        if (!mounted.current) break;
+        if (!mounted.current || runtimeDown.current) break;
         // The run's conversation exists from its first event: the list marks it as open
         // while it runs, not only once the run has ended.
         if (seen.lastEvent === null && transport.activeSessionId) {
@@ -775,6 +803,7 @@ export function App({
           !workspaceId ||
           seen.lastEvent !== null ||
           !mounted.current ||
+          runtimeDown.current ||
           (await checkWorkspace(workspaceId))
         ) {
           throw error;
@@ -783,6 +812,10 @@ export function App({
         await runOnce(undefined);
       }
       if (!mounted.current) return;
+      if (runtimeDown.current) {
+        endRunForLostRuntime();
+        return;
+      }
       if (workspaceId && seen.toolStepFailed) await checkWorkspace(workspaceId);
       if (mounted.current && transport.activeSessionId) {
         setActiveSessionId(transport.activeSessionId);
@@ -803,9 +836,38 @@ export function App({
       await refreshLists();
     } catch {
       if (!mounted.current) return;
+      // A request can fail before main's word that the runtime stopped arrives:
+      // ask main, so a lost runtime is not shown as a retryable send (#58).
+      if (!runtimeDown.current) {
+        const status = await transport.status?.().catch(() => null);
+        if (!mounted.current) return;
+        if (status?.ready === false) {
+          runtimeDown.current = true;
+          setRuntimeRecovery((current) => current ?? "restart_runtime");
+        }
+      }
+      if (runtimeDown.current) {
+        endRunForLostRuntime();
+        setPhase((current) => (current === "incompatible" ? current : "unavailable"));
+        return;
+      }
       runActive.current = false;
       setState(errored);
       setPhase("error");
+    }
+  }
+
+  async function restartRuntime() {
+    const restart = window.loopplaneDesktop?.app?.restartRuntime;
+    if (!restart || restartingRuntime) return;
+    setRestartingRuntime(true);
+    try {
+      // The outcome arrives as a runtime.state event; this only settles the button.
+      await restart();
+    } catch {
+      /* the button comes back; main reports the cause as a runtime.state event */
+    } finally {
+      if (mounted.current) setRestartingRuntime(false);
     }
   }
 
@@ -1248,7 +1310,23 @@ export function App({
             phase === "error" ? (
               (runtimeDiagnostic ?? t("runtime.retry"))
             ) : (
-              (runtimeDiagnostic ?? statusText)
+              <>
+                {runtimeDiagnostic ?? statusText}
+                {phase === "unavailable" &&
+                  runtimeRecovery === "restart_runtime" &&
+                  window.loopplaneDesktop?.app?.restartRuntime && (
+                    <button
+                      type="button"
+                      className="runtime-restart"
+                      disabled={restartingRuntime}
+                      onClick={() => void restartRuntime()}
+                    >
+                      {restartingRuntime
+                        ? t("runtime.restarting")
+                        : t("runtime.restart")}
+                    </button>
+                  )}
+              </>
             )
           ) : (
             // Healthy: the strip carries what the agent is about to act on —

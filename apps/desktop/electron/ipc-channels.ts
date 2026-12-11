@@ -6,6 +6,7 @@
 export const IPC = {
   appStatus: "lp:app:status",
   appShutdown: "lp:app:shutdown",
+  appRestartRuntime: "lp:app:restartRuntime",
   sessionCreateInteractive: "lp:session:createInteractive",
   sessionResumeInteractive: "lp:session:resumeInteractive",
   sessionReleaseInteractive: "lp:session:releaseInteractive",

@@ -42,9 +42,12 @@ type SidecarChildProcess = ChildProcessByStdio<Writable, Readable, null>;
 
 type WindowRuntime = {
   window: BrowserWindow | null;
+  /** The current sidecar; a start-up retry or a restart replaces it and `rpc`. */
   child: SidecarChildProcess;
   rpc: SidecarRpcClient;
   disposeHandlers: (() => void) | null;
+  /** Re-register the window's handlers against the current sidecar. */
+  rebindHandlers: (() => void) | null;
   started: boolean;
   shuttingDown: boolean;
   shutdownPromise: Promise<void> | null;
@@ -77,6 +80,83 @@ const SIDECAR_INIT_TIMEOUT_MS = 7_000;
 // sync is abandoned: the quit proceeds to rpc.shutdown(), which rejects the
 // pending mcp.list before system.shutdown goes out, and then its kill timer.
 const SHUTDOWN_FLUSH_DEADLINE_MS = 2_000;
+// The handshake deadline above is per attempt. A cold interpreter on a busy
+// machine can miss it (#57: importing the sidecar's async runtime alone took
+// up to 9 s under full CPU load), so a missed handshake, or a sidecar that
+// exits before answering, gets a fresh process, up to this many in all.
+const SIDECAR_START_ATTEMPTS = 3;
+// How long a replaced sidecar may take to exit before the next one starts: the
+// next one must not meet the profile ownership lock still held.
+const SIDECAR_EXIT_WAIT_MS = 5_000;
+
+/** Why the sidecar did not come up, in the words main may show a person. */
+type SidecarStartCause = "incompatible" | "timeout" | "exited" | "spawn" | "other";
+
+class SidecarStartError extends Error {
+  constructor(readonly reason: SidecarStartCause) {
+    super(`sidecar start failed: ${reason}`);
+    this.name = "SidecarStartError";
+  }
+}
+
+function sidecarStartCause(
+  error: unknown,
+  rpc: SidecarRpcClient,
+): SidecarStartCause {
+  if (
+    error instanceof Error &&
+    "public" in error &&
+    (error as { public?: { category?: string } }).public?.category ===
+      "incompatible_protocol"
+  ) {
+    return "incompatible";
+  }
+  switch (rpc.failureReason) {
+    case "init_timeout":
+      return "timeout";
+    case "child_exit":
+    case "child_error":
+    case "stdout_eof":
+      return "exited";
+    default:
+      return "other";
+  }
+}
+
+function sidecarStartDiagnostic(cause: SidecarStartCause): string {
+  switch (cause) {
+    case "incompatible":
+      return "The local runtime is incompatible.";
+    case "timeout":
+      return "The local runtime is unavailable: it did not start in time. This can happen while the computer is busy.";
+    case "exited":
+      return "The local runtime is unavailable: it stopped while starting.";
+    case "spawn":
+      return "The local runtime is unavailable: it could not be started.";
+    default:
+      return "The local runtime is unavailable.";
+  }
+}
+
+/** Kill a sidecar that is being replaced and wait, bounded, until it has exited. */
+async function discardSidecar(child: SidecarChildProcess): Promise<void> {
+  if (typeof child.exitCode === "number" || typeof child.signalCode === "string") {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, SIDECAR_EXIT_WAIT_MS);
+    child.on("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      child.kill();
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+}
 
 async function waitForSidecarWarmup(spawnedAt: number): Promise<void> {
   if (!app.isPackaged) return;
@@ -159,6 +239,40 @@ function vaultDeps(): VaultDeps {
   };
 }
 
+/**
+ * Start one sidecar process. Throws when the executable cannot be resolved or
+ * spawned: spawn() throws synchronously on Windows when the bundled executable
+ * is present but not loadable, so a corrupt sidecar has to reach the same
+ * visible diagnostic instead of escaping as an unhandled main-process error.
+ */
+function spawnSidecar(smoke: PackagedSmokeOptions | null): SidecarChildProcess {
+  const spawnSpec: SidecarSpawn = resolveSidecar({
+    packaged: app.isPackaged,
+    platform: process.platform,
+    resourcesPath: process.resourcesPath,
+    devDir: fileURLToPath(new URL("../sidecar", import.meta.url)),
+  });
+  let child: SidecarChildProcess;
+  child = spawn(spawnSpec.command, spawnSpec.args, {
+    stdio: ["pipe", "pipe", "inherit"],
+    env: {
+      ...process.env,
+      // The in-app provider setting, decrypted here and handed to the sidecar
+      // for this process only. A packaged smoke run stays on its scripted
+      // model, so it never reads a real credential.
+      ...(smoke ? {} : providerSpawnEnv(readProviderConfig(vaultDeps()))),
+      LOOPPLANE_PROFILE_ROOT:
+        smoke?.profileRoot ??
+        (app.isPackaged
+          ? join(app.getPath("userData"), "profile")
+          : process.env.LOOPPLANE_PROFILE_ROOT ??
+            join(app.getPath("userData"), "profile")),
+      LOOPPLANE_PACKAGED_SMOKE_SCENARIO: smoke?.scenario,
+    },
+  });
+  return child;
+}
+
 function createWindow(
   smoke: PackagedSmokeOptions | null,
   rendererReady: Promise<void> = Promise.resolve(),
@@ -173,33 +287,8 @@ function createWindow(
   let spawnedAt: number;
   let child: SidecarChildProcess;
   try {
-    const spawnSpec: SidecarSpawn = resolveSidecar({
-      packaged: app.isPackaged,
-      platform: process.platform,
-      resourcesPath: process.resourcesPath,
-      devDir: fileURLToPath(new URL("../sidecar", import.meta.url)),
-    });
     spawnedAt = Date.now();
-    // spawn() throws synchronously on Windows when the bundled executable is
-    // present but not loadable, so a corrupt sidecar has to reach the same
-    // visible diagnostic instead of escaping as an unhandled main-process error.
-    child = spawn(spawnSpec.command, spawnSpec.args, {
-      stdio: ["pipe", "pipe", "inherit"],
-      env: {
-        ...process.env,
-        // The in-app provider setting, decrypted here and handed to the sidecar
-        // for this process only. A packaged smoke run stays on its scripted
-        // model, so it never reads a real credential.
-        ...(smoke ? {} : providerSpawnEnv(readProviderConfig(vaultDeps()))),
-        LOOPPLANE_PROFILE_ROOT:
-          smoke?.profileRoot ??
-          (app.isPackaged
-            ? join(app.getPath("userData"), "profile")
-            : process.env.LOOPPLANE_PROFILE_ROOT ??
-              join(app.getPath("userData"), "profile")),
-        LOOPPLANE_PACKAGED_SMOKE_SCENARIO: smoke?.scenario,
-      },
-    });
+    child = spawnSidecar(smoke);
   } catch {
     void rendererReady.then(() => {
       if (smoke) {
@@ -271,6 +360,7 @@ function createWindow(
     child,
     rpc: null as unknown as SidecarRpcClient,
     disposeHandlers: null,
+    rebindHandlers: null,
     started: false,
     shuttingDown: false,
     shutdownPromise: null,
@@ -284,75 +374,179 @@ function createWindow(
     materialSync.trigger();
   };
 
-  const rpc = new SidecarRpcClient({
-    // A cold packaged start unpacks the frozen sidecar before it can answer
-    // initialize; the default 5s deadline plus the warmup expires first and
-    // reports a healthy runtime as unavailable. Failure scenarios never reach
-    // this timer: missing/corrupt fail at spawn and incompatible answers at once.
-    initTimeoutMs: SIDECAR_INIT_TIMEOUT_MS,
-    child: {
-      stdin: child.stdin,
-      stdout: child.stdout,
-      on: (event, cb) => {
-        child.on(event, cb);
-      },
-      kill: (signal) => {
-        child.kill(signal as NodeJS.Signals | undefined);
-      },
-      get killed() {
-        return child.killed;
-      },
-    },
-    onNotification: (method, params) => {
-      if (runtime.shuttingDown) return;
-      if (mcpNotificationMayRefresh(method, params)) syncMcpMaterial();
-      const window = runtime.window;
-      if (!window || window.isDestroyed()) return;
-      // Never start new durable work during shutdown; route only exact V1 methods.
-      if (
-        method === "runtime.event" ||
-        method === "runtime.outcome" ||
-        method === "runtime.subscriptionClosed"
-      ) {
-        window.webContents.send("lp:interaction:event", { method, params });
-        return;
-      }
-      if (method === "runtime.state") {
-        window.webContents.send("lp:app:statusEvent", { method, params });
-      }
-    },
-    onStateChange: (state) => {
-      const window = runtime.window;
-      if (
-        state === "failed" &&
-        !runtime.shuttingDown &&
-        window &&
-        !window.isDestroyed()
-      ) {
-        window.webContents.send("lp:app:statusEvent", {
-          method: "runtime.state",
-          params: { state: "failed", recovery: "restart_runtime" },
-        });
-      }
-    },
-  });
-  runtime.rpc = rpc;
-  mcpOAuth = new McpOAuthController({
-    rpc,
-    vault: vaultDeps(),
-    authorize: (begin) =>
-      runAuthorization(
-        {
-          openExternal: async (url) => {
-            await shell.openExternal(url);
-          },
+  const sendRuntimeState = (params: Record<string, unknown>): void => {
+    const window = runtime.window;
+    if (!window || window.isDestroyed()) return;
+    window.webContents.send("lp:app:statusEvent", {
+      method: "runtime.state",
+      params,
+    });
+  };
+
+  // One sidecar process and its client. A start-up retry and a restart each
+  // attach a fresh pair; callbacks from a replaced client are dropped.
+  const attachSidecar = (next: SidecarChildProcess): SidecarRpcClient => {
+    let reachedReady = false;
+    const rpc: SidecarRpcClient = new SidecarRpcClient({
+      // A cold packaged start unpacks the frozen sidecar before it can answer
+      // initialize; the default 5s deadline plus the warmup expires first and
+      // reports a healthy runtime as unavailable. Failure scenarios never reach
+      // this timer: missing/corrupt fail at spawn and incompatible answers at once.
+      initTimeoutMs: SIDECAR_INIT_TIMEOUT_MS,
+      child: {
+        stdin: next.stdin,
+        stdout: next.stdout,
+        on: (event, cb) => {
+          next.on(event, cb);
         },
-        begin,
-      ),
-  });
-  materialSync = new McpMaterialSyncCoordinator(() => mcpOAuth!.syncAll());
-  runtime.flushBeforeShutdown = () =>
-    materialSync!.flush({ withinMs: SHUTDOWN_FLUSH_DEADLINE_MS });
+        kill: (signal) => {
+          next.kill(signal as NodeJS.Signals | undefined);
+        },
+        get killed() {
+          return next.killed;
+        },
+      },
+      onNotification: (method, params) => {
+        if (runtime.rpc !== rpc || runtime.shuttingDown) return;
+        if (mcpNotificationMayRefresh(method, params)) syncMcpMaterial();
+        const window = runtime.window;
+        if (!window || window.isDestroyed()) return;
+        // Never start new durable work during shutdown; route only exact V1 methods.
+        if (
+          method === "runtime.event" ||
+          method === "runtime.outcome" ||
+          method === "runtime.subscriptionClosed"
+        ) {
+          window.webContents.send("lp:interaction:event", { method, params });
+          return;
+        }
+        if (method === "runtime.state") {
+          window.webContents.send("lp:app:statusEvent", { method, params });
+        }
+      },
+      onStateChange: (state) => {
+        if (state === "ready") reachedReady = true;
+        // A failure before the handshake belongs to the start-up attempt, which
+        // retries or reports it with its cause; only a runtime that was ready
+        // is reported lost here, and the window offers to restart it.
+        if (
+          state === "failed" &&
+          reachedReady &&
+          runtime.rpc === rpc &&
+          !runtime.shuttingDown
+        ) {
+          sendRuntimeState({ state: "failed", recovery: "restart_runtime" });
+        }
+      },
+    });
+    runtime.child = next;
+    runtime.rpc = rpc;
+    runtime.started = false;
+    mcpOAuth = new McpOAuthController({
+      rpc,
+      vault: vaultDeps(),
+      authorize: (begin) =>
+        runAuthorization(
+          {
+            openExternal: async (url) => {
+              await shell.openExternal(url);
+            },
+          },
+          begin,
+        ),
+    });
+    materialSync = new McpMaterialSyncCoordinator(() => mcpOAuth!.syncAll());
+    runtime.flushBeforeShutdown = () =>
+      materialSync!.flush({ withinMs: SHUTDOWN_FLUSH_DEADLINE_MS });
+    runtime.rebindHandlers?.();
+    return rpc;
+  };
+
+  /**
+   * Bring a sidecar up: `first`, then fresh processes while an attempt misses
+   * its handshake deadline or exits before answering (#57). Resolves once a
+   * client is ready; rejects with a SidecarStartError naming the cause.
+   */
+  const startSidecar = async (
+    first: SidecarChildProcess,
+    firstSpawnedAt: number,
+  ): Promise<void> => {
+    // A packaged smoke run keeps one attempt: its acceptance window is fixed.
+    const attempts = smoke ? 1 : SIDECAR_START_ATTEMPTS;
+    let next = first;
+    let spawnedAt = firstSpawnedAt;
+    for (let attempt = 1; ; attempt += 1) {
+      const rpc = attachSidecar(next);
+      let cause: SidecarStartCause;
+      try {
+        await waitForSidecarWarmup(spawnedAt);
+        await rpc.start();
+        // Restoration is intentionally background work: an unreachable remote MCP
+        // server must not hold the Desktop window behind the adapter's human-sized
+        // interactive authorization budget.
+        void mcpOAuth?.restoreAll().catch(() => {});
+        return;
+      } catch (error) {
+        cause = sidecarStartCause(error, rpc);
+      }
+      const retryable = cause === "timeout" || cause === "exited";
+      if (runtime.shuttingDown || !retryable || attempt >= attempts) {
+        throw new SidecarStartError(cause);
+      }
+      await discardSidecar(next);
+      if (runtime.shuttingDown) throw new SidecarStartError(cause);
+      try {
+        spawnedAt = Date.now();
+        next = spawnSidecar(smoke);
+      } catch {
+        throw new SidecarStartError("spawn");
+      }
+    }
+  };
+
+  // Restart a sidecar that stopped after it was ready (#58). One restart at a
+  // time; a runtime that is still starting or ready is left alone.
+  let restarting: Promise<{ ok: boolean }> | null = null;
+  const restartRuntime = (): Promise<{ ok: boolean }> => {
+    if (restarting) return restarting;
+    const state = runtime.rpc.connectionState;
+    if (runtime.shuttingDown || (state !== "failed" && state !== "closed")) {
+      return Promise.resolve({ ok: !runtime.shuttingDown && state === "ready" });
+    }
+    restarting = (async () => {
+      try {
+        await discardSidecar(runtime.child);
+        if (runtime.shuttingDown) return { ok: false };
+        const spawnedAtNow = Date.now();
+        let next: SidecarChildProcess;
+        try {
+          next = spawnSidecar(smoke);
+        } catch {
+          throw new SidecarStartError("spawn");
+        }
+        await startSidecar(next, spawnedAtNow);
+        if (runtime.shuttingDown) return { ok: false };
+        runtime.started = true;
+        sendRuntimeState({ state: "ready" });
+        return { ok: true };
+      } catch (error) {
+        if (!runtime.shuttingDown) {
+          sendRuntimeState({
+            state: "failed",
+            diagnostic: sidecarStartDiagnostic(
+              error instanceof SidecarStartError ? error.reason : "other",
+            ),
+            recovery: "restart_runtime",
+          });
+        }
+        return { ok: false };
+      } finally {
+        restarting = null;
+      }
+    })();
+    return restarting;
+  };
+
   active = runtime;
 
   const openRendererWindow = (): BrowserWindow => {
@@ -415,13 +609,16 @@ function createWindow(
     );
     installDenyByDefaultPermissions(session.defaultSession);
 
-    const bindHandlers = (): (() => void) =>
-      registerDesktopIpcHandlers({
+    const bindHandlers = (): (() => void) => {
+      // Bound to the sidecar that is current now; attaching another binds again.
+      const rpc = runtime.rpc;
+      return registerDesktopIpcHandlers({
         ipcMain,
         rpc,
         expectedSenderId: window.webContents.id,
         expectedSenderUrl: entryUrl,
         status: async () => ({ ready: rpc.connectionState === "ready" }),
+        restartRuntime,
         onShutdown: async () => {
           await teardownRuntime(runtime);
           app.quit();
@@ -440,10 +637,18 @@ function createWindow(
             app.quit();
           },
         },
-        mcpOAuth,
+        mcpOAuth: mcpOAuth ?? undefined,
       });
+    };
 
     runtime.disposeHandlers = bindHandlers();
+    runtime.rebindHandlers = () => {
+      // During a renderer reload there is no registration; the finished load
+      // binds against whichever sidecar is current by then.
+      if (runtime.disposeHandlers === null) return;
+      runtime.disposeHandlers();
+      runtime.disposeHandlers = bindHandlers();
+    };
 
     // Renderer reload: keep initial handlers available through the first load,
     // then drop registrations for an old frame and re-bind after later loads.
@@ -461,7 +666,7 @@ function createWindow(
       } else {
         rendererLoaded = true;
       }
-      if (rpc.connectionState === "ready") {
+      if (runtime.rpc.connectionState === "ready") {
         window.webContents.send("lp:app:statusEvent", {
           method: "runtime.state",
           params: { state: "ready" },
@@ -485,12 +690,7 @@ function createWindow(
   // smoke deadline covers window + accessible locators + a usable runtime, and a
   // handshake serialized after the renderer load spends that budget twice.
   const sidecarStart = (async () => {
-    await waitForSidecarWarmup(spawnedAt);
-    await rpc.start();
-    // Restoration is intentionally background work: an unreachable remote MCP
-    // server must not hold the Desktop window behind the adapter's human-sized
-    // interactive authorization budget.
-    void mcpOAuth?.restoreAll().catch(() => {});
+    await startSidecar(child, spawnedAt);
   })();
   // Keep the rejection handled until the join below re-raises it in context.
   sidecarStart.catch(() => {});
@@ -511,13 +711,9 @@ function createWindow(
       });
     } catch (error) {
       if (runtime.shuttingDown) return;
-      const diagnostic =
-        error instanceof Error &&
-        "public" in error &&
-        (error as { public?: { category?: string } }).public?.category ===
-          "incompatible_protocol"
-          ? "The local runtime is incompatible."
-          : "The local runtime is unavailable.";
+      const diagnostic = sidecarStartDiagnostic(
+        error instanceof SidecarStartError ? error.reason : "other",
+      );
       if (smoke) {
         const window = openRendererWindow();
         const sendFailed = (): void => {
