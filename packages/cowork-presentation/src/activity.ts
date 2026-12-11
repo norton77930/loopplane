@@ -7,7 +7,7 @@
  * one come back as data and the component says them in the reader's language.
  */
 
-import { chatRunState, type RunState } from "./runState";
+import type { RunState } from "./runState";
 import type { ChatState, ConversationEntry } from "./state/chat";
 
 export type ToolRecord = Extract<ConversationEntry, { kind: "tool" }>;
@@ -203,9 +203,4 @@ export function touchedFiles(chat: ChatState): TouchedFile[] {
     }
   }
   return Array.from(files, ([path, state]) => ({ path, state }));
-}
-
-/** The state the column's heading shows. */
-export function columnState(chat: ChatState): RunState {
-  return chatRunState(chat);
 }

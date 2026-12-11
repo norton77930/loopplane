@@ -60,8 +60,6 @@ export { CoworkShell } from "./components/CoworkShell";
 export type { CoworkShellProps } from "./components/CoworkShell";
 export { RuntimeUnavailable } from "./components/RuntimeUnavailable";
 export type { RuntimeUnavailableProps } from "./components/RuntimeUnavailable";
-export { InspectionSidebar } from "./components/InspectionSidebar";
-export type { InspectionSidebarProps } from "./components/InspectionSidebar";
 export { AuditView } from "./components/AuditView";
 export type { AuditEntry, AuditViewProps } from "./components/AuditView";
 export { ApprovalDock } from "./components/ApprovalDock";

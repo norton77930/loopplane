@@ -138,7 +138,6 @@ describe("vocabulary coverage", () => {
         controls({ activeRun: { mode: "x", state: "s", planActive: true } }),
       )!,
       "pane.takeOver",
-      "pane.thisPane",
       "approval.question",
       ...[
         "run_command", "edit_file", "write_file", "notebook_edit", "undo_file",

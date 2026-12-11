@@ -143,19 +143,13 @@ export const VOCABULARY_EN: Record<string, string> = {
   "pane.noneRunning": "No pane is running yet.",
   "pane.takeOver": "Take over",
   "pane.readOnlyBanner": "This pane is read-only.",
-  "pane.thisPane": "This pane",
 
   "inspection.heading": "Inspection",
   "inspection.unavailable": "Inspection unavailable.",
-  "inspection.session": "Conversation",
   "inspection.cost": "Cost",
   "inspection.context": "Context",
   "inspection.uploads": "Uploads",
   "inspection.artifacts": "Artifacts",
-  "inspection.posture": "Control posture",
-  "inspection.pricing": "Pricing",
-  "inspection.capabilities": "Capabilities",
-  "inspection.detail": "Detail",
   "value.unavailable": "Unavailable",
   "value.unknown": "Unknown",
   "value.unpriced": "Unpriced",
@@ -225,9 +219,6 @@ export const VOCABULARY_EN: Record<string, string> = {
   "question.hintMany": "Choose one or more",
   "question.hintOne": "Choose one",
 
-  "empty.example.summarize": "Summarize the attached file",
-  "empty.example.explain": "Explain what this folder does",
-  "empty.example.tools": "List the available tools",
 
   // Status words the host projects as enums; each key is `status.<value>`.
   "status.priced": "priced",
@@ -346,7 +337,6 @@ export const VOCABULARY_EN: Record<string, string> = {
   "capabilities.label": "Capability status",
   "capabilities.unavailable": "Capability status unavailable.",
 
-  "terminated.label": "Run ended",
   "terminated.turn.one": "{n} turn",
   "terminated.turn.other": "{n} turns",
   "terminated.reason.natural-completion": "completed",
@@ -387,19 +377,13 @@ export const VOCABULARY_ZH_TW: Record<string, string> = {
   "pane.noneRunning": "目前沒有窗格在執行。",
   "pane.takeOver": "接手",
   "pane.readOnlyBanner": "此窗格為唯讀。",
-  "pane.thisPane": "此窗格",
 
   "inspection.heading": "檢視",
   "inspection.unavailable": "無法檢視。",
-  "inspection.session": "對話",
   "inspection.cost": "成本",
   "inspection.context": "情境",
   "inspection.uploads": "上傳",
   "inspection.artifacts": "成品",
-  "inspection.posture": "控制態勢",
-  "inspection.pricing": "計價",
-  "inspection.capabilities": "功能",
-  "inspection.detail": "詳細資料",
   "value.unavailable": "無法使用",
   "value.unknown": "未知",
   "value.unpriced": "未計價",
@@ -469,9 +453,6 @@ export const VOCABULARY_ZH_TW: Record<string, string> = {
   "question.hintMany": "可複選，請選擇一個或多個",
   "question.hintOne": "請選擇一個",
 
-  "empty.example.summarize": "摘要附加的檔案",
-  "empty.example.explain": "說明這個資料夾的用途",
-  "empty.example.tools": "列出可用的工具",
 
   "status.priced": "已計價",
   "status.partially_unpriced": "部分計價",
@@ -589,7 +570,6 @@ export const VOCABULARY_ZH_TW: Record<string, string> = {
   "capabilities.label": "功能狀態",
   "capabilities.unavailable": "無法使用功能狀態。",
 
-  "terminated.label": "執行已結束",
   "terminated.turn.one": "{n} 個回合",
   "terminated.turn.other": "{n} 個回合",
   "terminated.reason.natural-completion": "正常完成",

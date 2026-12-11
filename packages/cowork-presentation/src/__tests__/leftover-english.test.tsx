@@ -5,7 +5,6 @@ import { AuditView } from "../components/AuditView";
 import { CapabilitySettingsView } from "../components/CapabilitySettingsView";
 import { CoworkShell } from "../components/CoworkShell";
 import { InspectionPanel } from "../components/InspectionPanel";
-import { InspectionSidebar } from "../components/InspectionSidebar";
 import { PresentationI18nProvider } from "../i18n/i18n";
 import { createEmptyWorkspace, openPane } from "../panes/state";
 
@@ -84,11 +83,6 @@ describe("shared components in zh-TW", () => {
   it("says the inspection is unavailable in Chinese", () => {
     inZhTw(<InspectionPanel inspection={null} />);
     expect(screen.getByRole("status")).toHaveTextContent("無法檢視。");
-  });
-
-  it("names the inspection sidebar in Chinese", () => {
-    inZhTw(<InspectionSidebar />);
-    expect(screen.getByRole("complementary", { name: "檢視" })).toBeInTheDocument();
   });
 
   it("names the pane tabs in Chinese", () => {

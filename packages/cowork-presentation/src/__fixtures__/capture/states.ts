@@ -47,8 +47,6 @@ export interface CaptureState {
   unbound?: true;
   /** Steps after the run has played, such as opening a panel. */
   then?: (driver: CaptureDriver) => Promise<void>;
-  /** Set while the current layout cannot draw this state yet: what the capture shows instead. */
-  stub?: string;
 }
 
 // ---- Events built from the fixture conversation ----------------------------

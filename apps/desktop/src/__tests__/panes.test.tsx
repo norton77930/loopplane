@@ -7,7 +7,6 @@ import {
   createEmptyWorkspace,
   openPane,
 } from "@loopplane/cowork-presentation";
-import { InspectionSidebar } from "@loopplane/cowork-presentation";
 
 describe("Desktop multi-pane shell (T049/T053)", () => {
   it("shows read-only banner when focused pane is not lease owner", () => {
@@ -29,31 +28,15 @@ describe("Desktop multi-pane shell (T049/T053)", () => {
         onFocusPane={() => undefined}
         onClosePane={() => undefined}
         onRequestInteractive={onRequestInteractive}
-        rightSidebar={
-          <InspectionSidebar
-            sessionId="s2"
-            title="B"
-            mode="read_only"
-            leaseOwner={false}
-          />
-        }
       >
         <div>body</div>
       </CoworkShell>,
     );
 
     expect(screen.getByRole("status").textContent).toMatch(/read-only/i);
-    // The sidebar reports the same fact in the same words as the banner rather
-    // than "Mode: read_only" / "Lease: not owner"; the raw values stay on hover.
-    const sidebar = screen.getByTestId("inspection-sidebar");
-    expect(sidebar.textContent).toContain("Read-only");
-    expect(sidebar.textContent).not.toContain("not owner");
-    expect(
-      screen.getByTitle("mode=read_only lease_owner=false"),
-    ).toBeInTheDocument();
-    // The banner and the sidebar now offer the same action in the same words.
+    // The banner offers the action to take over.
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Take over" })[0]!,
+      screen.getByRole("button", { name: "Take over" }),
     );
     expect(onRequestInteractive).toHaveBeenCalledWith("p2");
   });

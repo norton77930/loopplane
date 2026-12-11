@@ -11,7 +11,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ApprovalDock } from "../components/ApprovalDock";
 import { CoworkShell } from "../components/CoworkShell";
-import { InspectionSidebar } from "../components/InspectionSidebar";
 import { QuestionDock } from "../components/QuestionDock";
 import { RuntimeUnavailable } from "../components/RuntimeUnavailable";
 import * as focus from "../focus";
@@ -113,27 +112,6 @@ describe("focus helpers (T050 unit subset)", () => {
 
     expect(onFocusPane).toHaveBeenCalledWith("two");
     expect(document.activeElement).toBe(second);
-  });
-
-  it("closes the inspection sidebar on Escape and restores its opener", () => {
-    const opener = document.createElement("button");
-    document.body.append(opener);
-    opener.focus();
-    const onClose = vi.fn();
-
-    render(
-      <InspectionSidebar
-        onClose={onClose}
-        returnFocus={opener}
-      />,
-    );
-
-    const sidebar = screen.getByRole("complementary", { name: "Inspection" });
-    fireEvent.keyDown(sidebar, { key: "Escape" });
-
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(document.activeElement).toBe(opener);
-    opener.remove();
   });
 
   it("exports an Escape dismissal helper that restores the dialog opener", () => {

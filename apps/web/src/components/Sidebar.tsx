@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -31,7 +31,6 @@ interface Props {
   onSearch?: (query: string) => void;
   onBulkDelete?: (ids: string[]) => void;
   loading?: boolean;
-  footer?: ReactNode;
   /** How the conversation last looked here (its run state); unknown conversations show none. */
   stateOf?: (session: SessionSummary) => RunState | undefined;
 }
@@ -55,7 +54,6 @@ export function Sidebar({
   onSearch,
   onBulkDelete,
   loading,
-  footer,
   stateOf,
 }: Props) {
   const { t } = useTranslation();
@@ -228,7 +226,6 @@ export function Sidebar({
           </button>
         </div>
       )}
-      {footer ? <div className="sidebar-footer">{footer}</div> : null}
       {/* Portalled out of the panel: it may be an overlay with its own stacking, which would trap and clip a fixed backdrop. */}
       {pendingDelete
         ? createPortal(
