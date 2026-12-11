@@ -46,6 +46,21 @@ def _is_demo(model: object) -> bool:
     return type(model).__name__ == "DemoModel"
 
 
+def _reply(model: object) -> str:
+    """The text a model answers a turn with."""
+
+    import asyncio
+
+    from loopplane.model import ModelRequest, TextIncrement
+
+    async def collect() -> str:
+        stream = model.stream_turn(ModelRequest(context=[]))  # type: ignore[attr-defined]
+        increments = [increment async for increment in stream]
+        return "".join(i.text for i in increments if isinstance(i, TextIncrement))
+
+    return asyncio.run(collect())
+
+
 def _explode(model_id: str, api_key: str | None) -> object:
     """A builder that fails with the credential in its message."""
 
@@ -135,6 +150,45 @@ class TestSelectDesktopModel:
 
     def test_an_unusable_provider_configuration_falls_back_to_demo(self) -> None:
         assert _is_demo(select_desktop_model(_env("not-a-provider", "m", FAKE_KEY)))
+
+    @pytest.mark.parametrize(
+        "reference",
+        [
+            "no.such.module:thing",
+            "tests.cli_helpers:no_such_builder",
+            "tests.cli_helpers:build_raising_model",
+            "tests.cli_helpers:build_not_a_model",
+        ],
+    )
+    def test_an_unbuildable_builder_reference_says_so_instead_of_posing_as_unset(
+        self, reference: str
+    ) -> None:
+        # The renderer treats a `module:function` LOOPPLANE_MODEL as a provider
+        # from the environment (#56), so the reply must not read as "nothing is
+        # configured": it names the value and says it could not be used, and it
+        # never repeats what the builder raised.
+        unset = _reply(select_desktop_model({}))
+        reply = _reply(select_desktop_model({"LOOPPLANE_MODEL": reference}))
+
+        assert reply != unset
+        assert reference in reply
+        assert "could not" in reply
+        assert "sk-live" not in reply
+
+    def test_a_value_the_renderer_does_not_count_as_a_provider_stays_the_plain_demo(
+        self,
+    ) -> None:
+        unset = _reply(select_desktop_model({}))
+
+        for value in ("claude-sonnet-5", "", "  "):
+            assert _reply(select_desktop_model({"LOOPPLANE_MODEL": value})) == unset
+
+    def test_a_working_builder_reference_is_still_used(self) -> None:
+        model = select_desktop_model(
+            {"LOOPPLANE_MODEL": "tests.cli_helpers:build_fake_model"}
+        )
+
+        assert type(model).__name__ == "ScriptedModel"
 
     def test_the_packaged_smoke_scenario_outranks_a_configured_provider(self) -> None:
         env = _env("anthropic", "claude-x", FAKE_KEY)

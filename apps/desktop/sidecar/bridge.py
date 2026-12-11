@@ -954,16 +954,26 @@ def select_desktop_model(env: Mapping[str, str]) -> Any:
                 configured if configured is not None else DemoModel(_UNUSABLE_DEMO_TEXT)
             )
 
-        reference = env.get("LOOPPLANE_MODEL")
-        if not reference or ":" not in reference:
+        reference = (env.get("LOOPPLANE_MODEL") or "").strip()
+        if ":" not in reference:
             return DemoModel()
+        # The window counts a `module:function` value as a provider from the
+        # environment (#56), so a reference that cannot be built must not answer
+        # as if nothing were configured. Say which value failed; never what the
+        # builder raised, which may carry a credential.
+        unusable = DemoModel(
+            "LoopPlane demo model: LOOPPLANE_MODEL="
+            f"{reference!r} could not be used to build a model, so this is a "
+            "placeholder reply. Set it to an importable 'module:function' builder "
+            "that returns a model, or unset it."
+        )
         module_name, _, attr = reference.partition(":")
         try:
             builder = getattr(importlib.import_module(module_name), attr)
             model = builder()
         except Exception:
-            return DemoModel()
-        return model if isinstance(model, ModelBoundary) else DemoModel()
+            return unusable
+        return model if isinstance(model, ModelBoundary) else unusable
     if smoke_scenario not in _SMOKE_RESPONSES:
         raise ValueError("sidecar_smoke_scenario_invalid")
 
