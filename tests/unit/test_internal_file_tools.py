@@ -1097,11 +1097,13 @@ async def test_a_tree_walk_stops_when_the_run_is_cancelled_mid_walk(
         (tmp_path / f"f{index:03}.txt").write_text("hay", encoding="utf-8")
     context = _context(tmp_path)
     real_walk = internal_tools._walk_scope
-    walked: list[Path] = []
+    walked: list[object] = []
 
-    def walk_then_cancel(*args: Any, **kwargs: Any) -> Iterator[tuple[Path, Path]]:
+    def walk_then_cancel(
+        *args: Any, **kwargs: Any
+    ) -> Iterator[tuple[Path, Path] | None]:
         for item in real_walk(*args, **kwargs):
-            walked.append(item[1])
+            walked.append(item)
             if len(walked) == 5:
                 context.cancellation.set()  # Stop pressed while the walk goes on
             yield item
@@ -1128,3 +1130,41 @@ async def test_a_tree_walk_stops_when_the_run_is_cancelled_mid_walk(
 
 async def _discard(event: object) -> None:
     return None
+
+
+async def test_glob_walk_with_no_match_stops_on_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A glob that matches nothing yields no file, so only a yield per visited
+    # entry lets the cancel reach it.
+    for index in range(200):
+        (tmp_path / f"f{index:03}.txt").write_text("hay", encoding="utf-8")
+    context = _context(tmp_path)
+    seen: list[int] = []
+    real = internal_tools._GlobPattern.accepts
+
+    def accepts(self: Any, state: Any) -> bool:
+        seen.append(1)
+        if len(seen) == 5:
+            context.cancellation.set()
+        return real(self, state)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(internal_tools._GlobPattern, "accepts", accepts)
+    gateway = ToolGateway()
+    gateway.register_adapter(InternalToolAdapter())
+
+    (result,) = await gateway.execute_batch(
+        [
+            ToolCallRequest(
+                call_id="c1", tool_name="glob_files", input={"pattern": "**/*.md"}
+            )
+        ],
+        parallel=False,
+        context=context,
+        emitter=EventEmitter(
+            session_id="session-1", sequencer=EventSequencer(), sink=_discard
+        ),
+    )
+
+    assert len(seen) < 20
+    assert result.outcome == "failure"
