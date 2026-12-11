@@ -41,6 +41,7 @@ import {
   useConversationPanel,
   useRunNotes,
   type AuditEntry,
+  type ChatState,
   type PaneWorkspaceState,
   type PresentationAgentControls,
   type PresentationCapability,
@@ -180,6 +181,14 @@ const CAPABILITY_LABEL_KEYS: Record<string, string> = {
   cost: "capability.cost",
 };
 
+/** The ending of the run just closed is the person's own: they pressed Stop. */
+function markEndingByUser(chat: ChatState): ChatState {
+  const at = chat.entries.map((entry) => entry.kind).lastIndexOf("terminated");
+  const ending = chat.entries[at];
+  if (ending?.kind !== "terminated") return chat;
+  return { ...chat, entries: chat.entries.map((entry, index) => (index === at ? { ...ending, byUser: true as const } : entry)) };
+}
+
 export function stoppedText(
   reason: string,
   t: (key: string, values?: Record<string, string>) => string,
@@ -284,6 +293,8 @@ export function App({
   const mounted = useRef(true);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const runActive = useRef(false);
+  /** The person pressed Stop on the run now going; read when the run's "cancelled" ending arrives. */
+  const stopPressed = useRef(false);
   const newPaneSeq = useRef(0);
   /** Set when the folder in use is removed: no other folder is picked until the person selects or binds one (096 FR-011). */
   const keepNoFolder = useRef(false);
@@ -627,7 +638,14 @@ export function App({
   }
 
   const applyEvent = useCallback((event: RawEvent) => {
-    setState((current) => reduce(current, event));
+    // A run the person stopped ends with the runtime's own "cancelled"; the ending is theirs
+    // only when they pressed Stop, so a cancel the runtime made on its own is not claimed.
+    const byUser =
+      event.type === "run-terminated" &&
+      stopPressed.current &&
+      (event.payload as { reason?: string })?.reason === "cancelled";
+    setState((current) => (byUser ? markEndingByUser(reduce(current, event)) : reduce(current, event)));
+    if (event.type === "run-terminated") stopPressed.current = false;
     if (event.type === "approval-requested" || event.type === "question-asked") {
       setPhase("running");
       runActive.current = true;
@@ -691,6 +709,7 @@ export function App({
     setPaneWorkspace(claimed.state);
 
     setPhase("starting");
+    stopPressed.current = false;
     setOutcomeLabel(null);
     setRemovedFolderLabel(null);
     setState((current) => userPrompt(current, prompt));
@@ -820,6 +839,7 @@ export function App({
 
   function cancelRun() {
     if (!transport || !runActive.current) return;
+    stopPressed.current = true;
     setPhase("cancelling");
     // A step with no result is cancelled, whether or not its dialog was open.
     const unfinished = state.entries.flatMap((entry) =>

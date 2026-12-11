@@ -159,6 +159,58 @@ describe("App (desktop single-session composition, T031)", () => {
     release();
   });
 
+  describe("who stopped a cancelled run", () => {
+    function cancellable(cancelled: () => void = () => undefined) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const transport = {
+        run: async function* () {
+          yield { type: "assistant-output-increment", payload: { text: "partial", turn_index: 0 } } as RawEvent;
+          await gate;
+          yield { type: "run-terminated", payload: { reason: "cancelled", turns_taken: 1 } } as RawEvent;
+        },
+        answerApproval: () => undefined,
+        answerQuestion: () => undefined,
+        cancel: cancelled,
+        status: async () => ({ ready: true }),
+        dispose: async () => undefined,
+      } as unknown as SidecarTransport;
+      return { transport, release };
+    }
+
+    async function start(transport: SidecarTransport) {
+      render(<App transport={transport} />);
+      fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+      fireEvent.click(screen.getByText("Send"));
+      await screen.findByText("partial");
+    }
+
+    it("says the person stopped it when they pressed Stop", async () => {
+      const { transport, release } = cancellable();
+      await start(transport);
+
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      release();
+
+      const ending = await screen.findByTestId("run-ending");
+      expect(ending).toHaveTextContent("Stopped by you");
+      expect(ending).toHaveTextContent("You stopped this run.");
+    });
+
+    it("does not claim the person stopped a run they never pressed Stop on", async () => {
+      const { transport, release } = cancellable();
+      await start(transport);
+
+      release();
+
+      const ending = await screen.findByTestId("run-ending");
+      expect(ending).not.toHaveTextContent("You stopped this run.");
+      expect(ending).toHaveTextContent("stopped before it finished");
+    });
+  });
+
   it("keeps one-run permission selection as a draft until the local host accepts submit", async () => {
     const previousApi = window.loopplaneDesktop;
     const getAgentControls = vi.fn().mockResolvedValue({
