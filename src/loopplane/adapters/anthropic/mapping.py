@@ -37,15 +37,15 @@ def _int(value: object) -> int:
     return value if isinstance(value, int) else 0
 
 
-def _digest_text(block: SummaryMarkerBlock) -> str:
+def _digest_text(block: SummaryMarkerBlock, names: ToolNameMap) -> str:
     digest = block.digest
     head = f"[summary of {digest.turn_count} earlier turns]"
     if digest.tool_names:
-        head += " tools: " + ", ".join(digest.tool_names)
+        head += " tools: " + ", ".join(names.to_provider(n) for n in digest.tool_names)
     return "\n".join([head, *digest.excerpts])
 
 
-_SAFE_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+_SAFE_NAME = re.compile(r"[a-zA-Z0-9_-]{1,128}")
 _UNSAFE_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
 _MAX_NAME = 128
 _HASH_LEN = 8
@@ -68,7 +68,7 @@ class ToolNameMap:
         self._to_safe: dict[str, str] = {}
         self._to_internal: dict[str, str] = {}
         for name in unique:
-            if _SAFE_NAME.match(name):
+            if _SAFE_NAME.fullmatch(name):
                 self._assign(name, name)
         for name in unique:
             if name not in self._to_safe:
@@ -97,6 +97,28 @@ class ToolNameMap:
         """The internal name for a name the provider returned (unknown: unchanged)."""
         return self._to_internal.get(name, name)
 
+    def input_to_provider(self, value: Any) -> Any:
+        """Rewrite string values equal to an internal name that was renamed."""
+        return _rewrite(value, self._renamed_to_safe)
+
+    def input_to_internal(self, value: Any) -> Any:
+        """Reverse :meth:`input_to_provider` on a decoded ``tool_use`` input.
+
+        Tools such as ``spawn_subagent`` take tool names as input (``allowed_tools``);
+        the model repeats the wire name it saw, but the runtime matches internal names.
+        Only whole string values equal to a GENERATED wire name are rewritten, so
+        ordinary text and names that were already valid are never touched.
+        """
+        return _rewrite(value, self._renamed_to_internal)
+
+    @property
+    def _renamed_to_safe(self) -> dict[str, str]:
+        return {n: w for n, w in self._to_safe.items() if n != w}
+
+    @property
+    def _renamed_to_internal(self) -> dict[str, str]:
+        return {w: n for w, n in self._to_internal.items() if n != w}
+
     @classmethod
     def for_request(
         cls, tools: Iterable[ToolDescriptor], context: Iterable[Message]
@@ -104,12 +126,24 @@ class ToolNameMap:
         """Cover the listed tools plus every tool name already in the history."""
         names = [tool.name for tool in tools]
         for message in context:
-            names.extend(
-                block.tool_name
-                for block in message.blocks
-                if isinstance(block, ToolCallBlock)
-            )
+            for block in message.blocks:
+                if isinstance(block, ToolCallBlock):
+                    names.append(block.tool_name)
+                elif isinstance(block, SummaryMarkerBlock):
+                    names.extend(block.digest.tool_names)
         return cls(names)
+
+
+def _rewrite(value: Any, table: dict[str, str]) -> Any:
+    if not table:
+        return value
+    if isinstance(value, str):
+        return table.get(value, value)
+    if isinstance(value, list):
+        return [_rewrite(item, table) for item in value]
+    if isinstance(value, dict):
+        return {key: _rewrite(item, table) for key, item in value.items()}
+    return value
 
 
 _IDENTITY = ToolNameMap()
@@ -154,13 +188,13 @@ def _content(
                     "type": "tool_use",
                     "id": block.call_id,
                     "name": names.to_provider(block.tool_name),
-                    "input": block.input,
+                    "input": names.input_to_provider(block.input),
                 }
             )
         elif isinstance(block, ToolResultBlock):
             out.append(_tool_result(block))
         elif isinstance(block, SummaryMarkerBlock):
-            out.append({"type": "text", "text": _digest_text(block)})
+            out.append({"type": "text", "text": _digest_text(block, names)})
     return out
 
 
@@ -350,7 +384,7 @@ class AnthropicStreamDecoder:
             ToolCallRequest(
                 call_id=tool["id"],
                 tool_name=self._names.to_internal(tool["name"]),
-                input=parsed,
+                input=self._names.input_to_internal(parsed),
             )
         ]
 
