@@ -69,7 +69,7 @@ async function loadStates(vite) {
   });
   try {
     const mod = await server.ssrLoadModule("/src/__fixtures__/capture/states.ts");
-    return mod.CAPTURE_STATES.map(({ view, surfaces, stub }) => ({ view, surfaces, stub }));
+    return mod.CAPTURE_STATES.map(({ view, surfaces }) => ({ view, surfaces }));
   } finally {
     await server.close();
   }
@@ -229,7 +229,6 @@ async function main() {
       const server = await serveSurface(vite, surface, options.build);
       try {
         for (const state of wanted) {
-          if (state.stub) console.log(`note ${state.view}: ${state.stub}`);
           for (const width of options.widths) {
             for (const theme of options.themes) {
               for (const lang of options.langs) {
