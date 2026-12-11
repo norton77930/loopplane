@@ -15,6 +15,7 @@ from loopplane.adapters._model_errors import ModelProviderError, error_text
 from loopplane.adapters.anthropic.config import AnthropicConfig
 from loopplane.adapters.anthropic.mapping import (
     AnthropicStreamDecoder,
+    ToolNameMap,
     apply_prompt_caching,
     build_messages,
     build_tools,
@@ -56,8 +57,11 @@ class AnthropicModel:
         return self._config.accepts_media
 
     async def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
-        messages = build_messages(request.context)
-        tools = build_tools(request.tools)
+        # The API accepts only ^[a-zA-Z0-9_-]{1,128}$ tool names (an MCP tool is
+        # ``<server>:<tool>``); send a safe name and map tool_use names back (#39).
+        names = ToolNameMap.for_request(request.tools, request.context)
+        messages = build_messages(request.context, names)
+        tools = build_tools(request.tools, names)
         if self._config.prompt_caching:
             # Attach cache breakpoints to the stable prefix only (spec 040). When
             # disabled, messages/tools stay byte-identical to the pre-caching
@@ -79,7 +83,7 @@ class AnthropicModel:
         except Exception as exc:
             raise _translate_error(exc) from exc
 
-        decoder = AnthropicStreamDecoder()
+        decoder = AnthropicStreamDecoder(names)
         try:
             async for event in stream:
                 for increment in decoder.feed(event):
