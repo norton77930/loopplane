@@ -9,7 +9,7 @@
  * would give.
  */
 
-import type { DescribeToolRow, MessageListToolEntry } from "@loopplane/cowork-presentation";
+import type { DescribeToolRow, MessageListToolEntry, ToolRowContext } from "@loopplane/cowork-presentation";
 
 import { reasonId, translateReason } from "./reasons";
 
@@ -76,13 +76,15 @@ export function createToolRowDescriber(options: {
   cancelledCalls: ReadonlySet<string>;
 }): DescribeToolRow {
   const { t, locale, cancelledCalls } = options;
-  return (tool: MessageListToolEntry) => {
+  return (tool: MessageListToolEntry, context?: ToolRowContext) => {
     const outcome = toolOutcome({
       ...(tool.outcome ? { outcome: tool.outcome } : {}),
       ...(tool.outcome === "failure" && tool.result !== undefined ? { reason: tool.result } : {}),
       ...(tool.outOfScope ? { outOfScope: true } : {}),
       ...(tool.denied ? { denied: true } : {}),
-      ...(cancelledCalls.has(tool.callId) ? { cancelledHere: true } : {}),
+      // Stopped in this window, or the run ended `cancelled` with the step still open (as a reopened
+      // or remotely stopped conversation does): either way the stop cut it.
+      ...(cancelledCalls.has(tool.callId) || context?.cancelled ? { cancelledHere: true } : {}),
     });
     switch (outcome) {
       case "running":

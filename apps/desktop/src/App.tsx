@@ -22,7 +22,12 @@ import {
   focusPane,
   getFocusedPane,
   growTextarea,
-  InspectionSidebar,
+  IconRail,
+  ActivityColumn,
+  ApprovalDock,
+  QuestionDock,
+  InspectionFoot,
+  inspectionFootItems,
   resetTextareaHeight,
   RuntimeUnavailable,
   openPane,
@@ -30,8 +35,15 @@ import {
   releaseLease,
   setPaneDraft,
   shouldSubmitOnKey,
+  chatRunState,
+  endedStateOf,
+  useConversationNotes,
+  useConversationPanel,
+  useRunNotes,
   type AuditEntry,
+  type ChatState,
   type PaneWorkspaceState,
+  type RunState,
   type PresentationAgentControls,
   type PresentationCapability,
   type PresentationInspection,
@@ -45,9 +57,7 @@ import {
   createSkillSettingsService,
   createWorkspaceSettingsService,
 } from "./services/capability-services";
-import { ApprovalDialog } from "@web/components/ApprovalDialog";
 import { MessageList } from "@web/components/MessageList";
-import { QuestionDialog } from "@web/components/QuestionDialog";
 import {
   approvalDecided,
   errored,
@@ -66,33 +76,15 @@ import {
   ProviderSettings,
   type ProviderSettingsPort,
 } from "./components/ProviderSettings";
+import { RailPrefs } from "./components/RailPrefs";
 import { SessionSidebar } from "./components/SessionSidebar";
 import type { ProviderView } from "./global";
 import type {
-  ProjectView,
   SessionSummaryView,
   SidecarTransport,
   WorkspacePresence,
   WorkspaceView,
 } from "./sidecar";
-
-/**
- * Starter prompts for the empty state. Desktop has no attach control, so the
- * shared default — which offers to summarize an attachment — would be a chip for
- * something the user cannot do. What Desktop does have is a bound folder, so the
- * prompts differ by whether one is chosen.
- */
-const WORKSPACE_EXAMPLE_KEYS = [
-  "example.whatProject",
-  "example.recentFiles",
-  "example.listTools",
-] as const;
-
-const NO_WORKSPACE_EXAMPLE_KEYS = [
-  "example.whatHelp",
-  "example.listTools",
-  "example.whenEdit",
-] as const;
 
 /**
  * 083 Wave 6 (ADR 0017): the composer's slash-command hint. Must stay in sync
@@ -160,13 +152,11 @@ export function monthlyCostLineText(
   return t("cost.monthlyUnavailable");
 }
 
-/** One inspection detail line, kept as a key so it follows the language. */
-type InspectLine = { key: string; values?: Record<string, string> };
-
 /**
  * Run-end reasons the runtime's closed `TerminationReason` set can produce,
- * worded for the header. An unrecognised reason keeps the raw "Stopped: <reason>"
- * form so a new one is shown honestly rather than mislabelled.
+ * worded for the header. An unrecognised reason is worded generically ("Stopped"),
+ * never shown raw: a new reason is not mislabelled, and no internal value reaches
+ * the screen or a screen reader.
  */
 const STOPPED_REASON_KEYS: Record<string, string> = {
   "unrecoverable-error": "status.stopped.unrecoverable-error",
@@ -192,55 +182,46 @@ const CAPABILITY_LABEL_KEYS: Record<string, string> = {
   cost: "capability.cost",
 };
 
+/** The ending of the run just closed is the person's own: they pressed Stop. */
+function markEndingByUser(chat: ChatState): ChatState {
+  const at = chat.entries.map((entry) => entry.kind).lastIndexOf("terminated");
+  const ending = chat.entries[at];
+  if (ending?.kind !== "terminated") return chat;
+  return { ...chat, entries: chat.entries.map((entry, index) => (index === at ? { ...ending, byUser: true as const } : entry)) };
+}
+
 export function stoppedText(
   reason: string,
   t: (key: string, values?: Record<string, string>) => string,
 ): string {
   const key = STOPPED_REASON_KEYS[reason];
-  return key ? t(key) : t("status.stopped", { reason });
+  return key ? t(key) : t("status.stopped.unknown");
+}
+
+/** A finished run's ending, worded: a clean finish says so, anything else names its cause. */
+export function outcomeText(
+  reason: string | null,
+  t: (key: string, values?: Record<string, string>) => string,
+): string {
+  return !reason || reason === "natural-completion" || reason === "completed"
+    ? t("status.finished")
+    : stoppedText(reason, t);
 }
 
 /**
- * The workspace tools that ask before each call (095, ADR 0023 D2), and the
- * input fields the approval dialog lists for each, in reading order: the file,
- * then the change. The answer to these is never remembered, so the dialog
- * offers allow and deny only.
+ * Which ending the status chip shows. A reason this window has no words for reads "Stopped"
+ * (see `stoppedText`), so it is coloured as stopped too, not as failed.
  */
-const WORKSPACE_APPROVAL_FIELDS: Record<string, ReadonlyArray<[field: string, labelKey: string]>> = {
-  write_file: [
-    ["path", "approval.field.file"],
-    ["content", "approval.field.content"],
-  ],
-  edit_file: [
-    ["path", "approval.field.file"],
-    ["old_string", "approval.field.oldText"],
-    ["new_string", "approval.field.newText"],
-  ],
-};
-
-function workspaceApprovalFields(toolName: string) {
-  return Object.prototype.hasOwnProperty.call(WORKSPACE_APPROVAL_FIELDS, toolName)
-    ? WORKSPACE_APPROVAL_FIELDS[toolName]
-    : undefined;
+function outcomeEnding(reason: string | null): RunState {
+  if (!reason || reason === "natural-completion" || reason === "completed") return "completed";
+  return reason in STOPPED_REASON_KEYS ? endedStateOf(reason) : "stopped";
 }
 
 /**
- * What the approval dialog lists for a pending call. For a workspace tool whose
- * input carries the expected fields, they come labelled and in reading order;
- * anything else is passed through as the shared state holds it. The shared
- * dialog bounds each value and states how many characters it left out.
+ * The workspace tools that ask before each call (095, ADR 0023 D5). The answer to these
+ * is never remembered, so the approval offers allow and deny only.
  */
-export function approvalDialogInput(
-  toolName: string,
-  input: unknown,
-  t: (key: string) => string,
-): unknown {
-  const fields = workspaceApprovalFields(toolName);
-  if (!fields || typeof input !== "object" || input === null || Array.isArray(input)) return input;
-  const record = input as Record<string, unknown>;
-  if (!fields.every(([field]) => typeof record[field] === "string")) return input;
-  return Object.fromEntries(fields.map(([field, labelKey]) => [t(labelKey), record[field]]));
-}
+const WORKSPACE_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file"]);
 
 export type DesktopShellPhase =
   | "ready"
@@ -269,8 +250,9 @@ export function App({
     transport ? initialPhase : "unavailable",
   );
   const [outcomeLabel, setOutcomeLabel] = useState<string | null>(null);
+  // Why a request to take over a pane was refused; shown at the foot of the activity column.
+  const [paneNotice, setPaneNotice] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummaryView[]>([]);
-  const [projects, setProjects] = useState<ProjectView[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
     resumeSessionId,
@@ -284,13 +266,19 @@ export function App({
   >(() => new Set());
   /** Stored label of the folder just removed, for the notice above the composer (096). */
   const [removedFolderLabel, setRemovedFolderLabel] = useState<string | null>(null);
+  const conversationPanel = useConversationPanel();
+  const conversationNotes = useConversationNotes();
+  // What the open conversation's run is doing; the list shows it beside the title, and the
+  // device remembers how the run ended for the list to show once another one is open.
+  const runState = chatRunState(state);
+  useRunNotes(conversationNotes, activeSessionId, runState, {
+    folder: workspaces.find((workspace) => workspace.id === selectedWorkspaceId)?.label ?? null,
+  });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [paneWorkspace, setPaneWorkspace] = useState<PaneWorkspaceState>(() =>
     createEmptyWorkspace(),
   );
   const [ownerClosePaneId, setOwnerClosePaneId] = useState<string | null>(null);
-  // Keys and values, not rendered text, so a language switch re-renders them.
-  const [inspectLines, setInspectLines] = useState<InspectLine[]>([]);
   const [inspection, setInspection] = useState<PresentationInspection | null>(null);
   const [agentControls, setAgentControls] = useState<PresentationAgentControls | null>(null);
   const [capabilities, setCapabilities] = useState<PresentationCapability[] | null>(null);
@@ -315,6 +303,8 @@ export function App({
   const mounted = useRef(true);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const runActive = useRef(false);
+  /** The person pressed Stop on the run now going; read when the run's "cancelled" ending arrives. */
+  const stopPressed = useRef(false);
   const newPaneSeq = useRef(0);
   /** Set when the folder in use is removed: no other folder is picked until the person selects or binds one (096 FR-011). */
   const keepNoFolder = useRef(false);
@@ -332,14 +322,12 @@ export function App({
   const refreshLists = useCallback(async () => {
     if (!transport) return;
     try {
-      const [s, p, w] = await Promise.all([
+      const [s, w] = await Promise.all([
         transport.listSessions(),
-        transport.listProjects(),
         transport.listWorkspaces(),
       ]);
       if (!mounted.current) return;
       setSessions(s);
-      setProjects(p);
       setWorkspaces(w);
       const available = w.find((x) => x.availability === "available");
       if (available && !keepNoFolder.current) {
@@ -555,7 +543,6 @@ export function App({
   useEffect(() => {
     const host = presentationHost.current;
     if (!host || !activeSessionId) {
-      setInspectLines([]);
       setInspection(null);
       setAgentControls(null);
       setCapabilities(null);
@@ -573,23 +560,11 @@ export function App({
         setInspection(insp);
         setAgentControls(ac);
         setCapabilities(caps);
-        const lines: InspectLine[] = [];
-        lines.push({ key: "inspect.tools", values: { n: String(insp.tools.length) } });
-        lines.push({ key: "inspect.skills", values: { n: String(insp.skills.length) } });
-        lines.push({ key: "inspect.budgetPricing", values: { value: ac.budget.pricing } });
-        if (ac.defaultMode) {
-          lines.push({ key: "inspect.defaultMode", values: { value: ac.defaultMode } });
-        }
-        if (insp.unavailable || ac.unavailable) {
-          lines.push({ key: "inspect.partial" });
-        }
-        setInspectLines(lines);
       } catch {
         if (!cancelled && mounted.current) {
           setInspection(null);
           setAgentControls(null);
           setCapabilities(null);
-          setInspectLines([{ key: "inspect.unavailable" }]);
         }
       }
     })();
@@ -628,6 +603,11 @@ export function App({
       cancelled = true;
     };
   }, [activeSessionId, outcomeLabel]);
+
+  // A refused take-over is news until the run ends or another pane is looked at.
+  useEffect(() => {
+    setPaneNotice(null);
+  }, [phase, focusedPane?.paneId]);
 
   useEffect(() => {
     const host = presentationHost.current;
@@ -668,7 +648,14 @@ export function App({
   }
 
   const applyEvent = useCallback((event: RawEvent) => {
-    setState((current) => reduce(current, event));
+    // A run the person stopped ends with the runtime's own "cancelled"; the ending is theirs
+    // only when they pressed Stop, so a cancel the runtime made on its own is not claimed.
+    const byUser =
+      event.type === "run-terminated" &&
+      stopPressed.current &&
+      (event.payload as { reason?: string })?.reason === "cancelled";
+    setState((current) => (byUser ? markEndingByUser(reduce(current, event)) : reduce(current, event)));
+    if (event.type === "run-terminated") stopPressed.current = false;
     if (event.type === "approval-requested" || event.type === "question-asked") {
       setPhase("running");
       runActive.current = true;
@@ -732,6 +719,7 @@ export function App({
     setPaneWorkspace(claimed.state);
 
     setPhase("starting");
+    stopPressed.current = false;
     setOutcomeLabel(null);
     setRemovedFolderLabel(null);
     setState((current) => userPrompt(current, prompt));
@@ -762,6 +750,11 @@ export function App({
           : { permissionMode: permissionModeDraft }),
       })) {
         if (!mounted.current) break;
+        // The run's conversation exists from its first event: the list marks it as open
+        // while it runs, not only once the run has ended.
+        if (seen.lastEvent === null && transport.activeSessionId) {
+          setActiveSessionId(transport.activeSessionId);
+        }
         seen.lastEvent = event;
         if (
           event.type === "tool-call-completed" &&
@@ -856,6 +849,7 @@ export function App({
 
   function cancelRun() {
     if (!transport || !runActive.current) return;
+    stopPressed.current = true;
     setPhase("cancelling");
     // A step with no result is cancelled, whether or not its dialog was open.
     const unfinished = state.entries.flatMap((entry) =>
@@ -871,6 +865,39 @@ export function App({
     }));
     transport.cancel();
   }
+
+  // What waits for the person sits at the top of the activity column; while settings is open
+  // and the column is not drawn, the shell shows it above the settings screen instead.
+  const waitingBlock = pendingApproval ? (
+    <ApprovalDock
+      toolName={pendingApproval.toolName}
+      input={pendingApproval.inputSummary}
+      offerSessionScope={!WORKSPACE_APPROVAL_TOOLS.has(pendingApproval.toolName)}
+      // Enter on a freshly docked approval must not approve a file write.
+      initialFocus="deny"
+      // The run's own stop lives in the block too (FR-015). It is not a Deny.
+      onStopRun={cancelRun}
+      onDecide={(decision) => {
+        transport?.answerApproval(pendingApproval.requestId, decision.allow);
+        // Clears the prompt and, on deny, marks the call's row as refused
+        // by the person: the runtime reports a denial as a plain failure.
+        setState((current) => approvalDecided(current, decision, pendingApproval.callId));
+      }}
+    />
+  ) : pendingQuestion ? (
+    <QuestionDock
+      prompt={pendingQuestion.prompt}
+      options={pendingQuestion.options}
+      // The question event does not say, and the desktop answers with one (096 FR-021).
+      multiple={false}
+      onStopRun={cancelRun}
+      onAnswer={(answers) => {
+        transport?.answerQuestion(pendingQuestion.requestId, answers);
+        setState((current) => ({ ...current, pendingQuestion: undefined }));
+      }}
+      onClose={() => setState((current) => ({ ...current, pendingQuestion: undefined }))}
+    />
+  ) : null;
 
   async function selectSession(sessionId: string) {
     if (!transport || runActive.current) return;
@@ -904,6 +931,12 @@ export function App({
     phase === "cancelling" ||
     phase === "starting";
 
+  /** Which ending the status chip's dot shows once a run is over; the words beside it say it too. */
+  const endingKind =
+    phase === "outcome"
+      ? outcomeEnding(outcomeLabel)
+      : undefined;
+
   const statusText = (() => {
     switch (phase) {
       case "unavailable":
@@ -918,7 +951,7 @@ export function App({
         return t("status.cancelling");
       case "outcome":
         return outcomeLabel
-          ? t("status.outcome", { reason: outcomeLabel })
+          ? t("status.outcome", { reason: outcomeText(outcomeLabel, t) })
           : t("status.runFinished");
       case "error":
         return t("runtime.retry");
@@ -945,10 +978,41 @@ export function App({
       (await window.loopplaneDesktop?.providers?.catalog()) ?? [],
   };
 
+  const rail = (
+    <IconRail
+      onNewConversation={() => {
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void newSession();
+      }}
+      newConversationCurrent={!showSettings && !showBackupRestore && activeSessionId === null}
+      onToggleConversations={() => {
+        // Settings has no conversation panel; the list button leaves it for the list.
+        if (showSettings) {
+          setShowSettings(false);
+          conversationPanel.setOpen(true);
+        } else {
+          conversationPanel.toggle();
+        }
+      }}
+      conversationsOpen={conversationPanel.open && !showSettings}
+      onOpenSettings={() => {
+        setShowBackupRestore(false);
+        setShowSettings((open) => !open);
+        conversationPanel.dismissIfOverlay();
+      }}
+      settingsOpen={showSettings}
+    >
+      <RailPrefs />
+    </IconRail>
+  );
+
   const leftSidebar = (
     <SessionSidebar
       sessions={sessions}
-      projects={projects}
+      notes={conversationNotes.notes}
+      activeRunState={runState}
       // A folder found unusable shows the existing "Folder missing" state
       // instead of the stale "Ready" the list still reports.
       workspaces={workspaces.map((workspace) =>
@@ -959,21 +1023,24 @@ export function App({
       activeSessionId={activeSessionId}
       selectedWorkspaceId={selectedWorkspaceId}
       busy={blocked}
-      onSelectSession={(id) => void selectSession(id)}
-      onNewSession={() => void newSession()}
+      onSelectSession={(id) => {
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void selectSession(id);
+      }}
+      onNewSession={() => {
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void newSession();
+      }}
       onToggleStar={(id, starred) => {
         void transport?.setSessionStarred(id, starred).then(refreshLists);
       }}
       onDeleteSession={(id) => setConfirmDeleteId(id)}
       onForkSession={(id) => {
         void transport?.forkSession(id, true, 0).then(refreshLists);
-      }}
-      onCreateProject={() => {
-        const label = window.prompt(t("sidebar.projectPrompt"));
-        if (label) void transport?.createProject(label).then(refreshLists);
-      }}
-      onRemoveProject={(id) => {
-        void transport?.removeProject(id).then(refreshLists);
       }}
       onBindWorkspace={() => void bindFolder()}
       onRelinkWorkspace={(id) => {
@@ -985,10 +1052,6 @@ export function App({
         setSelectedWorkspaceId(id);
       }}
       onRemove={(id) => void removeFolder(id)}
-      onOpenSettings={() => {
-        setShowBackupRestore(false);
-        setShowSettings(true);
-      }}
       onOpenBackup={() => {
         setShowSettings(false);
         setShowBackupRestore(true);
@@ -1010,6 +1073,17 @@ export function App({
       const key = CAPABILITY_LABEL_KEYS[capability.id];
       return key ? { ...capability, label: t(key) } : capability;
     }) ?? null;
+  const footItems = inspectionFootItems({
+    t,
+    model: providerView?.modelId,
+    cost: sessionCost,
+    monthly: monthlyCost,
+    folder: boundWorkspace ? workspaceDisplayName(boundWorkspace.label, t).full : null,
+    inspection,
+    agentControls,
+    capabilities: displayCapabilities,
+  });
+  const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
 
   /** The header shows this; `statusText` stays the accessible name (see C1). */
   const shortStatusText = (() => {
@@ -1026,12 +1100,10 @@ export function App({
       case "error":
         return t("status.disconnected");
       case "outcome":
-        // A clean finish needs no label. Any other terminal reason is something
-        // the user should see, so it stays visible rather than being smoothed
-        // into "Finished"; the exact reason also remains in Inspection.
-        return !outcomeLabel || outcomeLabel === "natural-completion"
-          ? t("status.finished")
-          : stoppedText(outcomeLabel, t);
+        // A clean finish says "Finished". Any other terminal reason stays visible
+        // in words rather than being smoothed into "Finished"; the exact reason
+        // also remains in Inspection.
+        return outcomeText(outcomeLabel, t);
       default:
         return t("status.ready");
     }
@@ -1074,8 +1146,6 @@ export function App({
         : null,
     [governanceBridge],
   );
-
-  const monthlyLine = monthlyCostLineText(monthlyCost, t);
 
   /** The prompt a "regenerate" would resend; null when there is nothing to. */
   const lastUserPrompt =
@@ -1130,6 +1200,18 @@ export function App({
     transport?.clearDraft?.();
   }
 
+  // A new conversation with no folder says so under its one line; otherwise the same
+  // notice sits above the composer, where it has always been.
+  const emptyStage = state.entries.length === 0 && phase !== "running" && phase !== "starting";
+  const noFolderLine = boundWorkspace ? null : (
+    <div className="no-folder-line" role="status" data-testid="no-folder-line">
+      <span>{t("composer.toolsOff")}</span>
+      <button type="button" onClick={() => void bindFolder()}>
+        {t("composer.bindFolder")}
+      </button>
+    </div>
+  );
+
   const mainBody = (
       <main className="app">
         <header className="desktop-topbar">
@@ -1137,12 +1219,18 @@ export function App({
               window title; repeating it here spends the most prominent line in
               the pane on something that never changes. */}
           <h1>{activeSessionTitle}</h1>
+          {boundWorkspace ? (
+            <span className="folder-label">
+              <WorkspaceName label={boundWorkspace.label} />
+            </span>
+          ) : null}
           <div
             className="runtime-status"
             role="group"
             aria-label="LoopPlane smoke runtime status"
             aria-live="polite"
             data-testid="runtime-status"
+            data-ending={endingKind}
           >
             {/* `aria-label` carries the exact phase sentence, which is also what
                 the packaged smoke reads: `Wait-RuntimeUsable` matches /usable/
@@ -1214,6 +1302,7 @@ export function App({
                     void transport
                       ?.deleteSession(confirmDeleteId, true)
                       .then(async () => {
+                        conversationNotes.forget(confirmDeleteId);
                         if (activeSessionId === confirmDeleteId) {
                           await newSession();
                         }
@@ -1251,10 +1340,10 @@ export function App({
         )}
         <MessageList
           entries={state.entries}
-          showScopeRefusals
-          describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
+          streaming={runState === "streaming"}
+          waitingCall={pendingApproval?.callId}
           loading={phase === "running" || phase === "starting"}
-          examples={(boundWorkspace ? WORKSPACE_EXAMPLE_KEYS : NO_WORKSPACE_EXAMPLE_KEYS).map((key) => t(key))}
+          emptyNotice={emptyStage ? noFolderLine : null}
           emptyHint={
             boundWorkspace
               ? t("empty.hintFolder", {
@@ -1262,11 +1351,6 @@ export function App({
                 })
               : t("empty.hintNoFolder")
           }
-          onExample={(prompt) => {
-            setInput(prompt);
-            promptRef.current?.focus();
-            growTextarea(promptRef.current);
-          }}
           // The shared list has supported these since it was extracted; Desktop
           // simply never passed them, so the controls were hidden.
           onFork={
@@ -1281,60 +1365,6 @@ export function App({
           onRegenerate={lastUserPrompt && !blocked ? regenerate : undefined}
           canRegenerate={Boolean(lastUserPrompt) && !blocked}
         />
-        {pendingApproval && (
-          <ApprovalDialog
-            toolName={pendingApproval.toolName}
-            input={approvalDialogInput(
-              pendingApproval.toolName,
-              pendingApproval.inputSummary,
-              t,
-            )}
-            offerSessionScope={
-              workspaceApprovalFields(pendingApproval.toolName) === undefined
-            }
-            // Enter on a freshly opened dialog must not approve a file write.
-            initialFocus="deny"
-            // The dialog's backdrop covers the composer's Cancel, so the run's
-            // own stop lives in the dialog too (FR-015). It is not a Deny.
-            onStopRun={cancelRun}
-            // Tab stays inside the open dialog (096 FR-022).
-            trapFocus
-            onDecide={(decision) => {
-              transport?.answerApproval(
-                pendingApproval.requestId,
-                decision.allow,
-              );
-              // Clears the prompt and, on deny, marks the call's row as refused
-              // by the person: the runtime reports a denial as a plain failure.
-              setState((current) =>
-                approvalDecided(current, decision, pendingApproval.callId),
-              );
-            }}
-          />
-        )}
-        {pendingQuestion && (
-          <QuestionDialog
-            prompt={pendingQuestion.prompt}
-            options={pendingQuestion.options}
-            // The question event does not say, and the desktop answers with one (096 FR-021).
-            multiple={false}
-            trapFocus
-            onStopRun={cancelRun}
-            onAnswer={(answers) => {
-              transport?.answerQuestion(pendingQuestion.requestId, answers);
-              setState((current) => ({
-                ...current,
-                pendingQuestion: undefined,
-              }));
-            }}
-            onClose={() =>
-              setState((current) => ({
-                ...current,
-                pendingQuestion: undefined,
-              }))
-            }
-          />
-        )}
         {removedFolderLabel !== null && (
           <div className="no-folder-line" role="status" data-testid="folder-removed-notice">
             <span>
@@ -1344,14 +1374,7 @@ export function App({
             </span>
           </div>
         )}
-        {!boundWorkspace && (
-          <div className="no-folder-line" role="status" data-testid="no-folder-line">
-            <span>{t("composer.toolsOff")}</span>
-            <button type="button" onClick={() => void bindFolder()}>
-              {t("composer.bindFolder")}
-            </button>
-          </div>
-        )}
+        {emptyStage ? null : noFolderLine}
         {boundWorkspace && unusableWorkspaceIds.has(boundWorkspace.id) && (
           <div
             className="no-folder-line"
@@ -1410,24 +1433,25 @@ export function App({
               submitPrompt();
             }}
           />
-          <button
-            type="submit"
-            aria-label="LoopPlane smoke submit"
-            disabled={blocked || !transport}
-          >
-            {t("composer.send")}
-          </button>
-          <button
-            type="button"
-            aria-label="cancel run"
-            disabled={
-              !transport ||
-              (phase !== "running" && phase !== "starting")
-            }
-            onClick={() => cancelRun()}
-          >
-            {t("composer.cancel")}
-          </button>
+          {phase === "running" || phase === "starting" ? (
+            // Stop takes the place of Send while a run is going.
+            <button
+              type="button"
+              className="composer-stop"
+              disabled={!transport}
+              onClick={() => cancelRun()}
+            >
+              {t("composer.stop")}
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label="LoopPlane smoke submit"
+              disabled={blocked || !transport}
+            >
+              {t("composer.send")}
+            </button>
+          )}
         </form>
       </main>
   );
@@ -1474,56 +1498,31 @@ export function App({
       )}
       <CoworkShell
         workspace={paneWorkspace}
+        rail={rail}
         leftSidebar={leftSidebar}
+        leftSidebarOpen={conversationPanel.open}
+        leftSidebarOverlay={conversationPanel.overlay}
+        bare={showSettings}
+        attention={waitingBlock !== null}
+        waiting={waitingBlock}
+        onDismissLeftSidebar={() => conversationPanel.setOpen(false)}
         rightSidebar={
-          <InspectionSidebar
-            sessionId={focusedPane?.sessionId ?? activeSessionId}
-            title={focusedPane?.title}
-            mode={focusedPane?.mode ?? "read_only"}
-            leaseOwner={Boolean(focusedPane?.leaseOwner)}
-            otherPaneHoldsLease={Boolean(
-              paneWorkspace.leaseOwnerPaneId &&
-                paneWorkspace.leaseOwnerPaneId !== focusedPane?.paneId,
-            )}
-            onRequestInteractive={
-              focusedPane
-                ? () => {
-                    setPaneWorkspace((ws) => {
-                      const result = claimForPane(ws, focusedPane.paneId);
-                      if (!result.ok) {
-                        setOutcomeLabel(
-                          t("pane.busy", { pane: result.ownerPaneId ?? "?" }),
-                        );
-                        return ws;
-                      }
-                      return result.state;
-                    });
-                  }
-                : undefined
-            }
-            inspection={
-              inspection && sessionCost
-                ? {
-                    ...inspection,
-                    cost: {
-                      status:
-                        sessionCost.status === "available"
-                          ? "unknown"
-                          : sessionCost.status,
-                    },
-                  }
-                : inspection
-            }
-            agentControls={agentControls}
-            capabilities={displayCapabilities}
-            lines={[
-              ...(outcomeLabel
-                ? [t("inspect.lastOutcome", { value: outcomeLabel })]
-                : []),
-              ...inspectLines.map((line) => t(line.key, line.values)),
-              ...(monthlyLine ? [monthlyLine] : []),
-            ]}
+          <ActivityColumn
+            chat={state}
+            top={waitingBlock}
+            model={providerView?.modelId}
+            showScopeRefusals
+            describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
+            onRetry={regenerate}
+            onFollowUp={() => promptRef.current?.focus()}
+          >
+          <InspectionFoot
+            model={providerView?.modelId}
+            cost={footCost}
+            items={footItems}
+            note={paneNotice}
           />
+          </ActivityColumn>
         }
         onFocusPane={(paneId) => {
           setPaneWorkspace((ws) => focusPane(ws, paneId));
@@ -1538,9 +1537,7 @@ export function App({
           setPaneWorkspace((ws) => {
             const result = claimForPane(ws, paneId);
             if (!result.ok) {
-              setOutcomeLabel(
-                t("pane.busy", { pane: result.ownerPaneId ?? "?" }),
-              );
+              setPaneNotice(t("pane.busy", { pane: result.ownerPaneId ?? "?" }));
               return ws;
             }
             return result.state;
@@ -1574,6 +1571,7 @@ export function App({
             ]}
             initialTabId={settingsTabId}
             capabilities={displayCapabilities}
+            capabilitiesTabId="capabilities"
             onCapabilityAction={invokeCapabilityAction}
             onBack={() => setShowSettings(false)}
             renderTab={(tab) =>

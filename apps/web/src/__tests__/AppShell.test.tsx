@@ -1,160 +1,87 @@
-import { useRef, useState } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { AppShell } from "../components/AppShell";
 
-describe("AppShell responsive state", () => {
-  beforeEach(() => {
-    window.matchMedia = vi.fn().mockReturnValue({
-      matches: true,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }) as unknown as typeof window.matchMedia;
-  });
+const slots = {
+  rail: <nav aria-label="Rail">Rail</nav>,
+  sidebar: <div>Conversations list</div>,
+  header: <header>Header</header>,
+  composer: <div>Composer</div>,
+};
 
-  it("exposes collapsed and mobile navigation state without owning application data", () => {
-    const onDismissSidebar = vi.fn();
+describe("AppShell frame state", () => {
+  it("docks the conversation panel beside the conversation", () => {
     const { container } = render(
-      <AppShell
-        sidebar={<div>Sessions</div>}
-        header={<header>Header</header>}
-        composer={<div>Composer</div>}
-        sidebarCollapsed
-        mobileSidebarOpen
-        onDismissSidebar={onDismissSidebar}
-      >
+      <AppShell {...slots}>
         <main>Messages</main>
       </AppShell>,
     );
 
     const shell = container.querySelector(".shell");
-    expect(shell).toHaveAttribute("data-sidebar-collapsed", "true");
-    expect(shell).toHaveAttribute("data-mobile-sidebar-open", "true");
-    expect(screen.getByRole("dialog", { name: "Session navigation" }))
-      .toHaveAttribute("aria-modal", "true");
-
-    fireEvent.click(screen.getByRole("button", { name: "Close session navigation" }));
-    expect(onDismissSidebar).toHaveBeenCalledOnce();
+    expect(shell).toHaveAttribute("data-panel-open", "true");
+    expect(shell).toHaveAttribute("data-panel-overlay", "false");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeVisible();
   });
 
-  it("provides accessible dismissal controls for an overlay inspection panel", () => {
-    const onDismissPanel = vi.fn();
+  it("opens the panel as a modal overlay that dismisses by button and by Escape", () => {
+    const onDismissSidebar = vi.fn();
     render(
-      <AppShell
-        sidebar={<div>Sessions</div>}
-        header={<header>Header</header>}
-        composer={<div>Composer</div>}
-        panel={<aside>Inspection details</aside>}
-        onDismissPanel={onDismissPanel}
-      >
+      <AppShell {...slots} sidebarOverlay sidebarOpen onDismissSidebar={onDismissSidebar}>
         <main>Messages</main>
       </AppShell>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Close inspection panel" }));
-    expect(onDismissPanel).toHaveBeenCalledOnce();
-  });
-
-  it("closes an overlay panel on Escape and restores focus to its opener", () => {
-    function Harness() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <button type="button" onClick={() => setOpen(true)}>Open inspection</button>
-          <AppShell
-            sidebar={<div>Sessions</div>}
-            header={<header>Header</header>}
-            composer={<div>Composer</div>}
-            panel={open ? <aside>Inspection details</aside> : undefined}
-            onDismissPanel={() => setOpen(false)}
-          >
-            <main>Messages</main>
-          </AppShell>
-        </>
-      );
-    }
-
-    render(<Harness />);
-    const opener = screen.getByRole("button", { name: "Open inspection" });
-    opener.focus();
-    fireEvent.click(opener);
-
-    const dialog = screen.getByRole("dialog", { name: "Inspection panel" });
+    const dialog = screen.getByRole("dialog", { name: "Conversations" });
     expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Close inspection panel" }),
-    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Close conversations" }));
+    expect(onDismissSidebar).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(dialog, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Inspection panel" })).toBeNull();
-    expect(document.activeElement).toBe(opener);
+    expect(onDismissSidebar).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a stable focus return target across inspection mode changes", () => {
-    let matches = false;
-    const listeners = new Set<() => void>();
-    window.matchMedia = vi.fn().mockReturnValue({
-      get matches() {
-        return matches;
-      },
-      addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
-      removeEventListener: (_event: string, listener: () => void) => listeners.delete(listener),
-    }) as unknown as typeof window.matchMedia;
-
-    function Harness() {
-      const [open, setOpen] = useState(true);
-      const openerRef = useRef<HTMLButtonElement>(null);
-      return (
-        <>
-          <button ref={openerRef} type="button" onClick={() => setOpen(true)}>
-            Open inspection
-          </button>
-          <AppShell
-            sidebar={<div>Sessions</div>}
-            header={<header>Header</header>}
-            composer={<div>Composer</div>}
-            panel={open ? <aside><button type="button">Panel action</button></aside> : undefined}
-            onDismissPanel={() => setOpen(false)}
-            panelReturnFocusRef={openerRef}
-          >
-            <main>Messages</main>
-          </AppShell>
-        </>
-      );
-    }
-
-    render(<Harness />);
-    const panelAction = screen.getByRole("button", { name: "Panel action" });
-    panelAction.focus();
-
-    act(() => {
-      matches = true;
-      listeners.forEach((listener) => listener());
-    });
-    expect(screen.getByRole("dialog", { name: "Inspection panel" })).toBeInTheDocument();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Close inspection panel" }),
+  it("hides a closed panel and draws no backdrop for it", () => {
+    render(
+      <AppShell {...slots} sidebarOverlay sidebarOpen={false}>
+        <main>Messages</main>
+      </AppShell>,
     );
 
-    act(() => {
-      matches = false;
-      listeners.forEach((listener) => listener());
-    });
-    expect(screen.queryByRole("dialog", { name: "Inspection panel" })).toBeNull();
-    expect(document.activeElement).not.toBe(
-      screen.getByRole("button", { name: "Open inspection" }),
+    expect(screen.queryByRole("button", { name: "Close conversations" })).toBeNull();
+    expect(screen.queryByText("Conversations list")).not.toBeVisible();
+  });
+
+  it("folds the activity column into a toggle that opens it without a dialog", () => {
+    const { container } = render(
+      <AppShell {...slots} panel={<p>Activity content</p>}>
+        <main>Messages</main>
+      </AppShell>,
     );
 
-    act(() => {
-      matches = true;
-      listeners.forEach((listener) => listener());
-    });
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Inspection panel" }), {
-      key: "Escape",
-    });
-    expect(screen.queryByRole("dialog", { name: "Inspection panel" })).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Open inspection" }),
+    const toggle = screen.getByRole("button", { name: "Activity" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(container.querySelector(".shell")).toHaveAttribute("data-activity-open", "false");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelector(".shell")).toHaveAttribute("data-activity-open", "true");
+    expect(screen.getByRole("complementary", { name: "Activity" })).toContainElement(
+      screen.getByText("Activity content"),
     );
+    expect(toggle).toHaveAttribute("aria-controls", screen.getByRole("complementary", { name: "Activity" }).id);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("draws no activity toggle on a screen without an activity column", () => {
+    render(
+      <AppShell {...slots}>
+        <main>Messages</main>
+      </AppShell>,
+    );
+
+    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Activity" })).toBeNull();
   });
 });

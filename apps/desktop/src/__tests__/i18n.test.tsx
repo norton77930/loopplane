@@ -2,12 +2,13 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { useTranslation as useSharedTranslation } from "@loopplane/cowork-presentation";
+import { IconRail, useTranslation as useSharedTranslation } from "@loopplane/cowork-presentation";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { RailPrefs } from "../components/RailPrefs";
 import { SessionSidebar } from "../components/SessionSidebar";
-import { DesktopI18nProvider, useTranslation } from "../i18n";
+import { DesktopI18nProvider, __messages, useTranslation } from "../i18n";
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -72,9 +73,16 @@ function unresolved(keys: string[], own: boolean, locale: string): string[] {
 function sidebar() {
   return render(
     <DesktopI18nProvider>
+      <IconRail
+        onNewConversation={() => undefined}
+        onToggleConversations={() => undefined}
+        conversationsOpen
+        onOpenSettings={() => undefined}
+      >
+        <RailPrefs />
+      </IconRail>
       <SessionSidebar
         sessions={[{ session_id: "s1", title: "Fix the CI failure" }]}
-        projects={[{ id: "p1", label: "Alpha", session_ids: [] }]}
         workspaces={[
           { id: "w1", label: "loopplane", availability: "relink_required", actions: [] },
         ]}
@@ -84,12 +92,10 @@ function sidebar() {
         onToggleStar={() => undefined}
         onDeleteSession={() => undefined}
         onForkSession={() => undefined}
-        onCreateProject={() => undefined}
-        onRemoveProject={() => undefined}
         onBindWorkspace={() => undefined}
         onRelinkWorkspace={() => undefined}
         onSelectWorkspace={() => undefined}
-        onOpenSettings={() => undefined}
+        onRemove={() => undefined}
       />
     </DesktopI18nProvider>,
   );
@@ -103,8 +109,8 @@ describe("Desktop chrome localization", () => {
   it("starts in English", () => {
     sidebar();
 
-    expect(screen.getByText("New session")).toBeInTheDocument();
-    expect(screen.getByText("Folder moved")).toBeInTheDocument();
+    expect(screen.getByText("New conversation")).toBeInTheDocument();
+    expect(screen.getByText("Moved")).toBeInTheDocument();
   });
 
   it("switches the whole sidebar when the language changes", () => {
@@ -114,10 +120,10 @@ describe("Desktop chrome localization", () => {
       target: { value: "zh-TW" },
     });
 
-    expect(screen.getByText("新工作階段")).toBeInTheDocument();
-    expect(screen.getByText("資料夾已移動")).toBeInTheDocument();
-    expect(screen.getByText("設定")).toBeInTheDocument();
-    expect(screen.queryByText("New session")).not.toBeInTheDocument();
+    expect(screen.getByText("新對話")).toBeInTheDocument();
+    expect(screen.getByText("已移動")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "設定" })).toBeInTheDocument();
+    expect(screen.queryByText("New conversation")).not.toBeInTheDocument();
   });
 
   it("interpolates into a translated string", () => {
@@ -129,7 +135,7 @@ describe("Desktop chrome localization", () => {
 
     // The switcher relabels itself along with everything else.
     expect(screen.getByLabelText("語言")).toBeInTheDocument();
-    expect(screen.getByLabelText("移除專案 Alpha")).toBeInTheDocument();
+    expect(screen.getByLabelText("移除資料夾 loopplane")).toBeInTheDocument();
   });
 
   it("never translates the fixed packaged-smoke locators", () => {
@@ -228,5 +234,15 @@ describe("Desktop chrome localization", () => {
     });
 
     expect(localStorage.getItem("loopplane-locale")).toBe("zh-TW");
+  });
+
+  it("names no session, workspace or project on screen", () => {
+    const OUT_EN = /\b(session|workspace|project)s?\b/i;
+    const OUT_ZH = /工作階段|工作區|專案|會話/;
+    const bad = [
+      ...Object.entries(__messages.en).filter(([, value]) => OUT_EN.test(value)),
+      ...Object.entries(__messages["zh-TW"]).filter(([, value]) => OUT_ZH.test(value)),
+    ].map(([key]) => key);
+    expect(bad).toEqual([]);
   });
 });

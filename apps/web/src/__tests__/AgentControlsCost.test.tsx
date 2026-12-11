@@ -67,7 +67,7 @@ describe("AgentControlsSettings cost", () => {
     );
 
     const cost = within(screen.getByRole("region", { name: "Cost and budget" }));
-    expect(cost.getByText("Session spend").nextSibling).toHaveTextContent("$0");
+    expect(cost.getByText("Conversation spend").nextSibling).toHaveTextContent("$0");
     expect(cost.getByText("Monthly spend").nextSibling).toHaveTextContent(
       "$12.3400",
     );

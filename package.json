@@ -12,7 +12,8 @@
     "test": "npm run test -w @loopplane/web && npm run test -w @loopplane/desktop && npm run test -w @loopplane/cowork-presentation",
     "build:web": "npm run build -w @loopplane/web",
     "build:desktop": "npm run build -w @loopplane/desktop",
-    "build:sidecar": "npm run build:sidecar -w @loopplane/desktop"
+    "build:sidecar": "npm run build:sidecar -w @loopplane/desktop",
+    "capture": "node scripts/capture-ui.mjs"
   },
   "engines": {
     "node": ">=20"

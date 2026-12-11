@@ -46,6 +46,7 @@ export {
 } from "./vocabulary";
 export {
   applyTheme,
+  followSystemTheme,
   initTheme,
   persistTheme,
   resolveTheme,
@@ -54,21 +55,20 @@ export {
   toggleTheme,
 } from "./theme";
 export type { StoredTheme, Theme } from "./theme";
+export { useTheme } from "./hooks/useTheme";
 export { CoworkShell } from "./components/CoworkShell";
 export type { CoworkShellProps } from "./components/CoworkShell";
 export { RuntimeUnavailable } from "./components/RuntimeUnavailable";
 export type { RuntimeUnavailableProps } from "./components/RuntimeUnavailable";
-export { InspectionSidebar } from "./components/InspectionSidebar";
-export type { InspectionSidebarProps } from "./components/InspectionSidebar";
 export { AuditView } from "./components/AuditView";
 export type { AuditEntry, AuditViewProps } from "./components/AuditView";
-export { ApprovalDialog } from "./components/ApprovalDialog";
+export { ApprovalDock } from "./components/ApprovalDock";
 export type {
   ApprovalDecision,
-  ApprovalDialogProps,
-} from "./components/ApprovalDialog";
-export { QuestionDialog } from "./components/QuestionDialog";
-export type { QuestionDialogProps } from "./components/QuestionDialog";
+  ApprovalDockProps,
+} from "./components/ApprovalDock";
+export { QuestionDock } from "./components/QuestionDock";
+export type { QuestionDockProps } from "./components/QuestionDock";
 export {
   dismissOnEscape,
   focusElement,
@@ -114,15 +114,65 @@ export type {
   TokenUsage,
   UsageState,
 } from "./state/chat";
+export {
+  ActivityMark,
+  BrandMark,
+  FolderMark,
+  IconRail,
+  ListMark,
+  LogoutMark,
+  PlusMark,
+  SlidersMark,
+} from "./components/IconRail";
+export type { IconRailProps } from "./components/IconRail";
+export { ActivityToggle, ShellFrame, useShowActivity } from "./components/ShellFrame";
+export { ActivityColumn } from "./components/ActivityColumn";
+export type {
+  ActivityColumnProps,
+  DescribeToolRow,
+  MessageListToolEntry,
+  ToolRowContext,
+  ToolRowDescription,
+} from "./components/ActivityColumn";
+export type { ShellFrameProps } from "./components/ShellFrame";
+export { StateMark } from "./components/StateMark";
+export { FOLD_QUERY, useConversationPanel } from "./hooks/useConversationPanel";
+export { useConversationNotes, useRunNotes } from "./hooks/useConversationNotes";
+export { useMediaQuery } from "./hooks/useMediaQuery";
+export {
+  CONVERSATION_GROUP_KEY,
+  CONVERSATION_NOTES_KEY,
+  conversationGroupOf,
+  formatConversationTime,
+  groupConversations,
+  readConversationNotes,
+  writeConversationNotes,
+} from "./conversations";
+export type {
+  ConversationGroup,
+  ConversationGroupKey,
+  ConversationNote,
+  ConversationNotes,
+} from "./conversations";
+export {
+  ENDED_STATES,
+  RUN_STATES,
+  chatRunState,
+  endedStateOf,
+  isEndedState,
+  runStateKey,
+} from "./runState";
+export type { RunState } from "./runState";
 export { AppShell } from "./components/AppShell";
 export type { AppShellProps } from "./components/AppShell";
 export { MessageList } from "./components/MessageList";
 export type {
-  DescribeToolRow,
   MessageListProps,
-  MessageListToolEntry,
-  ToolRowDescription,
 } from "./components/MessageList";
+export { InspectionFoot } from "./components/InspectionFoot";
+export type { InspectionFootItem, InspectionFootProps } from "./components/InspectionFoot";
+export { inspectionFootItems } from "./inspectionFoot";
+export type { InspectionFootCost, InspectionFootInput } from "./inspectionFoot";
 export { InspectionPanel } from "./components/InspectionPanel";
 export type {
   InspectionLoaders,

@@ -6,7 +6,8 @@ describe("AppShell characterization", () => {
   it("keeps the presentation slots in the application shell", () => {
     render(
       <AppShell
-        sidebar={<div>Sessions</div>}
+        rail={<nav>Rail</nav>}
+        sidebar={<div>Conversations</div>}
         header={<header>Conversation header</header>}
         banner={<div>Connection problem</div>}
         composer={<div>Prompt composer</div>}
@@ -16,7 +17,8 @@ describe("AppShell characterization", () => {
       </AppShell>,
     );
 
-    expect(screen.getByText("Sessions")).toBeInTheDocument();
+    expect(screen.getByText("Rail")).toBeInTheDocument();
+    expect(screen.getByText("Conversations")).toBeInTheDocument();
     expect(screen.getByText("Conversation header")).toBeInTheDocument();
     expect(screen.getByText("Connection problem")).toBeInTheDocument();
     expect(screen.getByText("Messages")).toBeInTheDocument();
@@ -27,7 +29,8 @@ describe("AppShell characterization", () => {
   it("marks an empty conversation so the stage can center", () => {
     const { container } = render(
       <AppShell
-        sidebar={<div>Sessions</div>}
+        rail={<nav>Rail</nav>}
+        sidebar={<div>Conversations</div>}
         header={<header>Conversation header</header>}
         composer={<div>Prompt composer</div>}
         chatStage="empty"

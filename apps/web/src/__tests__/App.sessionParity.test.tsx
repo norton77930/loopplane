@@ -89,10 +89,61 @@ describe("App session parity wiring", () => {
     expect(screen.getByText("Active model: claude-opus")).toBeInTheDocument();
     expect(screen.getByTestId("usage")).not.toHaveTextContent("$");
 
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]);
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "hello" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(openSession).toHaveBeenCalledWith("gpt-4o"));
+  });
+
+  describe("what this device remembers about a deleted conversation", () => {
+    const NOTES_KEY = "loopplane-conversation-notes";
+    const seed = () =>
+      localStorage.setItem(NOTES_KEY, JSON.stringify({ s1: { state: "completed" }, s2: { state: "failed" } }));
+    const kept = () => Object.keys(JSON.parse(localStorage.getItem(NOTES_KEY) ?? "{}"));
+
+    it("is forgotten when one conversation is deleted", async () => {
+      seed();
+      const deleteSession = vi.fn().mockResolvedValue(undefined);
+      render(
+        <App
+          client={makeClient({
+            listSessions: async () => [session(), session({ session_id: "s2", label: "Beta" })],
+            deleteSession,
+          })}
+        />,
+      );
+
+      await screen.findByText("Alpha");
+      fireEvent.click(screen.getAllByRole("button", { name: "Conversation menu" })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete this conversation?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(deleteSession).toHaveBeenCalledWith("s1"));
+      await waitFor(() => expect(kept()).toEqual(["s2"]));
+    });
+
+    it("is forgotten when several are deleted at once", async () => {
+      seed();
+      const bulkDeleteSessions = vi.fn().mockResolvedValue({ deleted: ["s1"] });
+      render(
+        <App
+          client={makeClient({
+            listSessions: async () => [session(), session({ session_id: "s2", label: "Beta" })],
+            bulkDeleteSessions,
+          })}
+        />,
+      );
+
+      await screen.findByText("Alpha");
+      fireEvent.click(screen.getByLabelText("select Alpha"));
+      fireEvent.click(screen.getByRole("button", { name: /^Delete selected \(\d+\)$/ }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete this conversation?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+      await waitFor(() => expect(bulkDeleteSessions).toHaveBeenCalledWith(["s1"]));
+      await waitFor(() => expect(kept()).toEqual(["s2"]));
+    });
   });
 
   it("wires sidebar star, search, and bulk delete actions", async () => {
@@ -112,7 +163,7 @@ describe("App session parity wiring", () => {
     render(<App client={client} />);
 
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "star session Alpha" }));
+    fireEvent.click(screen.getByRole("button", { name: "Star conversation Alpha" }));
     await waitFor(() => expect(starSession).toHaveBeenCalledWith("s1"));
 
     fireEvent.click(screen.getByLabelText("select Alpha"));
@@ -121,7 +172,7 @@ describe("App session parity wiring", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(bulkDeleteSessions).toHaveBeenCalledWith(["s1"]));
 
-    fireEvent.change(screen.getByLabelText("search sessions"), {
+    fireEvent.change(screen.getByLabelText("Search conversations"), {
       target: { value: "alpha" },
     });
     await waitFor(() => expect(searchSessions).toHaveBeenCalledWith("alpha"));

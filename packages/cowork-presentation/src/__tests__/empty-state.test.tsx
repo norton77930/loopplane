@@ -1,55 +1,41 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { MessageList } from "../components/MessageList";
+import { PresentationI18nProvider } from "../i18n/i18n";
 
 describe("MessageList empty state", () => {
-  it("keeps Web's starter prompts when the host asks for nothing else", () => {
-    render(<MessageList entries={[]} onExample={() => undefined} />);
-
-    expect(screen.getByRole("button", { name: "Summarize the attached file" })).toHaveClass(
-      "example-line",
-    );
-    expect(screen.queryByText(/attach a file/i)).not.toBeInTheDocument();
-  });
-
-  it("lets a host replace the prompts", () => {
-    render(
-      <MessageList
-        entries={[]}
-        onExample={() => undefined}
-        examples={["What does this project do?", "List the tools you can use"]}
-        emptyHint="Ask about loopplane, or choose a starting point."
-      />,
-    );
-
-    expect(screen.getByText("What does this project do?")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Ask about loopplane, or choose a starting point."),
-    ).not.toBeInTheDocument();
-    // A host without an attach control must not advertise one.
-    expect(screen.queryByText(/attach a file/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Summarize the attached file"),
-    ).not.toBeInTheDocument();
-  });
-
-  it("runs the host's handler when a prompt is chosen", () => {
-    const onExample = vi.fn();
-    render(
-      <MessageList entries={[]} onExample={onExample} examples={["Pick me"]} />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Pick me" }));
-
-    expect(onExample).toHaveBeenCalledWith("Pick me");
-  });
-
-  it("shows no prompts at all when the host wired no handler", () => {
-    // Desktop shipped exactly this: three chips rendered, `onExample` undefined,
-    // so every click ran `onExample?.(…)` and did nothing.
+  it("says what to do next in one calm line, with nothing to pick from", () => {
     render(<MessageList entries={[]} />);
 
+    expect(screen.getByRole("heading", { name: "Start a conversation" })).toBeInTheDocument();
+    expect(screen.getByText("Ask a question, or tell me what you want done.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("lets a host word that line for what it can do", () => {
+    render(<MessageList entries={[]} emptyHint="Ask about loopplane, or anything else." />);
+
+    expect(screen.getByText("Ask about loopplane, or anything else.")).toBeInTheDocument();
+    expect(screen.queryByText("Ask a question, or tell me what you want done.")).not.toBeInTheDocument();
+  });
+
+  it("draws what a host adds under the line, such as the desktop's missing folder", () => {
+    render(<MessageList entries={[]} emptyNotice={<button type="button">Bind a folder</button>} />);
+
+    expect(screen.getByRole("button", { name: "Bind a folder" })).toBeInTheDocument();
+  });
+
+  it("reads in zh-TW with no English left", () => {
+    render(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="zh-TW">
+        <MessageList entries={[]} />
+      </PresentationI18nProvider>,
+    );
+
+    const state = document.querySelector(".empty-state")!;
+    expect(state).toHaveTextContent("開始一段對話");
+    expect(state).toHaveTextContent("直接發問,或告訴我你想完成什麼。");
+    expect(state.textContent).not.toMatch(/[A-Za-z]/);
   });
 });

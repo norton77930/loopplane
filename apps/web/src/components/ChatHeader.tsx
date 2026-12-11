@@ -3,7 +3,7 @@ import type { Ref } from "react";
 import { useTranslation } from "../i18n/i18n";
 import type { ChatState, UsageState } from "../state/chat";
 import { UsageIndicator } from "./UsageIndicator";
-import { MenuIcon, PanelRightIcon } from "./icons/Icons";
+import { PanelRightIcon } from "./icons/Icons";
 
 // Conversation status for the open chat. Account controls live in the sidebar footer.
 const LABEL_KEY: Record<ChatState["status"], string> = {
@@ -17,13 +17,12 @@ interface Props {
   status: ChatState["status"];
   usage: UsageState;
   cost?: string | null;
-  onStop: () => void;
   inspectOpen: boolean;
   onToggleInspect: () => void;
   contextName?: string | null;
-  onToggleNavigation?: () => void;
   modelName?: string | null;
-  navigationOpen?: boolean;
+  /** The open conversation's name; a new one says so. */
+  title?: string;
   inspectButtonRef?: Ref<HTMLButtonElement>;
 }
 
@@ -31,32 +30,18 @@ export function ChatHeader({
   status,
   usage,
   cost,
-  onStop,
   inspectOpen,
   onToggleInspect,
   contextName,
-  onToggleNavigation,
   modelName,
-  navigationOpen = false,
+  title,
   inspectButtonRef,
 }: Props) {
   const { t } = useTranslation();
   return (
     <header className="chat-header">
-      {onToggleNavigation && (
-        <button
-          type="button"
-          className="navigation-toggle"
-          aria-label={t(navigationOpen ? "navigation.close" : "navigation.open")}
-          aria-controls="session-navigation"
-          aria-expanded={navigationOpen}
-          onClick={onToggleNavigation}
-        >
-          <MenuIcon />
-        </button>
-      )}
       <div className="chat-header-main">
-        <span className="brand">LoopPlane</span>
+        <h1 className="chat-title">{title ?? t("rail.newConversation")}</h1>
         <span
           className="status"
           data-status={status}
@@ -67,18 +52,13 @@ export function ChatHeader({
           <span className="dot" aria-hidden="true" />
           {t(LABEL_KEY[status])}
         </span>
-        {modelName && <span className="active-model">Active model: {modelName}</span>}
+        {modelName && <span className="active-model">{t("composer.activeModel")}: {modelName}</span>}
         <UsageIndicator usage={usage} cost={cost} />
         {contextName && (
-          <span className="session-context">Context: {contextName}</span>
+          <span className="session-context">{t("header.context")}: {contextName}</span>
         )}
       </div>
       <div className="chat-header-actions">
-        {status === "running" && (
-          <button type="button" className="danger" onClick={onStop}>
-            {t("header.stop")}
-          </button>
-        )}
         <button
           type="button"
           ref={inspectButtonRef}

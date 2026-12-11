@@ -9,10 +9,9 @@ import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { ApprovalDialog } from "../components/ApprovalDialog";
+import { ApprovalDock } from "../components/ApprovalDock";
 import { CoworkShell } from "../components/CoworkShell";
-import { InspectionSidebar } from "../components/InspectionSidebar";
-import { QuestionDialog } from "../components/QuestionDialog";
+import { QuestionDock } from "../components/QuestionDock";
 import { RuntimeUnavailable } from "../components/RuntimeUnavailable";
 import * as focus from "../focus";
 import * as presentation from "../index";
@@ -37,8 +36,8 @@ describe("focus helpers (T050 unit subset)", () => {
   });
 
   it("exposes the shared accessibility surface from the package entrypoint", () => {
-    expect(Reflect.get(presentation, "ApprovalDialog")).toBeTypeOf("function");
-    expect(Reflect.get(presentation, "QuestionDialog")).toBeTypeOf("function");
+    expect(Reflect.get(presentation, "ApprovalDock")).toBeTypeOf("function");
+    expect(Reflect.get(presentation, "QuestionDock")).toBeTypeOf("function");
     expect(Reflect.get(presentation, "dismissOnEscape")).toBeTypeOf("function");
   });
 
@@ -56,7 +55,7 @@ describe("focus helpers (T050 unit subset)", () => {
       ".messages {",
       ".modal-backdrop {",
       ".capability-settings {",
-      ".cowork-shell {",
+      ".icon-rail {",
     ]) {
       expect(sharedStyles).toContain(selector);
     }
@@ -115,27 +114,6 @@ describe("focus helpers (T050 unit subset)", () => {
     expect(document.activeElement).toBe(second);
   });
 
-  it("closes the inspection sidebar on Escape and restores its opener", () => {
-    const opener = document.createElement("button");
-    document.body.append(opener);
-    opener.focus();
-    const onClose = vi.fn();
-
-    render(
-      <InspectionSidebar
-        onClose={onClose}
-        returnFocus={opener}
-      />,
-    );
-
-    const sidebar = screen.getByRole("complementary", { name: "Inspection" });
-    fireEvent.keyDown(sidebar, { key: "Escape" });
-
-    expect(onClose).toHaveBeenCalledOnce();
-    expect(document.activeElement).toBe(opener);
-    opener.remove();
-  });
-
   it("exports an Escape dismissal helper that restores the dialog opener", () => {
     const dismissOnEscape = Reflect.get(focus, "dismissOnEscape");
     expect(dismissOnEscape).toBeTypeOf("function");
@@ -159,14 +137,14 @@ describe("focus helpers (T050 unit subset)", () => {
     fallback.remove();
   });
 
-  it("denies an approval dialog on Escape and returns focus", () => {
+  it("denies an approval block on Escape and returns focus", () => {
     const opener = document.createElement("button");
     document.body.append(opener);
     const onDecide = vi.fn();
-    render(<ApprovalDialog toolName="shell" onDecide={onDecide} returnFocus={opener} />);
+    render(<ApprovalDock toolName="shell" onDecide={onDecide} returnFocus={opener} />);
 
-    const dialog = screen.getByRole("dialog", { name: "Approval request" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow" }));
+    const dialog = screen.getByRole("group", { name: "Approval request" });
+    expect(document.activeElement).toBe(dialog);
     fireEvent.keyDown(dialog, { key: "Escape" });
 
     expect(onDecide).toHaveBeenCalledWith({ allow: false });
@@ -174,12 +152,12 @@ describe("focus helpers (T050 unit subset)", () => {
     opener.remove();
   });
 
-  it("closes a question dialog on Escape and returns focus", () => {
+  it("closes a question block on Escape and returns focus", () => {
     const opener = document.createElement("button");
     document.body.append(opener);
     const onClose = vi.fn();
     render(
-      <QuestionDialog
+      <QuestionDock
         prompt="Continue?"
         options={["Yes"]}
         onAnswer={vi.fn()}
@@ -188,7 +166,7 @@ describe("focus helpers (T050 unit subset)", () => {
       />,
     );
 
-    const dialog = screen.getByRole("dialog", { name: "Question" });
+    const dialog = screen.getByRole("group", { name: "Question" });
     expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: "Yes" }));
     fireEvent.keyDown(dialog, { key: "Escape" });
 

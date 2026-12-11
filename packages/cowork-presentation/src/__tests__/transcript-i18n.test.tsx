@@ -17,10 +17,6 @@ const ZH = {
   en: {},
   "zh-TW": {
     "action.fork": "分支",
-    "terminated.label": "執行已結束",
-    "terminated.turn.one": "{n} 個回合",
-    "terminated.turn.other": "{n} 個回合",
-    "terminated.reason.natural-completion": "正常完成",
   },
 };
 
@@ -44,37 +40,20 @@ describe("transcript wording", () => {
     { kind: "terminated" as const, reason: "natural-completion", turns: 1 },
   ];
 
-  it("reads in English by default, with a friendly reason and a turn count", () => {
+  it("reads in English by default and leaves the run's ending to the activity column", () => {
     render(<MessageList entries={entries} onFork={() => undefined} />);
 
-    expect(document.querySelector(".terminated-marker")).toHaveTextContent(
-      "Run ended — completed (1 turn)",
-    );
+    expect(document.querySelector(".terminated-marker")).toBeNull();
     expect(screen.getByRole("button", { name: "Fork" })).toBeInTheDocument();
   });
 
-  it("pluralises turns and falls back to the raw code for an unknown reason", () => {
-    render(
-      <MessageList
-        entries={[{ kind: "terminated", reason: "some-future-reason", turns: 3 }]}
-      />,
-    );
-
-    expect(document.querySelector(".terminated-marker")).toHaveTextContent(
-      "Run ended — some-future-reason (3 turns)",
-    );
-  });
-
-  it("translates Fork and the run-end line for a host locale", () => {
+  it("translates Fork for a host locale", () => {
     render(
       <PresentationI18nProvider messages={ZH} defaultLocale="zh-TW">
         <MessageList entries={entries} onFork={() => undefined} />
       </PresentationI18nProvider>,
     );
 
-    expect(document.querySelector(".terminated-marker")).toHaveTextContent(
-      "執行已結束 — 正常完成 (1 個回合)",
-    );
     expect(screen.getByRole("button", { name: "分支" })).toBeInTheDocument();
     expect(screen.queryByText("Fork")).toBeNull();
   });
@@ -86,9 +65,6 @@ describe("transcript wording", () => {
       </PresentationI18nProvider>,
     );
 
-    expect(document.querySelector(".terminated-marker")).toHaveTextContent(
-      "Run ended — completed (1 turn)",
-    );
     expect(screen.getByRole("button", { name: "Fork" })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/terminated\.|action\.fork/);
   });

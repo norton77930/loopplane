@@ -44,9 +44,9 @@ describe("App column calm", () => {
     }) as unknown as typeof window.matchMedia;
   });
 
-  it("keeps account controls in the sidebar and the greeting free of an instruction line", async () => {
+  it("keeps account controls in the icon rail and the greeting free of an instruction line", async () => {
     render(<App client={makeClient()} />);
-    const sidebar = await screen.findByRole("navigation", { name: "Sessions" });
+    const rail = await screen.findByRole("navigation", { name: "Main navigation" });
     const header = document.querySelector(".chat-header");
     if (!header) throw new Error("conversation header missing");
 
@@ -54,9 +54,9 @@ describe("App column calm", () => {
     const language = screen.getByLabelText("language");
     const theme = screen.getByRole("button", { name: "toggle theme" });
     const inspect = screen.getByRole("button", { name: "Inspect" });
-    expect(sidebar.contains(settings)).toBe(true);
-    expect(sidebar.contains(language)).toBe(true);
-    expect(sidebar.contains(theme)).toBe(true);
+    expect(rail.contains(settings)).toBe(true);
+    expect(rail.contains(language)).toBe(true);
+    expect(rail.contains(theme)).toBe(true);
     expect(header.contains(settings)).toBe(false);
     expect(header.contains(language)).toBe(false);
     expect(header.contains(theme)).toBe(false);
@@ -64,15 +64,14 @@ describe("App column calm", () => {
 
     expect(screen.getByRole("heading", { name: "Start a conversation" })).toBeInTheDocument();
     expect(screen.queryByText(/attach a file/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Summarize the attached file" })).toHaveClass(
-      "example-line",
-    );
+    expect(screen.getByText("Ask a question, or tell me what you want done.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Summarize the attached file" })).toBeNull();
     expect(document.querySelector(".example-chip")).toBeNull();
   });
 
   it("shows a running turn and opens a tool line into a frame", async () => {
-    expect(presentationStyles).toMatch(/\.tool-card \{[^}]*border:\s*0/);
-    expect(presentationStyles).toMatch(/\.tool-card\[data-open="true"\] \{[^}]*border:\s*1px solid/);
+    // A tool entry is a bordered card in the activity column, open or closed.
+    expect(presentationStyles).toMatch(/\.tool-card \{[^}]*border:\s*1px solid/);
 
     render(
       <App
@@ -111,8 +110,9 @@ describe("App column calm", () => {
     expect(tool).toHaveAttribute("data-open", "false");
     expect(tool.querySelector(".tool-detail")).toBeNull();
     expect(screen.getByText("echo")).toBeInTheDocument();
-    expect(screen.getByText("running")).toBeInTheDocument();
-    expect(screen.getByTestId("usage")).toHaveTextContent("session 2 in / 3 out");
+    // A call with no result in a conversation reopened from its record is not still running.
+    expect(screen.getByText("Interrupted")).toBeInTheDocument();
+    expect(screen.getByTestId("usage")).toHaveTextContent("conversation 2 in / 3 out");
 
     fireEvent.click(screen.getByRole("button", { name: /echo/ }));
     expect(tool).toHaveAttribute("data-open", "true");

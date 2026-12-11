@@ -36,22 +36,6 @@ describe("transcript layout contracts", () => {
     expect(cue).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
   });
 
-  it("stacks an error ending at narrow widths: no stray rules, Retry on its own line under the box", () => {
-    const narrow = /@media \(max-width: 40rem\)\s*{([\s\S]*?)\n}/g;
-    const blocks = [...styles.matchAll(narrow)].map((match) => match[1]).join("\n");
-    expect(blocks).toMatch(/\.terminated-marker\.run-failed::before,\s*\.terminated-marker\.run-failed::after\s*{[^}]*display:\s*none/);
-    expect(blocks).toMatch(/\.terminated-marker\.run-failed\s*{[^}]*flex-direction:\s*column/);
-  });
-});
-
-describe("approval question", () => {
-  it("sets the tool name close to the question mark, so it does not read as a space", () => {
-    const rule = /\.cowork-approval-question code\s*{([^}]*)}/.exec(styles)?.[1] ?? "";
-    const padding = /padding:\s*([^;]+);/.exec(rule)?.[1].trim().split(/\s+/) ?? [];
-    // padding: <vertical> <horizontal> (or four values, right second).
-    const right = Number.parseFloat(padding[1] ?? padding[0] ?? "0");
-    expect(right).toBeLessThanOrEqual(2);
-  });
 });
 
 describe("rename input in a conversation row", () => {

@@ -84,23 +84,18 @@ describe("App capability settings routing", () => {
     fireEvent.click(settingsButton);
 
     expect(
-      await screen.findByRole("heading", { name: "Capability settings" }),
+      await screen.findByRole("heading", { name: "Settings" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("messages").closest(".conversation-view")).toHaveAttribute(
       "hidden",
     );
     expect(screen.getByLabelText("prompt")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Inspect" })).toBeInTheDocument();
+    // The settings screen has its own layout: no chat header, no activity column.
+    expect(screen.queryByRole("button", { name: "Inspect" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: /New chat/ }),
+      screen.getAllByRole("button", { name: "New conversation" })[0],
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to chat" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
-    expect(await screen.findByRole("tab", { name: "Tools" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "Capability settings" }),
-    ).toBeInTheDocument();
 
     const backButton = screen.getByRole("button", { name: "Back to chat" });
     backButton.focus();
@@ -108,7 +103,7 @@ describe("App capability settings routing", () => {
     expect(await screen.findByTestId("messages")).toBeInTheDocument();
     expect(screen.getByLabelText("prompt")).toHaveValue("preserve this draft");
     expect(
-      screen.queryByRole("heading", { name: "Capability settings" }),
+      screen.queryByRole("heading", { name: "Settings" }),
     ).toBeNull();
     expect(document.activeElement).toBe(settingsButton);
   });

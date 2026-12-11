@@ -2,13 +2,6 @@
 
 /* Chat stage aligned with the desktop app's main window: the column stays
    quiet, and an empty conversation centers the greeting with the composer. */
-.chat-header {
-  background: transparent;
-  border-bottom: 0;
-  min-height: 44px;
-}
-
-.chat-header .brand,
 .chat-header .action-label,
 .chat-header .status[data-status="idle"],
 .chat-header .status[data-status="terminated"] {
@@ -47,30 +40,6 @@
   font-weight: 500;
 }
 
-.session-group-title {
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 12px;
-}
-
-.session-search {
-  width: auto;
-  margin: 0;
-}
-
-.session-star,
-.session-menu > button {
-  opacity: 0;
-}
-
-.session-item:hover .session-star,
-.session-item:focus-within .session-star,
-.session-item:hover .session-menu > button,
-.session-item:focus-within .session-menu > button,
-.session-star[data-starred="true"] {
-  opacity: 1;
-}
-
 .shell[data-chat-stage="empty"] .empty-state {
   padding-bottom: 0;
 }
@@ -84,20 +53,6 @@
   border: 0;
   background: transparent;
   padding-inline: 4px;
-}
-
-.sidebar-footer {
-  margin-top: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
-/* The shared narrow-width rule fixes the language switcher at 52px for a header slot;
-   in the sidebar footer it shows its whole label. */
-.sidebar-footer .lang-switcher {
-  width: auto;
 }
 
 /* An ended conversation is a neutral state, not an error (web UI fixes F4). */
@@ -114,24 +69,6 @@
 
 /* ---- Web UI fixes (F5-F7) ---- */
 
-/* F5: a conversation row reads as a list item, not a text box; the open one is marked. */
-.session-item .session-open {
-  border-color: transparent;
-  background: transparent;
-  padding: 6px 10px;
-}
-
-.session-item .session-open:hover {
-  border-color: transparent;
-  background: var(--accent-soft);
-}
-
-.session-item .session-open[aria-current="true"] {
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
-  font-weight: 600;
-}
-
 /* F6: the greeting, the starter prompts and the composer share one column and centre line. */
 .shell[data-chat-stage="empty"] .messages {
   flex: 1 1 auto;
@@ -141,27 +78,6 @@
   /* The composer surface is the slot width minus the gutters; match it exactly. */
   width: min(calc(var(--conversation-max-width) - 2 * var(--shell-gutter)), 100%);
   padding-inline: 0;
-}
-
-.empty-examples {
-  width: 100%;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.example-line {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg-elev);
-  color: var(--text);
-  padding: 10px 14px;
-  text-align: center;
-}
-
-.example-line:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--text);
 }
 
 /* F7: `display: flex` on the conversation view beat the `hidden` attribute, so it stayed

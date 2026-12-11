@@ -2,6 +2,7 @@
 // the same stored preference and the same `data-theme` attribute.
 export {
   applyTheme,
+  followSystemTheme,
   initTheme,
   persistTheme,
   resolveTheme,
@@ -10,4 +11,5 @@ export {
   toggleTheme,
   type StoredTheme,
   type Theme,
+  useTheme,
 } from "@loopplane/cowork-presentation";

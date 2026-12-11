@@ -78,7 +78,7 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
   });
 
-  it("renders an approval dialog and forwards the session-scoped decision", async () => {
+  it("renders an approval at the top of the activity column and forwards the session-scoped decision", async () => {
     const answerApproval = vi.fn().mockResolvedValue(undefined);
     const client = streamingClient(
       [{ type: "approval-requested", payload: { request_id: "r1", tool_name: "danger", input_summary: "x" } }],
@@ -88,10 +88,30 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "go" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const dialog = await screen.findByTestId("approval");
-    fireEvent.click(within(dialog).getByText("Always allow this session"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Activity" })).toContainElement(dialog);
+    fireEvent.click(within(dialog).getByText("Allow for this conversation"));
     await waitFor(() =>
       expect(answerApproval).toHaveBeenCalledWith("s1", "r1", { allow: true, scope: "session" }),
     );
+  });
+
+  it("stops the run from the approval without deciding it", async () => {
+    const answerApproval = vi.fn().mockResolvedValue(undefined);
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const client = streamingClient(
+      [{ type: "approval-requested", payload: { request_id: "r1", tool_name: "danger", input_summary: "x" } }],
+      { answerApproval, cancel },
+    );
+    render(<App client={client} />);
+    fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const dialog = await screen.findByTestId("approval");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop run" }));
+
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith("s1"));
+    expect(answerApproval).not.toHaveBeenCalled();
   });
 
   it("renders question options and submits the selection", async () => {

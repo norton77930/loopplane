@@ -23,6 +23,23 @@ describe("Composer", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 
+  it("offers Stop in place of Send while a run is going, and Send again after", () => {
+    const onStop = vi.fn();
+    const { rerender } = render(<Composer disabled running onStop={onStop} onSend={() => undefined} />);
+
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    const stop = screen.getByRole("button", { name: "Stop" });
+    expect(stop).toBeEnabled();
+    expect(stop).toHaveAttribute("type", "button");
+    expect(stop).toHaveTextContent("Stop");
+    fireEvent.click(stop);
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    rerender(<Composer disabled={false} onSend={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
   it("emits trimmed, non-empty text and clears the field", () => {
     const onSend = vi.fn();
     render(<Composer disabled={false} onSend={onSend} />);

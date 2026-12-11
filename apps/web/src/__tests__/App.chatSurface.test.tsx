@@ -1,7 +1,7 @@
 // @ts-ignore Vitest provides Node built-ins at runtime; the Web tsconfig intentionally omits Node types.
 import { readFileSync } from "node:fs";
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { ApiClient } from "../api/client";
 import type { SessionSummary } from "../api/types";
@@ -13,6 +13,10 @@ const sourcePath = decodeURIComponent(import.meta.url.replace(/^file:\/\//, ""))
 );
 const sourceDir = sourcePath.slice(0, Math.max(sourcePath.lastIndexOf("/"), sourcePath.lastIndexOf("\\")));
 const webStyles = readFileSync(`${sourceDir}/../styles.css`, "utf8");
+const presentationStyles = readFileSync(
+  `${sourceDir}/../../../../packages/cowork-presentation/src/styles.css`,
+  "utf8",
+);
 
 const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
   session_id: "s1",
@@ -62,7 +66,7 @@ describe("App chat surface", () => {
   });
 
   it("centers the greeting with one composer card and keeps the sidebar to search and chats", async () => {
-    expect(webStyles).toContain('.session-star[data-starred="true"]');
+    expect(presentationStyles).toContain('.conversation-row[data-keep-actions="true"] .conversation-actions');
     expect(webStyles).toContain(".composer-surface .model-selector");
 
     render(<App client={makeClient()} />);
@@ -70,9 +74,11 @@ describe("App chat surface", () => {
     expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "empty");
     expect(document.querySelector(".sidebar-title")).toBeNull();
 
-    const search = screen.getByLabelText("search sessions");
-    const newChat = screen.getByRole("button", { name: "New chat" });
-    expect(search.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const search = screen.getByLabelText("Search conversations");
+    const newChat = within(screen.getByRole("navigation", { name: "Conversations" })).getByRole("button", {
+      name: "New conversation",
+    });
+    expect(newChat.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     insideCard(screen.getByLabelText("prompt"));
     insideCard(await screen.findByLabelText("model"));
@@ -99,7 +105,7 @@ describe("App chat surface", () => {
     expect(document.querySelector(".chat-header")?.contains(model)).toBe(false);
     insideCard(await screen.findByLabelText("Next chat model"));
     insideCard(screen.getByLabelText("attach files"));
-    expect(screen.getByRole("button", { name: "unstar session Alpha" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Unstar conversation Alpha" })).toHaveAttribute(
       "data-starred",
       "true",
     );

@@ -13,11 +13,29 @@ import { useTranslation } from "../i18n/i18n";
 import { getFocusedPane } from "../panes/state";
 import type { PaneWorkspaceState } from "../panes/types";
 import { paneStateLabel } from "../vocabulary";
+import { ActivityToggle, ShellFrame } from "./ShellFrame";
 
 export type CoworkShellProps = {
   workspace: PaneWorkspaceState;
+  /** The icon rail. */
+  rail?: ReactNode;
+  /** The conversation panel's content. */
   leftSidebar?: ReactNode;
+  leftSidebarOpen?: boolean;
+  /** The panel opens over the conversation (a narrow window). */
+  leftSidebarOverlay?: boolean;
+  onDismissLeftSidebar?: () => void;
+  /** The activity column's content; the column folds into a toggle in a narrow window. */
   rightSidebar?: ReactNode;
+  /** Something waits for the person: a folded column opens when this turns true. */
+  attention?: boolean;
+  /** What waits for the person, shown where the screen has no activity column (`bare`). */
+  waiting?: ReactNode;
+  /**
+   * A full-width screen that is not a conversation (settings): the rail stays, but the
+   * conversation panel, the pane tabs and the activity column are left out.
+   */
+  bare?: boolean;
   children: ReactNode;
   onFocusPane: (paneId: string) => void;
   onClosePane: (paneId: string) => void;
@@ -29,8 +47,15 @@ export type CoworkShellProps = {
 
 export function CoworkShell({
   workspace,
+  rail,
   leftSidebar,
+  leftSidebarOpen = true,
+  leftSidebarOverlay = false,
+  onDismissLeftSidebar,
   rightSidebar,
+  attention,
+  waiting,
+  bare = false,
   children,
   onFocusPane,
   onClosePane,
@@ -74,14 +99,19 @@ export function CoworkShell({
   }
 
   return (
-    <div className="cowork-shell" data-testid="cowork-shell">
-      {leftSidebar}
+    <ShellFrame
+      rail={rail}
+      conversationPanel={leftSidebar}
+      conversationPanelOpen={leftSidebarOpen && !bare}
+      conversationPanelOverlay={leftSidebarOverlay}
+      onDismissConversationPanel={onDismissLeftSidebar}
+      activity={bare ? undefined : rightSidebar}
+      attention={attention}
+      waiting={bare ? waiting : undefined}
+      testId="cowork-shell"
+    >
       <div className="cowork-center">
-        <div
-          className="pane-tabs"
-          role="tablist"
-          aria-label={t("shell.openSessions")}
-        >
+        <div className="pane-tabs" role="tablist" aria-label={t("shell.openSessions")} hidden={bare}>
           {workspace.order.map((paneId) => {
             const pane = workspace.panes.find((p) => p.paneId === paneId);
             if (!pane) return null;
@@ -134,7 +164,8 @@ export function CoworkShell({
             );
           })}
         </div>
-        {focused && focused.mode === "read_only" && (
+        <ActivityToggle />
+        {!bare && focused && focused.mode === "read_only" && (
           <div className="pane-banner" role="status">
             {t("pane.readOnlyBanner")}
             {workspace.leaseOwnerPaneId &&
@@ -158,7 +189,6 @@ export function CoworkShell({
           {children}
         </div>
       </div>
-      {rightSidebar}
-    </div>
+    </ShellFrame>
   );
 }

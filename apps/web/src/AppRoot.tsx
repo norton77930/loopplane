@@ -3,6 +3,7 @@
 // persisted in sessionStorage (survives a reload within the tab, cleared on close);
 // logout and a 401 clear it. `makeClient` is injectable so tests stub the network.
 
+import { CONVERSATION_NOTES_KEY } from "@loopplane/cowork-presentation";
 import { useMemo, useState } from "react";
 
 import { ApiClient } from "./api/client";
@@ -23,26 +24,43 @@ export function AppRoot({
   const [token, setToken] = useState<string | null>(() =>
     sessionStorage.getItem(TOKEN_KEY),
   );
+  // True only when the backend refused the token (a 401), not after a voluntary log out.
+  const [rejected, setRejected] = useState(false);
   const client = useMemo(
     () => (token === null ? null : makeClient(token)),
     [token, makeClient],
   );
 
+  // What this device noted about the conversations (when each ran, how it ended) belongs to
+  // the person who was logged in; the next one starts with none. The token goes with the tab but
+  // the notes do not, so a login clears them too, before the new person's notes are read.
+  function forgetConversationNotes() {
+    try {
+      localStorage.removeItem(CONVERSATION_NOTES_KEY);
+    } catch {
+      // Storage may be unavailable; the notes are optional.
+    }
+  }
+
   function login(next: string) {
+    forgetConversationNotes();
     sessionStorage.setItem(TOKEN_KEY, next);
+    setRejected(false);
     setToken(next);
   }
 
-  function logout() {
+  function logout(wasRejected = false) {
     sessionStorage.removeItem(TOKEN_KEY);
+    forgetConversationNotes();
+    setRejected(wasRejected);
     setToken(null);
   }
 
   if (token === null || client === null) {
-    return <Login onSubmit={login} />;
+    return <Login onSubmit={login} rejected={rejected} />;
   }
 
   // Log out lives in the app's own sidebar footer, inside the shell, so it never sits
   // above the layout and pushes it past the viewport.
-  return <App client={client} onUnauthorized={logout} onLogout={logout} />;
+  return <App client={client} onUnauthorized={() => logout(true)} onLogout={() => logout()} />;
 }

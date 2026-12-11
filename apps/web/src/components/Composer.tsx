@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useTranslation } from "../i18n/i18n";
 import { CommandPalette, type PaletteCommand } from "./CommandPalette";
-import { SendIcon } from "./icons/Icons";
+import { SendIcon, StopIcon } from "./icons/Icons";
 
 // A sticky composer (FR-012): a textarea that grows and disables sending while a run is in flight.
 // `extras` hosts the composer controls (model selector + attachments, 028). A command palette (029)
@@ -18,6 +18,9 @@ interface Props {
   /** The conversation can take no more messages: the whole surface reads as unavailable. */
   unavailable?: boolean;
   sendDisabled?: boolean;
+  /** A run is going: Stop takes the place of Send. */
+  running?: boolean;
+  onStop?: () => void;
   onSend: (text: string) => void;
   value?: string;
   onValueChange?: (value: string) => void;
@@ -34,6 +37,8 @@ export function Composer({
   disabled,
   unavailable = false,
   sendDisabled = false,
+  running = false,
+  onStop,
   onSend,
   value: controlledValue,
   onValueChange,
@@ -117,14 +122,21 @@ export function Composer({
               submit();
             }}
           />
-          <button
-            type="submit"
-            className="primary composer-send"
-            disabled={disabled || sendDisabled || !value.trim()}
-          >
-            <SendIcon />
-            <span className="button-label">{t("composer.send")}</span>
-          </button>
+          {running && onStop ? (
+            <button type="button" className="danger composer-stop" onClick={onStop}>
+              <StopIcon width={14} height={14} />
+              <span>{t("composer.stop")}</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="primary composer-send"
+              disabled={disabled || sendDisabled || !value.trim()}
+            >
+              <SendIcon />
+              <span className="button-label">{t("composer.send")}</span>
+            </button>
+          )}
         </form>
         {extras ? <div className="composer-extras">{extras}</div> : null}
       </div>

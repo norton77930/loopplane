@@ -14,8 +14,8 @@ const fallbackMessages: TranslationMessages = {
   en: {
     // Consequence wording shared by every host (see ../vocabulary).
     ...VOCABULARY_EN,
-    "navigation.label": "Session navigation",
-    "navigation.close": "Close session navigation",
+    "navigation.label": "Conversations",
+    "navigation.close": "Close conversations",
     "inspection.panel": "Inspection panel",
     "inspection.dismiss": "Dismiss inspection panel",
     "inspection.close": "Close inspection panel",
@@ -42,11 +42,11 @@ const fallbackMessages: TranslationMessages = {
     "inspection.readOnly": "read-only",
     "empty.title": "Start a conversation",
     "agentControls.title": "Agent controls",
-    "agentControls.description": "Authoritative execution posture for this session.",
+    "agentControls.description": "Authoritative execution posture for this conversation.",
     "agentControls.refresh": "Refresh",
     "agentControls.loading": "Loading agent controls...",
     "agentControls.unavailable": "Agent controls are unavailable.",
-    "agentControls.sessionRequired": "Start or open a session to view agent controls.",
+    "agentControls.sessionRequired": "Start or open a conversation to view agent controls.",
     "agentControls.notAvailable": "Not available",
     "agentControls.permission.title": "Plan and permission posture",
     "agentControls.permission.default": "Host default",
@@ -58,18 +58,18 @@ const fallbackMessages: TranslationMessages = {
     "agentControls.permission.nextRun": "Permission mode for next run",
     "agentControls.permission.readOnly": "No permission changes are available.",
     "agentControls.permission.planExitApproval": "Leaving plan mode requires the existing approval flow.",
-    "agentControls.context.title": "Workspace context",
+    "agentControls.context.title": "Folder context",
     "agentControls.context.current": "Current context",
     "agentControls.context.unbound": "Not bound",
     "agentControls.context.available": "Available contexts",
     "agentControls.context.noneAvailable": "No bindable contexts are available.",
     "agentControls.cost.title": "Cost and budget",
-    "agentControls.cost.session": "Session spend",
+    "agentControls.cost.session": "Conversation spend",
     "agentControls.cost.monthly": "Monthly spend",
     "agentControls.cost.pricing": "Pricing status",
     "agentControls.cost.tracking": "Tracking status",
     "agentControls.cost.messageGuard": "Message guard",
-    "agentControls.cost.sessionGuard": "Session guard",
+    "agentControls.cost.sessionGuard": "Conversation guard",
     "agentControls.cost.monthlyGuard": "Monthly guard",
     "agentControls.cost.preTurnGuard": "Pre-turn guard",
     "agentControls.cost.loading": "Loading",
@@ -77,9 +77,12 @@ const fallbackMessages: TranslationMessages = {
     "agentControls.cost.unpriced": "Unpriced",
     "agentControls.cost.notTracked": "Not tracked",
     "agentControls.cost.partial": "partially priced",
-    "settings.workspace.sessionRequired": "Open a session to manage its workspace context.",
+    "settings.workspace.sessionRequired": "An active conversation is required.",
   },
 };
+
+/** The default map as written, for the test that holds its wording to the shared glossary. */
+export const __fallbackMessages = fallbackMessages;
 
 function lookup(messages: TranslationMessages, key: string, locale: string): string {
   // The shared vocabulary is the last layer, not part of the default map: a host

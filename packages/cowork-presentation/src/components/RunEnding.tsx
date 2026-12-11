@@ -1,0 +1,82 @@
+/**
+ * How a run ended, written once as the last entry of the activity column's timeline (issue #71):
+ * the kind of ending in words, its cause, and the next step as a button.
+ *
+ * The words come from the ending's kind, never from the runtime's own reason: an internal
+ * name or an unknown reason reaches the screen as the plain failed ending, not as itself.
+ */
+
+import { runElapsed } from "../activity";
+import { endedStateOf, runStateKey, type RunState } from "../runState";
+import { useTranslation } from "../i18n/i18n";
+import type { ChatState, ConversationEntry } from "../state/chat";
+import { StateMark } from "./StateMark";
+
+type Terminated = Extract<ConversationEntry, { kind: "terminated" }>;
+
+export interface RunEndingProps {
+  chat: ChatState;
+  /** Send the last message again; offered on a failed run. */
+  onRetry?: () => void;
+  /** Take the person to the composer to carry on; offered on a run that hit a limit. */
+  onFollowUp?: () => void;
+}
+
+/** The ending of the run just shown, or nothing while a run is going or before the first one. */
+export function endingOf(chat: ChatState): Terminated | undefined {
+  if (chat.status !== "terminated") return undefined;
+  const last = [...chat.entries].reverse().find((entry) => entry.kind === "terminated");
+  return last?.kind === "terminated" ? last : undefined;
+}
+
+function causeKey(kind: RunState, ending: Terminated): string | undefined {
+  switch (kind) {
+    case "stopped":
+      return ending.byUser ? "runEnding.stopped.byUser" : "runEnding.stopped.other";
+    case "failed":
+      return "runEnding.failed";
+    case "limited":
+      return ending.reason === "budget-exceeded" ? "runEnding.limited.budget" : "runEnding.limited.turns";
+    default:
+      return undefined;
+  }
+}
+
+/** 41 s, or 6:12 once it passes a minute (the same clock as the column's head). */
+function took(ms: number, t: (key: string) => string): string {
+  const total = Math.floor(ms / 1000);
+  if (total < 60) return `${total} ${t("activity.unit.s")}`;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
+  const { t } = useTranslation();
+  const ending = endingOf(chat);
+  if (!ending) return null;
+  const kind = endedStateOf(ending.reason, ending.byUser);
+  const cause = causeKey(kind, ending);
+  const turns =
+    ending.turns === undefined
+      ? null
+      : t(ending.turns === 1 ? "terminated.turn.one" : "terminated.turn.other").replace("{n}", String(ending.turns));
+  // A run that finished or was stopped says how long it took; one that failed or hit a limit says why.
+  const elapsed = kind === "completed" || kind === "stopped" ? runElapsed(chat, Date.now()) : undefined;
+  const duration = elapsed !== undefined && elapsed >= 1000 ? took(elapsed, t) : null;
+  const line = [t(runStateKey(kind)), turns, duration].filter(Boolean).join(" · ");
+  const action = kind === "failed" ? onRetry : kind === "limited" ? onFollowUp : undefined;
+
+  return (
+    <li className="timeline-entry run-ending" data-state={kind} data-testid="run-ending">
+      <StateMark state={kind} />
+      <div className="run-ending-card">
+        <div className="run-ending-line">{line}</div>
+        {cause ? <p className="run-ending-cause">{t(cause)}</p> : null}
+        {action ? (
+          <button type="button" className={`run-ending-action ${kind === "failed" ? "primary" : "warn"}`} onClick={action}>
+            {t(kind === "failed" ? "terminated.failed.retry" : "runEnding.followUp")}
+          </button>
+        ) : null}
+      </div>
+    </li>
+  );
+}

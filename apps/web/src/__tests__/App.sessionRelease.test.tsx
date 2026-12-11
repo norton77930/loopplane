@@ -92,7 +92,7 @@ describe("App session release", () => {
     sendPrompt("first");
     await waitFor(() => expect(submitted(client)).toContainEqual(["s1", "first"]));
 
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]);
     await waitFor(() => expect(client.cancel).toHaveBeenCalledWith("s1"));
 
     sendPrompt("second");
@@ -165,6 +165,27 @@ describe("App session release", () => {
     expect(order).toEqual(["cancel:s1", "open"]);
   });
 
+});
+
+describe("App session cost while a run is in flight", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    stubMatchMedia();
+  });
+
+  it("requests the session cost when a run starts, before the submit resolves", async () => {
+    const getSessionCost = vi.fn(async () => ({ usd_spent: "0.042" }));
+    // A run that never settles: the cost must not wait for the submit to resolve.
+    const client = makeClient({
+      submit: vi.fn(() => new Promise(() => undefined)),
+      getSessionCost,
+    });
+    render(<App client={client} />);
+    sendPrompt("first");
+    await waitFor(() => expect(submitted(client)).toContainEqual(["s1", "first"]));
+    await waitFor(() => expect(getSessionCost).toHaveBeenCalledWith("s1"));
+  });
 });
 
 describe("App ended-conversation state (404 on a conversation that is not live)", () => {

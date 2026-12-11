@@ -5,7 +5,6 @@ import { AuditView } from "../components/AuditView";
 import { CapabilitySettingsView } from "../components/CapabilitySettingsView";
 import { CoworkShell } from "../components/CoworkShell";
 import { InspectionPanel } from "../components/InspectionPanel";
-import { InspectionSidebar } from "../components/InspectionSidebar";
 import { PresentationI18nProvider } from "../i18n/i18n";
 import { createEmptyWorkspace, openPane } from "../panes/state";
 
@@ -86,11 +85,6 @@ describe("shared components in zh-TW", () => {
     expect(screen.getByRole("status")).toHaveTextContent("無法檢視。");
   });
 
-  it("names the inspection sidebar in Chinese", () => {
-    inZhTw(<InspectionSidebar />);
-    expect(screen.getByRole("complementary", { name: "檢視" })).toBeInTheDocument();
-  });
-
   it("names the pane tabs in Chinese", () => {
     let workspace = createEmptyWorkspace();
     workspace = openPane(workspace, { paneId: "one", sessionId: "s1", title: "One" });
@@ -104,7 +98,7 @@ describe("shared components in zh-TW", () => {
         <main>x</main>
       </CoworkShell>,
     );
-    expect(screen.getByRole("tablist", { name: "已開啟的工作階段" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "已開啟的對話" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "關閉 One" })).toBeInTheDocument();
   });
 

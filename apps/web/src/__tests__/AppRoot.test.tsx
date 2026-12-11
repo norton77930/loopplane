@@ -48,7 +48,7 @@ describe("AppRoot", () => {
     fireEvent.change(screen.getByLabelText("access token"), {
       target: { value: "tok-alice" },
     });
-    fireEvent.click(screen.getByText("Log in"));
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
     expect(captured).toBe("tok-alice");
     expect(await screen.findByLabelText("prompt")).toBeInTheDocument();
@@ -67,10 +67,34 @@ describe("AppRoot", () => {
     render(<AppRoot makeClient={() => stubClient()} />);
 
     await screen.findByLabelText("prompt");
-    fireEvent.click(screen.getByText("Log out"));
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
 
     expect(screen.getByLabelText("access token")).toBeInTheDocument();
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it("forgets what the device noted about conversations when logging out", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "completed" } }));
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    await screen.findByLabelText("prompt");
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+    expect(screen.getByLabelText("access token")).toBeInTheDocument();
+    expect(localStorage.getItem("loopplane-conversation-notes")).toBeNull();
+  });
+
+  it("drops notes a closed tab left behind before the next person's login reads them", async () => {
+    // The token lives in sessionStorage and goes with the tab; the notes do not.
+    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "completed" } }));
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    await screen.findByLabelText("prompt");
+    expect(localStorage.getItem("loopplane-conversation-notes")).toBeNull();
   });
 
   it("renders Log out inside the app shell, not above it", async () => {
@@ -80,7 +104,7 @@ describe("AppRoot", () => {
     await screen.findByLabelText("prompt");
     const logout = screen.getByRole("button", { name: "Log out" });
 
-    expect(logout.closest(".sidebar")).not.toBeNull();
+    expect(logout.closest(".icon-rail")).not.toBeNull();
     expect(logout.closest(".shell")).not.toBeNull();
   });
 
@@ -106,5 +130,16 @@ describe("AppRoot", () => {
     );
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     expect(document.body.textContent).not.toContain("tok-secret");
+    expect(screen.getByRole("alert")).toHaveTextContent("This access token was not accepted.");
+  });
+
+  it("does not call a voluntary log out a failed sign-in", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-secret");
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+
+    expect(screen.getByLabelText("access token")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

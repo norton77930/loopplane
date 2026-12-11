@@ -1,3 +1,16 @@
+import {
+  ActivityColumn,
+  ApprovalDock,
+  InspectionFoot,
+  inspectionFootItems,
+  IconRail,
+  QuestionDock,
+  chatRunState,
+  useConversationNotes,
+  useConversationPanel,
+  useRunNotes,
+  type RunState,
+} from "@loopplane/cowork-presentation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ApprovalDecision } from "./api/client";
@@ -9,7 +22,6 @@ import type {
   SessionSummary,
 } from "./api/types";
 import { AppShell } from "./components/AppShell";
-import { ApprovalDialog } from "./components/ApprovalDialog";
 import { Attachments, type Attachment } from "./components/Attachments";
 import { ChatHeader } from "./components/ChatHeader";
 import { CapabilitySettingsView } from "./components/CapabilitySettingsView";
@@ -20,11 +32,9 @@ import { InspectionPanel } from "./components/InspectionPanel";
 import { LanguageSwitcher } from "./components/LanguageSwitcher";
 import { MessageList } from "./components/MessageList";
 import { ModelSelector } from "./components/ModelSelector";
-import { QuestionDialog } from "./components/QuestionDialog";
 import { SessionNotice, type SessionNoticeKind } from "./components/SessionNotice";
 import { Sidebar } from "./components/Sidebar";
 import { ThemeToggle } from "./components/ThemeToggle";
-import { SettingsIcon } from "./components/icons/Icons";
 import { useToast } from "./components/Toast";
 import {
   deriveFollowUpSuggestions,
@@ -61,12 +71,6 @@ import {
 // while the original page is still alive, so it never finds — and never ends — that run.
 const LIVE_SESSION_KEY = "loopplane.liveSession";
 
-const exampleKeys = [
-  "empty.example.summarize",
-  "empty.example.explain",
-  "empty.example.tools",
-];
-
 export function App({
   host: injectedHost,
   client,
@@ -84,7 +88,9 @@ export function App({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showInspect, setShowInspect] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const conversationPanel = useConversationPanel();
+  const conversationNotes = useConversationNotes();
+  const { notes } = conversationNotes;
   const [selectedModel, setSelectedModel] = useState<string | null>(() =>
     loadPreferredModel(),
   );
@@ -325,6 +331,9 @@ export function App({
         }
       }
 
+      // The run is about to start: read the conversation's cost now so the inspection foot
+      // does not wait for the submit to resolve (the refresh after it stays).
+      void refreshSessionCost(id);
       const submitted = ++submitCount.current;
       const result =
         permissionModeDraft || uploads.length > 0
@@ -493,6 +502,7 @@ export function App({
       return;
     }
     notify(t("toast.deleted"));
+    conversationNotes.forget(id);
     // The server cancels a live session it deletes; nothing is left to release.
     if (ownedSession.current === id) ownedSession.current = null;
     // Deleting the open session returns the app to an empty/new state (FR-006).
@@ -522,6 +532,7 @@ export function App({
     try {
       const result = await host.bulkDeleteSessions(ids);
       const deleted = new Set(result.deleted);
+      for (const id of result.deleted) conversationNotes.forget(id);
       if (ownedSession.current && deleted.has(ownedSession.current)) ownedSession.current = null;
       if (activeId && deleted.has(activeId)) {
         const fallback = chooseActiveAfterDelete(activeId, sessions, deleted);
@@ -649,10 +660,41 @@ export function App({
     };
   }, [host]);
 
+  // What this device last saw of how a conversation's run ended: the list shows it for the
+  // conversations that are not open, where no run is being watched.
+  const runState = chatRunState(state);
+  useRunNotes(conversationNotes, activeId, runState, { enabled: !loadingHistory });
+
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
+  // What waits for the person sits at the top of the activity column; while settings is open
+  // and the column is not drawn, the shell shows it above the settings screen instead.
+  const waitingBlock = pendingApproval ? (
+    <ApprovalDock
+      toolName={pendingApproval.toolName}
+      input={pendingApproval.inputSummary}
+      onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
+      onStopRun={() => void stop()}
+    />
+  ) : pendingQuestion ? (
+    <QuestionDock
+      prompt={pendingQuestion.prompt}
+      options={pendingQuestion.options}
+      onAnswer={(answers) => void answer(pendingQuestion.requestId, answers, pendingQuestion.callId)}
+      onClose={() => setState((current) => ({ ...current, pendingQuestion: undefined }))}
+      onStopRun={() => void stop()}
+    />
+  ) : null;
   const activeSession = sessions.find((session) => session.session_id === activeId);
   const activeModel = sessionModel ?? activeSession?.model ?? null;
+  // The web knows the model and the cost of this conversation; the rest of the section is the
+  // lists the person opens (skills, tools, MCP servers, memory).
+  const footItems = inspectionFootItems({
+    t,
+    model: activeModel,
+    cost: sessionCost && !sessionCostFailed && sessionCost.usd_spent !== null ? { status: "priced", usd: sessionCost.usd_spent } : null,
+  }).filter((item) => item.id === "model" || item.id === "cost");
+  const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
   const attachmentUploading = attachments.some((item) => item.status === "uploading");
   const suggestionInput = useMemo(() => {
     const terminated = [...state.entries]
@@ -704,18 +746,60 @@ export function App({
 
   return (
     <AppShell
-      mobileSidebarOpen={mobileSidebarOpen}
-      onDismissSidebar={() => setMobileSidebarOpen(false)}
+      rail={
+        <IconRail
+          onNewConversation={() => {
+            conversationPanel.dismissIfOverlay();
+            newChat();
+            setShowSettings(false);
+          }}
+          newConversationCurrent={!showSettings && activeId === null}
+          onToggleConversations={() => {
+            // Settings has no conversation panel; the list button leaves it for the list.
+            if (showSettings) {
+              setShowSettings(false);
+              conversationPanel.setOpen(true);
+            } else {
+              conversationPanel.toggle();
+            }
+          }}
+          conversationsOpen={conversationPanel.open && !showSettings}
+          onOpenSettings={() => {
+            const next = !showSettings;
+            setShowSettings(next);
+            if (next) {
+              conversationPanel.dismissIfOverlay();
+              void refreshAgentControls();
+              refreshCosts();
+            }
+          }}
+          settingsOpen={showSettings}
+          settingsButtonRef={settingsButtonRef}
+          onLogout={onLogout}
+        >
+          <LanguageSwitcher />
+          <ThemeToggle />
+        </IconRail>
+      }
+      sidebarOpen={conversationPanel.open}
+      sidebarOverlay={conversationPanel.overlay}
+      onDismissSidebar={() => conversationPanel.setOpen(false)}
       sidebar={
         <Sidebar
           sessions={sessions}
           activeId={activeId}
+          stateOf={(session): RunState | undefined => {
+            if (session.session_id === activeId && runState !== "idle") return runState;
+            return notes[session.session_id]?.state;
+          }}
           onOpen={(id) => {
-            setMobileSidebarOpen(false);
+            conversationPanel.dismissIfOverlay();
+            setShowSettings(false);
             void selectSession(id);
           }}
           onNew={() => {
-            setMobileSidebarOpen(false);
+            conversationPanel.dismissIfOverlay();
+            setShowSettings(false);
             newChat();
           }}
           onRename={(id, title) => void renameSession(id, title)}
@@ -724,34 +808,6 @@ export function App({
           onSearch={(query) => void searchSessions(query)}
           onBulkDelete={(ids) => void bulkDeleteSessions(ids)}
           loading={loadingSessions}
-          footer={
-            <>
-              <button
-                type="button"
-                ref={settingsButtonRef}
-                className={showSettings ? "active" : ""}
-                aria-pressed={showSettings}
-                onClick={() => {
-                  const next = !showSettings;
-                  setShowSettings(next);
-                  if (next) {
-                    void refreshAgentControls();
-                    refreshCosts();
-                  }
-                }}
-              >
-                <SettingsIcon />
-                <span className="action-label">{t("header.settings")}</span>
-              </button>
-              <LanguageSwitcher />
-              <ThemeToggle />
-              {onLogout ? (
-                <button type="button" className="logout" onClick={onLogout}>
-                  {t("sidebar.logout")}
-                </button>
-              ) : null}
-            </>
-          }
         />
       }
       header={
@@ -759,13 +815,11 @@ export function App({
           status={state.status}
           usage={state.usage}
           cost={sessionCostFailed ? null : sessionCost?.usd_spent ?? null}
-          onStop={() => void stop()}
           inspectOpen={showInspect}
           onToggleInspect={() => setShowInspect((value) => !value)}
           inspectButtonRef={inspectButtonRef}
           contextName={activeSession?.context_name ?? undefined}
-          onToggleNavigation={() => setMobileSidebarOpen((open) => !open)}
-          navigationOpen={mobileSidebarOpen}
+          title={activeSession?.label ?? undefined}
         />
       }
       banner={
@@ -787,10 +841,30 @@ export function App({
           />
         ) : undefined
       }
-      panel={showInspect ? <InspectionPanel host={host} /> : undefined}
-      onDismissPanel={() => setShowInspect(false)}
-      panelReturnFocusRef={inspectButtonRef}
+      panel={
+        <ActivityColumn
+          chat={state}
+          model={activeModel}
+          onAttachReference={attachArtifactReference}
+          onRetry={regenerate}
+          onFollowUp={() => setComposerFocusToken((current) => current + 1)}
+          top={waitingBlock}
+        >
+          <InspectionFoot
+            model={activeModel}
+            cost={footCost}
+            items={footItems}
+            open={showInspect}
+            onOpenChange={setShowInspect}
+          >
+            {showInspect ? <InspectionPanel host={host} /> : null}
+          </InspectionFoot>
+        </ActivityColumn>
+      }
+      attention={waitingBlock !== null}
+      waiting={waitingBlock}
       composerHidden={showSettings}
+      bare={showSettings}
       chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
       composer={
         <>
@@ -808,6 +882,8 @@ export function App({
           />
           <Composer
             disabled={state.status === "running" || conversationEnded}
+            running={state.status === "running"}
+            onStop={() => void stop()}
             unavailable={conversationEnded}
             sendDisabled={attachmentUploading}
             onSend={(text) => void send(text)}
@@ -845,17 +921,11 @@ export function App({
       <div className="conversation-view" hidden={showSettings}>
         <MessageList
           entries={state.entries}
+          streaming={runState === "streaming"}
+          waitingCall={state.pendingApproval?.callId}
           onRegenerate={regenerate}
           canRegenerate={state.status !== "running"}
-          examples={exampleKeys.map((key) => t(key))}
-          onExample={(prompt) => {
-            // A starter prompt is a draft to read and edit, not a message to send.
-            setComposerDraft(prompt);
-            setComposerFocusToken((current) => current + 1);
-          }}
           onFork={(sequence) => void forkFrom(sequence)}
-          onAttachReference={attachArtifactReference}
-          onRetry={state.status === "running" ? undefined : regenerate}
           loading={loadingHistory}
         />
       </div>
@@ -891,23 +961,6 @@ export function App({
           }}
         />
       ) : null}
-      {pendingApproval && (
-        <ApprovalDialog
-          toolName={pendingApproval.toolName}
-          input={pendingApproval.inputSummary}
-          onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
-        />
-      )}
-      {pendingQuestion && (
-        <QuestionDialog
-          prompt={pendingQuestion.prompt}
-          options={pendingQuestion.options}
-          onAnswer={(answers) => void answer(pendingQuestion.requestId, answers, pendingQuestion.callId)}
-          onClose={() =>
-            setState((current) => ({ ...current, pendingQuestion: undefined }))
-          }
-        />
-      )}
     </AppShell>
   );
 }

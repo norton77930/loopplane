@@ -107,7 +107,7 @@ describe("Desktop backup and restore view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Backup and restore" }));
     expect(screen.getByText(/backup is unencrypted/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/user, model, and tool conversation content/i),
+      screen.getByText(/user, model, and tool content/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/eligible artifacts/i)).toBeInTheDocument();
     expect(screen.getByText(/unsent drafts are excluded/i)).toBeInTheDocument();
@@ -150,11 +150,11 @@ describe("Desktop backup and restore view", () => {
     expect(
       await screen.findByText(/restore reservation active/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/projects: 2/i)).toBeInTheDocument();
-    expect(screen.getByText(/sessions: 3/i)).toBeInTheDocument();
+    expect(screen.getByText(/folders: 2/i)).toBeInTheDocument();
+    expect(screen.getByText(/conversations: 3/i)).toBeInTheDocument();
     expect(screen.getByText(/artifacts: 1/i)).toBeInTheDocument();
     expect(screen.getByText(/unsent drafts excluded/i)).toBeInTheDocument();
-    expect(screen.getByText(/workspace relink required/i)).toBeInTheDocument();
+    expect(screen.getByText(/folder relink required/i)).toBeInTheDocument();
 
     const commit = screen.getByRole("button", { name: "Commit restore" });
     expect(commit).toBeDisabled();

@@ -18,8 +18,8 @@ describe("Sidebar", () => {
       <Sidebar sessions={[]} activeId={null} onOpen={() => undefined} onNew={() => undefined} />,
     );
 
-    expect(screen.getByRole("navigation", { name: "Sessions" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New chat" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Conversations" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
   });
 
   it("shows an empty state and a new-chat affordance", () => {
@@ -27,8 +27,8 @@ describe("Sidebar", () => {
     render(
       <Sidebar sessions={[]} activeId={null} onOpen={() => undefined} onNew={onNew} />,
     );
-    expect(screen.getByText("No sessions yet.")).toBeInTheDocument();
-    fireEvent.click(screen.getByText("New chat"));
+    expect(screen.getByText("No conversations yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("New conversation"));
     expect(onNew).toHaveBeenCalled();
   });
 
@@ -63,9 +63,9 @@ describe("Sidebar", () => {
         onRename={onRename}
       />,
     );
-    fireEvent.click(screen.getByLabelText("session menu"));
+    fireEvent.click(screen.getByLabelText("Conversation menu"));
     fireEvent.click(screen.getByText("Rename"));
-    const input = screen.getByLabelText("rename session");
+    const input = screen.getByLabelText("Rename conversation");
     fireEvent.change(input, { target: { value: "New Name" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith("s1", "New Name");
@@ -93,7 +93,7 @@ describe("Sidebar", () => {
 
     it("states how many conversations match in a live region, so a missing open one is explained", () => {
       renderSearch(vi.fn(), [session({ session_id: "a", label: "Alpha" }), session({ session_id: "b", label: "Alps" })]);
-      fireEvent.change(screen.getByLabelText("search sessions"), { target: { value: "alp" } });
+      fireEvent.change(screen.getByLabelText("Search conversations"), { target: { value: "alp" } });
 
       const status = screen.getByTestId("search-status");
       expect(status).toHaveAttribute("aria-live", "polite");
@@ -104,13 +104,13 @@ describe("Sidebar", () => {
       const { rerender } = render(
         <Sidebar sessions={[session()]} activeId={null} onOpen={() => undefined} onNew={() => undefined} onSearch={() => undefined} />,
       );
-      fireEvent.change(screen.getByLabelText("search sessions"), { target: { value: "x" } });
+      fireEvent.change(screen.getByLabelText("Search conversations"), { target: { value: "x" } });
       expect(screen.getByTestId("search-status")).toHaveTextContent("1 result");
       rerender(
         <Sidebar sessions={[]} activeId={null} onOpen={() => undefined} onNew={() => undefined} onSearch={() => undefined} />,
       );
       expect(screen.getByTestId("search-status")).toHaveTextContent("0 results");
-      expect(screen.queryByText("No sessions yet.")).toBeNull();
+      expect(screen.queryByText("No conversations yet")).toBeNull();
     });
 
     it("reads in Chinese", () => {
@@ -127,7 +127,7 @@ describe("Sidebar", () => {
           />
         </I18nProvider>,
       );
-      fireEvent.change(screen.getByLabelText("搜尋工作階段"), { target: { value: "x" } });
+      fireEvent.change(screen.getByLabelText("搜尋對話"), { target: { value: "x" } });
       expect(screen.getByTestId("search-status")).toHaveTextContent("2 個結果");
       expect(screen.getByRole("button", { name: "清除搜尋" })).toBeInTheDocument();
       fireEvent.click(screen.getByLabelText("選取 A1"));
@@ -141,7 +141,7 @@ describe("Sidebar", () => {
       const other = session({ session_id: "a", label: "Alpha" });
       const props = { activeId: "s9", onOpen, onNew: () => undefined, onSearch: () => undefined };
       const { rerender } = render(<Sidebar sessions={[open, other]} {...props} />);
-      fireEvent.change(screen.getByLabelText("search sessions"), { target: { value: "alp" } });
+      fireEvent.change(screen.getByLabelText("Search conversations"), { target: { value: "alp" } });
       // The host replaces the list with the matches, which leave the open conversation out.
       rerender(<Sidebar sessions={[other]} {...props} />);
 
@@ -164,7 +164,7 @@ describe("Sidebar", () => {
       const open = session({ session_id: "s9", label: "開著的" });
       const props = { activeId: "s9", onOpen: () => undefined, onNew: () => undefined, onSearch: () => undefined };
       const { rerender } = render(<I18nProvider><Sidebar sessions={[open]} {...props} /></I18nProvider>);
-      fireEvent.change(screen.getByLabelText("搜尋工作階段"), { target: { value: "zzz" } });
+      fireEvent.change(screen.getByLabelText("搜尋對話"), { target: { value: "zzz" } });
       rerender(<I18nProvider><Sidebar sessions={[]} {...props} /></I18nProvider>);
 
       const current = screen.getByRole("group", { name: "目前的對話" });
@@ -175,7 +175,7 @@ describe("Sidebar", () => {
 
     it("clears the query and reloads the full list from a Clear button", () => {
       const onSearch = renderSearch();
-      const input = screen.getByLabelText("search sessions") as HTMLInputElement;
+      const input = screen.getByLabelText("Search conversations") as HTMLInputElement;
       fireEvent.change(input, { target: { value: "alp" } });
       fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
 
@@ -201,14 +201,14 @@ describe("Sidebar", () => {
           onToggleStar={() => undefined}
         />,
       );
-      fireEvent.click(screen.getAllByLabelText("session menu")[0]);
+      fireEvent.click(screen.getAllByLabelText("Conversation menu")[0]);
       fireEvent.click(screen.getByText("Rename"));
       return onRename;
     }
 
     it("puts the input in place of the title, in the same row, with the focus in it", () => {
       renderRenamable();
-      const input = screen.getByLabelText("rename session");
+      const input = screen.getByLabelText("Rename conversation");
       const row = input.closest("li") as HTMLElement;
       expect(within(row).getByRole("checkbox", { name: "select Old" })).toBeInTheDocument();
       expect(screen.getAllByRole("listitem").filter((item) => item.classList.contains("session-item"))).toHaveLength(2);
@@ -217,15 +217,17 @@ describe("Sidebar", () => {
 
     it("uses the whole row for the title: only the checkbox stays beside the input", () => {
       renderRenamable();
-      const input = screen.getByLabelText("rename session");
+      const input = screen.getByLabelText("Rename conversation");
       const row = input.closest("li") as HTMLElement;
-      expect(Array.from(row.children)).toEqual([within(row).getByRole("checkbox"), input]);
+      const actions = row.querySelector(".conversation-actions") as HTMLElement;
+      expect(Array.from(row.children)).toEqual([input, actions]);
+      expect(Array.from(actions.children)).toEqual([within(row).getByRole("checkbox")]);
       expect(within(row).queryByRole("button")).toBeNull();
     });
 
     it("selects the whole title but leaves the caret at its start, so the start stays in view", () => {
       renderRenamable();
-      const input = screen.getByLabelText("rename session") as HTMLInputElement;
+      const input = screen.getByLabelText("Rename conversation") as HTMLInputElement;
       expect(input.value).toBe("Old");
       expect(input.selectionStart).toBe(0);
       expect(input.selectionEnd).toBe(3);
@@ -237,30 +239,30 @@ describe("Sidebar", () => {
       renderRenamable();
       fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
       const row = screen.getByRole("button", { name: "Old" }).closest("li") as HTMLElement;
-      expect(within(row).getByRole("button", { name: "session menu" })).toBeInTheDocument();
+      expect(within(row).getByRole("button", { name: "Conversation menu" })).toBeInTheDocument();
     });
 
     it("cancels on Escape pressed where the focus is", () => {
       const onRename = renderRenamable();
       fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
-      expect(screen.queryByLabelText("rename session")).toBeNull();
+      expect(screen.queryByLabelText("Rename conversation")).toBeNull();
       expect(screen.getByRole("button", { name: "Old" })).toBeInTheDocument();
       expect(onRename).not.toHaveBeenCalled();
     });
 
     it("saves on Enter, and closes when the focus moves to anything else", () => {
       const onRename = renderRenamable();
-      fireEvent.change(screen.getByLabelText("rename session"), { target: { value: "New Name" } });
+      fireEvent.change(screen.getByLabelText("Rename conversation"), { target: { value: "New Name" } });
       fireEvent.keyDown(document.activeElement as Element, { key: "Enter" });
       expect(onRename).toHaveBeenCalledWith("s1", "New Name");
-      expect(screen.queryByLabelText("rename session")).toBeNull();
+      expect(screen.queryByLabelText("Rename conversation")).toBeNull();
 
-      fireEvent.click(screen.getAllByLabelText("session menu")[0]);
+      fireEvent.click(screen.getAllByLabelText("Conversation menu")[0]);
       fireEvent.click(screen.getByText("Rename"));
       // Opening the other row's menu (the renaming row hides its own) moves the focus there;
       // the rename is dropped, not saved.
-      act(() => screen.getByLabelText("session menu").focus());
-      expect(screen.queryByLabelText("rename session")).toBeNull();
+      act(() => screen.getByLabelText("Conversation menu").focus());
+      expect(screen.queryByLabelText("Rename conversation")).toBeNull();
       expect(onRename).toHaveBeenCalledTimes(1);
     });
   });
@@ -298,7 +300,7 @@ describe("Sidebar", () => {
           onDelete={onDelete}
         />,
       );
-      fireEvent.click(screen.getByLabelText("session menu"));
+      fireEvent.click(screen.getByLabelText("Conversation menu"));
       fireEvent.click(screen.getByText("Delete"));
       return onDelete;
     }
@@ -328,13 +330,13 @@ describe("Sidebar", () => {
       const onDelete = renderDeletable();
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(document.activeElement).toBe(screen.getByLabelText("session menu"));
+      expect(document.activeElement).toBe(screen.getByLabelText("Conversation menu"));
 
-      fireEvent.click(screen.getByLabelText("session menu"));
+      fireEvent.click(screen.getByLabelText("Conversation menu"));
       fireEvent.click(screen.getByText("Delete"));
       fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(document.activeElement).toBe(screen.getByLabelText("session menu"));
+      expect(document.activeElement).toBe(screen.getByLabelText("Conversation menu"));
       expect(onDelete).not.toHaveBeenCalled();
     });
 
@@ -351,7 +353,7 @@ describe("Sidebar", () => {
           />
         </I18nProvider>,
       );
-      fireEvent.click(screen.getByLabelText("工作階段選單"));
+      fireEvent.click(screen.getByLabelText("對話選單"));
       fireEvent.click(screen.getByText("刪除"));
 
       const dialog = screen.getByRole("dialog", { name: "確定刪除這個對話？" });

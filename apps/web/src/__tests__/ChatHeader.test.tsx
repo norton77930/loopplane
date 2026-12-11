@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import { ChatHeader } from "../components/ChatHeader";
+import { I18nProvider } from "../i18n/i18n";
 import { ZERO_USAGE } from "../state/chat";
 
 const noop = () => undefined;
@@ -20,7 +21,6 @@ describe("ChatHeader", () => {
       <ChatHeader
         status="running"
         usage={{ total: ZERO_USAGE }}
-        onStop={noop}
         inspectOpen={false}
         onToggleInspect={noop}
       />,
@@ -30,50 +30,53 @@ describe("ChatHeader", () => {
     expect(screen.getByRole("status")).toHaveAttribute("aria-atomic", "true");
   });
 
-  it("offers a semantic session-navigation toggle", () => {
-    const onToggleNavigation = vi.fn();
-    render(
-      <ChatHeader
-        status="idle"
-        usage={{ total: ZERO_USAGE }}
-        onStop={noop}
-        inspectOpen={false}
-        onToggleInspect={noop}
-        onToggleNavigation={onToggleNavigation}
-        navigationOpen={false}
-      />,
-    );
-
-    const toggle = screen.getByRole("button", { name: "Open session navigation" });
-    expect(toggle).toHaveAttribute("aria-controls", "session-navigation");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(toggle);
-    expect(onToggleNavigation).toHaveBeenCalledOnce();
-  });
-
-  it("offers Stop only while running and fires it", () => {
-    const onStop = vi.fn();
+  it("names the open conversation, and a new one says so", () => {
     const { rerender } = render(
       <ChatHeader
         status="idle"
         usage={{ total: ZERO_USAGE }}
-        onStop={onStop}
         inspectOpen={false}
         onToggleInspect={noop}
+        title="Fix the login redirect"
       />,
     );
-    expect(screen.queryByText("Stop")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Fix the login redirect" })).toBeInTheDocument();
+
     rerender(
       <ChatHeader
-        status="running"
+        status="idle"
         usage={{ total: ZERO_USAGE }}
-        onStop={onStop}
         inspectOpen={false}
         onToggleInspect={noop}
       />,
     );
-    fireEvent.click(screen.getByText("Stop"));
-    expect(onStop).toHaveBeenCalled();
+    expect(screen.getByRole("heading", { level: 1, name: "New conversation" })).toBeInTheDocument();
+  });
+
+  it("leaves Stop to the composer, where it takes the place of Send", () => {
+    render(<ChatHeader status="running" usage={{ total: ZERO_USAGE }} inspectOpen={false} onToggleInspect={noop} />);
+
+    expect(screen.queryByText("Stop")).not.toBeInTheDocument();
+  });
+
+  it("words the model and context captions in the chosen language", () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    render(
+      <I18nProvider>
+        <ChatHeader
+          status="idle"
+          usage={{ total: ZERO_USAGE }}
+          inspectOpen={false}
+          onToggleInspect={noop}
+          modelName="claude-opus"
+          contextName="Docs"
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("目前模型: claude-opus")).toBeInTheDocument();
+    expect(screen.getByText("情境: Docs")).toBeInTheDocument();
+    localStorage.clear();
   });
 
   it("toggles the inspection panel", () => {
@@ -82,7 +85,6 @@ describe("ChatHeader", () => {
       <ChatHeader
         status="idle"
         usage={{ total: ZERO_USAGE }}
-        onStop={noop}
         inspectOpen={false}
         onToggleInspect={onToggleInspect}
       />,

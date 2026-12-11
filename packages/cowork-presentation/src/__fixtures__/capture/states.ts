@@ -1,0 +1,408 @@
+// The capture states for the redesign's `visual` gates (issue #72), shared by the
+// web and desktop capture entries. Each state says which surfaces draw it, the run
+// the scripted host plays once the fixture prompt is sent, and any steps after it.
+//
+// To add a state: add one entry to CAPTURE_STATES (and its text to ../redesign.ts
+// when the fixture has none yet), then `npm run capture -- --view <name>`.
+
+import type { RawEvent } from "../../state/chat";
+import { ADVANCE } from "./clock";
+import type { FixtureLocale, RedesignFixture } from "../redesign";
+
+export type CaptureSurface = "desktop" | "web";
+export type CaptureTheme = "light" | "dark";
+
+/** What the scripted host plays after the prompt is sent. */
+export interface CaptureRun {
+  prompt: string;
+  /** The open conversation's title when it is not the fixture's first one (a conversation about other things). */
+  title?: string;
+  events: RawEvent[];
+  /** How the run ends. Absent while it is still going: a running tool, a waiting approval. */
+  end?: { reason: string; turns: number };
+}
+
+/** Accessible names of a control, per surface and language. */
+export type ControlName = Partial<Record<CaptureSurface, Record<FixtureLocale, string>>>;
+
+export interface CaptureDriver {
+  surface: CaptureSurface;
+  lang: FixtureLocale;
+  fix: RedesignFixture;
+  /** Click the button whose accessible name or text is this control's name. */
+  click(name: ControlName): Promise<void>;
+  /** Scroll the element to its top, as a person reading earlier text does. */
+  scrollToTop(selector: string): Promise<void>;
+  /** Click it only when it reports itself expanded (`aria-expanded="true"`): a panel that is open is closed, one that is closed is left. */
+  clickIfExpanded(name: ControlName): Promise<void>;
+  /** Type a value into the field the selector names, as a person would, without sending it anywhere. */
+  fill(selector: string, value: string): Promise<void>;
+  /** Let pending renders and timers settle. */
+  settle(ms?: number): Promise<void>;
+}
+
+export interface CaptureState {
+  view: string;
+  surfaces: CaptureSurface[];
+  /** Shown before signing in (web login). */
+  signedOut?: boolean;
+  run?: (fix: RedesignFixture) => CaptureRun;
+  /** The desktop has no folder bound (the host lists none), as on a first launch. */
+  unbound?: true;
+  /** Steps after the run has played, such as opening a panel. */
+  then?: (driver: CaptureDriver) => Promise<void>;
+}
+
+// ---- Events built from the fixture conversation ----------------------------
+
+const text = (value: string): RawEvent => ({ type: "assistant-output-increment", payload: { text: value } });
+
+const toolInputs = (fix: RedesignFixture): Record<string, unknown>[] => {
+  const [grep, read, run] = fix.current.tools;
+  const [pattern, path] = grep!.target.split(/\s{2,}\S+\s{2,}/);
+  // The command names its limit, as a host that sets one for its commands would send it.
+  return [{ pattern, path }, { path: read.target }, { command: run!.target, timeout_seconds: run!.limitMs! / 1000 }];
+};
+
+const started = (fix: RedesignFixture, index: number): RawEvent => ({
+  type: "tool-call-started",
+  payload: { call_id: `call-${index + 1}`, tool_name: fix.current.tools[index]!.name, input: toolInputs(fix)[index] },
+});
+
+/** Time passes in the scripted run: the held clock moves on (see ./clock). */
+const advance = (ms: number): RawEvent => ({ type: ADVANCE, payload: { ms } });
+
+/** What each tool returns, in the form the runtime writes it, so the one-line result is read from it. */
+function toolOutput(fix: RedesignFixture, index: number): string {
+  const read = fix.current.tools[1]!;
+  switch (index) {
+    case 0:
+      return [
+        `${read.target}:88: os.replace(tmp, target)`,
+        `${read.target}:131: os.replace(staged, final)`,
+        `tests/desktop/test_restore.py:42: monkeypatch.setattr(os, "replace", flaky_replace)`,
+      ].join("\n");
+    case 1:
+      return Array.from({ length: 212 }, (_, line) => `# ${read.target} line ${line + 1}`).join("\n");
+    default:
+      return ["collecting ... collected 200 items", "tests/desktop/test_restore.py ........F", fix.labels.testResult].join("\n");
+  }
+}
+
+const completed = (
+  fix: RedesignFixture,
+  index: number,
+  seconds: number,
+  outcome: "success" | "failure" = "success",
+  output = toolOutput(fix, index),
+): RawEvent => ({
+  type: "tool-call-completed",
+  payload: { call_id: `call-${index + 1}`, outcome, duration_seconds: seconds, outputs: [{ kind: "text", text: output }] },
+});
+
+/** The two finished look-ups every run in the fixture starts with: about two seconds of work. */
+const lookups = (fix: RedesignFixture): RawEvent[] => [
+  advance(600),
+  started(fix, 0),
+  advance(fix.current.tools[0]!.ms),
+  completed(fix, 0, fix.current.tools[0]!.ms / 1000),
+  advance(400),
+  started(fix, 1),
+  advance(fix.current.tools[1]!.ms),
+  completed(fix, 1, fix.current.tools[1]!.ms / 1000),
+  advance(40),
+];
+
+const usage = (input: number, output: number): RawEvent => ({
+  type: "turn-completed",
+  payload: { usage: { input_tokens: input, output_tokens: output, cached_tokens: 0, reasoning_tokens: 0 } },
+});
+
+/** The streaming reply cut where the prototype cuts it (62 %), with code spans kept closed. */
+function partialReply(reply: string): string {
+  let cut = reply.slice(0, Math.floor(reply.length * 0.62));
+  if ((cut.match(/`/g) ?? []).length % 2) cut += "`";
+  return cut;
+}
+
+const conversation = (fix: RedesignFixture, events: RawEvent[], end?: CaptureRun["end"]): CaptureRun => ({
+  prompt: fix.current.user,
+  events,
+  ...(end ? { end } : {}),
+});
+
+/** The test run ends after `seconds` (the prototype's runs take 31 s, the approval's 52 s). */
+const finishedTest = (fix: RedesignFixture, seconds = 31.2): RawEvent[] => [
+  started(fix, 2),
+  advance(seconds * 1000),
+  completed(fix, 2, seconds),
+];
+
+/** The test run going for 47 s of its 120 s, as the prototype's running tool shows it. */
+const runningTest = (fix: RedesignFixture): RawEvent[] => [started(fix, 2), advance(47_000)];
+
+// ---- The states ------------------------------------------------------------
+
+const BOTH: CaptureSurface[] = ["desktop", "web"];
+
+const SETTINGS: ControlName = {
+  desktop: { en: "Settings", "zh-TW": "設定" },
+  web: { en: "Settings", "zh-TW": "設定" },
+};
+/** A section's name in the settings list; `surfaces` leaves out the window that does not list it. */
+const section = (en: string, zh: string, surfaces: CaptureSurface[] = BOTH): ControlName =>
+  Object.fromEntries(surfaces.map((surface) => [surface, { en, "zh-TW": zh }]));
+const PROVIDER_SECTION = section("Model provider", "模型供應商", ["desktop"]);
+const SETTINGS_SECTIONS: Array<{ view: string; name: ControlName; surfaces: CaptureSurface[] }> = [
+  { view: "settings-capabilities", name: section("Capabilities", "功能", ["desktop"]), surfaces: ["desktop"] },
+  { view: "settings-agent-controls", name: section("Agent controls", "代理控制"), surfaces: BOTH },
+  { view: "settings-memory", name: section("Memory", "記憶"), surfaces: BOTH },
+  { view: "settings-skills", name: section("Skills", "技能"), surfaces: BOTH },
+  { view: "settings-mcp", name: section("MCP", "MCP"), surfaces: BOTH },
+  { view: "settings-workspace", name: section("Folder", "資料夾"), surfaces: BOTH },
+  { view: "settings-schedules", name: section("Schedules", "排程"), surfaces: BOTH },
+  { view: "settings-model-default", name: section("Model default", "預設模型"), surfaces: BOTH },
+];
+const CONVERSATIONS: ControlName = {
+  desktop: { en: "Conversations", "zh-TW": "對話" },
+  web: { en: "Conversations", "zh-TW": "對話" },
+};
+const ACTIVITY: ControlName = {
+  desktop: { en: "Activity", "zh-TW": "活動" },
+  web: { en: "Activity", "zh-TW": "活動" },
+};
+const INSPECTION: ControlName = {
+  desktop: { en: "Inspection", "zh-TW": "檢視" },
+  web: { en: "Inspection", "zh-TW": "檢視" },
+};
+
+/**
+ * The approval asks about an edit: the prototype's diff has a removed line, which only an edit
+ * can carry (a write is all added lines). The fixture names `write_file`; the edit tool is the
+ * one whose input holds both sides of the change.
+ */
+const EDIT_TOOL = "edit_file";
+
+/** The two sides of a diff written as "- removed" and "+ added" lines. */
+function editOf(diff: readonly string[]): { old_string: string; new_string: string } {
+  const side = (sign: string) =>
+    diff
+      .filter((line) => line.startsWith(sign))
+      .map((line) => line.slice(2))
+      .join("\n");
+  return { old_string: side("-"), new_string: side("+") };
+}
+
+export const CAPTURE_STATES: CaptureState[] = [
+  {
+    // The conversation panel is closed in the design's empty state: only the rail shows.
+    view: "empty",
+    surfaces: BOTH,
+    unbound: true,
+    then: (driver) => driver.click(CONVERSATIONS),
+  },
+  {
+    view: "streaming",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        ...lookups(fix),
+        advance(2_050),
+        text(partialReply(fix.current.replyMore)),
+      ]),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "tool",
+    surfaces: BOTH,
+    run: (fix) =>
+      // Two seconds of look-ups, then the test run has been going for 47 s of its 120 s.
+      conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    // Not one of the design's states: the transcript scrolled up while a long reply streams,
+    // which is when "Jump to latest" is offered, so its strip and the text beside it can be looked at.
+    view: "jump-latest",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        ...lookups(fix),
+        ...Array.from({ length: 8 }, () => text(fix.current.replyMore + "\n\n")),
+        text(partialReply(fix.current.replyDone)),
+      ]),
+    then: async (driver) => {
+      await driver.clickIfExpanded(CONVERSATIONS);
+      await driver.scrollToTop(".messages");
+    },
+  },
+  {
+    view: "approval",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        ...lookups(fix),
+        ...finishedTest(fix, 52),
+        advance(2_000),
+        text(fix.current.replyMore + "\n\n"),
+        {
+          type: "tool-call-started",
+          payload: {
+            call_id: "call-4",
+            tool_name: EDIT_TOOL,
+            input: { path: fix.current.approval.file, ...editOf(fix.current.approval.diff) },
+          },
+        },
+        {
+          type: "approval-requested",
+          payload: {
+            request_id: "approval-1",
+            tool_name: EDIT_TOOL,
+            call_id: "call-4",
+            input_summary: fix.current.approval.file,
+          },
+        },
+      ]),
+  },
+  {
+    view: "end-completed",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(
+        fix,
+        [
+          text(fix.current.replyStart + "\n\n"),
+          ...lookups(fix),
+          ...finishedTest(fix),
+          text(fix.current.replyMore + "\n\n" + fix.current.replyDone),
+          // The run took 41 s in all: 33 s of work and the time the reply took to write.
+          advance(7_800),
+          usage(2141, 185),
+        ],
+        { reason: "natural-completion", turns: 3 },
+      ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "end-stopped",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(
+        fix,
+        [
+          text(fix.current.replyStart + "\n\n"),
+          ...lookups(fix),
+          advance(1_000),
+          // The person presses Stop 9 s into the test run. The runtime reports no result for a call
+          // its run is stopped under: the call stays open and the run ends `cancelled`, 12 s in.
+          started(fix, 2),
+          advance(9_000),
+          text(fix.current.replyMore),
+        ],
+        { reason: "cancelled", turns: 1 },
+      ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "end-failed",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0 }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "end-limited",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(
+        fix,
+        [
+          text(fix.current.replyStart + "\n\n"),
+          ...lookups(fix),
+          ...finishedTest(fix),
+          text(fix.current.replyMore + "\n\n" + fix.current.replyDone),
+          // 6 min 12 s in all: the run kept going until it reached the limit.
+          advance(338_800),
+          usage(196000, 3349),
+        ],
+        { reason: "turn-budget-exhausted", turns: 12 },
+      ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "longcode",
+    surfaces: BOTH,
+    run: (fix) => ({
+      prompt: fix.longCode.user,
+      title: fix.labels.codeTitle,
+      events: [
+        advance(41_000),
+        text("```" + fix.longCode.lang + "\n" + fix.longCode.code + "\n```\n\nlog\n\n```\n" + fix.longCode.longLine + "\n```"),
+      ],
+      end: { reason: "natural-completion", turns: 3 },
+    }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "inspection",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
+    // The design shows the conversation panel closed and the foot of the activity column opened.
+    then: async (driver) => {
+      await driver.clickIfExpanded(CONVERSATIONS);
+      await driver.click(INSPECTION);
+    },
+  },
+  {
+    // The first section of the window: the provider on desktop (the web has none and opens on Memory).
+    view: "settings",
+    surfaces: BOTH,
+    then: async (driver) => {
+      await driver.click(SETTINGS);
+      await driver.click(PROVIDER_SECTION);
+    },
+  },
+  // Every other section of the settings screen, once each.
+  ...SETTINGS_SECTIONS.map(
+    ({ view, name, surfaces }): CaptureState => ({
+      view,
+      surfaces,
+      then: async (driver) => {
+        await driver.click(SETTINGS);
+        await driver.click(name);
+      },
+    }),
+  ),
+  {
+    view: "sidebar",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
+  },
+  {
+    // Meant for narrow widths (--width 800): the panel is closed there until the rail opens it as an overlay.
+    view: "narrow-panel",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
+    then: (driver) => driver.click(CONVERSATIONS),
+  },
+  {
+    // Meant for narrow widths: the folded activity column opened under the conversation.
+    view: "narrow-activity",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
+    then: (driver) => driver.click(ACTIVITY),
+  },
+  {
+    // The source shows the token typed in: sixteen dots. Nothing is submitted or stored.
+    view: "login",
+    surfaces: ["web"],
+    signedOut: true,
+    then: (driver) => driver.fill('input[type="password"]', "x".repeat(16)),
+  },
+];
+
+export function captureState(view: string): CaptureState | undefined {
+  return CAPTURE_STATES.find((state) => state.view === view);
+}

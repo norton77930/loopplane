@@ -48,7 +48,7 @@ function stubTransport(
 }
 
 describe("App (desktop single-session composition, T031)", () => {
-  it("preserves the shared approval-dialog decision contract", async () => {
+  it("preserves the shared approval decision contract", async () => {
     const answerApproval = vi.fn();
     const transport = stubTransport(
       [
@@ -68,7 +68,7 @@ describe("App (desktop single-session composition, T031)", () => {
     expect(answerApproval).toHaveBeenCalledWith("approval-1", true);
   });
 
-  it("preserves the shared question-dialog answer contract", async () => {
+  it("preserves the shared question answer contract", async () => {
     const answerQuestion = vi.fn();
     const transport = stubTransport(
       [
@@ -87,7 +87,7 @@ describe("App (desktop single-session composition, T031)", () => {
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "ask" } });
     fireEvent.click(screen.getByText("Send"));
     fireEvent.click(await screen.findByRole("radio", { name: "A" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByText("Send"));
+    fireEvent.click(within(screen.getByTestId("question")).getByText("Send"));
 
     expect(answerQuestion).toHaveBeenCalledWith("question-1", ["A"]);
   });
@@ -154,9 +154,60 @@ describe("App (desktop single-session composition, T031)", () => {
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
     fireEvent.click(screen.getByText("Send"));
     await screen.findByText("partial");
-    fireEvent.click(screen.getByLabelText("cancel run"));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(cancel).toHaveBeenCalled();
     release();
+  });
+
+  describe("who stopped a cancelled run", () => {
+    function cancellable(cancelled: () => void = () => undefined) {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const transport = {
+        run: async function* () {
+          yield { type: "assistant-output-increment", payload: { text: "partial", turn_index: 0 } } as RawEvent;
+          await gate;
+          yield { type: "run-terminated", payload: { reason: "cancelled", turns_taken: 1 } } as RawEvent;
+        },
+        answerApproval: () => undefined,
+        answerQuestion: () => undefined,
+        cancel: cancelled,
+        status: async () => ({ ready: true }),
+        dispose: async () => undefined,
+      } as unknown as SidecarTransport;
+      return { transport, release };
+    }
+
+    async function start(transport: SidecarTransport) {
+      render(<App transport={transport} />);
+      fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+      fireEvent.click(screen.getByText("Send"));
+      await screen.findByText("partial");
+    }
+
+    it("says the person stopped it when they pressed Stop", async () => {
+      const { transport, release } = cancellable();
+      await start(transport);
+
+      fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+      release();
+
+      const ending = await screen.findByTestId("run-ending");
+      expect(ending).toHaveTextContent("Stopped by you");
+      expect(ending).toHaveTextContent("The partial reply is kept. Tools that were running were cancelled.");
+    });
+
+    it("still says what is kept when the run was cancelled without a Stop press", async () => {
+      const { transport, release } = cancellable();
+      await start(transport);
+
+      release();
+
+      const ending = await screen.findByTestId("run-ending");
+      expect(ending).toHaveTextContent("The partial reply is kept. Tools that were running were cancelled.");
+    });
   });
 
   it("keeps one-run permission selection as a draft until the local host accepts submit", async () => {
@@ -187,10 +238,7 @@ describe("App (desktop single-session composition, T031)", () => {
 
     try {
       render(<App transport={transport} resumeSessionId="session-1" />);
-      await waitFor(() => {
-        expect(getAgentControls).toHaveBeenCalledWith("session-1");
-        expect(screen.getByText("Budget pricing: unpriced")).toBeInTheDocument();
-      });
+      await waitFor(() => expect(getAgentControls).toHaveBeenCalledWith("session-1"));
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
       const agentControlsTab = screen.getByRole("tab", { name: "Agent controls" });
       fireEvent.click(agentControlsTab);
@@ -638,6 +686,43 @@ describe("host commands (083 Wave 6)", () => {
     fireEvent.change(prompt, { target: { value: "hello" } });
     expect(screen.queryByText(/\/cost/)).toBeNull();
   });
+
+  it("opens settings across the whole width beside the rail, with the open section marked", () => {
+    render(<App transport={stubTransport([])} />);
+    expect(screen.getByRole("complementary", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(screen.queryByRole("complementary", { name: "Activity" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Conversations" })).toBeNull();
+    expect(screen.queryByRole("tablist", { name: "Open sessions" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    const list = screen.getByRole("tablist", { name: "Settings categories" });
+    // The desktop window has the provider and capability sections the web does not.
+    expect(within(list).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Model provider",
+      "Capabilities",
+      "Agent controls",
+      "Memory",
+      "Skills",
+      "MCP",
+      "Folder",
+      "Schedules",
+      "Model default",
+    ]);
+    expect(within(list).getByRole("tab", { selected: true })).toHaveTextContent("Capabilities");
+  });
+
+  it("goes from settings to the conversation list with the rail's list button", () => {
+    render(<App transport={stubTransport([])} />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+
+    expect(screen.queryByRole("tablist", { name: "Settings categories" })).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+  });
 });
 
 describe("zh-TW chrome (hard-coded English routed through t)", () => {
@@ -656,6 +741,56 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     );
   }
 
+  it("lists the inspection section's items in Chinese with Cost once and no raw value (#31, #77)", async () => {
+    const previousApi = window.loopplaneDesktop;
+    window.loopplaneDesktop = {
+      inspection: {
+        get: vi.fn().mockResolvedValue({
+          skills: [],
+          tools: [{ name: "grep", available: true }, { name: "read_file", available: true }],
+          mcp: [],
+          memory: [],
+        }),
+      },
+      agentControls: {
+        get: vi.fn().mockResolvedValue({
+          default_mode: null,
+          selectable_modes: [],
+          active_run: null,
+          last_accepted_run: { mode: "cancelled", state: "settled", planActive: false },
+          budget: { tracking: "unavailable", pricing: "unknown" },
+          actions: [],
+          unavailable: false,
+        }),
+      },
+      capabilities: {
+        list: vi.fn().mockResolvedValue({
+          capabilities: [{ id: "cost", label: "Cost", available: false, actions: [], status: "unavailable" }],
+        }),
+        invokeAction: vi.fn(),
+      },
+      cost: { get: vi.fn().mockResolvedValue({ session: { status: "unknown", usd: null }, monthly: { status: "unavailable", usd: null } }) },
+    } as never;
+    try {
+      render(
+        <DesktopI18nProvider>
+          <App transport={stubTransport([])} resumeSessionId="session-1" />
+        </DesktopI18nProvider>,
+      );
+      const foot = await screen.findByRole("region", { name: "檢視" });
+      fireEvent.click(within(foot).getByRole("button", { name: "檢視" }));
+      const labels = within(foot).getAllByRole("term").map((node) => node.textContent);
+      expect(labels).toContain("工具");
+      expect(within(foot).getByText("2 個可用")).toBeInTheDocument();
+      // An unknown cost is not a row; it is counted with the other items the host cannot tell.
+      expect(labels.filter((label) => /花費/.test(label ?? ""))).toEqual([]);
+      expect(within(foot).getByRole("button", { name: /項無法取得/ })).toBeInTheDocument();
+      expect(foot.textContent).not.toMatch(/cancelled|unknown|natural-completion|Unavailable/);
+    } finally {
+      window.loopplaneDesktop = previousApi;
+    }
+  });
+
   it("translates the empty state, the folder label and the settings view", async () => {
     renderZh(stubTransport([]));
 
@@ -664,16 +799,28 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     expect(document.body.textContent).not.toMatch(/empty\.title|agentControls\./);
 
     fireEvent.click(screen.getByRole("button", { name: "設定" }));
-    expect(screen.getByRole("heading", { name: "功能設定" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "設定" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /回到對話/ })).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: "設定分類" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "功能" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "代理控制" }));
     expect(
-      await screen.findByText("請先開始或開啟工作階段以檢視代理控制。"),
+      await screen.findByText("請先開始或開啟對話以檢視代理控制。"),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/agentControls\./);
+  });
+
+  it("words the agent controls with no conversation open in English without session or workspace", async () => {
+    localStorage.setItem("loopplane-locale", "en");
+    renderZh(stubTransport([]));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Agent controls" }));
+    expect(
+      await screen.findByText("Start or open a conversation to view agent controls."),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\b(session|workspace|project)s?\b/i);
   });
 
   it("translates the delete-session dialog", async () => {
@@ -682,16 +829,41 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     } as never);
     renderZh(transport);
 
-    fireEvent.click(await screen.findByRole("button", { name: "刪除這個工作階段" }));
+    fireEvent.click(await screen.findByRole("button", { name: "刪除這個對話" }));
     const dialog = screen.getByRole("dialog", { name: "確認刪除" });
     expect(
-      within(dialog).getByText("要刪除這個工作階段嗎？歷史紀錄將會被移除。"),
+      within(dialog).getByText("要刪除這個對話嗎？它的歷史紀錄將會被移除。"),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "確認刪除" })).toBeInTheDocument();
   });
 
-  it("words a failed run in plain language and keeps an unknown reason as it came", async () => {
+  it("forgets what this device noted about a conversation once it is deleted", async () => {
+    localStorage.setItem(
+      "loopplane-conversation-notes",
+      JSON.stringify({ s1: { state: "completed" }, s2: { state: "failed" } }),
+    );
+    const deleteSession = vi.fn(async () => undefined);
+    const transport = stubTransport([], {
+      listSessions: async () => [
+        { session_id: "s1", title: "Fix the CI failure" },
+        { session_id: "s2", title: "Other" },
+      ],
+      deleteSession,
+    } as never);
+    renderZh(transport);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "刪除這個對話" }))[0]!);
+    const dialog = screen.getByRole("dialog", { name: "確認刪除" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "確認刪除" }));
+
+    await waitFor(() => expect(deleteSession).toHaveBeenCalledWith("s1", true));
+    await waitFor(() =>
+      expect(Object.keys(JSON.parse(localStorage.getItem("loopplane-conversation-notes") ?? "{}"))).toEqual(["s2"]),
+    );
+  });
+
+  it("words a failed run in plain language and never shows an unknown reason raw", async () => {
     const stopped = (reason: string) =>
       stubTransport([
         { type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent,
@@ -721,11 +893,32 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     renderZh(stopped("brand-new-reason"));
     await say();
-    await waitFor(() => expect(status()).toHaveTextContent("已停止：brand-new-reason"));
+    await waitFor(() => expect(status()).toHaveTextContent("已停止"));
+    // A reason this window cannot word is not shown raw, to the eye or to a screen reader.
+    expect(status()).not.toHaveTextContent("brand-new-reason");
+    expect(status().querySelector("[role=status]")!.getAttribute("aria-label")).not.toContain("brand-new-reason");
+  });
+
+  it.each([
+    ["turn-budget-exhausted", "limited"],
+    ["budget-exceeded", "limited"],
+    ["cancelled", "stopped"],
+    ["unrecoverable-error", "failed"],
+    ["natural-completion", "completed"],
+    // Worded "Stopped", so coloured as stopped rather than as failed.
+    ["brand-new-reason", "stopped"],
+  ] as const)("marks a run that ended with %s as %s on the status chip, and words its label", async (reason, ending) => {
+    renderZh(stubTransport([{ type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent]));
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+
+    const chip = await screen.findByTestId("runtime-status");
+    await waitFor(() => expect(chip).toHaveAttribute("data-ending", ending));
+    expect(chip.querySelector("[role=status]")!.getAttribute("aria-label")).not.toContain(reason);
   });
 });
 
-describe("workspace tool approval dialog (095 T028)", () => {
+describe("workspace tool approval, docked (095 T028, #76)", () => {
   afterEach(() => {
     localStorage.clear();
   });
@@ -738,13 +931,13 @@ describe("workspace tool approval dialog (095 T028)", () => {
       } as RawEvent,
       {
         type: "approval-requested",
-        // The runtime's summary is cut short; the dialog must not depend on it.
+        // The runtime's summary is cut short; the block must not depend on it.
         payload: { request_id: "approval-1", call_id: "call-1", tool_name: toolName, input_summary: "path='x'" },
       } as RawEvent,
     ];
   }
 
-  async function openDialog(events: RawEvent[]) {
+  async function openBlock(events: RawEvent[]) {
     render(
       <DesktopI18nProvider>
         <App transport={stubTransport(events)} />
@@ -759,49 +952,53 @@ describe("workspace tool approval dialog (095 T028)", () => {
     return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
 
-  it("reads tool, file and content first, then offers allow and deny, and Stop run apart", async () => {
-    const dialog = await openDialog(
+  it("sits at the top of the activity column, not over the conversation", async () => {
+    await openBlock(approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Activity" })).toContainElement(screen.getByTestId("approval"));
+  });
+
+  it("reads tool, file and change first, then offers allow and deny, and Stop run", async () => {
+    const dialog = await openBlock(
       approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
     );
 
     const tool = dialog.getByText("write_file");
     const file = dialog.getByText("notes/new.txt");
-    const content = dialog.getByText("hello world");
+    const change = dialog.getByRole("group", { name: "Change" });
     expect(dialog.getByText("File")).toBeInTheDocument();
-    expect(dialog.getByText("New content")).toBeInTheDocument();
+    expect(change).toHaveTextContent("+ hello world");
+    expect(dialog.getByText("+1 −0 lines")).toBeInTheDocument();
 
     const buttons = dialog.getAllByRole("button");
     expect(buttons.map((button) => button.textContent)).toEqual(["Allow", "Deny", "Stop run"]);
     // U2: tool, file and change come before the buttons, in that order.
     expect(before(tool, file)).toBe(true);
-    expect(before(file, content)).toBe(true);
-    expect(before(content, buttons[0]!)).toBe(true);
+    expect(before(file, change)).toBe(true);
+    expect(before(change, buttons[0]!)).toBe(true);
   });
 
-  it("shows the replaced and the replacing text of an edit", async () => {
-    const dialog = await openDialog(
+  it("shows the replaced lines and the replacing lines of an edit as a diff", async () => {
+    const dialog = await openBlock(
       approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
     );
 
-    expect(dialog.getByText("Replaced text")).toBeInTheDocument();
-    expect(dialog.getByText("Replacing text")).toBeInTheDocument();
-    const file = dialog.getByText("src/a.txt");
-    const replaced = dialog.getByText("old line");
-    const replacing = dialog.getByText("new line");
-    expect(before(file, replaced)).toBe(true);
-    expect(before(replaced, replacing)).toBe(true);
-    expect(dialog.queryByText(/Always allow/)).toBeNull();
+    const change = dialog.getByRole("group", { name: "Change" });
+    expect(Array.from(change.children).map((line) => line.textContent)).toEqual(["- old line", "+ new line"]);
+    expect(before(dialog.getByText("src/a.txt"), change)).toBe(true);
+    expect(dialog.queryByText(/Allow for this conversation/)).toBeNull();
   });
 
   it("bounds long content and states how much is hidden", async () => {
-    const dialog = await openDialog(
+    const dialog = await openBlock(
       approvalRun("write_file", { path: "big.txt", content: "a".repeat(25_000) }),
     );
 
     expect(dialog.getByText(/5000 more characters not shown/)).toBeInTheDocument();
   });
 
-  it("opens with focus on Deny, so Enter on a fresh dialog does not approve a write", async () => {
+  it("opens with focus on Deny, so Enter on a fresh block does not approve a write", async () => {
     const answerApproval = vi.fn();
     render(
       <DesktopI18nProvider>
@@ -821,7 +1018,7 @@ describe("workspace tool approval dialog (095 T028)", () => {
 
     await waitFor(() => expect(document.activeElement).toBe(deny));
 
-    // Allow stays reachable by keyboard and focus stays inside the dialog.
+    // Allow stays reachable by keyboard.
     allow.focus();
     expect(document.activeElement).toBe(allow);
     expect(screen.getByTestId("approval").contains(document.activeElement)).toBe(true);
@@ -837,14 +1034,26 @@ describe("workspace tool approval dialog (095 T028)", () => {
 
   it("labels the change in zh-TW", async () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
-    const dialog = await openDialog(
+    const dialog = await openBlock(
       approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
     );
 
     expect(dialog.getByText("檔案")).toBeInTheDocument();
-    expect(dialog.getByText("被取代的文字")).toBeInTheDocument();
-    expect(dialog.getByText("取代成的文字")).toBeInTheDocument();
+    expect(dialog.getByText("+1 −1 行")).toBeInTheDocument();
+    expect(dialog.getByRole("group", { name: "變更" })).toBeInTheDocument();
     expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["允許", "拒絕", "停止執行"]);
+  });
+
+  it("offers Allow for this conversation for a tool whose answer is remembered, in the glossary's words", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const dialog = await openBlock(approvalRun("web_fetch", { url: "https://example.com" }));
+
+    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "允許",
+      "這個對話都允許",
+      "拒絕",
+      "停止執行",
+    ]);
   });
 });
 
@@ -932,8 +1141,10 @@ describe("workspace tool step outcomes (095 T029)", () => {
     ];
     for (const [card, tool, path] of targets) {
       expect(within(card).getByText(tool, { selector: ".tool-name" })).toBeInTheDocument();
+      // The target is on the entry itself, and again in its opened input.
+      expect(within(card).getByText(path, { selector: ".tool-target" })).toBeInTheDocument();
       fireEvent.click(within(card).getByRole("button", { expanded: false }));
-      expect(within(card).getByText(path)).toBeInTheDocument();
+      expect(within(card).getByText(path, { selector: "dd" })).toBeInTheDocument();
     }
   });
 
@@ -1146,8 +1357,19 @@ describe("no-folder line above the composer (095 T032)", () => {
     const line = await screen.findByTestId("no-folder-line");
     expect(within(line).getByText(STATEMENT_EN)).toBeInTheDocument();
     expect(within(line).getByRole("button", { name: "Bind a folder" })).toBeInTheDocument();
-    expect(lineBeforeComposer()).toBe(line);
+    // A new conversation says it under its one line; the strip above the composer is for later.
+    expect(line.closest(".empty-state")).not.toBeNull();
     expect(line).toHaveAttribute("role");
+  });
+
+  it("sits directly above the composer once the conversation has a message", async () => {
+    renderWith(stubTransport([{ type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } }]));
+
+    fireEvent.change(await screen.findByLabelText("LoopPlane smoke prompt"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByText("Send"));
+
+    await waitFor(() => expect(document.querySelector(".empty-state")).toBeNull());
+    expect(lineBeforeComposer()).toBe(screen.getByTestId("no-folder-line"));
   });
 
   it("states that file tools are off and offers the bind action, in Traditional Chinese", async () => {
@@ -1309,7 +1531,7 @@ describe("bound folder that can no longer be used (095 T035, FR-006)", () => {
   });
 });
 
-describe("Stop run inside the approval and question dialogs (095 US5)", () => {
+describe("Stop run inside the docked approval and question (095 US5, #76)", () => {
   afterEach(() => {
     localStorage.clear();
   });
@@ -1362,25 +1584,24 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
     ["approval", "zh-TW", "停止執行"],
     ["question", "en", "Stop run"],
     ["question", "zh-TW", "停止執行"],
-  ] as const)("offers the %s dialog's Stop run in %s, last in its button row", async (kind, locale, text) => {
+  ] as const)("offers the %s block's Stop run in %s, last in its button row", async (kind, locale, text) => {
     localStorage.setItem("loopplane-locale", locale);
     const { dialog } = await openDialog(kind);
 
     const stop = within(dialog).getByRole("button", { name: text });
-    expect(stop).toBe(within(dialog).getByTestId("dialog-stop-run"));
     expect(stop.textContent).toBe(text);
     expect(stop.getAttribute("type")).toBe("button");
-    const row = dialog.querySelector(".cowork-dialog-actions")!;
+    const row = dialog.querySelector(".dock-actions")!;
     expect(row.lastElementChild).toBe(stop);
     expect(row.children.length).toBeGreaterThan(1);
   });
 
   it.each(["approval", "question"] as const)(
-    "cancels the run from the %s dialog without answering it",
+    "cancels the run from the %s block without answering it",
     async (kind) => {
       const { dialog, cancel, answerApproval, answerQuestion } = await openDialog(kind);
 
-      fireEvent.click(within(dialog).getByTestId("dialog-stop-run"));
+      fireEvent.click(within(dialog).getByRole("button", { name: /Stop run|停止執行/ }));
 
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(answerApproval).not.toHaveBeenCalled();
@@ -1389,15 +1610,16 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
       await waitFor(() => expect(screen.getByTestId("runtime-status").textContent).toMatch(/Cancelled/));
       // Idle again: the next message can be sent.
       expect(screen.getByLabelText("LoopPlane smoke prompt")).toBeEnabled();
-      expect(screen.getByRole("button", { name: "cancel run" })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      expect(screen.getByRole("button", { name: "LoopPlane smoke submit" })).toBeInTheDocument();
     },
   );
 
   it.each(["approval", "question"] as const)(
-    "activates on Enter and Space like any button in the %s dialog",
+    "activates on Enter and Space like any button in the %s block",
     async (kind) => {
       const { dialog, cancel } = await openDialog(kind);
-      const stop = within(dialog).getByTestId("dialog-stop-run");
+      const stop = within(dialog).getByRole("button", { name: /Stop run|停止執行/ });
 
       // A native button is activated by Enter and Space; jsdom does not do that
       // itself, so do what a browser does for a button that is not prevented.
@@ -1415,10 +1637,10 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
   it("keeps focus on Deny when the approval opens, with Stop run reachable by Tab", async () => {
     const { dialog } = await openDialog("approval");
     const deny = within(dialog).getByRole("button", { name: "Deny" });
-    const stop = within(dialog).getByTestId("dialog-stop-run");
+    const stop = within(dialog).getByRole("button", { name: /Stop run|停止執行/ });
 
     await waitFor(() => expect(document.activeElement).toBe(deny));
-    // Tab order inside the dialog: every control, Stop run last, none removed from it.
+    // Tab order inside the block: every control, Stop run last, none removed from it.
     const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input, [tabindex]")].filter(
       (element) => element.tabIndex >= 0,
     );
@@ -1432,7 +1654,7 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
   it("keeps focus on the question's first option, with Stop run reachable by Tab", async () => {
     const { dialog } = await openDialog("question");
     const first = within(dialog).getByRole("radio", { name: "A" });
-    const stop = within(dialog).getByTestId("dialog-stop-run");
+    const stop = within(dialog).getByRole("button", { name: /Stop run|停止執行/ });
 
     await waitFor(() => expect(document.activeElement).toBe(first));
     const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input")].filter(
@@ -1442,13 +1664,15 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
     expect(tabbable.indexOf(stop)).toBeGreaterThan(tabbable.indexOf(first));
   });
 
-  it("leaves the backdrop and the composer Cancel as they were", async () => {
+  it("treats no click beside the block as a decision, and leaves the composer's Stop as it was", async () => {
     const { dialog, cancel, answerApproval } = await openDialog("approval");
 
-    // Backdrop click still means Deny (the sidecar hears a plain "no").
     fireEvent.click(dialog.parentElement!);
-    expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
+    fireEvent.click(document.body);
+
+    expect(answerApproval).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -1635,28 +1859,28 @@ describe("Folder names in the window (096 US3, T029)", () => {
   }
 
   it.each(["en", "zh-TW"] as const)(
-    "names the folder in the header, the sidebar summary and the folder list (%s)",
+    "names the folder in the header, the context strip and the folder block (%s)",
     async (locale) => {
       showing("notes-demo", locale);
 
       await waitFor(() =>
         expect(screen.getByText("⌂ notes-demo", { selector: ".session-context-item" })).toBeInTheDocument(),
       );
-      expect(document.querySelector(".workspace-current")?.textContent).toBe("⌂ notes-demo");
+      expect(document.querySelector(".desktop-topbar .folder-label")?.textContent).toBe("notes-demo");
       expect(screen.getByTestId("workspace-list").textContent).toContain("notes-demo");
     },
   );
 
   it.each([
-    ["en", "Workspace"],
-    ["zh-TW", "工作區"],
+    ["en", "Folder"],
+    ["zh-TW", "資料夾"],
   ] as const)("shows the stored generic label in the window's language (%s)", async (locale, shown) => {
     showing("Workspace", locale);
 
     await waitFor(() =>
       expect(screen.getByText(`⌂ ${shown}`, { selector: ".session-context-item" })).toBeInTheDocument(),
     );
-    expect(document.querySelector(".workspace-current")?.textContent).toBe(`⌂ ${shown}`);
+    expect(document.querySelector(".desktop-topbar .folder-label")?.textContent).toBe(shown);
     expect(screen.getByTestId("workspace-list").textContent).toContain(shown);
   });
 

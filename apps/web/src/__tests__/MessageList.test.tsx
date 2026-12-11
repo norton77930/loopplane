@@ -3,13 +3,12 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MessageList } from "../components/MessageList";
 
 describe("MessageList", () => {
-  it("exposes a semantic conversation hierarchy for messages and termination", () => {
+  it("exposes a semantic conversation hierarchy for messages", () => {
     render(
       <MessageList
         entries={[
           { kind: "user", text: "hello" },
           { kind: "assistant", text: "hi" },
-          { kind: "terminated", reason: "done", turns: 1 },
         ]}
       />,
     );
@@ -27,7 +26,6 @@ describe("MessageList", () => {
     expect(loopplane).toHaveAttribute("data-kind", "assistant");
     expect(loopplane.querySelector(".message-role")).toBeNull();
     expect(screen.queryByText("You")).toBeNull();
-    expect(screen.getByText(/Run ended/)).toHaveTextContent("done");
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -44,9 +42,10 @@ describe("MessageList", () => {
     );
     expect(screen.getByText("hello")).toBeInTheDocument();
     expect(screen.getByText("hi").tagName).toBe("STRONG"); // assistant rendered as markdown
-    expect(screen.getByText("echo")).toBeInTheDocument(); // tool card
-    // terminal marker: the known reason code is shown as a label, not the raw code
-    expect(screen.getByText("completed")).toBeInTheDocument();
+    expect(screen.queryByText("echo")).toBeNull(); // tool calls are the activity column's
+    expect(screen.getByText("used 1 tool")).toBeInTheDocument();
+    // the run's ending is written once, in the activity column, never in the transcript
+    expect(screen.queryByText("completed")).toBeNull();
     expect(screen.queryByText(/natural-completion/)).toBeNull();
   });
 
@@ -103,13 +102,12 @@ describe("MessageList", () => {
     expect(screen.getByText("Regenerate")).toBeDisabled();
   });
 
-  it("shows example prompts on an empty conversation and sends one", () => {
-    const onExample = vi.fn();
-    render(<MessageList entries={[]} onExample={onExample} />);
+  it("says what to do next on an empty conversation, with no example prompts", () => {
+    render(<MessageList entries={[]} />);
     expect(screen.getByRole("heading", { level: 2, name: "Start a conversation" }))
       .toBeInTheDocument();
-    fireEvent.click(screen.getByText("Explain what this project does"));
-    expect(onExample).toHaveBeenCalledWith("Explain what this project does");
+    expect(screen.getByText("Ask a question, or tell me what you want done.")).toBeInTheDocument();
+    expect(screen.queryByText("Explain what this project does")).toBeNull();
   });
 
   it("shows a loading skeleton for an empty conversation while loading", () => {

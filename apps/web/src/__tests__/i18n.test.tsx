@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import { I18nProvider, t, useTranslation } from "../i18n/i18n";
-import { zhTW } from "../i18n/strings";
+import { en, zhTW } from "../i18n/strings";
 
 describe("i18n", () => {
   beforeEach(() => localStorage.clear());
@@ -79,11 +79,7 @@ describe("i18n", () => {
       "attachment.uploading",
       "attachment.done",
       "attachment.error",
-      "empty.example.summarize",
-      "empty.example.explain",
-      "empty.example.tools",
       "action.fork",
-      "terminated.label",
       "terminated.turn.one",
       "terminated.turn.other",
       "terminated.reason.natural-completion",
@@ -128,5 +124,15 @@ describe("i18n", () => {
     const ascii = Object.entries(zhTW).filter(([, value]) => /[^.]\.$/.test(value) || /[^?]\?$/.test(value));
     // "..." (an ellipsis on a loading line) is fine; a single trailing "." or "?" is not.
     expect(ascii.map(([key]) => key)).toEqual([]);
+  });
+
+  it("names no session, workspace or project on screen", () => {
+    const OUT_EN = /\b(session|workspace|project)s?\b/i;
+    const OUT_ZH = /工作階段|工作區|專案|會話/;
+    const bad = [
+      ...Object.entries(en).filter(([, value]) => OUT_EN.test(value)),
+      ...Object.entries(zhTW).filter(([, value]) => OUT_ZH.test(value)),
+    ].map(([key]) => key);
+    expect(bad).toEqual([]);
   });
 });
