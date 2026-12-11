@@ -1275,6 +1275,56 @@ async def _drive(
         rig.owner.release()
 
 
+async def test_history_returns_the_conversation_text_also_after_a_relaunch(
+    tmp_path: Path,
+) -> None:
+    """#20: a reopened conversation can be shown, in this runtime and the next."""
+
+    rig = _desktop_rig(tmp_path, "hi back")
+    frames = rig.frames
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m2",
+                    "subscription_id": _result(frames, "open")["subscription_id"],
+                    "prompt": "hello",
+                },
+            ),
+            (
+                "hist",
+                "session.history",
+                lambda: {"session_id": _result(frames, "open")["session_id"]},
+            ),
+        ],
+    )
+    session_id = _result(frames, "open")["session_id"]
+    said = [("user", "hello"), ("assistant", "hi back")]
+    entries = _result(frames, "hist")["entries"]
+    assert [(entry["role"], entry["text"]) for entry in entries] == said
+
+    relaunched = _desktop_rig(tmp_path)
+    await _drive(
+        relaunched,
+        [
+            ("init", "initialize", _initialize_params()),
+            (
+                "reopen",
+                "session.resumeInteractive",
+                {"mutation_id": "m3", "session_id": session_id},
+            ),
+            ("hist", "session.history", {"session_id": session_id}),
+        ],
+    )
+    entries = _result(relaunched.frames, "hist")["entries"]
+    assert [(entry["role"], entry["text"]) for entry in entries] == said
+
+
 async def test_bound_session_reads_a_file_and_unbound_session_is_offered_no_tools(
     tmp_path: Path,
 ) -> None:

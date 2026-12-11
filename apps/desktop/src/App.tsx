@@ -68,6 +68,7 @@ import {
   userPrompt,
 } from "@web/state/chat";
 import type { RawEvent } from "@web/api/types";
+import type { ConversationEntry } from "@web/state/chat";
 
 import { useTranslation } from "./i18n";
 import { createToolRowDescriber } from "./toolOutcome";
@@ -225,6 +226,22 @@ function outcomeEnding(reason: string | null): RunState {
  */
 const WORKSPACE_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file"]);
 
+/**
+ * What was said in a past conversation, from `session.history` (#20): the person's and the
+ * assistant's text. Entries with no text (a tool call, the results sent back) are left out.
+ */
+function transcriptEntries(raw: unknown): ConversationEntry[] {
+  const entries = (raw as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry): ConversationEntry[] => {
+    const { role, text } = (entry ?? {}) as { role?: unknown; text?: unknown };
+    if ((role !== "user" && role !== "assistant") || typeof text !== "string" || !text.trim()) {
+      return [];
+    }
+    return [{ kind: role, text }];
+  });
+}
+
 export type DesktopShellPhase =
   | "ready"
   | "unavailable"
@@ -322,6 +339,12 @@ export function App({
   const newPaneSeq = useRef(0);
   /** Set when the folder in use is removed: no other folder is picked until the person selects or binds one (096 FR-011). */
   const keepNoFolder = useRef(false);
+  /**
+   * The last conversation switch (#20). Opening a past conversation opens it in the runtime
+   * before its history is read, so switches run one after another, and a message waits for
+   * the switch before it: it never goes to a conversation that was still opening.
+   */
+  const conversationSwitch = useRef<Promise<void>>(Promise.resolve());
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
   /**
@@ -723,6 +746,11 @@ export function App({
 
   async function send(prompt: string) {
     if (!transport || !prompt.trim()) return;
+    for (let pending = conversationSwitch.current; ; pending = conversationSwitch.current) {
+      await pending;
+      if (pending === conversationSwitch.current) break;
+    }
+    if (!mounted.current) return;
     if (
       phase === "unavailable" ||
       phase === "incompatible" ||
@@ -1006,29 +1034,63 @@ export function App({
     />
   ) : null;
 
-  async function selectSession(sessionId: string) {
-    if (!transport || runActive.current) return;
-    // Switching session keeps unsent draft in transport until cleared/sent.
-    if (transport.activeSubscriptionId) {
-      await transport.release();
-    }
-    setActiveSessionId(sessionId);
-    setState(initialState);
-    setCancelledCalls(new Set());
-    setPhase("ready");
-    setOutcomeLabel(null);
+  /** Run a conversation switch after the one before it (see `conversationSwitch`). */
+  function switchConversation(task: () => Promise<void>): Promise<void> {
+    const next = conversationSwitch.current.then(task);
+    conversationSwitch.current = next.catch(() => undefined);
+    return next;
   }
 
-  async function newSession() {
-    if (!transport || runActive.current) return;
-    if (transport.activeSubscriptionId) {
-      await transport.release();
+  function selectSession(sessionId: string): Promise<void> {
+    return switchConversation(async () => {
+      if (!transport || runActive.current || !mounted.current) return;
+      // Switching session keeps unsent draft in transport until cleared/sent.
+      if (transport.activeSubscriptionId) {
+        await transport.release();
+      }
+      setActiveSessionId(sessionId);
+      setState(initialState);
+      setCancelledCalls(new Set());
+      setPhase("ready");
+      setOutcomeLabel(null);
+      await showTranscript(sessionId);
+    });
+  }
+
+  /**
+   * Show what was said in a past conversation (#20). The runtime has the history of a
+   * conversation it has open, which after a relaunch is none, so the conversation is opened
+   * first; the next message then goes on in it. Without a history the empty view stays.
+   */
+  async function showTranscript(sessionId: string) {
+    if (!transport) return;
+    try {
+      await transport.resume(sessionId);
+    } catch {
+      // A conversation still open in this runtime can be read without it.
     }
-    setActiveSessionId(null);
-    setState(initialState);
-    setCancelledCalls(new Set());
-    setPhase("ready");
-    setOutcomeLabel(null);
+    let said: ConversationEntry[];
+    try {
+      said = transcriptEntries(await transport.sessionHistory(sessionId));
+    } catch {
+      return;
+    }
+    if (!mounted.current || said.length === 0) return;
+    setState((current) => (current.entries.length > 0 ? current : { ...current, entries: said }));
+  }
+
+  function newSession(): Promise<void> {
+    return switchConversation(async () => {
+      if (!transport || runActive.current || !mounted.current) return;
+      if (transport.activeSubscriptionId) {
+        await transport.release();
+      }
+      setActiveSessionId(null);
+      setState(initialState);
+      setCancelledCalls(new Set());
+      setPhase("ready");
+      setOutcomeLabel(null);
+    });
   }
 
   const blocked =
