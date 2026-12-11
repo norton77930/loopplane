@@ -45,6 +45,8 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
     zh: "你已拒絕這個操作。",
   },
   { id: "cancelled-waiting", match: "reviewer disconnected", zh: "等待你回應時已取消。" },
+  // A tool the run's cancel stopped while it ran, or kept from starting (#68).
+  { id: "cancelled-running", match: "cancelled before the tool finished", zh: "工具完成前已取消。" },
   {
     id: "tool-unavailable-autonomous",
     match: /^(?<tool>\S+) is not available for autonomous use$/,

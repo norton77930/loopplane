@@ -10,6 +10,7 @@ produces an error-marked Tool Result; no stage failure ends the run.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 
 import anyio
 
@@ -55,6 +56,31 @@ DEFAULT_OUTPUT_LIMIT_BYTES = 64 * 1024  # research A3
 WORKSPACE_NOT_BOUND_REASON = (
     "This tool needs a workspace folder bound to the conversation."
 )
+
+# #68 / #53: the result of a call the run's cancel stopped, or kept from
+# starting. It carries no output of the tool, so nothing the stopped work
+# produced reaches the next turn.
+CALL_CANCELLED_REASON = "cancelled before the tool finished"
+
+
+@asynccontextmanager
+async def _stop_on_cancel(
+    cancellation: anyio.Event,
+) -> AsyncIterator[anyio.CancelScope]:
+    """A cancel scope that is cancelled once the run's cancellation is set, so
+    the work inside it stops instead of running to its end."""
+    stop = anyio.CancelScope()
+
+    async def watch() -> None:
+        await cancellation.wait()
+        stop.cancel()
+
+    async with anyio.create_task_group() as watcher:
+        watcher.start_soon(watch)
+        try:
+            yield stop
+        finally:
+            watcher.cancel_scope.cancel()
 
 
 async def allow_all(
@@ -490,22 +516,30 @@ class ToolGateway:
                 effective_input = dict(decision.input)
 
         # Stages 4–6: execute under the per-call time limit; normalize every
-        # failure (FR-024, FR-025).
+        # failure (FR-024, FR-025). The run's cancel stops the execution (#68):
+        # a call it reaches before execution never starts, and one it reaches
+        # mid-execution is cancelled, its outputs dropped.
         outputs: list[OutputBlock] = []
         error: NormalizedError | None = None
         timed_out = False
+        stopped = context.cancellation.is_set()
         try:
-            with anyio.move_on_after(self._call_timeout_seconds) as scope:
-                async for output in tool.adapter.invoke(
-                    call.tool_name, dict(effective_input), context
-                ):
-                    if isinstance(output, ErrorOutput):
-                        error = NormalizedError(
-                            category=output.category, reason=output.message
-                        )
-                        break
-                    outputs.append(output)
-            timed_out = scope.cancelled_caught
+            if not stopped:
+                async with _stop_on_cancel(context.cancellation) as stop:
+                    with stop:
+                        with anyio.move_on_after(self._call_timeout_seconds) as scope:
+                            async for output in tool.adapter.invoke(
+                                call.tool_name, dict(effective_input), context
+                            ):
+                                if isinstance(output, ErrorOutput):
+                                    error = NormalizedError(
+                                        category=output.category,
+                                        reason=output.message,
+                                    )
+                                    break
+                                outputs.append(output)
+                        timed_out = scope.cancelled_caught
+                stopped = stop.cancelled_caught
         except Exception:
             error = NormalizedError(
                 category=ErrorCategory.EXECUTION,
@@ -514,7 +548,12 @@ class ToolGateway:
             await emitter.diagnostic(
                 "warning", "gateway", f"{call.tool_name} raised an internal error"
             )
-        if timed_out:
+        if stopped:
+            outputs = []
+            error = NormalizedError(
+                category=ErrorCategory.EXECUTION, reason=CALL_CANCELLED_REASON
+            )
+        elif timed_out:
             error = NormalizedError(
                 category=ErrorCategory.TIMEOUT,
                 reason=(

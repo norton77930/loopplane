@@ -14,6 +14,8 @@ import re
 from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path, PurePath, PureWindowsPath
 
+import anyio
+
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import Question
@@ -462,12 +464,26 @@ def _glob_start(base: Path, prefix: Sequence[str], scope: Path) -> Path | None:
     return start if start.is_dir() else None
 
 
+async def _yield_to_cancel() -> None:
+    """Let the event loop run between the files of a tree walk (#68).
+
+    The walk itself never awaits, so without this a long search holds the
+    loop until it ends: the run's cancel cannot be delivered, and the walk runs
+    to its end after the person stopped it.
+    """
+    await anyio.lowlevel.checkpoint()
+
+
 def _walk_scope(
     root: Path, scope: Path, glob: _GlobPattern | None = None
-) -> Iterator[tuple[Path, Path]]:
-    """Yield ``(path, resolved)`` for every file under ``root`` that lies inside
-    ``scope`` (and matches ``glob``, when given), in sorted path order; ``root``
-    and ``scope`` are resolved.
+) -> Iterator[tuple[Path, Path] | None]:
+    """Yield once per entry visited under ``root``: ``(path, resolved)`` for a
+    file that lies inside ``scope`` (and matches ``glob``, when given), else
+    ``None`` (a directory, a rejected or out-of-scope entry), in sorted path
+    order; ``root`` and ``scope`` are resolved.
+
+    The ``None`` visits exist so a caller can yield to the event loop per
+    entry (#68): a walk that finds nothing still reaches the caller each step.
 
     The walk enters only real child directories — a child whose resolved path
     is its parent's resolved path joined with its name. A directory link
@@ -491,15 +507,13 @@ def _walk_scope(
             return []
         return [(entry, state) for entry in reversed(entries)]
 
-    stack = children(root, glob.start if glob is not None else no_glob)
-    while stack:
-        path, parent_state = stack.pop()
+    def visit(path: Path, parent_state: _GlobState) -> tuple[Path, Path] | None:
         try:
             resolved = path.resolve()
         except (OSError, RuntimeError):
-            continue
+            return None
         if not resolved.is_relative_to(scope):
-            continue
+            return None
         state = glob.step(parent_state, path.name) if glob is not None else no_glob
         if resolved.is_dir():
             # ``path`` is built from a resolved directory, so it equals its own
@@ -512,7 +526,12 @@ def _walk_scope(
             and (glob is None or glob.accepts(state))
         ):
             yielded.add(resolved)
-            yield path, resolved
+            return path, resolved
+        return None
+
+    stack = children(root, glob.start if glob is not None else no_glob)
+    while stack:
+        yield visit(*stack.pop())
 
 
 class InternalToolAdapter:
@@ -777,7 +796,11 @@ class InternalToolAdapter:
             return
         scope = context.working_scope.resolve()
         matches: list[str] = []
-        for path, resolved in _walk_scope(root, scope):
+        for hit in _walk_scope(root, scope):
+            await _yield_to_cancel()
+            if hit is None:
+                continue
+            path, resolved = hit
             if len(matches) >= _SEARCH_MATCH_LIMIT:
                 break
             try:
@@ -835,7 +858,11 @@ class InternalToolAdapter:
         if glob.names_directories:
             start = None
         if start is not None:
-            for _, resolved in _walk_scope(start, scope, glob):
+            for hit in _walk_scope(start, scope, glob):
+                await _yield_to_cancel()
+                if hit is None:
+                    continue
+                resolved = hit[1]
                 matches.append(resolved.relative_to(scope).as_posix())
                 if len(matches) >= _SEARCH_MATCH_LIMIT:
                     break
@@ -880,7 +907,11 @@ class InternalToolAdapter:
         file_matches: list[str] = []
         counts: list[str] = []
         capped = False
-        for _, resolved in _walk_scope(root, scope):
+        for hit in _walk_scope(root, scope):
+            await _yield_to_cancel()
+            if hit is None:
+                continue
+            resolved = hit[1]
             try:
                 text = resolved.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
