@@ -19,6 +19,9 @@ rules hold through it.
 from __future__ import annotations
 
 import io
+import os
+import subprocess
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -252,3 +255,82 @@ async def test_an_api_prefix_override_is_honored(tmp_path: Path) -> None:
             session_id = await client.open_session()
             assert session_id
             await client.cancel(session_id)
+
+
+# --- #67: what the operator is told, and getting the shell back ----------------
+
+
+async def test_a_second_client_is_told_a_run_is_already_active(
+    tmp_path: Path,
+) -> None:
+    """The host answers 409 with its reason; the terminal must show the reason,
+    not only that the operation was refused."""
+
+    app, _host = _app(tmp_path, model=multi_text_model("a reply"))
+    out = io.StringIO()
+    async with _Lifespan(app) as transport:
+        async with RemoteClient(_endpoint(), transport=transport) as first:
+            held = await first.open_session()
+            code = await remote_loop(_endpoint(), ["hello"], out, transport=transport)
+            await first.cancel(held)
+    assert code == 1
+    assert "a run is already active" in out.getvalue()
+    assert ALICE_TOKEN not in out.getvalue()
+
+
+_IDLE_GIVE_UP_CHILD = """
+import functools
+import sys
+
+import httpx
+
+import loopplane.cli.app as app
+from loopplane.cli import main
+
+
+def handler(request):
+    if request.url.path.endswith("/events"):
+        raise httpx.ConnectError("connection refused")
+    return httpx.Response(200, json={"resolved": True})
+
+
+# The real console path (main -> dispatch -> remote), with only the network
+# replaced: every stream fails to connect, as when the server has stopped.
+app.remote_loop = functools.partial(
+    app.remote_loop, transport=httpx.MockTransport(handler), reconnect_delay=0.01
+)
+sys.argv = ["loopplane", "remote", "--url", "http://remote.invalid", "--session", "s1"]
+main()
+"""
+
+
+def test_giving_up_at_an_idle_prompt_hands_the_shell_back() -> None:
+    """#67 case 1, end to end: the operator types nothing, yet the process must
+    exit once the reconnect attempts are exhausted — a read still waiting on the
+    terminal must not hold the process open."""
+
+    child = subprocess.Popen(
+        [sys.executable, "-c", _IDLE_GIVE_UP_CHILD],
+        env={**os.environ, "LOOPPLANE_TOKEN": "local-test"},
+        stdin=subprocess.PIPE,  # held open and never written: nobody types
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    # Not `communicate()`: it closes stdin, and end of input would let the
+    # process leave for a reason the operator at a terminal never gives it.
+    try:
+        child.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+        pytest.fail("still waiting for input after giving up")
+    finally:
+        assert child.stdin is not None
+        child.stdin.close()
+    assert child.stdout is not None and child.stderr is not None
+    stdout, stderr = child.stdout.read(), child.stderr.read()
+    child.stdout.close()
+    child.stderr.close()
+    assert "[reconnect failed; giving up]" in stdout, (stdout, stderr)
+    assert child.returncode == 1, (child.returncode, stderr)

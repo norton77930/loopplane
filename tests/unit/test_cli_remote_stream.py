@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import io
 import signal
+import threading
 import time
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
 
 import pytest
@@ -146,14 +148,45 @@ def test_verdict_reports_an_unknown_command() -> None:
 # --- driving a conversation over a mock transport -----------------------------
 
 
-class _Server:
-    """A scripted remote: records requests and serves scripted event streams."""
+async def _never_ending() -> AsyncIterator[bytes]:
+    await anyio.sleep_forever()
+    yield b""  # pragma: no cover - never reached
 
-    def __init__(self, *streams: list[str], session_id: str = "s1") -> None:
+
+def _held_open() -> httpx.Response:
+    """A live session's stream: open, and silent until the client leaves."""
+
+    return httpx.Response(
+        200, content=_never_ending(), headers={"content-type": "text/event-stream"}
+    )
+
+
+class _Server:
+    """A scripted remote: records requests and serves scripted event streams.
+
+    Like a live session's stream, a scripted stream carries a turn's frames
+    only once that turn has been submitted, and once the scripted streams are
+    used up the stream is held open — an ended stream would send the client
+    through its reconnect attempts to a give-up that ends the conversation.
+    Pass ``drop_forever`` to have every stream end at once instead.
+    """
+
+    def __init__(
+        self,
+        *streams: list[str],
+        session_id: str = "s1",
+        drop_forever: bool = False,
+    ) -> None:
         self.requests: list[tuple[str, str]] = []
         self.last_event_ids: list[str | None] = []
         self._streams = list(streams)
         self._session_id = session_id
+        self._drop_forever = drop_forever
+        self._submitted = anyio.Event()
+
+    async def _after_submit(self, frames: list[str]) -> AsyncIterator[bytes]:
+        await self._submitted.wait()
+        yield "".join(frames).encode("utf-8")
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._handle)
@@ -163,12 +196,16 @@ class _Server:
         self.requests.append((request.method, path))
         if path.endswith("/events"):
             self.last_event_ids.append(request.headers.get("Last-Event-ID"))
+            if not self._streams and not self._drop_forever:
+                return _held_open()
             frames = self._streams.pop(0) if self._streams else []
             return httpx.Response(
                 200,
-                content="".join(frames).encode("utf-8"),
+                content=self._after_submit(frames) if frames else b"",
                 headers={"content-type": "text/event-stream"},
             )
+        if path.endswith("/submit"):
+            self._submitted.set()
         if path.endswith("/sessions") and request.method == "POST":
             return httpx.Response(200, json={"session_id": self._session_id})
         if path.endswith("/commands"):
@@ -266,7 +303,7 @@ async def test_a_replayed_frame_is_not_rendered_twice() -> None:
 
 
 async def test_reconnection_is_bounded_and_says_so() -> None:
-    server = _Server()  # every stream is empty, so it drops immediately, forever
+    server = _Server(drop_forever=True)  # every stream drops at once, forever
     out = io.StringIO()
     # One turn, so the prompt is waiting on the stream while it retries.
     await remote_loop(_endpoint("s1"), ["hello"], out, transport=server.transport())
@@ -521,9 +558,7 @@ async def test_a_remote_interrupt_asks_the_server_to_cancel() -> None:
             fired = True
             signal.raise_signal(signal.SIGINT)
         if path.endswith("/events"):
-            return httpx.Response(
-                200, content=b"", headers={"content-type": "text/event-stream"}
-            )
+            return _held_open()
         seen.append(path)
         return httpx.Response(200, json={"resolved": True, "session_id": "s1"})
 
@@ -649,7 +684,7 @@ async def test_reconnection_actually_waits_between_attempts() -> None:
     milliseconds — too fast to survive a one-second server restart — and starves
     the prompt on the same event loop."""
 
-    server = _Server()  # every stream is empty, so it drops immediately
+    server = _Server(drop_forever=True)  # every stream drops immediately
     out = io.StringIO()
     started = time.monotonic()
     await remote_loop(
@@ -662,6 +697,201 @@ async def test_reconnection_actually_waits_between_attempts() -> None:
     elapsed = time.monotonic() - started
     assert elapsed >= 0.05 * MAX_RECONNECT_ATTEMPTS
     assert RECONNECT_EXHAUSTED_NOTICE.strip() in out.getvalue()
+
+
+def _silent_operator(release: threading.Event) -> Iterator[str]:
+    """An operator sitting at an idle prompt who never types a line.
+
+    The read blocks the way ``input()`` does; ``release`` lets the test end it,
+    so no reader thread outlives the test.
+    """
+
+    release.wait(30)
+    return
+    yield  # pragma: no cover - makes this a generator
+
+
+async def test_giving_up_while_idle_returns_control_without_waiting_for_input() -> None:
+    """#67 case 1: after the give-up line the prompt must not sit waiting for a
+    line nobody will type — FR-037 says stop, say so, and return control."""
+
+    server = _Server(drop_forever=True)  # so the client retries, then gives up
+    out = io.StringIO()
+    release = threading.Event()
+    try:
+        with anyio.fail_after(5):
+            code = await remote_loop(
+                _endpoint("s1"),
+                _silent_operator(release),
+                out,
+                transport=server.transport(),
+                reconnect_delay=0.01,
+            )
+    finally:
+        release.set()
+    assert RECONNECT_EXHAUSTED_NOTICE.strip() in out.getvalue()
+    assert code == 1  # the conversation could not continue
+
+
+class _DyingServer(httpx.AsyncBaseTransport):
+    """A server that stops while a reply is streaming, and stays down.
+
+    The first stream delivers one frame and drops; the turn's submit, which
+    spans the whole turn server-side, fails with the connection; every later
+    connection is refused.
+    """
+
+    def __init__(self) -> None:
+        self.streams = 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/events"):
+            self.streams += 1
+            if self.streams > 1:
+                raise httpx.ConnectError("connection refused")
+            return httpx.Response(
+                200,
+                content=_frame(_text_event(1, "half a sentence")).encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+        if path.endswith("/submit"):
+            await anyio.sleep(0.01)  # the stream drops first, then the submit
+            raise httpx.ReadError("server closed the connection")
+        return httpx.Response(200, json={"resolved": True})
+
+
+async def test_a_stream_lost_mid_turn_makes_the_bounded_spaced_attempts() -> None:
+    """#67 case 2: the failed submit must not end the conversation on its own
+    while the stream is still making its bounded, spaced attempts."""
+
+    server = _DyingServer()
+    out = io.StringIO()
+    started = time.monotonic()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["tell me a story"],
+            out,
+            transport=server,
+            reconnect_delay=0.05,
+        )
+    elapsed = time.monotonic() - started
+    text = out.getvalue()
+    assert "half a sentence" in text
+    assert text.count(RECONNECTING_NOTICE.strip()) == MAX_RECONNECT_ATTEMPTS
+    assert RECONNECT_EXHAUSTED_NOTICE.strip() in text
+    assert server.streams == 1 + MAX_RECONNECT_ATTEMPTS
+    assert elapsed >= 0.05 * MAX_RECONNECT_ATTEMPTS
+    assert code == 1
+
+
+async def test_a_submit_that_cannot_reach_a_live_server_fails_promptly() -> None:
+    """The stream is connected and never drops, so nothing is reconnecting:
+    the failed submit is reported at once rather than after the whole window
+    the stream could spend reconnecting."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/events"):
+            return _held_open()
+        raise httpx.ConnectError("refused", request=request)
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["hello"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    assert code == 1
+    assert "could not reach the server" in out.getvalue()
+
+
+async def test_a_stream_that_resumes_after_a_failed_submit_does_not_wait_it_out() -> (
+    None
+):
+    """The stream drops and resumes, but the turn was never accepted: nothing
+    of it ever arrives, so the failure is reported once the resumed stream
+    shows no sign of it — and the prompt is never sent a second time."""
+
+    submitted = anyio.Event()
+    streams = 0
+    submits = 0
+
+    async def drop_after_submit() -> AsyncIterator[bytes]:
+        await submitted.wait()
+        yield b""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal streams, submits
+        if request.url.path.endswith("/events"):
+            streams += 1
+            if streams == 1:
+                return httpx.Response(
+                    200,
+                    content=drop_after_submit(),
+                    headers={"content-type": "text/event-stream"},
+                )
+            return _held_open()
+        submits += 1
+        submitted.set()
+        raise httpx.ConnectError("refused", request=request)
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["hello"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    text = out.getvalue()
+    assert code == 1
+    assert "could not reach the server" in text
+    assert streams >= 2  # it really did resume
+    assert submits == 1  # never resubmitted
+
+
+async def test_a_refusal_carries_the_servers_reason() -> None:
+    """#67 case 3: a 409 says why ("a run is already active"); the operator
+    must see that rather than a bare refusal."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"detail": "a run is already active"})
+
+    out = io.StringIO()
+    code = await remote_loop(
+        _endpoint(), ["hello"], out, transport=httpx.MockTransport(handler)
+    )
+    assert code == 1
+    assert "a run is already active" in out.getvalue()
+    assert CREDENTIAL not in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"detail": "\x1b[2Jcleared your screen"},  # a terminal control sequence
+        {"detail": "x" * 1000},  # not a short reason
+        {"detail": "two\nlines"},
+        {"detail": [{"loc": ["body"], "msg": "field required"}]},  # not a string
+        "not an object",
+    ],
+)
+async def test_an_unusable_refusal_reason_falls_back_to_the_fixed_phrase(
+    body: object,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json=body)
+
+    out = io.StringIO()
+    await remote_loop(
+        _endpoint(), ["hello"], out, transport=httpx.MockTransport(handler)
+    )
+    assert out.getvalue() == "the server refused that operation\n"
 
 
 class _WedgingTransport(httpx.AsyncBaseTransport):

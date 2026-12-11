@@ -30,12 +30,15 @@ rendered, logged, or included in a failure message.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable
+import math
+import threading
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Literal, TextIO
 
 import anyio
+import anyio.to_thread
 
 from loopplane.cli.prompts import (
     LineSource,
@@ -66,6 +69,7 @@ __all__ = [
     "RemoteUnavailable",
     "StreamCursor",
     "frames_from_lines",
+    "input_abandoned",
     "parse_frame",
     "remote_loop",
 ]
@@ -88,6 +92,10 @@ _CANCEL_GRACE_SECONDS = 5.0
 RECONNECT_DELAY_SECONDS = 1.0
 """How long to wait between reconnection attempts (FR-037)."""
 
+_DROP_GRACE_SECONDS = 1.0
+"""How long a failed submit waits for a connected stream to show the turn,
+or to drop with the server, before the failure is reported."""
+
 RECONNECTING_NOTICE = "\n[reconnecting…]\n"
 RECONNECTING_UNSEQUENCED_NOTICE = (
     "\n[reconnecting… this server sends no event ids, so anything missed"
@@ -103,11 +111,18 @@ _MISSING_HTTP = (
 _UNREACHABLE = "could not reach the server"
 _REJECTED = "the server rejected the credential"
 _REFUSED_OPERATION = "the server refused that operation"
+_REASON_LIMIT = 120
+"""The longest refusal reason from the server that is shown to the operator."""
 
 
 class RemoteUnavailable(Exception):
     """A public-safe remote failure. Its message never carries the credential,
     a private path, or a raw exception."""
+
+
+class _Unreachable(RemoteUnavailable):
+    """The connection itself failed — the server went away, or never answered —
+    as opposed to the server answering with a refusal."""
 
 
 class RemoteGone(RemoteUnavailable):
@@ -275,6 +290,12 @@ class RemoteClient:
         if client is not None:
             await client.aclose()
 
+    @property
+    def timeout(self) -> float:
+        """The connect/write budget of one request, in seconds."""
+
+        return self._timeout
+
     def _require(self) -> Any:
         if self._client is None:  # pragma: no cover - programming error
             raise RemoteUnavailable(_UNREACHABLE)
@@ -283,8 +304,9 @@ class RemoteClient:
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         """One request, with every failure normalized to a public-safe error.
 
-        The credential is never echoed: the messages here are fixed strings and
-        the underlying exception is never rendered.
+        The credential is never echoed: the messages here are fixed strings, or
+        a refusal reason that passed :meth:`_refusal`, and the underlying
+        exception is never rendered.
         """
 
         httpx = _httpx()
@@ -292,7 +314,7 @@ class RemoteClient:
         try:
             response = await client.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
-            raise RemoteUnavailable(_UNREACHABLE) from exc
+            raise _Unreachable(_UNREACHABLE) from exc
         return self._checked(response)
 
     @staticmethod
@@ -312,16 +334,43 @@ class RemoteClient:
             raise RemoteUnavailable(_REFUSED_OPERATION)
         return body
 
-    @staticmethod
-    def _checked(response: Any) -> Any:
+    def _checked(self, response: Any) -> Any:
         status = response.status_code
         if status in (401, 403):
             raise RemoteUnavailable(_REJECTED)
         if status == 404:
             raise RemoteGone(REMOTE_ENDED_NOTICE.strip().strip("[]"))
         if status >= 400:
-            raise RemoteUnavailable(_REFUSED_OPERATION)
+            raise self._refusal(response)
         return response
+
+    def _refusal(self, response: Any) -> RemoteUnavailable:
+        """A refusal that carries the server's reason when it is safe to show.
+
+        The host answers a refusal with a short public-safe ``detail`` ("a run
+        is already active"), and without it the operator cannot tell a busy
+        host from a broken one. Only a short, single-line, printable string is
+        shown — never a control sequence, a page from whatever sits in front of
+        the host, or anything holding the credential; otherwise the fixed
+        phrase stands alone. 401/403/404 keep their fixed phrases on purpose
+        (FR-029).
+        """
+
+        try:
+            body = response.json()
+        except Exception:  # noqa: BLE001 - any parse failure is the same
+            body = None
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if isinstance(detail, str):
+            reason = detail.strip()
+            if (
+                reason
+                and len(reason) <= _REASON_LIMIT
+                and reason.isprintable()
+                and self._endpoint.token not in reason
+            ):
+                return RemoteUnavailable(f"{_REFUSED_OPERATION}: {reason}")
+        return RemoteUnavailable(_REFUSED_OPERATION)
 
     async def open_session(self) -> str:
         response = await self._request("POST", "/sessions")
@@ -372,9 +421,18 @@ class RemoteClient:
         return CommandResult(kind=kind, text=str(body.get("text", "")))
 
     async def stream(
-        self, session_id: str, last_sequence: int | None
+        self,
+        session_id: str,
+        last_sequence: int | None,
+        *,
+        on_open: Callable[[], None] | None = None,
     ) -> AsyncIterator[tuple[int | None, RuntimeEvent | None]]:
-        """The session's events, resuming after ``last_sequence`` when set."""
+        """The session's events, resuming after ``last_sequence`` when set.
+
+        ``on_open`` is called once the server has accepted the stream — a live
+        session's stream can stay silent for a long time, so the first frame is
+        no sign that it is connected.
+        """
 
         httpx = _httpx()
         client = self._require()
@@ -398,14 +456,111 @@ class RemoteClient:
                     pool=self._timeout,
                 ),
             ) as response:
+                if response.status_code >= 400:
+                    # A streamed response's body is not read yet, and the
+                    # refusal reason lives there.
+                    await response.aread()
                 self._checked(response)
+                if on_open is not None:
+                    on_open()
                 # `aiter_text` decodes incrementally, so a multi-byte character
                 # split across two network chunks is not corrupted.
                 lines = lines_from_text(response.aiter_text())
                 async for frame in frames_from_lines(lines):
                     yield parse_frame(frame)
         except httpx.HTTPError as exc:
-            raise RemoteUnavailable(_UNREACHABLE) from exc
+            raise _Unreachable(_UNREACHABLE) from exc
+
+
+class _PendingRead:
+    """One read of the operator's next line, on a daemon thread."""
+
+    def __init__(self, read: Callable[[], str | None]) -> None:
+        self._signal = threading.Event()
+        self.done = False
+        self._value: str | None = None
+        self._error: BaseException | None = None
+        threading.Thread(
+            target=self._run, args=(read,), name="loopplane-remote-input", daemon=True
+        ).start()
+
+    def _run(self, read: Callable[[], str | None]) -> None:
+        try:
+            self._value = read()
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the loop
+            self._error = exc
+        finally:
+            self.done = True
+            self._signal.set()
+
+    def wait(self) -> None:
+        self._signal.wait()
+
+    def release(self) -> None:
+        """Wake a waiter without a line, so nothing waits on this read."""
+
+        self._signal.set()
+
+    def value(self) -> str | None:
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+class _DetachedLines:
+    """The operator's lines, read so that a pending read never holds the process.
+
+    The real source blocks in ``input()``. Read on an ordinary worker thread, a
+    read nobody will answer — the prompt that was showing when the stream gave
+    up — keeps that thread alive, and the interpreter waits for it on the way
+    out: the terminal prints the give-up line and then sits silent until the
+    operator presses Enter (#67). Here the blocking read runs on a daemon
+    thread, and :meth:`close` releases anything still waiting on it.
+
+    A read abandoned by cancellation is not lost: the next call waits for the
+    same read rather than starting a second one on the same source.
+    """
+
+    def __init__(self, source: LineSource) -> None:
+        self._source = source
+        self._lock = anyio.Lock()
+        self._pending: _PendingRead | None = None
+
+    async def anext_line(self) -> str | None:
+        async with self._lock:
+            read = self._pending
+            if read is None:
+                read = self._pending = _PendingRead(self._source.next_line)
+            await anyio.to_thread.run_sync(read.wait, abandon_on_cancel=True)
+            if not read.done:  # released by close(): the conversation is over
+                return None
+            self._pending = None
+            return read.value()
+
+    def close(self) -> None:
+        read = self._pending
+        if read is not None:
+            read.release()
+            if not read.done:
+                _ABANDONED_READS.append(read)
+
+
+_ABANDONED_READS: list[_PendingRead] = []
+"""Reads still blocked on the operator's input after their conversation ended."""
+
+
+def input_abandoned() -> bool:
+    """Whether a remote conversation ended with a read of the operator's next
+    line still blocked on the terminal.
+
+    Such a read cannot be interrupted. Its daemon thread does not hold the
+    process open, but on a piped stdin it holds the stream's lock, and the
+    interpreter's shutdown then aborts trying to take it ("could not acquire
+    lock ... at interpreter shutdown"). The console entry point asks this to
+    decide how to leave.
+    """
+
+    return any(not read.done for read in _ABANDONED_READS)
 
 
 def remote_command_verdict(
@@ -432,7 +587,7 @@ class _Remote:
 
     client: RemoteClient
     session_id: str
-    source: LineSource
+    source: _DetachedLines
     out: TextIO
     renderer: EventRenderer
     registry: CommandRegistry
@@ -448,6 +603,17 @@ class _Remote:
     # Set when the stream found the conversation gone, so the exit code matches
     # the one the same discovery produces through a submit.
     gone: bool = False
+    # What a failed submit needs to know about the stream: whether it is
+    # connected, and whether anything has arrived since the submit went out.
+    stream_open: bool = False
+    events_seen: int = 0
+    # Released (and replaced) whenever either of the two changes.
+    stream_moved: anyio.Event = field(default_factory=anyio.Event)
+
+
+def _stream_moved(remote: _Remote) -> None:
+    moved, remote.stream_moved = remote.stream_moved, anyio.Event()
+    moved.set()
 
 
 async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
@@ -474,10 +640,14 @@ async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
 async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
     """Render the remote stream, reconnecting when it drops (US7)."""
 
+    def opened() -> None:
+        remote.stream_open = True
+        _stream_moved(remote)
+
     while not stop.is_set():
         try:
             async for sequence, event in remote.client.stream(
-                remote.session_id, remote.cursor.last_sequence
+                remote.session_id, remote.cursor.last_sequence, on_open=opened
             ):
                 if not remote.cursor.accepts(sequence):
                     continue
@@ -488,6 +658,8 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
                     remote.cursor.advance(sequence)
                     continue
                 remote.cursor.attempts = 0
+                remote.events_seen += 1
+                _stream_moved(remote)
                 await remote.renderer(event)
                 if isinstance(event, RunTerminatedEvent):
                     remote.turns_ended += 1
@@ -506,6 +678,10 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
             return
         except RemoteUnavailable:
             pass
+        finally:
+            if remote.stream_open:
+                remote.stream_open = False
+                _stream_moved(remote)
         if stop.is_set():
             return
         remote.cursor.attempts += 1
@@ -550,7 +726,12 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
     """
 
     while True:
-        line = await remote.source.anext_line()
+        halted, line = await _next_line(remote, stop)
+        if halted:
+            # The stream has already said why (FR-037: stop, say so, and
+            # return control) — waiting here for a line would keep the
+            # terminal hostage to a keystroke for a conversation that is over.
+            return 1
         if line is None:
             return 0
         text = line.strip()
@@ -571,6 +752,7 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
             remote.out.write(result.text + "\n")
             continue
         ended_before = remote.turns_ended
+        events_before = remote.events_seen
         remote.turn_done = anyio.Event()
         interrupt_requested = anyio.Event()
         cut_short = False
@@ -589,7 +771,23 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
                     and remote.turns_ended == ended_before
                     and not stop.is_set()
                 ):
-                    await _wait_either(remote.turn_done, stop, TURN_SETTLE_SECONDS)
+                    await _wait_any(
+                        TURN_SETTLE_SECONDS,
+                        remote.turn_done,
+                        stop,
+                        interrupt_requested,
+                    )
+            except _Unreachable as exc:
+                await _settle_failed_submit(
+                    remote, ended_before, events_before, stop, interrupt_requested
+                )
+                if (
+                    remote.turns_ended == ended_before
+                    and not interrupt_requested.is_set()
+                ):
+                    if not stop.is_set():
+                        remote.out.write(f"{exc}\n")
+                    return 1
             except RemoteUnavailable as exc:
                 remote.out.write(f"{exc}\n")
                 return 1
@@ -672,12 +870,12 @@ def _local_command(remote: _Remote, text: str) -> CommandResult | None:
     return None
 
 
-async def _wait_either(first: anyio.Event, second: anyio.Event, timeout: float) -> None:
-    """Wait until either event fires, or ``timeout`` elapses.
+async def _wait_any(timeout: float, *events: anyio.Event) -> None:
+    """Wait until any of ``events`` fires, or ``timeout`` elapses.
 
-    The prompt waits on two things at once: the turn finishing, and the stream
-    giving up. Waiting on only the first is what made a dead stream cost a full
-    settle timeout before the prompt noticed.
+    The prompt waits on several things at once: the turn finishing, and the
+    stream giving up. Waiting on only the first is what made a dead stream cost
+    a full settle timeout before the prompt noticed.
     """
 
     with anyio.move_on_after(timeout):
@@ -687,8 +885,97 @@ async def _wait_either(first: anyio.Event, second: anyio.Event, timeout: float) 
                 await event.wait()
                 tg.cancel_scope.cancel()
 
-            tg.start_soon(wait, first)
-            tg.start_soon(wait, second)
+            for event in events:
+                tg.start_soon(wait, event)
+
+
+async def _settle_failed_submit(
+    remote: _Remote,
+    ended_before: int,
+    events_before: int,
+    stop: anyio.Event,
+    interrupt_requested: anyio.Event,
+) -> None:
+    """Wait for the stream to settle a turn whose submit could not get through.
+
+    The submit spans the whole turn, so a server going away fails it at once —
+    while the stream, which owns connection loss, is still making its bounded,
+    spaced attempts (FR-033, FR-037). So the stream decides: it resumes and
+    finishes the turn, or it gives up and says so.
+
+    But a failed submit does not always mean the stream is reconnecting. While
+    the stream is connected and nothing of the turn has arrived, the wait lasts
+    only ``_DROP_GRACE_SECONDS`` — long enough for a stream cut by the same
+    outage to notice, short enough that a submit failing against a live server
+    is reported at once. That holds after a resume too: a resumed stream that
+    replays nothing of the turn shows it was never accepted. The prompt is never
+    resubmitted here, since the turn may have run after all.
+
+    Returns when the turn ended, the stream gave up, the operator interrupted,
+    or the stream showed no sign of the turn; the caller tells which.
+    """
+
+    with anyio.move_on_after(_reconnect_window(remote)):
+        while (
+            remote.turns_ended == ended_before
+            and not stop.is_set()
+            and not interrupt_requested.is_set()
+        ):
+            moved = remote.stream_moved
+            silent = remote.stream_open and remote.events_seen == events_before
+            await _wait_any(
+                _DROP_GRACE_SECONDS if silent else math.inf,
+                moved,
+                remote.turn_done,
+                stop,
+                interrupt_requested,
+            )
+            if not moved.is_set():
+                return
+
+
+def _reconnect_window(remote: _Remote) -> float:
+    """An upper bound on how long the stream can spend reconnecting before it
+    either resumes or gives up, plus the time to render the turn's end."""
+
+    per_attempt = remote.reconnect_delay + remote.client.timeout
+    return MAX_RECONNECT_ATTEMPTS * per_attempt + TURN_SETTLE_SECONDS
+
+
+async def _next_line(remote: _Remote, stop: anyio.Event) -> tuple[bool, str | None]:
+    """The operator's next line, or ``(True, None)`` once the stream has halted.
+
+    The prompt must not outlive the stream: when reconnection is exhausted or
+    the conversation is gone, the read is abandoned and control goes back.
+    """
+
+    if stop.is_set():
+        return True, None
+    got: list[str | None] = []
+    failure: list[BaseException] = []
+
+    async with anyio.create_task_group() as tg:
+
+        async def halt() -> None:
+            await stop.wait()
+            tg.cancel_scope.cancel()
+
+        tg.start_soon(halt)
+        # Read in THIS task, as before: the stream task answers requests from
+        # the same source, and moving the read into a child task would change
+        # which of the two claims a line first.
+        try:
+            got.append(await remote.source.anext_line())
+        except (Exception, KeyboardInterrupt) as exc:  # noqa: BLE001 - re-raised
+            failure.append(exc)
+        finally:
+            tg.cancel_scope.cancel()
+
+    if failure:
+        raise failure[0]
+    if got:
+        return False, got[0]
+    return True, None
 
 
 async def _cancel_remote_turn(remote: _Remote) -> None:
@@ -717,7 +1004,7 @@ async def remote_loop(
     never appears in any of them.
     """
 
-    source = LineSource(lines)
+    source = _DetachedLines(LineSource(lines))
     code = 0
     try:
         async with RemoteClient(endpoint, transport=transport) as client:
@@ -753,4 +1040,6 @@ async def remote_loop(
         # under way (connecting, or opening the session).
         out.write(f"{exc}\n")
         return 1
+    finally:
+        source.close()
     return code
