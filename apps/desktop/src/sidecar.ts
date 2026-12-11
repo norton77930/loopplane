@@ -350,6 +350,19 @@ export class SidecarTransport {
     }
   }
 
+  /**
+   * Forget the conversation handle of a local runtime that stopped (#58). The
+   * runtime that replaces it never issued that handle, so there is nothing to
+   * release; the next run reopens the conversation on the new runtime.
+   */
+  resetConnection(): void {
+    this.subscriptionId = null;
+    this.sessionId = null;
+    this.subscriptionSettled = false;
+    this.unsubscribePush?.();
+    this.unsubscribePush = null;
+  }
+
   async release(): Promise<void> {
     if (!this.subscriptionId) return;
     const id = this.subscriptionId;

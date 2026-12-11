@@ -44,6 +44,8 @@ const loopplaneDesktop = Object.freeze({
   app: Object.freeze({
     status: (): Promise<unknown> => ipcRenderer.invoke(IPC.appStatus),
     shutdown: (): Promise<unknown> => ipcRenderer.invoke(IPC.appShutdown),
+    restartRuntime: (): Promise<unknown> =>
+      ipcRenderer.invoke(IPC.appRestartRuntime),
     subscribeStatus: (handler: StatusHandler): (() => void) =>
       wrapSubscribe(IPC.statusEvent, handler),
   }),

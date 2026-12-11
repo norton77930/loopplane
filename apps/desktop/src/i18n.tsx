@@ -96,7 +96,9 @@ const en: Record<string, string> = {
     "Wait for the current run to finish before switching models.",
 
   "runtime.unavailable": "Local runtime unavailable.",
-  "runtime.unavailableRestart": "Local runtime unavailable. Restart LoopPlane.",
+  "runtime.unavailableRestart": "The local runtime stopped.",
+  "runtime.restart": "Restart runtime",
+  "runtime.restarting": "Restarting…",
   "runtime.retry": "Disconnected — please retry.",
 
   // Backup and restore. The disclosure is the one place in this application
@@ -384,7 +386,9 @@ const zhTW: Record<string, string> = {
   "provider.runBlocked": "等目前這輪執行結束後再切換模型。",
 
   "runtime.unavailable": "本機執行環境無法使用。",
-  "runtime.unavailableRestart": "本機執行環境無法使用,請重新啟動 LoopPlane。",
+  "runtime.unavailableRestart": "本機執行環境已停止。",
+  "runtime.restart": "重新啟動執行環境",
+  "runtime.restarting": "正在重新啟動…",
   "runtime.retry": "已中斷連線 —— 請重試。",
 
   // 備份與還原。這段揭露文字是整個應用程式裡唯一告訴使用者「什麼會離開這台
