@@ -4,6 +4,7 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
 import { useTranslation } from "../i18n/i18n";
+import { remarkCjkEmphasis } from "../markdown/cjkEmphasis";
 import type { ConversationEntry } from "../state/chat";
 import { useShowActivity } from "./ShellFrame";
 
@@ -247,7 +248,7 @@ function ReasoningBlock({ text }: { text: string }) {
 }
 
 function Markdown({ children }: { children: string }) {
-  return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{children}</ReactMarkdown></div>;
+  return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkCjkEmphasis]} rehypePlugins={[rehypeHighlight]} components={{ pre: CodeBlock }}>{children}</ReactMarkdown></div>;
 }
 
 function CodeBlock({ children, ...props }: ComponentPropsWithoutRef<"pre">) {
