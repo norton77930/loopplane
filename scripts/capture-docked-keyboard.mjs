@@ -154,7 +154,7 @@ async function key(page, name, shift = false) {
  * to come back to when the approval is answered.
  */
 const TRACK_FOCUS = `(() => {
-  const state = (window.__kbdFocus = { place: null, arrivalEl: null, atArrival: null, seated: false });
+  const state = (window.__kbdFocus = { place: null, arrivalEl: null, atArrival: null, seated: false, lastOutside: null });
   const name = (el) => (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 60) || el.tagName.toLowerCase();
   const describe = (el) => (!el || el === document.body ? "body" : el.tagName.toLowerCase() + " '" + name(el) + "'");
   const inBlock = (el) => !!(el && el.closest && el.closest('[data-testid="approval"], [data-testid="question"]'));
@@ -175,6 +175,13 @@ const TRACK_FOCUS = `(() => {
   // The interval alone leaves up to 20 ms in which focus can sit on <body> when the approval
   // arrives, so the run would record no prior focus by chance. Re-seat on every DOM change too
   // (a composer that goes disabled is an attribute change), before the approval is looked for.
+  document.addEventListener("focusin", (e) => {
+    if (!state.atArrival && !inBlock(e.target)) state.lastOutside = e.target;
+  }, true);
+  document.addEventListener("focusout", (e) => {
+    // Focus that falls to <body> (no element takes it) leaves nothing to return to.
+    if (!state.atArrival && !e.relatedTarget && !inBlock(e.target)) state.lastOutside = null;
+  }, true);
   new MutationObserver(() => {
     if (state.atArrival) return;
     if (!document.querySelector('[data-testid="approval"]')) {
@@ -184,7 +191,9 @@ const TRACK_FOCUS = `(() => {
     }
     state.atArrival = true;
     const active = document.activeElement;
-    state.arrivalEl = active && active !== document.body && !inBlock(active) ? active : null;
+    // The app may already have moved focus into the block in the same render, so the element
+    // focused just before is the last one outside the block that took focus, not activeElement.
+    state.arrivalEl = active && active !== document.body && !inBlock(active) ? active : state.lastOutside;
     state.place = describe(state.arrivalEl);
   }).observe(document, { childList: true, subtree: true, attributes: true });
   window.__kbdDescribe = describe;
