@@ -30,6 +30,7 @@ rendered, logged, or included in a failure message.
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field
@@ -90,6 +91,10 @@ _CANCEL_GRACE_SECONDS = 5.0
 
 RECONNECT_DELAY_SECONDS = 1.0
 """How long to wait between reconnection attempts (FR-037)."""
+
+_DROP_GRACE_SECONDS = 1.0
+"""How long a failed submit waits for a connected stream to show the turn,
+or to drop with the server, before the failure is reported."""
 
 RECONNECTING_NOTICE = "\n[reconnecting…]\n"
 RECONNECTING_UNSEQUENCED_NOTICE = (
@@ -416,9 +421,18 @@ class RemoteClient:
         return CommandResult(kind=kind, text=str(body.get("text", "")))
 
     async def stream(
-        self, session_id: str, last_sequence: int | None
+        self,
+        session_id: str,
+        last_sequence: int | None,
+        *,
+        on_open: Callable[[], None] | None = None,
     ) -> AsyncIterator[tuple[int | None, RuntimeEvent | None]]:
-        """The session's events, resuming after ``last_sequence`` when set."""
+        """The session's events, resuming after ``last_sequence`` when set.
+
+        ``on_open`` is called once the server has accepted the stream — a live
+        session's stream can stay silent for a long time, so the first frame is
+        no sign that it is connected.
+        """
 
         httpx = _httpx()
         client = self._require()
@@ -447,6 +461,8 @@ class RemoteClient:
                     # refusal reason lives there.
                     await response.aread()
                 self._checked(response)
+                if on_open is not None:
+                    on_open()
                 # `aiter_text` decodes incrementally, so a multi-byte character
                 # split across two network chunks is not corrupted.
                 lines = lines_from_text(response.aiter_text())
@@ -587,6 +603,17 @@ class _Remote:
     # Set when the stream found the conversation gone, so the exit code matches
     # the one the same discovery produces through a submit.
     gone: bool = False
+    # What a failed submit needs to know about the stream: whether it is
+    # connected, and whether anything has arrived since the submit went out.
+    stream_open: bool = False
+    events_seen: int = 0
+    # Released (and replaced) whenever either of the two changes.
+    stream_moved: anyio.Event = field(default_factory=anyio.Event)
+
+
+def _stream_moved(remote: _Remote) -> None:
+    moved, remote.stream_moved = remote.stream_moved, anyio.Event()
+    moved.set()
 
 
 async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
@@ -613,10 +640,14 @@ async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
 async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
     """Render the remote stream, reconnecting when it drops (US7)."""
 
+    def opened() -> None:
+        remote.stream_open = True
+        _stream_moved(remote)
+
     while not stop.is_set():
         try:
             async for sequence, event in remote.client.stream(
-                remote.session_id, remote.cursor.last_sequence
+                remote.session_id, remote.cursor.last_sequence, on_open=opened
             ):
                 if not remote.cursor.accepts(sequence):
                     continue
@@ -627,6 +658,8 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
                     remote.cursor.advance(sequence)
                     continue
                 remote.cursor.attempts = 0
+                remote.events_seen += 1
+                _stream_moved(remote)
                 await remote.renderer(event)
                 if isinstance(event, RunTerminatedEvent):
                     remote.turns_ended += 1
@@ -645,6 +678,10 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
             return
         except RemoteUnavailable:
             pass
+        finally:
+            if remote.stream_open:
+                remote.stream_open = False
+                _stream_moved(remote)
         if stop.is_set():
             return
         remote.cursor.attempts += 1
@@ -715,6 +752,7 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
             remote.out.write(result.text + "\n")
             continue
         ended_before = remote.turns_ended
+        events_before = remote.events_seen
         remote.turn_done = anyio.Event()
         interrupt_requested = anyio.Event()
         cut_short = False
@@ -740,16 +778,8 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
                         interrupt_requested,
                     )
             except _Unreachable as exc:
-                # The submit spans the whole turn, so a server going away fails
-                # it at once — while the stream, which owns connection loss, is
-                # still making its bounded, spaced attempts (FR-033, FR-037).
-                # Let the stream decide: it resumes and finishes the turn, or it
-                # gives up and says so.
-                await _wait_any(
-                    _reconnect_window(remote),
-                    remote.turn_done,
-                    stop,
-                    interrupt_requested,
+                await _settle_failed_submit(
+                    remote, ended_before, events_before, stop, interrupt_requested
                 )
                 if (
                     remote.turns_ended == ended_before
@@ -857,6 +887,51 @@ async def _wait_any(timeout: float, *events: anyio.Event) -> None:
 
             for event in events:
                 tg.start_soon(wait, event)
+
+
+async def _settle_failed_submit(
+    remote: _Remote,
+    ended_before: int,
+    events_before: int,
+    stop: anyio.Event,
+    interrupt_requested: anyio.Event,
+) -> None:
+    """Wait for the stream to settle a turn whose submit could not get through.
+
+    The submit spans the whole turn, so a server going away fails it at once —
+    while the stream, which owns connection loss, is still making its bounded,
+    spaced attempts (FR-033, FR-037). So the stream decides: it resumes and
+    finishes the turn, or it gives up and says so.
+
+    But a failed submit does not always mean the stream is reconnecting. While
+    the stream is connected and nothing of the turn has arrived, the wait lasts
+    only ``_DROP_GRACE_SECONDS`` — long enough for a stream cut by the same
+    outage to notice, short enough that a submit failing against a live server
+    is reported at once. That holds after a resume too: a resumed stream that
+    replays nothing of the turn shows it was never accepted. The prompt is never
+    resubmitted here, since the turn may have run after all.
+
+    Returns when the turn ended, the stream gave up, the operator interrupted,
+    or the stream showed no sign of the turn; the caller tells which.
+    """
+
+    with anyio.move_on_after(_reconnect_window(remote)):
+        while (
+            remote.turns_ended == ended_before
+            and not stop.is_set()
+            and not interrupt_requested.is_set()
+        ):
+            moved = remote.stream_moved
+            silent = remote.stream_open and remote.events_seen == events_before
+            await _wait_any(
+                _DROP_GRACE_SECONDS if silent else math.inf,
+                moved,
+                remote.turn_done,
+                stop,
+                interrupt_requested,
+            )
+            if not moved.is_set():
+                return
 
 
 def _reconnect_window(remote: _Remote) -> float:

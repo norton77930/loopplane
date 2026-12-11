@@ -786,6 +786,75 @@ async def test_a_stream_lost_mid_turn_makes_the_bounded_spaced_attempts() -> Non
     assert code == 1
 
 
+async def test_a_submit_that_cannot_reach_a_live_server_fails_promptly() -> None:
+    """The stream is connected and never drops, so nothing is reconnecting:
+    the failed submit is reported at once rather than after the whole window
+    the stream could spend reconnecting."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/events"):
+            return _held_open()
+        raise httpx.ConnectError("refused", request=request)
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["hello"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    assert code == 1
+    assert "could not reach the server" in out.getvalue()
+
+
+async def test_a_stream_that_resumes_after_a_failed_submit_does_not_wait_it_out() -> (
+    None
+):
+    """The stream drops and resumes, but the turn was never accepted: nothing
+    of it ever arrives, so the failure is reported once the resumed stream
+    shows no sign of it — and the prompt is never sent a second time."""
+
+    submitted = anyio.Event()
+    streams = 0
+    submits = 0
+
+    async def drop_after_submit() -> AsyncIterator[bytes]:
+        await submitted.wait()
+        yield b""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal streams, submits
+        if request.url.path.endswith("/events"):
+            streams += 1
+            if streams == 1:
+                return httpx.Response(
+                    200,
+                    content=drop_after_submit(),
+                    headers={"content-type": "text/event-stream"},
+                )
+            return _held_open()
+        submits += 1
+        submitted.set()
+        raise httpx.ConnectError("refused", request=request)
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["hello"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    text = out.getvalue()
+    assert code == 1
+    assert "could not reach the server" in text
+    assert streams >= 2  # it really did resume
+    assert submits == 1  # never resubmitted
+
+
 async def test_a_refusal_carries_the_servers_reason() -> None:
     """#67 case 3: a 409 says why ("a run is already active"); the operator
     must see that rather than a bare refusal."""
