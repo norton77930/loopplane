@@ -86,6 +86,11 @@ export class SidecarTransport {
   private sessionId: string | null = null;
   /** The current subscription already delivered a run's runtime.outcome. */
   private subscriptionSettled = false;
+  /**
+   * The folder the current subscription was opened with. The runtime fixes a
+   * conversation's tools when its subscription opens (#87).
+   */
+  private subscriptionWorkspaceId: string | null = null;
   private unsubscribePush: (() => void) | null = null;
   private disposed = false;
   /** Renderer-only unsent composer text — never persisted via API. */
@@ -229,6 +234,7 @@ export class SidecarTransport {
     this.subscriptionId = handle.subscription_id;
     this.sessionId = handle.session_id;
     this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = workspaceId ?? null;
   }
 
   async *run(
@@ -236,10 +242,17 @@ export class SidecarTransport {
     options: { workspaceId?: string; permissionMode?: string } = {},
   ): AsyncGenerator<RawEvent> {
     if (this.disposed) throw new Error("transport disposed");
-    if (this.subscriptionId && this.subscriptionSettled && this.sessionId) {
+    if (
+      this.subscriptionId &&
+      this.sessionId &&
+      (this.subscriptionSettled ||
+        this.subscriptionWorkspaceId !== (options.workspaceId ?? null))
+    ) {
       // Main ends a subscription's event stream at its runtime.outcome and
       // fails the connection on any later event for it, so a follow-up run
-      // reopens the same session on a fresh subscription.
+      // reopens the same session on a fresh subscription. A subscription
+      // opened with another folder, or none, offers that folder's tools only,
+      // so it is reopened with the folder this run asks for (#87).
       await this.resume(this.sessionId, options.workspaceId);
     }
     if (!this.subscriptionId) {
@@ -249,6 +262,7 @@ export class SidecarTransport {
       this.subscriptionId = handle.subscription_id;
       this.sessionId = handle.session_id;
       this.subscriptionSettled = false;
+      this.subscriptionWorkspaceId = options.workspaceId ?? null;
     }
 
     const queue: RawEvent[] = [];
@@ -359,6 +373,7 @@ export class SidecarTransport {
     this.subscriptionId = null;
     this.sessionId = null;
     this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = null;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
   }
@@ -369,6 +384,7 @@ export class SidecarTransport {
     this.subscriptionId = null;
     this.sessionId = null;
     this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = null;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
     try {

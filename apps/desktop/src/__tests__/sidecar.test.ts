@@ -248,6 +248,44 @@ describe("SidecarTransport (typed Desktop API)", () => {
     expect(released).toEqual([]);
   });
 
+  it("reopens the conversation with the folder bound after the subscription was opened without it (#87)", async () => {
+    // The runtime fixes a conversation's tools when its subscription opens, so a
+    // subscription opened before the folder was bound offers no file tools.
+    const { api, submits } = fakeApi();
+    const submit = api.interaction.submit;
+    api.interaction.submit = async () => {
+      throw new Error("Busy");
+    };
+    const opened: unknown[] = [];
+    const released: string[] = [];
+    api.sessions.createInteractive = async (params) => {
+      opened.push({ create: params });
+      return { session_id: "sess-1", subscription_id: "sub-1" };
+    };
+    api.sessions.resumeInteractive = async (params) => {
+      opened.push({ resume: params });
+      return { session_id: "sess-1", subscription_id: "sub-2" };
+    };
+    api.sessions.releaseInteractive = async (subscriptionId) => {
+      released.push(subscriptionId);
+      return { released: true };
+    };
+    const transport = new SidecarTransport(api);
+    await expect(transport.run("hello").next()).rejects.toThrow("Busy");
+
+    api.interaction.submit = submit;
+    for await (const _ of transport.run("read notes.txt", { workspaceId: "w1" })) {
+      /* drain */
+    }
+
+    expect(opened).toEqual([
+      { create: { workspaceId: undefined } },
+      { resume: { sessionId: "sess-1", workspaceId: "w1" } },
+    ]);
+    expect(released).toEqual(["sub-1"]);
+    expect(submits).toEqual([{ subscriptionId: "sub-2", prompt: "read notes.txt" }]);
+  });
+
   it("reports a failed reopen without keeping the released subscription", async () => {
     const { api, submits } = fakeApi();
     api.sessions.resumeInteractive = async () => {
