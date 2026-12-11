@@ -31,7 +31,19 @@ export function AppRoot({
     [token, makeClient],
   );
 
+  // What this device noted about the conversations (when each ran, how it ended) belongs to
+  // the person who was logged in; the next one starts with none. The token goes with the tab but
+  // the notes do not, so a login clears them too, before the new person's notes are read.
+  function forgetConversationNotes() {
+    try {
+      localStorage.removeItem(CONVERSATION_NOTES_KEY);
+    } catch {
+      // Storage may be unavailable; the notes are optional.
+    }
+  }
+
   function login(next: string) {
+    forgetConversationNotes();
     sessionStorage.setItem(TOKEN_KEY, next);
     setRejected(false);
     setToken(next);
@@ -39,13 +51,7 @@ export function AppRoot({
 
   function logout(wasRejected = false) {
     sessionStorage.removeItem(TOKEN_KEY);
-    // What this device noted about the conversations (when each ran, how it ended) belongs to
-    // the person who was logged in; the next one starts with none.
-    try {
-      localStorage.removeItem(CONVERSATION_NOTES_KEY);
-    } catch {
-      // Storage may be unavailable; the notes are optional.
-    }
+    forgetConversationNotes();
     setRejected(wasRejected);
     setToken(null);
   }
