@@ -64,6 +64,7 @@ import {
   initialState,
   reduce,
   runSettled,
+  streamOpened,
   userPrompt,
 } from "@web/state/chat";
 import type { RawEvent } from "@web/api/types";
@@ -293,7 +294,14 @@ export function App({
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditFailed, setAuditFailed] = useState(false);
-  const [runtimeDiagnostic, setRuntimeDiagnostic] = useState<string | null>(null);
+  /**
+   * Main's public diagnostic as sent, or the key of the renderer's own sentence. A
+   * key is translated when drawn, so the banner follows the language chosen now,
+   * not the one in use when the runtime stopped.
+   */
+  const [runtimeDiagnostic, setRuntimeDiagnostic] = useState<
+    { text: string } | { key: string } | null
+  >(null);
   /** What main says brings a failed runtime back; only `restart_runtime` offers the button (#58). */
   const [runtimeRecovery, setRuntimeRecovery] = useState<string | null>(null);
   const [restartingRuntime, setRestartingRuntime] = useState(false);
@@ -439,12 +447,18 @@ export function App({
 
   // The local runtime stopped under a run (#58): the run ends on screen with an
   // ending now, and nothing still on its way from the old runtime is added.
+  // The ending is final: an inferred one would wait for the stream's own
+  // `run-terminated`, which only the stopped runtime could send, so the next
+  // run's reply would be put before it, into this run's reply, and that run's
+  // end would replace this ending instead of closing its own run.
   const endRunForLostRuntime = useCallback(() => {
     if (!runActive.current) return;
     runActive.current = false;
     stopPressed.current = false;
     setState((current) =>
-      runSettled(current, { reason: "unrecoverable-error", source: "outcome" }),
+      streamOpened(
+        runSettled(current, { reason: "unrecoverable-error", source: "outcome" }),
+      ),
     );
   }, []);
 
@@ -452,7 +466,7 @@ export function App({
     const api = window.loopplaneDesktop;
     if (!api?.app?.subscribeStatus) {
       if (!transport) {
-        setRuntimeDiagnostic(t("runtime.unavailable"));
+        setRuntimeDiagnostic({ key: "runtime.unavailable" });
       }
       return;
     }
@@ -488,13 +502,15 @@ export function App({
       const diagnostic =
         typeof publicDiagnostic === "string" && publicDiagnostic.trim()
           ? publicDiagnostic
-          : t("runtime.unavailableRestart");
+          : null;
       setPhase(
-        diagnostic.toLocaleLowerCase().includes("incompatible")
+        diagnostic?.toLocaleLowerCase().includes("incompatible")
           ? "incompatible"
           : "unavailable",
       );
-      setRuntimeDiagnostic(diagnostic);
+      setRuntimeDiagnostic(
+        diagnostic ? { text: diagnostic } : { key: "runtime.unavailableRestart" },
+      );
     });
   }, [transport, refreshLists, endRunForLostRuntime]);
 
@@ -1128,6 +1144,12 @@ export function App({
     t("header.newSession");
   const runtimeBroken =
     phase === "unavailable" || phase === "incompatible" || phase === "error";
+  const runtimeDiagnosticText =
+    runtimeDiagnostic === null
+      ? null
+      : "key" in runtimeDiagnostic
+        ? t(runtimeDiagnostic.key)
+        : runtimeDiagnostic.text;
   const postureKey = permissionPostureLabel(agentControls);
   const permissionPosture = postureKey ? t(postureKey) : null;
   const displayCapabilities =
@@ -1308,10 +1330,10 @@ export function App({
         <RuntimeUnavailable active={runtimeBroken}>
           {runtimeBroken ? (
             phase === "error" ? (
-              (runtimeDiagnostic ?? t("runtime.retry"))
+              (runtimeDiagnosticText ?? t("runtime.retry"))
             ) : (
               <>
-                {runtimeDiagnostic ?? statusText}
+                {runtimeDiagnosticText ?? statusText}
                 {phase === "unavailable" &&
                   runtimeRecovery === "restart_runtime" &&
                   window.loopplaneDesktop?.app?.restartRuntime && (
@@ -1591,7 +1613,12 @@ export function App({
             model={providerView?.modelId}
             showScopeRefusals
             describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
-            onRetry={regenerate}
+            // Nothing can be retried while there is no runtime to send it to (#58).
+            onRetry={
+              phase === "unavailable" || phase === "incompatible"
+                ? undefined
+                : regenerate
+            }
             onFollowUp={() => promptRef.current?.focus()}
           >
           <InspectionFoot
