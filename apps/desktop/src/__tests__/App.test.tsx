@@ -812,6 +812,18 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     expect(document.body.textContent).not.toMatch(/agentControls\./);
   });
 
+  it("words the agent controls with no conversation open in English without session or workspace", async () => {
+    localStorage.setItem("loopplane-locale", "en");
+    renderZh(stubTransport([]));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Agent controls" }));
+    expect(
+      await screen.findByText("Start or open a conversation to view agent controls."),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\b(session|workspace|project)s?\b/i);
+  });
+
   it("translates the delete-session dialog", async () => {
     const transport = stubTransport([], {
       listSessions: async () => [{ session_id: "s1", title: "Fix the CI failure" }],
@@ -894,6 +906,8 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     ["cancelled", "stopped"],
     ["unrecoverable-error", "failed"],
     ["natural-completion", "completed"],
+    // Worded "Stopped", so coloured as stopped rather than as failed.
+    ["brand-new-reason", "stopped"],
   ] as const)("marks a run that ended with %s as %s on the status chip, and words its label", async (reason, ending) => {
     renderZh(stubTransport([{ type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent]));
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });

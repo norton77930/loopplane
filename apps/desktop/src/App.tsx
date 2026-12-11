@@ -43,6 +43,7 @@ import {
   type AuditEntry,
   type ChatState,
   type PaneWorkspaceState,
+  type RunState,
   type PresentationAgentControls,
   type PresentationCapability,
   type PresentationInspection,
@@ -205,6 +206,15 @@ export function outcomeText(
   return !reason || reason === "natural-completion" || reason === "completed"
     ? t("status.finished")
     : stoppedText(reason, t);
+}
+
+/**
+ * Which ending the status chip shows. A reason this window has no words for reads "Stopped"
+ * (see `stoppedText`), so it is coloured as stopped too, not as failed.
+ */
+function outcomeEnding(reason: string | null): RunState {
+  if (!reason || reason === "natural-completion" || reason === "completed") return "completed";
+  return reason in STOPPED_REASON_KEYS ? endedStateOf(reason) : "stopped";
 }
 
 /**
@@ -924,7 +934,7 @@ export function App({
   /** Which ending the status chip's dot shows once a run is over; the words beside it say it too. */
   const endingKind =
     phase === "outcome"
-      ? endedStateOf(!outcomeLabel || outcomeLabel === "completed" ? "natural-completion" : outcomeLabel)
+      ? outcomeEnding(outcomeLabel)
       : undefined;
 
   const statusText = (() => {
