@@ -26,7 +26,8 @@ import {
   ActivityColumn,
   ApprovalDock,
   QuestionDock,
-  InspectionSidebar,
+  InspectionFoot,
+  inspectionFootItems,
   resetTextareaHeight,
   RuntimeUnavailable,
   openPane,
@@ -166,9 +167,6 @@ export function monthlyCostLineText(
   return t("cost.monthlyUnavailable");
 }
 
-/** One inspection detail line, kept as a key so it follows the language. */
-type InspectLine = { key: string; values?: Record<string, string> };
-
 /**
  * Run-end reasons the runtime's closed `TerminationReason` set can produce,
  * worded for the header. An unrecognised reason keeps the raw "Stopped: <reason>"
@@ -239,6 +237,8 @@ export function App({
     transport ? initialPhase : "unavailable",
   );
   const [outcomeLabel, setOutcomeLabel] = useState<string | null>(null);
+  // Why a request to take over a pane was refused; shown at the foot of the activity column.
+  const [paneNotice, setPaneNotice] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummaryView[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
@@ -266,8 +266,6 @@ export function App({
     createEmptyWorkspace(),
   );
   const [ownerClosePaneId, setOwnerClosePaneId] = useState<string | null>(null);
-  // Keys and values, not rendered text, so a language switch re-renders them.
-  const [inspectLines, setInspectLines] = useState<InspectLine[]>([]);
   const [inspection, setInspection] = useState<PresentationInspection | null>(null);
   const [agentControls, setAgentControls] = useState<PresentationAgentControls | null>(null);
   const [capabilities, setCapabilities] = useState<PresentationCapability[] | null>(null);
@@ -530,7 +528,6 @@ export function App({
   useEffect(() => {
     const host = presentationHost.current;
     if (!host || !activeSessionId) {
-      setInspectLines([]);
       setInspection(null);
       setAgentControls(null);
       setCapabilities(null);
@@ -548,23 +545,11 @@ export function App({
         setInspection(insp);
         setAgentControls(ac);
         setCapabilities(caps);
-        const lines: InspectLine[] = [];
-        lines.push({ key: "inspect.tools", values: { n: String(insp.tools.length) } });
-        lines.push({ key: "inspect.skills", values: { n: String(insp.skills.length) } });
-        lines.push({ key: "inspect.budgetPricing", values: { value: ac.budget.pricing } });
-        if (ac.defaultMode) {
-          lines.push({ key: "inspect.defaultMode", values: { value: ac.defaultMode } });
-        }
-        if (insp.unavailable || ac.unavailable) {
-          lines.push({ key: "inspect.partial" });
-        }
-        setInspectLines(lines);
       } catch {
         if (!cancelled && mounted.current) {
           setInspection(null);
           setAgentControls(null);
           setCapabilities(null);
-          setInspectLines([{ key: "inspect.unavailable" }]);
         }
       }
     })();
@@ -603,6 +588,11 @@ export function App({
       cancelled = true;
     };
   }, [activeSessionId, outcomeLabel]);
+
+  // A refused take-over is news until the run ends or another pane is looked at.
+  useEffect(() => {
+    setPaneNotice(null);
+  }, [phase, focusedPane?.paneId]);
 
   useEffect(() => {
     const host = presentationHost.current;
@@ -1053,6 +1043,17 @@ export function App({
       const key = CAPABILITY_LABEL_KEYS[capability.id];
       return key ? { ...capability, label: t(key) } : capability;
     }) ?? null;
+  const footItems = inspectionFootItems({
+    t,
+    model: providerView?.modelId,
+    cost: sessionCost,
+    monthly: monthlyCost,
+    folder: boundWorkspace ? workspaceDisplayName(boundWorkspace.label, t).full : null,
+    inspection,
+    agentControls,
+    capabilities: displayCapabilities,
+  });
+  const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
 
   /** The header shows this; `statusText` stays the accessible name (see C1). */
   const shortStatusText = (() => {
@@ -1117,8 +1118,6 @@ export function App({
         : null,
     [governanceBridge],
   );
-
-  const monthlyLine = monthlyCostLineText(monthlyCost, t);
 
   /** The prompt a "regenerate" would resend; null when there is nothing to. */
   const lastUserPrompt =
@@ -1483,53 +1482,11 @@ export function App({
             showScopeRefusals
             describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}
           >
-          <InspectionSidebar
-            sessionId={focusedPane?.sessionId ?? activeSessionId}
-            title={focusedPane?.title}
-            mode={focusedPane?.mode ?? "read_only"}
-            leaseOwner={Boolean(focusedPane?.leaseOwner)}
-            otherPaneHoldsLease={Boolean(
-              paneWorkspace.leaseOwnerPaneId &&
-                paneWorkspace.leaseOwnerPaneId !== focusedPane?.paneId,
-            )}
-            onRequestInteractive={
-              focusedPane
-                ? () => {
-                    setPaneWorkspace((ws) => {
-                      const result = claimForPane(ws, focusedPane.paneId);
-                      if (!result.ok) {
-                        setOutcomeLabel(
-                          t("pane.busy", { pane: result.ownerPaneId ?? "?" }),
-                        );
-                        return ws;
-                      }
-                      return result.state;
-                    });
-                  }
-                : undefined
-            }
-            inspection={
-              inspection && sessionCost
-                ? {
-                    ...inspection,
-                    cost: {
-                      status:
-                        sessionCost.status === "available"
-                          ? "unknown"
-                          : sessionCost.status,
-                    },
-                  }
-                : inspection
-            }
-            agentControls={agentControls}
-            capabilities={displayCapabilities}
-            lines={[
-              ...(outcomeLabel
-                ? [t("inspect.lastOutcome", { value: outcomeLabel })]
-                : []),
-              ...inspectLines.map((line) => t(line.key, line.values)),
-              ...(monthlyLine ? [monthlyLine] : []),
-            ]}
+          <InspectionFoot
+            model={providerView?.modelId}
+            cost={footCost}
+            items={footItems}
+            note={paneNotice}
           />
           </ActivityColumn>
         }
@@ -1546,9 +1503,7 @@ export function App({
           setPaneWorkspace((ws) => {
             const result = claimForPane(ws, paneId);
             if (!result.ok) {
-              setOutcomeLabel(
-                t("pane.busy", { pane: result.ownerPaneId ?? "?" }),
-              );
+              setPaneNotice(t("pane.busy", { pane: result.ownerPaneId ?? "?" }));
               return ws;
             }
             return result.state;

@@ -170,6 +170,10 @@ export { MessageList } from "./components/MessageList";
 export type {
   MessageListProps,
 } from "./components/MessageList";
+export { InspectionFoot } from "./components/InspectionFoot";
+export type { InspectionFootItem, InspectionFootProps } from "./components/InspectionFoot";
+export { inspectionFootItems } from "./inspectionFoot";
+export type { InspectionFootCost, InspectionFootInput } from "./inspectionFoot";
 export { InspectionPanel } from "./components/InspectionPanel";
 export type {
   InspectionLoaders,

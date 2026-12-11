@@ -4,8 +4,8 @@
  *
  * It reads the conversation's own records and nothing else. The places other parts of the
  * column fill are slots: `top` for what is waiting for the person (an approval or a
- * question), `ending` for how the run ended, and `children` for what follows the files
- * (the inspection section).
+ * question), `ending` for how the run ended, and `children` for the foot of the column (the
+ * inspection section).
  */
 
 import { useEffect, useId, useState, type ReactNode } from "react";
@@ -63,7 +63,7 @@ export interface ActivityColumnProps {
   top?: ReactNode;
   /** How the run ended, drawn after the last entry. */
   ending?: ReactNode;
-  /** What follows the files. */
+  /** What sits at the foot of the column, under the scrolling body: the inspection section. */
   children?: ReactNode;
 }
 
@@ -156,8 +156,8 @@ export function ActivityColumn({
             </ul>
           </section>
         ) : null}
-        {children}
       </div>
+      {children}
     </>
   );
 }

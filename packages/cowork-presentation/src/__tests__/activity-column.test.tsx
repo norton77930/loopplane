@@ -312,7 +312,7 @@ describe("files the run touched", () => {
 });
 
 describe("the seams other parts of the column fill", () => {
-  it("draws a waiting block first, a run ending after the timeline, and the inspection last", () => {
+  it("draws a waiting block first, a run ending after the timeline, and the inspection last, under the scrolling body", () => {
     show(chatOf([started("c1", "grep", { pattern: "a" }), done("c1", "a:1: x", 0.1)]), {
       top: <p>waiting block</p>,
       ending: <p>run ending</p>,
@@ -320,10 +320,13 @@ describe("the seams other parts of the column fill", () => {
     });
 
     const body = document.querySelector(".activity-body")!;
-    const order = ["waiting block", screen.getByTestId("tool-card").textContent!.slice(0, 4), "run ending", "inspection"];
+    const order = ["waiting block", screen.getByTestId("tool-card").textContent!.slice(0, 4), "run ending"];
     const positions = order.map((part) => body.textContent!.indexOf(part));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    // The inspection is the foot of the column: it follows the body and never scrolls with it.
+    expect(body).not.toHaveTextContent("inspection");
+    expect(screen.getByText("inspection")).toBe(body.nextElementSibling);
   });
 
   it("offers an artifact reference to attach", () => {
