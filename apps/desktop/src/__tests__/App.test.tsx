@@ -775,7 +775,7 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     expect(within(dialog).getByRole("button", { name: "確認刪除" })).toBeInTheDocument();
   });
 
-  it("words a failed run in plain language and keeps an unknown reason as it came", async () => {
+  it("words a failed run in plain language and never shows an unknown reason raw", async () => {
     const stopped = (reason: string) =>
       stubTransport([
         { type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent,
@@ -805,7 +805,26 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     renderZh(stopped("brand-new-reason"));
     await say();
-    await waitFor(() => expect(status()).toHaveTextContent("已停止：brand-new-reason"));
+    await waitFor(() => expect(status()).toHaveTextContent("已停止"));
+    // A reason this window cannot word is not shown raw, to the eye or to a screen reader.
+    expect(status()).not.toHaveTextContent("brand-new-reason");
+    expect(status().querySelector("[role=status]")!.getAttribute("aria-label")).not.toContain("brand-new-reason");
+  });
+
+  it.each([
+    ["turn-budget-exhausted", "limited"],
+    ["budget-exceeded", "limited"],
+    ["cancelled", "stopped"],
+    ["unrecoverable-error", "failed"],
+    ["natural-completion", "completed"],
+  ] as const)("marks a run that ended with %s as %s on the status chip, and words its label", async (reason, ending) => {
+    renderZh(stubTransport([{ type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent]));
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+
+    const chip = await screen.findByTestId("runtime-status");
+    await waitFor(() => expect(chip).toHaveAttribute("data-ending", ending));
+    expect(chip.querySelector("[role=status]")!.getAttribute("aria-label")).not.toContain(reason);
   });
 });
 

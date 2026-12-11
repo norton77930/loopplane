@@ -36,6 +36,7 @@ import {
   setPaneDraft,
   shouldSubmitOnKey,
   chatRunState,
+  endedStateOf,
   useConversationNotes,
   useConversationPanel,
   useRunNotes,
@@ -151,8 +152,9 @@ export function monthlyCostLineText(
 
 /**
  * Run-end reasons the runtime's closed `TerminationReason` set can produce,
- * worded for the header. An unrecognised reason keeps the raw "Stopped: <reason>"
- * form so a new one is shown honestly rather than mislabelled.
+ * worded for the header. An unrecognised reason is worded generically ("Stopped"),
+ * never shown raw: a new reason is not mislabelled, and no internal value reaches
+ * the screen or a screen reader.
  */
 const STOPPED_REASON_KEYS: Record<string, string> = {
   "unrecoverable-error": "status.stopped.unrecoverable-error",
@@ -183,7 +185,17 @@ export function stoppedText(
   t: (key: string, values?: Record<string, string>) => string,
 ): string {
   const key = STOPPED_REASON_KEYS[reason];
-  return key ? t(key) : t("status.stopped", { reason });
+  return key ? t(key) : t("status.stopped.unknown");
+}
+
+/** A finished run's ending, worded: a clean finish says so, anything else names its cause. */
+export function outcomeText(
+  reason: string | null,
+  t: (key: string, values?: Record<string, string>) => string,
+): string {
+  return !reason || reason === "natural-completion" || reason === "completed"
+    ? t("status.finished")
+    : stoppedText(reason, t);
 }
 
 /**
@@ -889,6 +901,12 @@ export function App({
     phase === "cancelling" ||
     phase === "starting";
 
+  /** Which ending the status chip's dot shows once a run is over; the words beside it say it too. */
+  const endingKind =
+    phase === "outcome"
+      ? endedStateOf(!outcomeLabel || outcomeLabel === "completed" ? "natural-completion" : outcomeLabel)
+      : undefined;
+
   const statusText = (() => {
     switch (phase) {
       case "unavailable":
@@ -903,7 +921,7 @@ export function App({
         return t("status.cancelling");
       case "outcome":
         return outcomeLabel
-          ? t("status.outcome", { reason: outcomeLabel })
+          ? t("status.outcome", { reason: outcomeText(outcomeLabel, t) })
           : t("status.runFinished");
       case "error":
         return t("runtime.retry");
@@ -1052,12 +1070,10 @@ export function App({
       case "error":
         return t("status.disconnected");
       case "outcome":
-        // A clean finish needs no label. Any other terminal reason is something
-        // the user should see, so it stays visible rather than being smoothed
-        // into "Finished"; the exact reason also remains in Inspection.
-        return !outcomeLabel || outcomeLabel === "natural-completion"
-          ? t("status.finished")
-          : stoppedText(outcomeLabel, t);
+        // A clean finish says "Finished". Any other terminal reason stays visible
+        // in words rather than being smoothed into "Finished"; the exact reason
+        // also remains in Inspection.
+        return outcomeText(outcomeLabel, t);
       default:
         return t("status.ready");
     }
@@ -1184,6 +1200,7 @@ export function App({
             aria-label="LoopPlane smoke runtime status"
             aria-live="polite"
             data-testid="runtime-status"
+            data-ending={endingKind}
           >
             {/* `aria-label` carries the exact phase sentence, which is also what
                 the packaged smoke reads: `Wait-RuntimeUsable` matches /usable/

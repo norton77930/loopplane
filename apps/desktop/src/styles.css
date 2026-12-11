@@ -93,6 +93,20 @@
   background: var(--danger);
 }
 
+/* After a run: the dot takes the ending's colour from the shared tokens. The words beside it
+   say the same thing, so the colour is never the only cue. */
+.runtime-status[data-ending="failed"]::before {
+  background: var(--err);
+}
+
+.runtime-status[data-ending="limited"]::before {
+  background: var(--warn);
+}
+
+.runtime-status[data-ending="stopped"]::before {
+  background: var(--muted);
+}
+
 .runtime-status span {
   min-width: 0;
   overflow: hidden;
