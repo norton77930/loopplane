@@ -52,10 +52,10 @@ export function ChatHeader({
           <span className="dot" aria-hidden="true" />
           {t(LABEL_KEY[status])}
         </span>
-        {modelName && <span className="active-model">Active model: {modelName}</span>}
+        {modelName && <span className="active-model">{t("composer.activeModel")}: {modelName}</span>}
         <UsageIndicator usage={usage} cost={cost} />
         {contextName && (
-          <span className="session-context">Context: {contextName}</span>
+          <span className="session-context">{t("header.context")}: {contextName}</span>
         )}
       </div>
       <div className="chat-header-actions">
