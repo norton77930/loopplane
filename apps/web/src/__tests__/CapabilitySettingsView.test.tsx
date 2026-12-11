@@ -73,7 +73,7 @@ describe("CapabilitySettingsView", () => {
     render(<CapabilitySettingsView client={client} />);
     const reason = "Editing is unavailable on this server, so changes cannot be saved.";
 
-    for (const tab of ["Memory", "Skills", "MCP", "Workspace", "Schedules", "Model default"]) {
+    for (const tab of ["Memory", "Skills", "MCP", "Folder", "Schedules", "Model default"]) {
       fireEvent.click(await screen.findByRole("tab", { name: tab }));
       const panel = within(screen.getByRole("tabpanel", { name: tab }));
       const save = panel.getAllByRole("button", { name: /^Save/ })[0];
@@ -116,7 +116,7 @@ describe("CapabilitySettingsView", () => {
       "Memory",
       "Skills",
       "MCP",
-      "Workspace",
+      "Folder",
       "Schedules",
       "Model default",
     ]) {
@@ -244,7 +244,7 @@ describe("CapabilitySettingsView", () => {
     const client = createCapabilitySettingsClient({ bindSessionContext });
 
     render(<CapabilitySettingsView client={client} sessionId="session-1" />);
-    fireEvent.click(screen.getByRole("tab", { name: "Workspace" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Folder" }));
 
     const shared = within(await screen.findByTestId("context-SharedDocs"));
     fireEvent.click(shared.getByRole("button", { name: "Open" }));
@@ -478,7 +478,7 @@ describe("CapabilitySettingsView", () => {
     } as unknown as ApiClient;
 
     render(<CapabilitySettingsView client={client} sessionId="session-1" />);
-    fireEvent.click(screen.getByRole("tab", { name: "Workspace" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Folder" }));
 
     const owned = within(await screen.findByTestId("context-Docs"));
     const shared = within(screen.getByTestId("context-SharedDocs"));
@@ -486,13 +486,13 @@ describe("CapabilitySettingsView", () => {
     expect(shared.getByRole("button", { name: "Open" })).toBeInTheDocument();
     expect(shared.getByRole("button", { name: "Bind" })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Workspace name"), {
+    fireEvent.change(screen.getByLabelText("Folder name"), {
       target: { value: "Product" },
     });
-    fireEvent.change(screen.getByLabelText("Workspace label"), {
+    fireEvent.change(screen.getByLabelText("Folder label"), {
       target: { value: "product-repo" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save workspace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save folder" }));
     await waitFor(() =>
       expect(upsertWorkspaceContext).toHaveBeenCalledWith({
         name: "Product",

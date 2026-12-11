@@ -124,7 +124,7 @@ describe("App chat stage", () => {
     const model = screen.getByText("Active model: claude-opus");
     expect(shell().querySelector(".chat-header")?.contains(model)).toBe(false);
     expect(model.closest(".composer-extras")).not.toBeNull();
-    expect(screen.getByTestId("usage")).toHaveTextContent("session 3 in / 4 out");
+    expect(screen.getByTestId("usage")).toHaveTextContent("conversation 3 in / 4 out");
     expect(shell().querySelector(".chat-header")?.contains(screen.getByTestId("usage"))).toBe(true);
     expect(document.querySelector(".conversation-group-title")).toHaveTextContent("Today");
   });

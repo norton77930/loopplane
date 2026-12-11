@@ -4,6 +4,7 @@ import type { PresentationAgentControls } from "../models";
 import {
   ASKS_FIRST_POSTURE,
   VOCABULARY_EN,
+  VOCABULARY_ZH_TW,
   paneReadOnlyReason,
   paneStateLabel,
   permissionPostureLabel,
@@ -106,7 +107,7 @@ describe("paneReadOnlyReason", () => {
 describe("toolConsequence", () => {
   it.each([
     ["run_command", /runs a command on this computer/i],
-    ["edit_file", /changes a file in your workspace/i],
+    ["edit_file", /changes a file in your folder/i],
     ["web_fetch", /downloads a page from the internet/i],
     ["spawn_subagent", /starts a second agent run/i],
   ])("states what allowing %s does", (tool, pattern) => {
@@ -151,5 +152,20 @@ describe("vocabulary coverage", () => {
     for (const key of returned) {
       expect(VOCABULARY_EN[key], `no English for ${key}`).toBeTruthy();
     }
+  });
+});
+
+// The glossary words: a person reads Conversation, run and folder, never session, workspace
+// or project (nor their zh-TW forms).
+const OUT_EN = /\b(session|workspace|project)s?\b/i;
+const OUT_ZH = /工作階段|工作區|專案|會話/;
+
+describe("the shared words", () => {
+  it("name no session, workspace or project on screen", () => {
+    const bad = [
+      ...Object.entries(VOCABULARY_EN).filter(([, value]) => OUT_EN.test(value)),
+      ...Object.entries(VOCABULARY_ZH_TW).filter(([, value]) => OUT_ZH.test(value)),
+    ].map(([key]) => key);
+    expect(bad).toEqual([]);
   });
 });

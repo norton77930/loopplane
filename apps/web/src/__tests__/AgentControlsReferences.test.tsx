@@ -132,7 +132,7 @@ describe("AgentControlsSettings references", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Bind" }));
 
-    expect(await screen.findByText("Workspace binding is unavailable.")).toBeInTheDocument();
+    expect(await screen.findByText("Folder binding is unavailable.")).toBeInTheDocument();
     await waitFor(() => expect(listWorkspaceContexts).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("button", { name: "Bind" })).toBeNull();
     expect(screen.queryByText(/private reason/i)).toBeNull();

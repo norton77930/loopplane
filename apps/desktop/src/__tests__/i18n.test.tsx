@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { RailPrefs } from "../components/RailPrefs";
 import { SessionSidebar } from "../components/SessionSidebar";
-import { DesktopI18nProvider, useTranslation } from "../i18n";
+import { DesktopI18nProvider, __messages, useTranslation } from "../i18n";
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -234,5 +234,15 @@ describe("Desktop chrome localization", () => {
     });
 
     expect(localStorage.getItem("loopplane-locale")).toBe("zh-TW");
+  });
+
+  it("names no session, workspace or project on screen", () => {
+    const OUT_EN = /\b(session|workspace|project)s?\b/i;
+    const OUT_ZH = /工作階段|工作區|專案|會話/;
+    const bad = [
+      ...Object.entries(__messages.en).filter(([, value]) => OUT_EN.test(value)),
+      ...Object.entries(__messages["zh-TW"]).filter(([, value]) => OUT_ZH.test(value)),
+    ].map(([key]) => key);
+    expect(bad).toEqual([]);
   });
 });

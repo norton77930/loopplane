@@ -93,7 +93,7 @@ describe("AgentControlsSettings", () => {
         onRefresh={() => undefined}
       />,
     );
-    expect(screen.getByText("Start or open a session to view agent controls.")).toBeInTheDocument();
+    expect(screen.getByText("Start or open a conversation to view agent controls.")).toBeInTheDocument();
 
     rerender(
       <AgentControlsSettings

@@ -43,7 +43,7 @@ describe("UsageIndicator", () => {
     const usage = screen.getByTestId("usage");
     expect(usage.querySelector(".usage-turn")).toHaveTextContent("turn 10 in / 5 out");
     expect(usage.querySelector(".usage-total")).toHaveTextContent(
-      "session 30 in / 15 out / 3 cached / 2 reasoning",
+      "conversation 30 in / 15 out / 3 cached / 2 reasoning",
     );
   });
 

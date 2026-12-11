@@ -158,7 +158,7 @@ describe("ApprovalDock: the file and the change, before any press", () => {
     render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
 
     expect(screen.getByText("edit_file")).toBeInTheDocument();
-    expect(screen.getByText("This changes a file in your workspace.")).toBeInTheDocument();
+    expect(screen.getByText("This changes a file in your folder.")).toBeInTheDocument();
     expect(screen.getByText("apps/desktop/sidecar/restore.py")).toBeInTheDocument();
     expect(screen.getByText("+2 −1 lines")).toBeInTheDocument();
     const diff = screen.getByRole("group", { name: "Change" });

@@ -153,7 +153,7 @@ const SETTINGS_SECTIONS: Array<{ view: string; name: ControlName; surfaces: Capt
   { view: "settings-memory", name: section("Memory", "記憶"), surfaces: BOTH },
   { view: "settings-skills", name: section("Skills", "技能"), surfaces: BOTH },
   { view: "settings-mcp", name: section("MCP", "MCP"), surfaces: BOTH },
-  { view: "settings-workspace", name: section("Workspace", "工作區"), surfaces: BOTH },
+  { view: "settings-workspace", name: section("Folder", "資料夾"), surfaces: BOTH },
   { view: "settings-schedules", name: section("Schedules", "排程"), surfaces: BOTH },
   { view: "settings-model-default", name: section("Model default", "預設模型"), surfaces: BOTH },
 ];

@@ -112,7 +112,7 @@ describe("App column calm", () => {
     expect(screen.getByText("echo")).toBeInTheDocument();
     // A call with no result in a conversation reopened from its record is not still running.
     expect(screen.getByText("Interrupted")).toBeInTheDocument();
-    expect(screen.getByTestId("usage")).toHaveTextContent("session 2 in / 3 out");
+    expect(screen.getByTestId("usage")).toHaveTextContent("conversation 2 in / 3 out");
 
     fireEvent.click(screen.getByRole("button", { name: /echo/ }));
     expect(tool).toHaveAttribute("data-open", "true");

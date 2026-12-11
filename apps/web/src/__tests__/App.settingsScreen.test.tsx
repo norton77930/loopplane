@@ -50,7 +50,7 @@ describe("settings screen in the new layout", () => {
     const list = await screen.findByRole("tablist", { name: "Settings categories" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Settings");
     const names = within(list).getAllByRole("tab").map((tab) => tab.textContent);
-    expect(names).toEqual(["Agent controls", "Memory", "Skills", "MCP", "Workspace", "Schedules", "Model default"]);
+    expect(names).toEqual(["Agent controls", "Memory", "Skills", "MCP", "Folder", "Schedules", "Model default"]);
     expect(within(list).getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("tab", { name: "Model provider" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Capabilities" })).toBeNull();

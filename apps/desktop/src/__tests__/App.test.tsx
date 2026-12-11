@@ -656,7 +656,7 @@ describe("host commands (083 Wave 6)", () => {
       "Memory",
       "Skills",
       "MCP",
-      "Workspace",
+      "Folder",
       "Schedules",
       "Model default",
     ]);
@@ -755,7 +755,7 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "代理控制" }));
     expect(
-      await screen.findByText("請先開始或開啟工作階段以檢視代理控制。"),
+      await screen.findByText("請先開始或開啟對話以檢視代理控制。"),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/agentControls\./);
   });
