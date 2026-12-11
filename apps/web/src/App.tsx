@@ -1,6 +1,8 @@
 import {
   ActivityColumn,
+  ApprovalDock,
   IconRail,
+  QuestionDock,
   chatRunState,
   useConversationNotes,
   useConversationPanel,
@@ -18,7 +20,6 @@ import type {
   SessionSummary,
 } from "./api/types";
 import { AppShell } from "./components/AppShell";
-import { ApprovalDialog } from "./components/ApprovalDialog";
 import { Attachments, type Attachment } from "./components/Attachments";
 import { ChatHeader } from "./components/ChatHeader";
 import { CapabilitySettingsView } from "./components/CapabilitySettingsView";
@@ -29,7 +30,6 @@ import { InspectionPanel } from "./components/InspectionPanel";
 import { LanguageSwitcher } from "./components/LanguageSwitcher";
 import { MessageList } from "./components/MessageList";
 import { ModelSelector } from "./components/ModelSelector";
-import { QuestionDialog } from "./components/QuestionDialog";
 import { SessionNotice, type SessionNoticeKind } from "./components/SessionNotice";
 import { Sidebar } from "./components/Sidebar";
 import { ThemeToggle } from "./components/ThemeToggle";
@@ -666,6 +666,24 @@ export function App({
 
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
+  // What waits for the person sits at the top of the activity column; while settings is open
+  // and the column is not drawn, the shell shows it above the settings screen instead.
+  const waitingBlock = pendingApproval ? (
+    <ApprovalDock
+      toolName={pendingApproval.toolName}
+      input={pendingApproval.inputSummary}
+      onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
+      onStopRun={() => void stop()}
+    />
+  ) : pendingQuestion ? (
+    <QuestionDock
+      prompt={pendingQuestion.prompt}
+      options={pendingQuestion.options}
+      onAnswer={(answers) => void answer(pendingQuestion.requestId, answers, pendingQuestion.callId)}
+      onClose={() => setState((current) => ({ ...current, pendingQuestion: undefined }))}
+      onStopRun={() => void stop()}
+    />
+  ) : null;
   const activeSession = sessions.find((session) => session.session_id === activeId);
   const activeModel = sessionModel ?? activeSession?.model ?? null;
   const attachmentUploading = attachments.some((item) => item.status === "uploading");
@@ -815,10 +833,12 @@ export function App({
         ) : undefined
       }
       panel={
-        <ActivityColumn chat={state} model={activeModel} onAttachReference={attachArtifactReference}>
+        <ActivityColumn chat={state} model={activeModel} onAttachReference={attachArtifactReference} top={waitingBlock}>
           {showInspect ? <InspectionPanel host={host} /> : null}
         </ActivityColumn>
       }
+      attention={waitingBlock !== null}
+      waiting={waitingBlock}
       composerHidden={showSettings}
       bare={showSettings}
       chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
@@ -922,23 +942,6 @@ export function App({
           }}
         />
       ) : null}
-      {pendingApproval && (
-        <ApprovalDialog
-          toolName={pendingApproval.toolName}
-          input={pendingApproval.inputSummary}
-          onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
-        />
-      )}
-      {pendingQuestion && (
-        <QuestionDialog
-          prompt={pendingQuestion.prompt}
-          options={pendingQuestion.options}
-          onAnswer={(answers) => void answer(pendingQuestion.requestId, answers, pendingQuestion.callId)}
-          onClose={() =>
-            setState((current) => ({ ...current, pendingQuestion: undefined }))
-          }
-        />
-      )}
     </AppShell>
   );
 }

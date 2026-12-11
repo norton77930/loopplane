@@ -16,6 +16,10 @@ export interface AppShellProps {
   composer: ReactNode;
   /** The activity column's content; the column folds into a toggle in a narrow window. */
   panel?: ReactNode;
+  /** Something waits for the person: a folded column opens when this turns true. */
+  attention?: boolean;
+  /** What waits for the person, shown where the screen has no activity column (`bare`). */
+  waiting?: ReactNode;
   composerHidden?: boolean;
   /**
    * A full-width screen that is not a conversation (settings): the rail stays, but the
@@ -38,6 +42,8 @@ export function AppShell({
   banner,
   composer,
   panel,
+  attention,
+  waiting,
   composerHidden = false,
   bare = false,
   chatStage,
@@ -51,6 +57,8 @@ export function AppShell({
       conversationPanelOverlay={sidebarOverlay}
       onDismissConversationPanel={onDismissSidebar}
       activity={bare ? undefined : panel}
+      attention={attention}
+      waiting={bare ? waiting : undefined}
       stage={chatStage}
     >
       {bare ? null : header}

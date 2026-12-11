@@ -274,6 +274,9 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .activity-hint { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted); }
 .activity-toggle { display: none; flex: none; align-items: center; gap: 6px; align-self: flex-start; margin: 6px var(--shell-gutter) 0; padding: 4px 10px; font-size: 13px; }
 .activity-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+/* Something waits for the person: said in words on the toggle, in the warning colour. */
+.shell[data-attention="true"] .activity-toggle { border-color: var(--warn); }
+.activity-toggle-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); font-weight: 700; }
 
 /* Over the conversation: the panel of a narrow window and its backdrop */
 .panel-backdrop { display: none; }
@@ -298,6 +301,8 @@ button.danger { color: var(--danger); border-color: var(--danger); }
   .chat-column { grid-column: 2; grid-row: 1; }
   .activity-column { display: none; grid-column: 2; grid-row: 2; max-height: min(50dvh, 420px); border-left: 0; border-top: 1px solid var(--rule); }
   .shell[data-activity-open="true"] .activity-column { display: flex; }
+  /* A waiting approval needs the room for its change and four actions. */
+  .shell[data-attention="true"] .activity-column { max-height: min(70dvh, 560px); }
   .activity-toggle { display: inline-flex; }
 }
 
@@ -1055,38 +1060,12 @@ body {
   font-size: 12px;
 }
 
-/* ---- Approval dialog ----------------------------------------------------- */
-
-.cowork-approval-question {
-  margin: 0;
-  font-size: 15px;
-}
-
-.cowork-approval-question code {
-  /* Narrow sides: the chip barely shows on the dialog tint, so wider padding read as a
-     space before the question mark ("publish_note ?"). */
-  padding: 1px 2px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-code);
-  font-family: var(--mono);
-  font-size: 13px;
-}
-
-/* The consequence, not a warning: it is stated plainly because the reader is
-   being asked to decide, not to be alarmed. */
-.cowork-approval-consequence {
-  margin: 8px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
+/* ---- Docked approval and question (#76) ----------------------------------
+   One block at the top of the activity column (or, while settings has no column, above the
+   settings screen). It sits in the page, not over it: no backdrop, no focus trap. */
 
 /* The tool's input, listed above the approval buttons. Only this block scrolls,
    so a long input never pushes Allow / Deny out of the viewport. */
-.cowork-approval-dialog {
-  max-height: calc(100dvh - 32px);
-}
-
 .cowork-approval-input {
   max-height: min(40vh, 16rem);
   max-height: min(40dvh, 16rem);
@@ -1159,20 +1138,9 @@ body {
   }
 }
 
-/* Question dialog */
+/* The hint above a question's options */
 .cowork-question-hint {
   margin: 0;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.cowork-question-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.cowork-question-field label {
   color: var(--text-muted);
   font-size: 13px;
 }
@@ -1180,6 +1148,82 @@ body {
 .cowork-dialog button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.dock {
+  position: relative;
+  margin: 14px 16px 4px;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  background: var(--bg);
+  overflow: hidden;
+}
+/* Announced to a screen reader, never drawn. */
+.dock-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.dock-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 8px 12px;
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--warn);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.dock-tool { padding: 0; background: none; font-family: var(--mono); font-size: 13.5px; font-weight: 700; overflow-wrap: anywhere; }
+.dock-label { font-size: 13.5px; font-weight: 700; }
+.dock-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
+.dock-prompt { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.dock-file { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.dock-k { font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.dock-v { min-width: 0; font-family: var(--mono); font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.dock-chg { margin-left: auto; padding: 0 6px; border: 1px solid var(--edge); border-radius: 5px; font-family: var(--mono); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+/* The change: removed and added lines each carry their sign, so colour is only a second cue.
+   Only this block scrolls, so a long change never pushes the buttons out of the column. */
+.dock-diff {
+  max-height: min(30dvh, 11rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--code);
+  font: 12px/1.55 var(--mono);
+}
+.dock-diff > div { padding: 0 10px; white-space: pre; min-width: max-content; }
+.dock-diff > [data-kind="add"] { background: var(--ok-soft); color: var(--ok); }
+.dock-diff > [data-kind="remove"] { background: var(--err-soft); color: var(--err); }
+.dock .cowork-approval-input { max-height: min(30dvh, 11rem); }
+.dock-options { display: flex; flex-direction: column; gap: 6px; }
+.dock-options label { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.dock-field { display: flex; flex-direction: column; gap: 4px; }
+.dock-field label { color: var(--muted); font-size: 13px; }
+.dock-field input { width: 100%; }
+/* The actions side by side: two to a row; a last one on its own row spans it. */
+.dock-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dock-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.dock-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 7px 10px; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.dock-allow { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.dock-allow:disabled { cursor: not-allowed; }
+.dock-allow-session { border-color: var(--accent); color: var(--accent); }
+/* Stop run is active and dangerous, not dimmed: it must not read as a disabled control (#33). */
+.dock-stop { border-color: var(--err); background: var(--bg); color: var(--err); }
+.dock-stop:hover { border-color: var(--err); background: var(--err-soft); }
+/* Above the settings screen, where the activity column is not drawn. */
+.waiting-slot .dock { max-width: var(--conversation-max-width); margin: 12px var(--shell-gutter) 0; }
+@media (forced-colors: active) {
+  .dock, .dock-head, .dock-chg, .dock-diff { border-color: CanvasText; }
+  .dock-stop { border-color: CanvasText; }
 }
 
 /* Confirmation dialog (delete). Sits on the elevated surface, not the accent tint

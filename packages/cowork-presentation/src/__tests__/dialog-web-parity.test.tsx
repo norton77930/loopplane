@@ -1,17 +1,26 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { ApprovalDialog } from "../components/ApprovalDialog";
+import { ApprovalDock } from "../components/ApprovalDock";
 
-describe("shared dialog Web parity", () => {
-  it("maps backdrop dismissal to the explicit safe approval denial", () => {
+describe("shared decision block Web parity", () => {
+  it("keeps the explicit safe approval denial on Escape, now that there is no backdrop to click", () => {
     const onDecide = vi.fn();
-    render(<ApprovalDialog toolName="danger" onDecide={onDecide} />);
+    render(<ApprovalDock toolName="danger" onDecide={onDecide} />);
 
-    const backdrop = screen.getByRole("dialog").parentElement;
-    expect(backdrop).toHaveClass("modal-backdrop");
-    fireEvent.click(backdrop as HTMLElement);
+    expect(document.querySelector(".modal-backdrop")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("approval"), { key: "Escape" });
 
     expect(onDecide).toHaveBeenCalledOnce();
     expect(onDecide).toHaveBeenCalledWith({ allow: false });
+  });
+
+  it("is not answered by a click on the page around it", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalDock toolName="danger" onDecide={onDecide} />);
+
+    fireEvent.click(document.body);
+    fireEvent.click(screen.getByTestId("approval"));
+
+    expect(onDecide).not.toHaveBeenCalled();
   });
 });

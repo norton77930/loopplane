@@ -167,6 +167,23 @@ const INSPECT: ControlName = {
   web: { en: "Inspect", "zh-TW": "檢視" },
 };
 
+/**
+ * The approval asks about an edit: the prototype's diff has a removed line, which only an edit
+ * can carry (a write is all added lines). The fixture names `write_file`; the edit tool is the
+ * one whose input holds both sides of the change.
+ */
+const EDIT_TOOL = "edit_file";
+
+/** The two sides of a diff written as "- removed" and "+ added" lines. */
+function editOf(diff: readonly string[]): { old_string: string; new_string: string } {
+  const side = (sign: string) =>
+    diff
+      .filter((line) => line.startsWith(sign))
+      .map((line) => line.slice(2))
+      .join("\n");
+  return { old_string: side("-"), new_string: side("+") };
+}
+
 export const CAPTURE_STATES: CaptureState[] = [
   {
     // The conversation panel is closed in the design's empty state: only the rail shows.
@@ -224,15 +241,15 @@ export const CAPTURE_STATES: CaptureState[] = [
           type: "tool-call-started",
           payload: {
             call_id: "call-4",
-            tool_name: fix.current.approval.tool,
-            input: { path: fix.current.approval.file, content: fix.current.approval.diff.join("\n") },
+            tool_name: EDIT_TOOL,
+            input: { path: fix.current.approval.file, ...editOf(fix.current.approval.diff) },
           },
         },
         {
           type: "approval-requested",
           payload: {
             request_id: "approval-1",
-            tool_name: fix.current.approval.tool,
+            tool_name: EDIT_TOOL,
             call_id: "call-4",
             input_summary: fix.current.approval.file,
           },

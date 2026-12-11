@@ -27,6 +27,10 @@ export type CoworkShellProps = {
   onDismissLeftSidebar?: () => void;
   /** The activity column's content; the column folds into a toggle in a narrow window. */
   rightSidebar?: ReactNode;
+  /** Something waits for the person: a folded column opens when this turns true. */
+  attention?: boolean;
+  /** What waits for the person, shown where the screen has no activity column (`bare`). */
+  waiting?: ReactNode;
   /**
    * A full-width screen that is not a conversation (settings): the rail stays, but the
    * conversation panel, the pane tabs and the activity column are left out.
@@ -49,6 +53,8 @@ export function CoworkShell({
   leftSidebarOverlay = false,
   onDismissLeftSidebar,
   rightSidebar,
+  attention,
+  waiting,
   bare = false,
   children,
   onFocusPane,
@@ -100,6 +106,8 @@ export function CoworkShell({
       conversationPanelOverlay={leftSidebarOverlay}
       onDismissConversationPanel={onDismissLeftSidebar}
       activity={bare ? undefined : rightSidebar}
+      attention={attention}
+      waiting={bare ? waiting : undefined}
       testId="cowork-shell"
     >
       <div className="cowork-center">

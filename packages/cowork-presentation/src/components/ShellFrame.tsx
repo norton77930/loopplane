@@ -2,13 +2,17 @@ import { createContext, useContext, useId, useState, type ReactNode } from "reac
 
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useTranslation } from "../i18n/i18n";
+import { runStateKey } from "../runState";
 import { ActivityMark } from "./IconRail";
+import { StateMark } from "./StateMark";
 
 interface FrameContext {
   activityOpen: boolean;
   activityId: string;
   toggleActivity: () => void;
   hasActivity: boolean;
+  /** Something waits for the person: an approval or a question. */
+  attention: boolean;
 }
 
 const FrameContext = createContext<FrameContext | null>(null);
@@ -46,6 +50,12 @@ export function ActivityToggle() {
     >
       <ActivityMark />
       <span>{t("activity.label")}</span>
+      {frame.attention ? (
+        <span className="activity-toggle-flag">
+          <StateMark state="approval" size="sm" />
+          {t(runStateKey("approval"))}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -63,6 +73,16 @@ export interface ShellFrameProps {
   conversationPanelId?: string;
   /** The activity column's content; left out where the screen has none (settings). */
   activity?: ReactNode;
+  /**
+   * Something waits for the person (an approval or a question). Where the column is folded
+   * away it opens when this turns true, so the block can take focus and be answered.
+   */
+  attention?: boolean;
+  /**
+   * What waits for the person, drawn above the conversation where the screen has no activity
+   * column (settings) and the block would otherwise be out of sight.
+   */
+  waiting?: ReactNode;
   /** Marks an empty conversation so its stage can centre. */
   stage?: "empty" | "thread";
   testId?: string;
@@ -84,20 +104,29 @@ export function ShellFrame({
   onDismissConversationPanel,
   conversationPanelId = "conversation-panel",
   activity,
+  attention = false,
+  waiting,
   stage,
   testId,
   children,
 }: ShellFrameProps) {
   const { t } = useTranslation();
   const activityId = useId();
-  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(attention);
   const modal = conversationPanelOverlay && conversationPanelOpen;
   const panelRef = useFocusTrap<HTMLElement>(onDismissConversationPanel ?? (() => undefined), modal);
   const hasActivity = Boolean(activity);
+  // Adjusting state when a prop changes: opening in the same render the block appears in lets it
+  // take focus at once, where an effect would open the column after the block had tried.
+  const [wasWaiting, setWasWaiting] = useState(attention);
+  if (attention !== wasWaiting) {
+    setWasWaiting(attention);
+    if (attention) setActivityOpen(true);
+  }
 
   return (
     <FrameContext.Provider
-      value={{ activityOpen, activityId, toggleActivity: () => setActivityOpen((open) => !open), hasActivity }}
+      value={{ activityOpen, activityId, toggleActivity: () => setActivityOpen((open) => !open), hasActivity, attention }}
     >
       <div
         className="shell"
@@ -105,6 +134,7 @@ export function ShellFrame({
         data-panel-overlay={conversationPanelOverlay}
         data-has-activity={hasActivity}
         data-activity-open={activityOpen}
+        data-attention={attention}
         data-chat-stage={stage}
         data-testid={testId}
       >
@@ -129,7 +159,10 @@ export function ShellFrame({
         >
           {conversationPanel}
         </aside>
-        <section className="chat-column">{children}</section>
+        <section className="chat-column">
+          {!activity && waiting ? <div className="waiting-slot">{waiting}</div> : null}
+          {children}
+        </section>
         {activity ? (
           <aside id={activityId} className="activity-column" aria-label={t("activity.label")} tabIndex={-1}>
             {activity}

@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { ApiClient } from "../api/client";
+import type { RawEvent } from "../api/types";
 import { App } from "../App";
 
-function makeClient(): ApiClient {
+function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
   return {
     listSessions: async () => [],
     listModels: async () => [],
@@ -25,6 +26,7 @@ function makeClient(): ApiClient {
       mcp_endpoint_policy_available: true,
       schedule_runner_available: true,
     }),
+    ...overrides,
   } as unknown as ApiClient;
 }
 
@@ -64,5 +66,51 @@ describe("settings screen in the new layout", () => {
 
     expect(screen.queryByRole("tablist", { name: "Settings categories" })).toBeNull();
     expect(screen.getByRole("complementary", { name: "Conversations" })).toBeInTheDocument();
+  });
+});
+
+describe("a waiting approval while the settings screen is open (#76)", () => {
+  // The activity column is not drawn on the settings screen, so the approval is shown above it:
+  // leaving the screen would lose what the person was editing, and a hidden approval would
+  // stall the run with nothing on screen to say so.
+  const waitingClient = (answerApproval: ReturnType<typeof vi.fn>) =>
+    makeClient({
+      openSession: async () => ({ session_id: "s1" }),
+      submit: async () => ({}),
+      answerApproval,
+      streamSession: async function* (): AsyncGenerator<RawEvent> {
+        yield { type: "approval-requested", payload: { request_id: "r1", tool_name: "danger", input_summary: "x" } };
+      },
+    });
+
+  it("shows it above the settings screen and answers it from there", async () => {
+    const answerApproval = vi.fn().mockResolvedValue(undefined);
+    render(<App client={waitingClient(answerApproval)} />);
+    fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByTestId("approval");
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("tablist", { name: "Settings categories" });
+
+    expect(screen.queryByRole("complementary", { name: "Activity" })).toBeNull();
+    const block = screen.getByTestId("approval");
+    fireEvent.click(within(block).getByRole("button", { name: "Deny" }));
+    await waitFor(() => expect(answerApproval).toHaveBeenCalledWith("s1", "r1", { allow: false }));
+    expect(screen.queryByTestId("approval")).toBeNull();
+    expect(screen.getByRole("tablist", { name: "Settings categories" })).toBeInTheDocument();
+  });
+
+  it("returns to the activity column when the person goes back to the conversation", async () => {
+    render(<App client={waitingClient(vi.fn())} />);
+    fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByTestId("approval");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("tablist", { name: "Settings categories" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+
+    expect(screen.getByRole("complementary", { name: "Activity" })).toContainElement(screen.getByTestId("approval"));
   });
 });

@@ -24,6 +24,8 @@ import {
   growTextarea,
   IconRail,
   ActivityColumn,
+  ApprovalDock,
+  QuestionDock,
   InspectionSidebar,
   resetTextareaHeight,
   RuntimeUnavailable,
@@ -51,9 +53,7 @@ import {
   createSkillSettingsService,
   createWorkspaceSettingsService,
 } from "./services/capability-services";
-import { ApprovalDialog } from "@web/components/ApprovalDialog";
 import { MessageList } from "@web/components/MessageList";
-import { QuestionDialog } from "@web/components/QuestionDialog";
 import {
   approvalDecided,
   errored,
@@ -207,46 +207,10 @@ export function stoppedText(
 }
 
 /**
- * The workspace tools that ask before each call (095, ADR 0023 D2), and the
- * input fields the approval dialog lists for each, in reading order: the file,
- * then the change. The answer to these is never remembered, so the dialog
- * offers allow and deny only.
+ * The workspace tools that ask before each call (095, ADR 0023 D5). The answer to these
+ * is never remembered, so the approval offers allow and deny only.
  */
-const WORKSPACE_APPROVAL_FIELDS: Record<string, ReadonlyArray<[field: string, labelKey: string]>> = {
-  write_file: [
-    ["path", "approval.field.file"],
-    ["content", "approval.field.content"],
-  ],
-  edit_file: [
-    ["path", "approval.field.file"],
-    ["old_string", "approval.field.oldText"],
-    ["new_string", "approval.field.newText"],
-  ],
-};
-
-function workspaceApprovalFields(toolName: string) {
-  return Object.prototype.hasOwnProperty.call(WORKSPACE_APPROVAL_FIELDS, toolName)
-    ? WORKSPACE_APPROVAL_FIELDS[toolName]
-    : undefined;
-}
-
-/**
- * What the approval dialog lists for a pending call. For a workspace tool whose
- * input carries the expected fields, they come labelled and in reading order;
- * anything else is passed through as the shared state holds it. The shared
- * dialog bounds each value and states how many characters it left out.
- */
-export function approvalDialogInput(
-  toolName: string,
-  input: unknown,
-  t: (key: string) => string,
-): unknown {
-  const fields = workspaceApprovalFields(toolName);
-  if (!fields || typeof input !== "object" || input === null || Array.isArray(input)) return input;
-  const record = input as Record<string, unknown>;
-  if (!fields.every(([field]) => typeof record[field] === "string")) return input;
-  return Object.fromEntries(fields.map(([field, labelKey]) => [t(labelKey), record[field]]));
-}
+const WORKSPACE_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file"]);
 
 export type DesktopShellPhase =
   | "ready"
@@ -888,6 +852,39 @@ export function App({
     transport.cancel();
   }
 
+  // What waits for the person sits at the top of the activity column; while settings is open
+  // and the column is not drawn, the shell shows it above the settings screen instead.
+  const waitingBlock = pendingApproval ? (
+    <ApprovalDock
+      toolName={pendingApproval.toolName}
+      input={pendingApproval.inputSummary}
+      offerSessionScope={!WORKSPACE_APPROVAL_TOOLS.has(pendingApproval.toolName)}
+      // Enter on a freshly docked approval must not approve a file write.
+      initialFocus="deny"
+      // The run's own stop lives in the block too (FR-015). It is not a Deny.
+      onStopRun={cancelRun}
+      onDecide={(decision) => {
+        transport?.answerApproval(pendingApproval.requestId, decision.allow);
+        // Clears the prompt and, on deny, marks the call's row as refused
+        // by the person: the runtime reports a denial as a plain failure.
+        setState((current) => approvalDecided(current, decision, pendingApproval.callId));
+      }}
+    />
+  ) : pendingQuestion ? (
+    <QuestionDock
+      prompt={pendingQuestion.prompt}
+      options={pendingQuestion.options}
+      // The question event does not say, and the desktop answers with one (096 FR-021).
+      multiple={false}
+      onStopRun={cancelRun}
+      onAnswer={(answers) => {
+        transport?.answerQuestion(pendingQuestion.requestId, answers);
+        setState((current) => ({ ...current, pendingQuestion: undefined }));
+      }}
+      onClose={() => setState((current) => ({ ...current, pendingQuestion: undefined }))}
+    />
+  ) : null;
+
   async function selectSession(sessionId: string) {
     if (!transport || runActive.current) return;
     // Switching session keeps unsent draft in transport until cleared/sent.
@@ -1330,60 +1327,6 @@ export function App({
           onRegenerate={lastUserPrompt && !blocked ? regenerate : undefined}
           canRegenerate={Boolean(lastUserPrompt) && !blocked}
         />
-        {pendingApproval && (
-          <ApprovalDialog
-            toolName={pendingApproval.toolName}
-            input={approvalDialogInput(
-              pendingApproval.toolName,
-              pendingApproval.inputSummary,
-              t,
-            )}
-            offerSessionScope={
-              workspaceApprovalFields(pendingApproval.toolName) === undefined
-            }
-            // Enter on a freshly opened dialog must not approve a file write.
-            initialFocus="deny"
-            // The dialog's backdrop covers the composer's Cancel, so the run's
-            // own stop lives in the dialog too (FR-015). It is not a Deny.
-            onStopRun={cancelRun}
-            // Tab stays inside the open dialog (096 FR-022).
-            trapFocus
-            onDecide={(decision) => {
-              transport?.answerApproval(
-                pendingApproval.requestId,
-                decision.allow,
-              );
-              // Clears the prompt and, on deny, marks the call's row as refused
-              // by the person: the runtime reports a denial as a plain failure.
-              setState((current) =>
-                approvalDecided(current, decision, pendingApproval.callId),
-              );
-            }}
-          />
-        )}
-        {pendingQuestion && (
-          <QuestionDialog
-            prompt={pendingQuestion.prompt}
-            options={pendingQuestion.options}
-            // The question event does not say, and the desktop answers with one (096 FR-021).
-            multiple={false}
-            trapFocus
-            onStopRun={cancelRun}
-            onAnswer={(answers) => {
-              transport?.answerQuestion(pendingQuestion.requestId, answers);
-              setState((current) => ({
-                ...current,
-                pendingQuestion: undefined,
-              }));
-            }}
-            onClose={() =>
-              setState((current) => ({
-                ...current,
-                pendingQuestion: undefined,
-              }))
-            }
-          />
-        )}
         {removedFolderLabel !== null && (
           <div className="no-folder-line" role="status" data-testid="folder-removed-notice">
             <span>
@@ -1529,10 +1472,13 @@ export function App({
         leftSidebarOpen={conversationPanel.open}
         leftSidebarOverlay={conversationPanel.overlay}
         bare={showSettings}
+        attention={waitingBlock !== null}
+        waiting={waitingBlock}
         onDismissLeftSidebar={() => conversationPanel.setOpen(false)}
         rightSidebar={
           <ActivityColumn
             chat={state}
+            top={waitingBlock}
             model={providerView?.modelId}
             showScopeRefusals
             describeToolRow={createToolRowDescriber({ t, locale, cancelledCalls })}

@@ -172,7 +172,7 @@ describe("Web presentation-host baseline equivalence (T058)", () => {
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "approve" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const approval = await screen.findByTestId("approval");
-    fireEvent.click(within(approval).getByText("Always allow this session"));
+    fireEvent.click(within(approval).getByText("Allow for this conversation"));
     await waitFor(() =>
       expect(answerApproval).toHaveBeenCalledWith("web-1", "approval-1", {
         allow: true,

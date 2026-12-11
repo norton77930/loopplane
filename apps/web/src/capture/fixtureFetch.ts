@@ -54,6 +54,8 @@ export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined):
       return json({ accepted: true, ...(await playRun(run, emit)) });
     }
     if (path.endsWith("/history")) return json([]);
+    // An approval or question answered from the capture route (the keyboard script drives it).
+    if (method === "POST" && /\/v1\/sessions\/[^/]+\/(approvals|questions)\//.test(path)) return json({});
     // The settings sections: a few rows each, all editable.
     if (path === "/v1/capabilities/settings") return json(settings.SETTINGS_STATUS);
     if (path === "/v1/capabilities/memory") return json(settings.SETTINGS_MEMORY);

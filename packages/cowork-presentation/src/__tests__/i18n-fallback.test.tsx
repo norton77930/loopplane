@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { ApprovalDialog } from "../components/ApprovalDialog";
+import { ApprovalDock } from "../components/ApprovalDock";
 import { PresentationI18nProvider, useTranslation } from "../i18n/i18n";
 
 describe("shared vocabulary fallback", () => {
@@ -11,12 +11,12 @@ describe("shared vocabulary fallback", () => {
     // "tool.run_command" — to every host that had not copied them in.
     render(
       <PresentationI18nProvider messages={{ en: { "some.other.key": "x" } }}>
-        <ApprovalDialog toolName="run_command" onDecide={() => undefined} />
+        <ApprovalDock toolName="run_command" onDecide={() => undefined} />
       </PresentationI18nProvider>,
     );
 
     expect(screen.getByText("Allow")).toBeInTheDocument();
-    expect(screen.getByText("Always allow this session")).toBeInTheDocument();
+    expect(screen.getByText("Allow for this conversation")).toBeInTheDocument();
     expect(
       screen.getByText(/runs a command on this computer/i),
     ).toBeInTheDocument();
@@ -46,7 +46,7 @@ describe("shared vocabulary fallback", () => {
       <PresentationI18nProvider
         messages={{ en: { "approval.allow": "Permit" } }}
       >
-        <ApprovalDialog toolName="read_file" onDecide={() => undefined} />
+        <ApprovalDock toolName="read_file" onDecide={() => undefined} />
       </PresentationI18nProvider>,
     );
 

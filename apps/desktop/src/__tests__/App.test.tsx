@@ -48,7 +48,7 @@ function stubTransport(
 }
 
 describe("App (desktop single-session composition, T031)", () => {
-  it("preserves the shared approval-dialog decision contract", async () => {
+  it("preserves the shared approval decision contract", async () => {
     const answerApproval = vi.fn();
     const transport = stubTransport(
       [
@@ -68,7 +68,7 @@ describe("App (desktop single-session composition, T031)", () => {
     expect(answerApproval).toHaveBeenCalledWith("approval-1", true);
   });
 
-  it("preserves the shared question-dialog answer contract", async () => {
+  it("preserves the shared question answer contract", async () => {
     const answerQuestion = vi.fn();
     const transport = stubTransport(
       [
@@ -87,7 +87,7 @@ describe("App (desktop single-session composition, T031)", () => {
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "ask" } });
     fireEvent.click(screen.getByText("Send"));
     fireEvent.click(await screen.findByRole("radio", { name: "A" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByText("Send"));
+    fireEvent.click(within(screen.getByTestId("question")).getByText("Send"));
 
     expect(answerQuestion).toHaveBeenCalledWith("question-1", ["A"]);
   });
@@ -762,7 +762,7 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
   });
 });
 
-describe("workspace tool approval dialog (095 T028)", () => {
+describe("workspace tool approval, docked (095 T028, #76)", () => {
   afterEach(() => {
     localStorage.clear();
   });
@@ -775,13 +775,13 @@ describe("workspace tool approval dialog (095 T028)", () => {
       } as RawEvent,
       {
         type: "approval-requested",
-        // The runtime's summary is cut short; the dialog must not depend on it.
+        // The runtime's summary is cut short; the block must not depend on it.
         payload: { request_id: "approval-1", call_id: "call-1", tool_name: toolName, input_summary: "path='x'" },
       } as RawEvent,
     ];
   }
 
-  async function openDialog(events: RawEvent[]) {
+  async function openBlock(events: RawEvent[]) {
     render(
       <DesktopI18nProvider>
         <App transport={stubTransport(events)} />
@@ -796,49 +796,53 @@ describe("workspace tool approval dialog (095 T028)", () => {
     return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   }
 
-  it("reads tool, file and content first, then offers allow and deny, and Stop run apart", async () => {
-    const dialog = await openDialog(
+  it("sits at the top of the activity column, not over the conversation", async () => {
+    await openBlock(approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Activity" })).toContainElement(screen.getByTestId("approval"));
+  });
+
+  it("reads tool, file and change first, then offers allow and deny, and Stop run", async () => {
+    const dialog = await openBlock(
       approvalRun("write_file", { content: "hello world", path: "notes/new.txt" }),
     );
 
     const tool = dialog.getByText("write_file");
     const file = dialog.getByText("notes/new.txt");
-    const content = dialog.getByText("hello world");
+    const change = dialog.getByRole("group", { name: "Change" });
     expect(dialog.getByText("File")).toBeInTheDocument();
-    expect(dialog.getByText("New content")).toBeInTheDocument();
+    expect(change).toHaveTextContent("+ hello world");
+    expect(dialog.getByText("+1 −0 lines")).toBeInTheDocument();
 
     const buttons = dialog.getAllByRole("button");
     expect(buttons.map((button) => button.textContent)).toEqual(["Allow", "Deny", "Stop run"]);
     // U2: tool, file and change come before the buttons, in that order.
     expect(before(tool, file)).toBe(true);
-    expect(before(file, content)).toBe(true);
-    expect(before(content, buttons[0]!)).toBe(true);
+    expect(before(file, change)).toBe(true);
+    expect(before(change, buttons[0]!)).toBe(true);
   });
 
-  it("shows the replaced and the replacing text of an edit", async () => {
-    const dialog = await openDialog(
+  it("shows the replaced lines and the replacing lines of an edit as a diff", async () => {
+    const dialog = await openBlock(
       approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
     );
 
-    expect(dialog.getByText("Replaced text")).toBeInTheDocument();
-    expect(dialog.getByText("Replacing text")).toBeInTheDocument();
-    const file = dialog.getByText("src/a.txt");
-    const replaced = dialog.getByText("old line");
-    const replacing = dialog.getByText("new line");
-    expect(before(file, replaced)).toBe(true);
-    expect(before(replaced, replacing)).toBe(true);
-    expect(dialog.queryByText(/Always allow/)).toBeNull();
+    const change = dialog.getByRole("group", { name: "Change" });
+    expect(Array.from(change.children).map((line) => line.textContent)).toEqual(["- old line", "+ new line"]);
+    expect(before(dialog.getByText("src/a.txt"), change)).toBe(true);
+    expect(dialog.queryByText(/Allow for this conversation/)).toBeNull();
   });
 
   it("bounds long content and states how much is hidden", async () => {
-    const dialog = await openDialog(
+    const dialog = await openBlock(
       approvalRun("write_file", { path: "big.txt", content: "a".repeat(25_000) }),
     );
 
     expect(dialog.getByText(/5000 more characters not shown/)).toBeInTheDocument();
   });
 
-  it("opens with focus on Deny, so Enter on a fresh dialog does not approve a write", async () => {
+  it("opens with focus on Deny, so Enter on a fresh block does not approve a write", async () => {
     const answerApproval = vi.fn();
     render(
       <DesktopI18nProvider>
@@ -858,7 +862,7 @@ describe("workspace tool approval dialog (095 T028)", () => {
 
     await waitFor(() => expect(document.activeElement).toBe(deny));
 
-    // Allow stays reachable by keyboard and focus stays inside the dialog.
+    // Allow stays reachable by keyboard.
     allow.focus();
     expect(document.activeElement).toBe(allow);
     expect(screen.getByTestId("approval").contains(document.activeElement)).toBe(true);
@@ -874,14 +878,26 @@ describe("workspace tool approval dialog (095 T028)", () => {
 
   it("labels the change in zh-TW", async () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
-    const dialog = await openDialog(
+    const dialog = await openBlock(
       approvalRun("edit_file", { path: "src/a.txt", old_string: "old line", new_string: "new line" }),
     );
 
     expect(dialog.getByText("檔案")).toBeInTheDocument();
-    expect(dialog.getByText("被取代的文字")).toBeInTheDocument();
-    expect(dialog.getByText("取代成的文字")).toBeInTheDocument();
+    expect(dialog.getByText("+1 −1 行")).toBeInTheDocument();
+    expect(dialog.getByRole("group", { name: "變更" })).toBeInTheDocument();
     expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["允許", "拒絕", "停止執行"]);
+  });
+
+  it("offers Allow for this conversation for a tool whose answer is remembered, in the glossary's words", async () => {
+    localStorage.setItem("loopplane-locale", "zh-TW");
+    const dialog = await openBlock(approvalRun("web_fetch", { url: "https://example.com" }));
+
+    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "允許",
+      "這個對話都允許",
+      "拒絕",
+      "停止執行",
+    ]);
   });
 });
 
@@ -1348,7 +1364,7 @@ describe("bound folder that can no longer be used (095 T035, FR-006)", () => {
   });
 });
 
-describe("Stop run inside the approval and question dialogs (095 US5)", () => {
+describe("Stop run inside the docked approval and question (095 US5, #76)", () => {
   afterEach(() => {
     localStorage.clear();
   });
@@ -1401,25 +1417,24 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
     ["approval", "zh-TW", "停止執行"],
     ["question", "en", "Stop run"],
     ["question", "zh-TW", "停止執行"],
-  ] as const)("offers the %s dialog's Stop run in %s, last in its button row", async (kind, locale, text) => {
+  ] as const)("offers the %s block's Stop run in %s, last in its button row", async (kind, locale, text) => {
     localStorage.setItem("loopplane-locale", locale);
     const { dialog } = await openDialog(kind);
 
     const stop = within(dialog).getByRole("button", { name: text });
-    expect(stop).toBe(within(dialog).getByTestId("dialog-stop-run"));
     expect(stop.textContent).toBe(text);
     expect(stop.getAttribute("type")).toBe("button");
-    const row = dialog.querySelector(".cowork-dialog-actions")!;
+    const row = dialog.querySelector(".dock-actions")!;
     expect(row.lastElementChild).toBe(stop);
     expect(row.children.length).toBeGreaterThan(1);
   });
 
   it.each(["approval", "question"] as const)(
-    "cancels the run from the %s dialog without answering it",
+    "cancels the run from the %s block without answering it",
     async (kind) => {
       const { dialog, cancel, answerApproval, answerQuestion } = await openDialog(kind);
 
-      fireEvent.click(within(dialog).getByTestId("dialog-stop-run"));
+      fireEvent.click(within(dialog).getByRole("button", { name: /Stop run|停止執行/ }));
 
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(answerApproval).not.toHaveBeenCalled();
@@ -1434,10 +1449,10 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
   );
 
   it.each(["approval", "question"] as const)(
-    "activates on Enter and Space like any button in the %s dialog",
+    "activates on Enter and Space like any button in the %s block",
     async (kind) => {
       const { dialog, cancel } = await openDialog(kind);
-      const stop = within(dialog).getByTestId("dialog-stop-run");
+      const stop = within(dialog).getByRole("button", { name: /Stop run|停止執行/ });
 
       // A native button is activated by Enter and Space; jsdom does not do that
       // itself, so do what a browser does for a button that is not prevented.
@@ -1455,10 +1470,10 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
   it("keeps focus on Deny when the approval opens, with Stop run reachable by Tab", async () => {
     const { dialog } = await openDialog("approval");
     const deny = within(dialog).getByRole("button", { name: "Deny" });
-    const stop = within(dialog).getByTestId("dialog-stop-run");
+    const stop = within(dialog).getByRole("button", { name: /Stop run|停止執行/ });
 
     await waitFor(() => expect(document.activeElement).toBe(deny));
-    // Tab order inside the dialog: every control, Stop run last, none removed from it.
+    // Tab order inside the block: every control, Stop run last, none removed from it.
     const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input, [tabindex]")].filter(
       (element) => element.tabIndex >= 0,
     );
@@ -1472,7 +1487,7 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
   it("keeps focus on the question's first option, with Stop run reachable by Tab", async () => {
     const { dialog } = await openDialog("question");
     const first = within(dialog).getByRole("radio", { name: "A" });
-    const stop = within(dialog).getByTestId("dialog-stop-run");
+    const stop = within(dialog).getByRole("button", { name: /Stop run|停止執行/ });
 
     await waitFor(() => expect(document.activeElement).toBe(first));
     const tabbable = [...dialog.querySelectorAll<HTMLElement>("button, input")].filter(
@@ -1482,13 +1497,15 @@ describe("Stop run inside the approval and question dialogs (095 US5)", () => {
     expect(tabbable.indexOf(stop)).toBeGreaterThan(tabbable.indexOf(first));
   });
 
-  it("leaves the backdrop and the composer Cancel as they were", async () => {
+  it("treats no click beside the block as a decision, and leaves the composer's Stop as it was", async () => {
     const { dialog, cancel, answerApproval } = await openDialog("approval");
 
-    // Backdrop click still means Deny (the sidecar hears a plain "no").
     fireEvent.click(dialog.parentElement!);
-    expect(answerApproval).toHaveBeenCalledWith("approval-1", false);
+    fireEvent.click(document.body);
+
+    expect(answerApproval).not.toHaveBeenCalled();
     expect(cancel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

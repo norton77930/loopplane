@@ -64,13 +64,13 @@ export { InspectionSidebar } from "./components/InspectionSidebar";
 export type { InspectionSidebarProps } from "./components/InspectionSidebar";
 export { AuditView } from "./components/AuditView";
 export type { AuditEntry, AuditViewProps } from "./components/AuditView";
-export { ApprovalDialog } from "./components/ApprovalDialog";
+export { ApprovalDock } from "./components/ApprovalDock";
 export type {
   ApprovalDecision,
-  ApprovalDialogProps,
-} from "./components/ApprovalDialog";
-export { QuestionDialog } from "./components/QuestionDialog";
-export type { QuestionDialogProps } from "./components/QuestionDialog";
+  ApprovalDockProps,
+} from "./components/ApprovalDock";
+export { QuestionDock } from "./components/QuestionDock";
+export type { QuestionDockProps } from "./components/QuestionDock";
 export {
   dismissOnEscape,
   focusElement,

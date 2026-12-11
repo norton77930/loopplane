@@ -1,0 +1,185 @@
+import { useRef } from "react";
+
+import { describeChange } from "../approvalChange";
+import { useAnnouncement, useDockFocus } from "../hooks/useDockFocus";
+import { useTranslation } from "../i18n/i18n";
+import { describeToolInput } from "../toolInput";
+import { toolConsequence } from "../vocabulary";
+import { StateGlyph } from "./StateMark";
+
+export type ApprovalDecision =
+  | { allow: false }
+  | { allow: true; scope: "once" | "session" };
+
+export type ApprovalDockProps = {
+  toolName: string;
+  /**
+   * What the tool will be given: an object, or the runtime's one-line summary. A file edit or
+   * write shows as the file and its change; anything else is listed above the buttons, so the
+   * decision is made on the content, not the name.
+   */
+  input?: unknown;
+  onDecide: (decision: ApprovalDecision) => void;
+  /**
+   * Offer "Allow for this conversation". Default true. A host turns it off for a tool whose
+   * answer is never remembered, so the block offers allow and deny only.
+   */
+  offerSessionScope?: boolean;
+  /**
+   * What holds focus when the block appears. Default "block": the block itself, so a key still
+   * being typed into the composer (Space, Enter) cannot press a button. A host may name the
+   * button instead; a decision that must not be approved by a stray Enter names "deny".
+   */
+  initialFocus?: "block" | "allow" | "deny";
+  /**
+   * End the whole run instead of answering this request. Without it no "Stop run" button is
+   * drawn. It is not a decision: `onDecide` is not called.
+   */
+  onStopRun?: () => void;
+  /** Where focus goes once answered, when not where it was before the block appeared. */
+  returnFocus?: HTMLElement | null;
+  fallbackFocus?: HTMLElement | null;
+};
+
+function OmittedNote({ count }: { count: number }) {
+  const { t } = useTranslation();
+  return (
+    <span className="cowork-approval-input-omitted">
+      {t("toolInput.omitted").replace("{count}", String(count))}
+    </span>
+  );
+}
+
+/**
+ * An approval waiting for the person, docked at the top of the activity column. It does not
+ * cover the conversation: the transcript stays readable and scrollable while it waits.
+ */
+export function ApprovalDock({
+  toolName,
+  input,
+  onDecide,
+  offerSessionScope = true,
+  initialFocus = "block",
+  onStopRun,
+  returnFocus,
+  fallbackFocus,
+}: ApprovalDockProps) {
+  const { t } = useTranslation();
+  const allowRef = useRef<HTMLButtonElement>(null);
+  const denyRef = useRef<HTMLButtonElement>(null);
+  const { ref, giveBack } = useDockFocus<HTMLElement>({
+    returnFocus,
+    fallbackFocus,
+    firstFocus: () =>
+      initialFocus === "deny" ? denyRef.current : initialFocus === "allow" ? allowRef.current : null,
+  });
+  const consequenceKey = toolConsequence(toolName);
+  const change = describeChange(input);
+  const inputView = change ? null : describeToolInput(input);
+  const said = useAnnouncement(
+    t("dock.announce")
+      .replace("{label}", t("approval.label"))
+      .replace("{text}", `${t("approval.question")} ${toolName}${t("approval.questionEnd")}`),
+  );
+
+  function decide(decision: ApprovalDecision) {
+    onDecide(decision);
+    giveBack();
+  }
+
+  return (
+    <section
+      className="dock dock-approval"
+      data-testid="approval"
+      role="group"
+      aria-label={t("approval.label")}
+      tabIndex={-1}
+      ref={ref}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        decide({ allow: false });
+      }}
+    >
+      <div className="dock-live" role="status" aria-live="polite" aria-atomic="true">
+        {said}
+      </div>
+      {/* The tool's own name stays visible: someone who knows the runtime should not have to
+          work out which tool this is. */}
+      <div className="dock-head">
+        <code className="dock-tool">{toolName}</code>
+        {consequenceKey ? <span>{t(consequenceKey)}</span> : null}
+      </div>
+      <div className="dock-body">
+        {change ? (
+          <>
+            <div className="dock-file">
+              <span className="dock-k">{t("approval.file")}</span>
+              <span className="dock-v">{change.path}</span>
+              <span className="dock-chg">
+                {t("approval.change")
+                  .replace("{added}", String(change.added))
+                  .replace("{removed}", String(change.removed))}
+              </span>
+            </div>
+            <div className="dock-diff" role="group" aria-label={t("approval.changeLabel")} tabIndex={0}>
+              {change.lines.map((line, index) => (
+                <div key={index} data-kind={line.kind}>
+                  {line.kind === "add" ? "+ " : "- "}
+                  {line.text}
+                </div>
+              ))}
+            </div>
+          </>
+        ) : inputView ? (
+          <div className="cowork-approval-input" role="group" aria-label={t("approval.input")} tabIndex={0}>
+            {inputView.kind === "rows" ? (
+              <dl>
+                {inputView.rows.map(({ key, value, omitted }, index) => (
+                  <div key={`${key}-${index}`} className="cowork-approval-input-row">
+                    <dt>{key}</dt>
+                    <dd>
+                      {value}
+                      {omitted > 0 && <OmittedNote count={omitted} />}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p>
+                {inputView.text}
+                {inputView.omitted > 0 && <OmittedNote count={inputView.omitted} />}
+              </p>
+            )}
+          </div>
+        ) : null}
+        <div className="dock-actions">
+          <button ref={allowRef} type="button" className="dock-allow" onClick={() => decide({ allow: true, scope: "once" })}>
+            {t("approval.allow")}
+          </button>
+          {offerSessionScope && (
+            <button type="button" className="dock-allow-session" onClick={() => decide({ allow: true, scope: "session" })}>
+              {t("approval.alwaysAllow")}
+            </button>
+          )}
+          <button ref={denyRef} type="button" className="dock-deny" onClick={() => decide({ allow: false })}>
+            {t("approval.deny")}
+          </button>
+          {onStopRun && (
+            <button
+              type="button"
+              className="dock-stop"
+              onClick={() => {
+                onStopRun();
+                giveBack();
+              }}
+            >
+              <StateGlyph state="stopped" size={13} />
+              {t("dialog.stopRun")}
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

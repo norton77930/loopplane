@@ -44,16 +44,6 @@ describe("transcript layout contracts", () => {
   });
 });
 
-describe("approval question", () => {
-  it("sets the tool name close to the question mark, so it does not read as a space", () => {
-    const rule = /\.cowork-approval-question code\s*{([^}]*)}/.exec(styles)?.[1] ?? "";
-    const padding = /padding:\s*([^;]+);/.exec(rule)?.[1].trim().split(/\s+/) ?? [];
-    // padding: <vertical> <horizontal> (or four values, right second).
-    const right = Number.parseFloat(padding[1] ?? padding[0] ?? "0");
-    expect(right).toBeLessThanOrEqual(2);
-  });
-});
-
 describe("rename input in a conversation row", () => {
   const rule = /\.session-rename\s*{([^}]*)}/.exec(styles)?.[1] ?? "";
 

@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 
-import { dismissOnEscape, focusElement, restoreFocus } from "../focus";
-import { useFocusTrap } from "../hooks/useFocusTrap";
+import { useAnnouncement, useDockFocus } from "../hooks/useDockFocus";
 import { useTranslation } from "../i18n/i18n";
+import { StateGlyph } from "./StateMark";
 
-export type QuestionDialogProps = {
+export type QuestionDockProps = {
   prompt: string;
   options: string[];
   /**
@@ -16,25 +16,20 @@ export type QuestionDialogProps = {
   onAnswer: (answers: string[]) => void;
   onClose?: () => void;
   /**
-   * End the whole run instead of answering. Passed by a host whose backdrop hides the
-   * run's own cancel control; without it no "Stop run" button is drawn. It is neither an
-   * answer nor a close: `onAnswer` and `onClose` are not called.
+   * End the whole run instead of answering. Without it no "Stop run" button is drawn.
+   * It is neither an answer nor a close: `onAnswer` and `onClose` are not called.
    */
   onStopRun?: () => void;
+  /** Where focus goes once answered, when not where it was before the block appeared. */
   returnFocus?: HTMLElement | null;
   fallbackFocus?: HTMLElement | null;
-  /**
-   * Keep Tab and Shift+Tab inside the dialog. Default false, so a host that does not
-   * ask is unchanged. Escape still closes and the first focus is still the first answer control.
-   */
-  trapFocus?: boolean;
 };
 
-const KEEP_OWN_ESCAPE_AND_FOCUS = { handleEscape: false, moveFocusOnOpen: false } as const;
-const NO_CLOSE = () => undefined;
-
-/** Transport-neutral question dialog with keyboard dismissal and focus return. */
-export function QuestionDialog({
+/**
+ * A question from the agent, in the same docked block as an approval: at the top of the
+ * activity column, announced when it arrives, answerable with the keyboard alone.
+ */
+export function QuestionDock({
   prompt,
   options,
   multiple = true,
@@ -43,32 +38,31 @@ export function QuestionDialog({
   onStopRun,
   returnFocus,
   fallbackFocus,
-  trapFocus = false,
-}: QuestionDialogProps) {
-  // Focus is restored by `close` and `submit`, and Escape and the first focus stay with this dialog.
-  const trapRef = useFocusTrap<HTMLFormElement>(NO_CLOSE, trapFocus, false, KEEP_OWN_ESCAPE_AND_FOCUS);
+}: QuestionDockProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const inputRef = useRef<HTMLInputElement>(null);
   const hintId = useId();
   const answerId = useId();
   const hasOptions = options.length > 0;
   const answers = hasOptions ? selected : text.trim() ? [text] : [];
-
-  useEffect(() => {
-    focusElement(inputRef.current);
-  }, []);
+  // The first answer control takes focus: nothing is sent until the person sends it.
+  const { ref, giveBack } = useDockFocus<HTMLFormElement>({
+    returnFocus,
+    fallbackFocus,
+    firstFocus: (block) => block.querySelector<HTMLElement>(".dock-options input, .dock-field input"),
+  });
+  const said = useAnnouncement(t("dock.announce").replace("{label}", t("question.label")).replace("{text}", prompt));
 
   function close() {
     onClose?.();
-    restoreFocus(returnFocus, fallbackFocus);
+    giveBack();
   }
 
   function submit() {
     if (answers.length === 0) return;
     onAnswer(answers);
-    restoreFocus(returnFocus, fallbackFocus);
+    giveBack();
   }
 
   function toggle(option: string) {
@@ -81,38 +75,44 @@ export function QuestionDialog({
   }
 
   return (
-    <div className="modal-backdrop" onClick={close}>
-      <form
-        className="modal dialog cowork-dialog cowork-question-dialog"
-        data-testid="question"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("question.label")}
-        ref={trapRef}
-        onClick={(event) => event.stopPropagation()}
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-        onKeyDown={(event) => {
-          dismissOnEscape(event, close, returnFocus, fallbackFocus);
-        }}
-      >
-        <p>{prompt}</p>
+    <form
+      className="dock dock-question"
+      data-testid="question"
+      role="group"
+      aria-label={t("question.label")}
+      tabIndex={-1}
+      ref={ref}
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        close();
+      }}
+    >
+      <div className="dock-live" role="status" aria-live="polite" aria-atomic="true">
+        {said}
+      </div>
+      <div className="dock-head">
+        <span className="dock-label">{t("question.label")}</span>
+      </div>
+      <div className="dock-body">
+        <p className="dock-prompt">{prompt}</p>
         {hasOptions ? (
           <>
             <p className="cowork-question-hint" id={hintId}>
               {t(multiple ? "question.hintMany" : "question.hintOne")}
             </p>
             <div
-              className="cowork-dialog-options"
+              className="dock-options"
               role={multiple ? "group" : "radiogroup"}
               aria-labelledby={hintId}
             >
-              {options.map((option, index) => (
+              {options.map((option) => (
                 <label key={option}>
                   <input
-                    ref={index === 0 ? inputRef : undefined}
                     type={multiple ? "checkbox" : "radio"}
                     name={multiple ? undefined : hintId}
                     checked={selected.includes(option)}
@@ -124,11 +124,10 @@ export function QuestionDialog({
             </div>
           </>
         ) : (
-          <div className="cowork-question-field">
+          <div className="dock-field">
             <label htmlFor={answerId}>{t("question.answer")}</label>
             <input
               id={answerId}
-              ref={inputRef}
               type="text"
               placeholder={t("question.answerPlaceholder")}
               value={text}
@@ -136,25 +135,25 @@ export function QuestionDialog({
             />
           </div>
         )}
-        <div className="cowork-dialog-actions">
-          <button type="submit" disabled={answers.length === 0}>
+        <div className="dock-actions">
+          <button type="submit" className="dock-allow" disabled={answers.length === 0}>
             {t("question.send")}
           </button>
           {onStopRun && (
             <button
               type="button"
-              className="cowork-dialog-stop-run"
-              data-testid="dialog-stop-run"
+              className="dock-stop"
               onClick={() => {
                 onStopRun();
-                restoreFocus(returnFocus, fallbackFocus);
+                giveBack();
               }}
             >
+              <StateGlyph state="stopped" size={13} />
               {t("dialog.stopRun")}
             </button>
           )}
         </div>
-      </form>
-    </div>
+      </div>
+    </form>
   );
 }
