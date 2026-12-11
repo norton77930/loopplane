@@ -1363,7 +1363,7 @@ export function App({
                   t("sidebar.noFolder")
                 )}
               </span>
-              {providerView && (
+              {providerView?.modelId && (
                 <span className="session-context-item">
                   {providerView.modelId}
                 </span>

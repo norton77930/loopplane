@@ -126,8 +126,13 @@ export ANTHROPIC_API_KEY="..."
 loopplane run "hello"
 ```
 
-With no `LOOPPLANE_MODEL`, or a bad reference, the CLI falls back to the demo model —
-it never prints or echoes a credential.
+With no `LOOPPLANE_MODEL` (or a blank one) the CLI uses the demo model. If
+`LOOPPLANE_MODEL` is set but no model can be built from it — not `module:function`
+form, a module that cannot be imported, a missing builder, a builder that raises, or
+one that does not return a `ModelBoundary` — the CLI prints which setting failed and
+why, runs nothing, and exits with status 2; it never answers with the demo model in
+its place. The message names the value you set and a fixed reason, never the
+builder's own error text, so it cannot echo a credential.
 
 ## Programmatic core
 

@@ -58,6 +58,27 @@ describe("ProviderSettings", () => {
     expect(document.body.textContent ?? "").not.toContain(FAKE_KEY);
   });
 
+  it("says the provider comes from the environment, not that none is set up (#56)", async () => {
+    render(
+      <ProviderSettings
+        port={port({
+          get: async () => ({
+            provider: "",
+            modelId: "",
+            hasKey: false,
+            keyHint: null,
+            source: "environment",
+          }),
+        })}
+      />,
+    );
+
+    expect(await screen.findByText(/comes from the environment/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no provider is set up/i)).not.toBeInTheDocument();
+    // Nothing is stored here, so there is nothing to remove.
+    expect(screen.queryByRole("button", { name: /^remove$/i })).not.toBeInTheDocument();
+  });
+
   it("keeps the key field masked", async () => {
     render(<ProviderSettings port={port()} />);
 

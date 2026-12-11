@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from loopplane.cli.providers import DemoModel, select_model
+import pytest
+
+from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
 from loopplane.model import ModelBoundary, ScriptedModel
 
 
@@ -17,11 +19,22 @@ def test_env_builder_is_imported_and_used() -> None:
     assert isinstance(model, ScriptedModel)
 
 
-def test_bad_reference_falls_back_to_the_demo_model() -> None:
-    assert isinstance(
-        select_model({"LOOPPLANE_MODEL": "no.such.module:thing"}), DemoModel
-    )
-    assert isinstance(select_model({"LOOPPLANE_MODEL": "no-colon-here"}), DemoModel)
+def test_a_reference_that_cannot_be_built_is_an_error_not_the_demo() -> None:
+    for reference in (
+        "no.such.module:thing",
+        "no-colon-here",
+        "tests.cli_helpers:build_raising_model",
+        "tests.cli_helpers:build_not_a_model",
+    ):
+        with pytest.raises(ModelConfigurationError) as raised:
+            select_model({"LOOPPLANE_MODEL": reference})
+        assert reference in str(raised.value)
+        assert "sk-live" not in str(raised.value)
+
+
+def test_a_blank_reference_is_the_same_as_none() -> None:
+    assert isinstance(select_model({"LOOPPLANE_MODEL": ""}), DemoModel)
+    assert isinstance(select_model({"LOOPPLANE_MODEL": "  "}), DemoModel)
 
 
 # --- 079 remediation: the idle-prompt Ctrl-C window --------------------------

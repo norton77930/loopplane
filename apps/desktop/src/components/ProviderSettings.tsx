@@ -103,7 +103,9 @@ export function ProviderSettings({
   const refresh = useCallback(async () => {
     const current = await port.get();
     setStored(current);
-    if (current) {
+    // A provider from the environment is not a saved setting: leave the form
+    // for the person to fill in rather than prefilling it with blanks.
+    if (current && current.source !== "environment") {
       setProvider(current.provider);
       setModelId(current.modelId);
     }
@@ -198,7 +200,9 @@ export function ProviderSettings({
       <p className="provider-current">
         {!loaded
           ? t("provider.checking")
-          : stored
+          : stored?.source === "environment"
+            ? t("provider.fromEnvironment")
+            : stored
             ? stored.keyHint
               ? t("provider.usingWithKey", {
                   provider: optionLabel(optionFor(stored.provider), t),
@@ -282,7 +286,7 @@ export function ProviderSettings({
         >
           {t("provider.saveRestart")}
         </button>
-        {stored && (
+        {stored && stored.source !== "environment" && (
           <button type="button" disabled={busy} onClick={() => void remove()}>
             {t("provider.remove")}
           </button>

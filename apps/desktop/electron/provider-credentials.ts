@@ -58,6 +58,12 @@ export interface PublicProviderView {
   modelId: string;
   hasKey: boolean;
   keyHint: string | null;
+  /**
+   * Where the provider comes from. Absent means the in-app setting; "environment"
+   * means the sidecar was started with one supplied by the environment, which
+   * nothing in the app stores or can remove (#56).
+   */
+  source?: "environment";
 }
 
 export type SaveFailureReason =
@@ -128,10 +134,18 @@ export function keyHint(apiKey: string | null | undefined): string | null {
   return trimmed.length > 4 ? `…${trimmed.slice(-4)}` : "…";
 }
 
+/**
+ * What the renderer may know about the provider. There is "no provider" only
+ * when none is available from any source: the in-app setting wins, as it does in
+ * the sidecar's `select_desktop_model`, and otherwise a provider supplied by the
+ * environment counts. The checks below mirror that function's own conditions, so
+ * the two agree about which environments name a provider.
+ */
 export function publicProviderView(
   config: ProviderConfig | null,
+  env: Readonly<Record<string, string | undefined>> = {},
 ): PublicProviderView | null {
-  if (config === null) return null;
+  if (config === null) return environmentProviderView(env);
   const key = (config.apiKey ?? "").trim();
   return {
     provider: config.provider,
@@ -139,6 +153,33 @@ export function publicProviderView(
     hasKey: key.length > 0,
     keyHint: keyHint(key),
   };
+}
+
+function environmentProviderView(
+  env: Readonly<Record<string, string | undefined>>,
+): PublicProviderView | null {
+  const provider = (env[PROVIDER_ENV.provider] ?? "").trim();
+  if (provider) {
+    return {
+      provider,
+      modelId: (env[PROVIDER_ENV.modelId] ?? "").trim(),
+      hasKey: (env[PROVIDER_ENV.key] ?? "").trim().length > 0,
+      keyHint: null,
+      source: "environment",
+    };
+  }
+  // An operator-named builder, `module:function`. A value without a colon is
+  // ignored by the sidecar, so it is no provider here either.
+  if ((env.LOOPPLANE_MODEL ?? "").trim().includes(":")) {
+    return {
+      provider: "",
+      modelId: "",
+      hasKey: false,
+      keyHint: null,
+      source: "environment",
+    };
+  }
+  return null;
 }
 
 /** The spawn environment for a configured provider; `{}` when unconfigured. */
