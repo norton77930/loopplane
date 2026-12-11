@@ -247,7 +247,7 @@ async function lastEntry(page, surface, theme, lang, url) {
       const last = entries[entries.length - 1];
       body.scrollTop = body.scrollHeight;
       const column = document.querySelector('.activity-column').getBoundingClientRect();
-      const bar = document.querySelector('.inspection-bar, [data-testid="inspection-bar"]');
+      const bar = document.querySelector('.inspection-foot');
       const floor = bar ? bar.getBoundingClientRect().top : column.bottom;
       return { entries: entries.length, below: Math.round(last.getBoundingClientRect().bottom - floor) };
     })()`,
