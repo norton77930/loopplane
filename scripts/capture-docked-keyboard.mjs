@@ -154,27 +154,39 @@ async function key(page, name, shift = false) {
  * to come back to when the approval is answered.
  */
 const TRACK_FOCUS = `(() => {
-  const state = (window.__kbdFocus = { place: null, arrivalEl: null, atArrival: null });
+  const state = (window.__kbdFocus = { place: null, arrivalEl: null, atArrival: null, seated: false });
   const name = (el) => (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 60) || el.tagName.toLowerCase();
   const describe = (el) => (!el || el === document.body ? "body" : el.tagName.toLowerCase() + " '" + name(el) + "'");
   const inBlock = (el) => !!(el && el.closest && el.closest('[data-testid="approval"], [data-testid="question"]'));
   // A person who had been using the window has focus somewhere: the capture's own steps (sending the
   // prompt, a composer that goes off while the run goes) drop it to <body>, so put it back on the
-  // first rail button until the approval arrives.
-  const seat = setInterval(() => {
-    if (state.atArrival) return clearInterval(seat);
+  // conversation-list button of the rail (never disabled while a run goes; "New conversation" can be)
+  // until the approval arrives.
+  const seatOnce = () => {
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    const button = document.querySelector(".rail-button:not([disabled])");
+    const button = document.querySelector(".rail-button[aria-expanded]") || document.querySelector(".rail-button:not([disabled])");
     if (button) button.focus();
+  };
+  const seat = setInterval(() => {
+    if (state.atArrival) return clearInterval(seat);
+    seatOnce();
   }, 20);
+  // The interval alone leaves up to 20 ms in which focus can sit on <body> when the approval
+  // arrives, so the run would record no prior focus by chance. Re-seat on every DOM change too
+  // (a composer that goes disabled is an attribute change), before the approval is looked for.
   new MutationObserver(() => {
-    if (state.atArrival || !document.querySelector('[data-testid="approval"]')) return;
+    if (state.atArrival) return;
+    if (!document.querySelector('[data-testid="approval"]')) {
+      seatOnce();
+      if (document.activeElement && document.activeElement !== document.body) state.seated = true;
+      return;
+    }
     state.atArrival = true;
     const active = document.activeElement;
     state.arrivalEl = active && active !== document.body && !inBlock(active) ? active : null;
     state.place = describe(state.arrivalEl);
-  }).observe(document, { childList: true, subtree: true });
+  }).observe(document, { childList: true, subtree: true, attributes: true });
   window.__kbdDescribe = describe;
 })()`;
 
@@ -190,12 +202,21 @@ const FOCUSED = `(() => {
 async function run(page, surface, theme, lang, url) {
   const names = { ...ACTIONS[lang], ...(surface === "desktop" && lang === "zh-TW" ? { allow: "允許" } : {}) };
   log(`\n== ${surface} / ${theme} / ${lang} ==`);
-  await evaluate(page, "localStorage.clear()").catch(() => undefined);
-  await page("Page.navigate", { url: `${url}?view=approval&theme=${theme}&lang=${lang}` });
+  // The check needs focus seated outside the block before the approval arrives. When the fixture
+  // run reaches the approval in the same render that first draws the window, nothing could be
+  // seated: that load proves nothing either way, so load again (at most three times) before judging.
   let ready = null;
-  for (let i = 0; i < 300 && ready === null; i++) {
-    await wait(100);
-    ready = await evaluate(page, "document.documentElement.hasAttribute('data-capture-ready') ? (document.documentElement.getAttribute('data-capture-error') || 'ok') : null").catch(() => null);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await evaluate(page, "localStorage.clear()").catch(() => undefined);
+    await page("Page.navigate", { url: `${url}?view=approval&theme=${theme}&lang=${lang}` });
+    ready = null;
+    for (let i = 0; i < 300 && ready === null; i++) {
+      await wait(100);
+      ready = await evaluate(page, "document.documentElement.hasAttribute('data-capture-ready') ? (document.documentElement.getAttribute('data-capture-error') || 'ok') : null").catch(() => null);
+    }
+    const seated = await evaluate(page, "window.__kbdFocus?.seated === true").catch(() => false);
+    if (seated || attempt === 3) break;
+    log(`load ${attempt}: the approval arrived before any focus could be seated; loading again`);
   }
   log(`open: capture route ready = ${ready}`);
   check(ready === "ok", "the fixture run reached the approval");
