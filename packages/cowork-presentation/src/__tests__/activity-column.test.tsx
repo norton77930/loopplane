@@ -241,6 +241,20 @@ describe("a tool entry", () => {
     expect(entry).toHaveTextContent("Interrupted");
   });
 
+  it("does not show a call of an earlier, stopped run as running in the next run", () => {
+    let chat = userPrompt(initialState, "first", 0);
+    chat = reduce(chat, started("c1", "run_command", { command: "x" }), 1_000);
+    chat = runSettled(chat, { reason: "cancelled", source: "stop", byUser: true, at: 2_000 });
+    chat = userPrompt(chat, "second", 60_000);
+    show(chat, { now: 120_000 });
+
+    const entry = screen.getByTestId("tool-card");
+    expect(entry.closest("li")!.querySelector(".state-mark")).toHaveAttribute("data-state", "stopped");
+    expect(entry).toHaveTextContent("Interrupted");
+    expect(entry).not.toHaveTextContent(/119/);
+    expect(entry).not.toHaveTextContent(/elapsed/);
+  });
+
   it("opens in place to the whole input and output, and closes again", () => {
     const long = "x".repeat(300);
     show(chatOf([started("c1", "grep", { pattern: "os.replace", path: "apps/sidecar" }), done("c1", `${GREP}\n${long}`, 0.84)]));

@@ -136,7 +136,21 @@ export function entryState(entry: ToolRecord, chat: ChatState, showScopeRefusals
   if (entry.answer) return "answered";
   if (entry.outcome === "success") return "success";
   if (chat.pendingApproval?.callId === entry.callId) return "waiting";
-  return chat.status === "running" ? "running" : "interrupted";
+  return chat.status === "running" && inCurrentRun(entry, chat) ? "running" : "interrupted";
+}
+
+/**
+ * Whether a call belongs to the run now going: it sits after the last message the person
+ * sent. A call left open by an earlier run that was stopped is over, not running.
+ */
+function inCurrentRun(entry: ToolRecord, chat: ChatState): boolean {
+  let lastUser = -1;
+  let at = -1;
+  chat.entries.forEach((other, index) => {
+    if (other.kind === "user") lastUser = index;
+    else if (other.kind === "tool" && other.callId === entry.callId) at = index;
+  });
+  return at < 0 || at > lastUser;
 }
 
 /** Time a call has taken: its recorded duration, or what has passed since it started. */
@@ -144,7 +158,7 @@ export function entryElapsed(entry: ToolRecord, chat: ChatState, now: number): n
   const call = chat.timing?.calls[entry.callId];
   if (!call) return undefined;
   if (call.durationMs !== undefined) return call.durationMs;
-  if (entry.outcome !== undefined || chat.status !== "running") return undefined;
+  if (entry.outcome !== undefined || chat.status !== "running" || !inCurrentRun(entry, chat)) return undefined;
   return Math.max(0, now - call.startedAt);
 }
 
