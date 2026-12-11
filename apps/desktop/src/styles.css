@@ -140,6 +140,20 @@
   color: var(--border-strong);
 }
 
+/* Narrow, with the folded activity column open: the column takes its share of the height, so the
+   transcript must keep what is left. The folder and model are said again in the header and the
+   column's head, and the cost in its foot; the strip gives its line back. Keep the width in step
+   with the shared stylesheet's fold query. */
+@media (max-width: 899px) {
+  .shell[data-activity-open="true"] .session-context {
+    display: none;
+  }
+
+  .shell[data-activity-open="true"] .runtime-unavailable:not([data-active="true"]) {
+    padding-block: 0;
+  }
+}
+
 .app > .messages,
 .app > .empty-state {
   flex: 1;

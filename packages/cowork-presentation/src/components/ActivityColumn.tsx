@@ -102,6 +102,20 @@ function clock(ms: number): string {
 /** How near the end counts as at the end: a person reading the last entry has not scrolled away. */
 const FOLLOW_THRESHOLD = 40;
 
+/** The room kept above the newest entry, so its top border and mark are not cut by the column's edge. */
+const NEWEST_GAP = 8;
+
+/**
+ * Where following the newest entry puts the column: its end, unless the end would cut the top of
+ * the newest entry (a short column, the files touched after it), in which case the entry's top.
+ */
+function followTop(body: HTMLElement): number {
+  const newest = body.querySelector<HTMLElement>(".timeline > li:last-child");
+  if (!newest) return body.scrollHeight;
+  const aligned = Math.max(0, newest.offsetTop - NEWEST_GAP);
+  return aligned < body.scrollHeight - body.clientHeight ? aligned : body.scrollHeight;
+}
+
 export function ActivityColumn({
   chat,
   model,
@@ -136,13 +150,13 @@ export function ActivityColumn({
   }, [runStart]);
   useEffect(() => {
     const body = bodyRef.current;
-    if (body && following.current && !holdTop) body.scrollTop = body.scrollHeight;
+    if (body && following.current && !holdTop) body.scrollTop = followTop(body);
   }, [chat.entries, state, holdTop]);
   useEffect(() => {
     const body = bodyRef.current;
     if (!body || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(() => {
-      if (following.current && !holdTop) body.scrollTop = body.scrollHeight;
+      if (following.current && !holdTop) body.scrollTop = followTop(body);
     });
     observer.observe(body);
     return () => observer.disconnect();
@@ -171,7 +185,8 @@ export function ActivityColumn({
         ref={bodyRef}
         onScroll={(event) => {
           const body = event.currentTarget;
-          following.current = body.scrollHeight - body.scrollTop - body.clientHeight <= FOLLOW_THRESHOLD;
+          following.current =
+            body.scrollTop >= Math.min(followTop(body), body.scrollHeight - body.clientHeight) - FOLLOW_THRESHOLD;
         }}
       >
         {top}

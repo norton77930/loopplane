@@ -407,11 +407,19 @@ describe("a host that words its outcomes", () => {
 
 describe("keeping the current entry in view", () => {
   /** A scrolling box with a fixed height that its content (the stubbed scrollHeight) outgrows. */
-  function measured(body: HTMLElement, scrollHeight: number) {
+  function measured(body: HTMLElement, scrollHeight: number, newestTop = scrollHeight - 60) {
     Object.defineProperty(body, "scrollHeight", { value: scrollHeight, configurable: true });
     Object.defineProperty(body, "clientHeight", { value: 200, configurable: true });
     Object.defineProperty(body, "scrollTop", { value: 0, writable: true, configurable: true });
+    // jsdom lays nothing out: say where the newest timeline entry sits in the body.
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches(".timeline > li:last-child") ? newestTop : 0;
+    });
   }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   const running = [started("c1", "grep", { pattern: "x" }), done("c1", GREP), started("c2", "run_command", { command: "pytest" })];
 
@@ -427,6 +435,34 @@ describe("keeping the current entry in view", () => {
     );
 
     expect(body.scrollTop).toBe(900);
+  });
+
+  it("shows the newest entry whole under the head when the column is too short for it and what follows", () => {
+    const view = show(chatOf(running.slice(0, 2)));
+    const body = document.querySelector<HTMLElement>(".activity-body")!;
+    // The newest entry starts at 660; the files after it make the end of the column 240 further on,
+    // more than the 200 the column shows, so the end of the column would cut the entry's top.
+    measured(body, 900, 660);
+
+    view.rerender(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="en">
+        <ActivityColumn chat={chatOf(running)} now={SENT + 49_000} />
+      </PresentationI18nProvider>,
+    );
+
+    expect(body.scrollTop).toBeGreaterThan(640);
+    expect(body.scrollTop).toBeLessThanOrEqual(660);
+
+    // Landing there is still following: the next entry moves it on.
+    fireEvent.scroll(body);
+    measured(body, 1100, 900);
+    body.scrollTop = 650;
+    view.rerender(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="en">
+        <ActivityColumn chat={chatOf([...running, done("c2", GREP)])} now={SENT + 50_000} />
+      </PresentationI18nProvider>,
+    );
+    expect(body.scrollTop).toBeGreaterThan(880);
   });
 
   it("leaves the column where the person scrolled it", () => {

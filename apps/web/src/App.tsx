@@ -331,6 +331,9 @@ export function App({
         }
       }
 
+      // The run is about to start: read the conversation's cost now so the inspection foot
+      // does not wait for the submit to resolve (the refresh after it stays).
+      void refreshSessionCost(id);
       const submitted = ++submitCount.current;
       const result =
         permissionModeDraft || uploads.length > 0

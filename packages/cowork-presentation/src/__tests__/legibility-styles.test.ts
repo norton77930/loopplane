@@ -18,6 +18,15 @@ describe("a conversation row", () => {
   });
 });
 
+describe("a folder row", () => {
+  it("is one line: name, status and the Remove link side by side, so the list above keeps its room", () => {
+    const tracks = /grid-template-columns:\s*([^;]*);/.exec(rule(".folder-row"))?.[1] ?? "";
+
+    expect(tracks.trim().split(/\s+(?![^()]*\))/)).toHaveLength(3);
+    expect(rule(".folder-actions")).toMatch(/grid-column:\s*3\b/);
+  });
+});
+
 describe("the conversation panel", () => {
   it("shares its height out so the folder block and the list stay inside the window", () => {
     const nav = rule(".conversation-nav");
@@ -40,6 +49,10 @@ describe("the folded activity column", () => {
     const height = /\.activity-column \{[^}]*max-height:\s*min\((\d+)dvh,/.exec(narrow)?.[1];
 
     expect(Number(height)).toBeGreaterThan(0);
-    expect(Number(height)).toBeLessThanOrEqual(45);
+    expect(Number(height)).toBeLessThanOrEqual(40);
+  });
+
+  it("shows the run state and its model on one line, so the column's head stays short", () => {
+    expect(narrow).toMatch(/\.run-state-model\s*\{[^}]*flex-basis:\s*auto/);
   });
 });
