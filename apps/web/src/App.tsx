@@ -71,12 +71,6 @@ import {
 // while the original page is still alive, so it never finds — and never ends — that run.
 const LIVE_SESSION_KEY = "loopplane.liveSession";
 
-const exampleKeys = [
-  "empty.example.summarize",
-  "empty.example.explain",
-  "empty.example.tools",
-];
-
 export function App({
   host: injectedHost,
   client,
@@ -843,7 +837,14 @@ export function App({
         ) : undefined
       }
       panel={
-        <ActivityColumn chat={state} model={activeModel} onAttachReference={attachArtifactReference} top={waitingBlock}>
+        <ActivityColumn
+          chat={state}
+          model={activeModel}
+          onAttachReference={attachArtifactReference}
+          onRetry={regenerate}
+          onFollowUp={() => setComposerFocusToken((current) => current + 1)}
+          top={waitingBlock}
+        >
           <InspectionFoot
             model={activeModel}
             cost={footCost}
@@ -917,14 +918,7 @@ export function App({
           entries={state.entries}
           onRegenerate={regenerate}
           canRegenerate={state.status !== "running"}
-          examples={exampleKeys.map((key) => t(key))}
-          onExample={(prompt) => {
-            // A starter prompt is a draft to read and edit, not a message to send.
-            setComposerDraft(prompt);
-            setComposerFocusToken((current) => current + 1);
-          }}
           onFork={(sequence) => void forkFrom(sequence)}
-          onRetry={state.status === "running" ? undefined : regenerate}
           loading={loadingHistory}
         />
       </div>

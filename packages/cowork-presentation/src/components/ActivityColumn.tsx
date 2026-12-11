@@ -28,6 +28,7 @@ import { useTranslation } from "../i18n/i18n";
 import { chatRunState, runStateKey, ENDED_STATES, type RunState } from "../runState";
 import type { ChatState } from "../state/chat";
 import { describeToolInput } from "../toolInput";
+import { RunEnding, endingOf } from "./RunEnding";
 import { StateGlyph, StateMark } from "./StateMark";
 
 /** A tool record of the conversation, as the column draws it. */
@@ -61,8 +62,12 @@ export interface ActivityColumnProps {
   now?: number;
   /** What waits for the person, drawn first. */
   top?: ReactNode;
-  /** How the run ended, drawn after the last entry. */
+  /** Replaces the shared ending (see `onRetry`, `onFollowUp`), drawn after the timeline. */
   ending?: ReactNode;
+  /** Send the last message again: the action of a run that failed. Absent, the ending offers none. */
+  onRetry?: () => void;
+  /** Carry on in the composer: the action of a run that hit a limit. Absent, the ending offers none. */
+  onFollowUp?: () => void;
   /** What sits at the foot of the column, under the scrolling body: the inspection section. */
   children?: ReactNode;
 }
@@ -97,6 +102,8 @@ export function ActivityColumn({
   now: fixedNow,
   top,
   ending,
+  onRetry,
+  onFollowUp,
   children,
 }: ActivityColumnProps) {
   const { t } = useTranslation();
@@ -106,13 +113,16 @@ export function ActivityColumn({
   const files = touchedFiles(chat);
   const elapsed = runElapsed(chat, now);
   const ended = (ENDED_STATES as readonly RunState[]).includes(state);
+  // The run's ending is the last entry of the timeline, unless the host brings its own.
+  const sharedEnding = ending === undefined && endingOf(chat) !== undefined;
 
   return (
     <>
       <div className="activity-head">
         <div className="activity-top">
           <h2>{t("activity.label")}</h2>
-          {elapsed !== undefined ? (
+          {/* A run that ended before it took a second has no time worth saying: no "elapsed 0:00". */}
+          {elapsed !== undefined && !(ended && elapsed < 1000) ? (
             <span className="activity-elapsed">{t("activity.elapsed").replace("{time}", clock(elapsed))}</span>
           ) : null}
         </div>
@@ -124,7 +134,8 @@ export function ActivityColumn({
       </div>
       <div className="activity-body">
         {top}
-        {tools.length > 0 ? (
+        {tools.length === 0 ? <p className="activity-hint">{ended ? t("activity.noTools") : t("activity.hint")}</p> : null}
+        {tools.length > 0 || sharedEnding ? (
           <ol className="timeline" aria-label={t("activity.timeline")}>
             {tools.map((entry) => (
               <li key={entry.callId} className="timeline-entry" data-state={entryState(entry, chat, showScopeRefusals)}>
@@ -138,10 +149,9 @@ export function ActivityColumn({
                 />
               </li>
             ))}
+            {sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} onFollowUp={onFollowUp} /> : null}
           </ol>
-        ) : (
-          <p className="activity-hint">{ended ? t("activity.noTools") : t("activity.hint")}</p>
-        )}
+        ) : null}
         {ending}
         {files.length > 0 ? (
           <section className="files-touched" aria-label={t("activity.files")}>

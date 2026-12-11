@@ -23,6 +23,19 @@ describe("deriveFollowUpSuggestions", () => {
     ]);
   });
 
+  it("proposes nothing in a new conversation: its one line says what to do", () => {
+    expect(
+      deriveFollowUpSuggestions({
+        locale: "en",
+        composerAvailable: true,
+        empty: true,
+        settled: false,
+        attachments: [],
+        tools: [],
+      }),
+    ).toEqual([]);
+  });
+
   it("returns no proposals when the composer is unavailable", () => {
     expect(
       deriveFollowUpSuggestions({

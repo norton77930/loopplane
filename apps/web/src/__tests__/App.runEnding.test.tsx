@@ -3,7 +3,7 @@
 // closes the session, which unbinds the event sink and closes the SSE body before
 // the loop emits its terminal event; the pending POST /submit then answers with
 // the run's outcome (RunResult). Nothing here fakes the client or the host.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { ApiClient } from "../api/client";
 import { App } from "../App";
@@ -123,7 +123,7 @@ describe("App run ending (N1)", () => {
     await waitFor(() => expect(status()).not.toHaveTextContent("Running"));
     expect(server.cancels).toBe(1);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(within(screen.getByRole("log")).getByText(/stopped by you/i)).toBeInTheDocument();
+    expect(screen.getByTestId("run-ending")).toHaveTextContent("Stopped by you");
     // Cancel closed the session: the app says so and offers a new chat.
     expect(screen.getByText(/has ended and cannot take new messages/)).toBeInTheDocument();
   });
@@ -140,11 +140,12 @@ describe("App run ending (N1)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(status()).toHaveTextContent("Ended"));
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(within(screen.getByRole("log")).getByText(/stopped by you/i).closest(".terminated-marker")).not.toHaveTextContent("turn");
+    expect(screen.getByTestId("run-ending")).toHaveTextContent("Stopped by you");
+    expect(screen.getByTestId("run-ending")).not.toHaveTextContent("turn");
 
     server.settleSubmit(runResult("cancelled", 2));
-    await waitFor(() => expect(within(screen.getByRole("log")).getByText(/stopped by you/i).closest(".terminated-marker")).toHaveTextContent("2 turns"));
-    expect(screen.getAllByText("Run ended", { exact: false })).toHaveLength(1);
+    await waitFor(() => expect(screen.getByTestId("run-ending")).toHaveTextContent("2 turns"));
+    expect(screen.getAllByTestId("run-ending")).toHaveLength(1);
   });
 
   it("does not end a run because its stream closed; the submit's outcome ends it", async () => {
@@ -162,8 +163,8 @@ describe("App run ending (N1)", () => {
 
     server.settleSubmit(runResult("natural-completion", 1));
     await waitFor(() => expect(status()).toHaveTextContent("Ended"));
-    expect(screen.getByText("completed")).toBeInTheDocument();
-    expect(screen.getAllByText("Run ended", { exact: false })).toHaveLength(1);
+    expect(screen.getByTestId("run-ending")).toHaveTextContent("Completed");
+    expect(screen.getAllByTestId("run-ending")).toHaveLength(1);
     // A run that completed does not close the session.
     expect(screen.queryByText(/has ended and cannot take new messages/)).toBeNull();
   });
@@ -180,12 +181,12 @@ describe("App run ending (N1)", () => {
     const banner = await screen.findByRole("alert");
     expect(banner).toHaveTextContent("Disconnected");
     expect(status()).not.toHaveTextContent("Ended");
-    expect(screen.queryByText("Run ended", { exact: false })).toBeNull();
+    expect(screen.queryByTestId("run-ending")).toBeNull();
     expect(screen.queryByText(/has ended and cannot take new messages/)).toBeNull();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("shows one run-ended line when the stream's terminal event arrives after the submit's outcome", async () => {
+  it("shows one ending when the stream's terminal event arrives after the submit's outcome", async () => {
     const server = fakeServer();
     render(<App client={new ApiClient({ fetch: server.fetch })} />);
     sendPrompt("hello");
@@ -197,10 +198,10 @@ describe("App run ending (N1)", () => {
     await waitFor(() => expect(status()).toHaveTextContent("Ended"));
     server.emit({ type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } });
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.getAllByText("Run ended", { exact: false })).toHaveLength(1);
+    expect(screen.getAllByTestId("run-ending")).toHaveLength(1);
   });
 
-  it("keeps the one run-ended line after the reply when the submit answers before the stream's frames", async () => {
+  it("keeps the one ending, and none in the transcript, when the submit answers before the stream's frames", async () => {
     // A run that finishes at once (the first message of a new session) answers the submit
     // before the just-opened stream has delivered the reply and the terminal event.
     const server = fakeServer();
@@ -215,10 +216,11 @@ describe("App run ending (N1)", () => {
     await screen.findByText("the reply");
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(transcript()).toEqual(["user", "assistant", "ended"]);
+    expect(transcript()).toEqual(["user", "assistant"]);
+    expect(screen.getAllByTestId("run-ending")).toHaveLength(1);
   });
 
-  it("puts each run's line after its own reply when two sends both answer before their frames", async () => {
+  it("writes one ending for the last run when two sends both answer before their frames", async () => {
     const server = fakeServer();
     render(<App client={new ApiClient({ fetch: server.fetch })} />);
     sendPrompt("first");
@@ -239,7 +241,8 @@ describe("App run ending (N1)", () => {
     await screen.findByText("reply two");
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(transcript()).toEqual(["user", "assistant", "ended", "user", "assistant", "ended"]);
+    expect(transcript()).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(screen.getAllByTestId("run-ending")).toHaveLength(1);
     expect(screen.getByText("reply one").closest("article")).not.toBeNull();
   });
 
@@ -260,7 +263,8 @@ describe("App run ending (N1)", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(status()).toHaveTextContent("Running");
-    expect(transcript()).toEqual(["user", "assistant", "ended", "user"]);
+    expect(transcript()).toEqual(["user", "assistant", "user"]);
+    expect(screen.queryByTestId("run-ending")).toBeNull();
   });
 });
 
@@ -320,12 +324,10 @@ describe("App composer once the conversation has ended (D5)", () => {
   });
 });
 
-/** The transcript's entries in screen order: user, assistant, ended (a run-ended line), … */
+/** The transcript's entries in screen order: user, assistant, …; the run's ending is in the activity column. */
 function transcript(): string[] {
-  return [...screen.getByTestId("messages").children].map((element) =>
-    element.classList.contains("terminated-marker")
-      ? "ended"
-      : ((element as HTMLElement).dataset.kind ?? element.className),
+  return [...screen.getByTestId("messages").children].map(
+    (element) => (element as HTMLElement).dataset.kind ?? element.className,
   );
 }
 
@@ -348,13 +350,13 @@ describe("App model error ending (N5)", () => {
     server.emit({ type: "run-terminated", payload: { reason: "unrecoverable-error", turns_taken: 0 } });
     server.settleSubmit(runResult("unrecoverable-error", 0));
 
-    const line = (await screen.findByText("Stopped because of an error")).closest(".terminated-marker");
-    expect(line).toHaveClass("run-failed");
-    expect(line).toHaveTextContent("The reply was not completed.");
+    const ending = await screen.findByTestId("run-ending");
+    expect(ending).toHaveTextContent("Failed");
+    expect(ending).toHaveTextContent("The run stopped because of an error, so the reply is incomplete.");
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(server.submits).toEqual(["fail now", "fail now"]));
-    // The retried message is the new last entry, so the old line no longer offers Retry.
+    // The retried run is under way, so the old ending is gone and no longer offers Retry.
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });

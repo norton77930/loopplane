@@ -64,9 +64,8 @@ describe("App column calm", () => {
 
     expect(screen.getByRole("heading", { name: "Start a conversation" })).toBeInTheDocument();
     expect(screen.queryByText(/attach a file/i)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Summarize the attached file" })).toHaveClass(
-      "example-line",
-    );
+    expect(screen.getByText("Ask a question, or tell me what you want done.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Summarize the attached file" })).toBeNull();
     expect(document.querySelector(".example-chip")).toBeNull();
   });
 

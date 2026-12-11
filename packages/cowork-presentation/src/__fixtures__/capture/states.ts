@@ -43,6 +43,8 @@ export interface CaptureState {
   /** Shown before signing in (web login). */
   signedOut?: boolean;
   run?: (fix: RedesignFixture) => CaptureRun;
+  /** The desktop has no folder bound (the host lists none), as on a first launch. */
+  unbound?: true;
   /** Steps after the run has played, such as opening a panel. */
   then?: (driver: CaptureDriver) => Promise<void>;
   /** Set while the current layout cannot draw this state yet: what the capture shows instead. */
@@ -190,6 +192,7 @@ export const CAPTURE_STATES: CaptureState[] = [
     // The conversation panel is closed in the design's empty state: only the rail shows.
     view: "empty",
     surfaces: BOTH,
+    unbound: true,
     then: (driver) => driver.click(CONVERSATIONS),
   },
   {
@@ -272,6 +275,7 @@ export const CAPTURE_STATES: CaptureState[] = [
         ],
         { reason: "natural-completion", turns: 3 },
       ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "end-stopped",
@@ -289,11 +293,13 @@ export const CAPTURE_STATES: CaptureState[] = [
         ],
         { reason: "cancelled", turns: 1 },
       ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "end-failed",
     surfaces: BOTH,
     run: (fix) => conversation(fix, [], { reason: "unrecoverable-error", turns: 0 }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "end-limited",
@@ -310,6 +316,7 @@ export const CAPTURE_STATES: CaptureState[] = [
         ],
         { reason: "turn-budget-exhausted", turns: 12 },
       ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "longcode",

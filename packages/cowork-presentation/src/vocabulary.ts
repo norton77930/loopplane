@@ -358,6 +358,13 @@ export const VOCABULARY_EN: Record<string, string> = {
   "terminated.failed.title": "Stopped because of an error",
   "terminated.failed.detail": "The reply was not completed.",
   "terminated.failed.retry": "Retry",
+  "runEnding.stopped.byUser": "You stopped this run. The reply up to that point is kept.",
+  "runEnding.stopped.other": "The run was stopped before it finished. The reply up to that point is kept.",
+  "runEnding.failed": "The run stopped because of an error, so the reply is incomplete. Check your connection and the model provider, then retry.",
+  "runEnding.limited.turns": "The run used all the turns it was allowed. Send a follow-up to carry on, or start a new conversation.",
+  "runEnding.limited.budget": "The run reached its spending limit. Raise the limit, then send a follow-up, or start a new conversation.",
+  "runEnding.followUp": "Write a follow-up",
+  "empty.hint": "Ask a question, or tell me what you want done.",
 };
 
 /**
@@ -594,6 +601,14 @@ export const VOCABULARY_ZH_TW: Record<string, string> = {
   "terminated.failed.title": "因錯誤而停止",
   "terminated.failed.detail": "這則回覆沒有完成。",
   "terminated.failed.retry": "重試",
+  "runEnding.stopped.byUser": "你停止了這次執行。已保留到停止為止的回覆。",
+  "runEnding.stopped.other": "這次執行在完成前被停止。已保留到停止為止的回覆。",
+  "runEnding.failed": "這次執行因錯誤而停止,回覆沒有完成。請檢查網路連線和模型供應商,然後重試。",
+  "runEnding.limited.turns": "這次執行已用完允許的回合數。可以傳送後續訊息繼續,或開一個新對話。",
+  "runEnding.limited.budget": "這次執行已達花費上限。請提高上限後再傳送後續訊息,或開一個新對話。",
+  "runEnding.followUp": "輸入後續訊息",
+  "empty.title": "開始一段對話",
+  "empty.hint": "直接發問,或告訴我你想完成什麼。",
 };
 
 /** The vocabulary per locale; English is the last resort for any other. */
