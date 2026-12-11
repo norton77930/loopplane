@@ -81,6 +81,9 @@ FR005_KINDS = {
     "no-person",
     "question-unanswered",
 }
+# Reasons the window knows beyond FR-005's minimum ("at least"): a tool the
+# run's cancel stopped reads Cancelled (096 FR-002; #68).
+LATER_KINDS = {"cancelled-running"}
 
 SAMPLES: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))[
     "samples"
@@ -306,6 +309,21 @@ async def _timeout_reason(parts: Parts, scope: Path) -> str:
         return await _result_reason(gateway, parts["tool"], {}, _context(scope))
 
 
+async def _stopped_reason(scope: Path) -> str:
+    # The run is cancelled while the tool is still running (#68).
+    async def stopped_mid_run(
+        call_input: dict[str, object], context: RunContext
+    ) -> list[Any]:
+        context.cancellation.set()
+        await anyio.sleep(30)
+        return []
+
+    gateway = ToolGateway()
+    gateway.register(_descriptor("slow_tool"), stopped_mid_run)
+    with anyio.fail_after(10):
+        return await _result_reason(gateway, "slow_tool", {}, _context(scope))
+
+
 async def _unbound_reason(scope: Path) -> str:
     # A file tool marked workspace-bound-only, on a run with no bound folder.
     gateway = ToolGateway()
@@ -341,6 +359,7 @@ PRODUCERS: dict[str, Callable[[Parts, Path], Awaitable[str]]] = {
     "cancelled-waiting": lambda parts, scope: _decided_reason(
         HumanApproval(), scope, reviewer=_person_leaves
     ),
+    "cancelled-running": lambda parts, scope: _stopped_reason(scope),
     "tool-unavailable-autonomous": lambda parts, scope: _decided_reason(
         HumanApproval(skill_profiles={parts["tool"]: _Forbidden()}),
         scope,
@@ -390,7 +409,7 @@ def test_the_fixture_has_a_producer_for_every_sample_and_no_sample_is_unproduced
 
 def test_every_reason_of_fr005_has_a_sample() -> None:
     assert {sample["kind"] for sample in SAMPLES} >= FR005_KINDS
-    assert {sample["kind"] for sample in SAMPLES} <= FR005_KINDS
+    assert {sample["kind"] for sample in SAMPLES} <= FR005_KINDS | LATER_KINDS
 
 
 @pytest.mark.parametrize("sample", SAMPLES, ids=[sample["id"] for sample in SAMPLES])

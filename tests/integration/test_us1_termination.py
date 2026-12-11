@@ -6,11 +6,13 @@ FR-004, FR-007). Also covers the minimal Dispatcher round-trip (FR-011).
 from __future__ import annotations
 
 import math
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import anyio
 import pytest
 
+from loopplane.context import RunContext
 from loopplane.controller.controller import RuntimeController
 from loopplane.controller.dispatcher import (
     Cancel,
@@ -21,11 +23,15 @@ from loopplane.controller.dispatcher import (
 from loopplane.events import RuntimeEvent
 from loopplane.gateway import ToolGateway
 from loopplane.model import (
+    ModelIncrement,
+    ModelRequest,
+    OutputBlock,
     ScriptedModel,
     ScriptedTurn,
     TextBlock,
     TextIncrement,
     ToolCallRequest,
+    ToolDescriptor,
     ToolResultBlock,
 )
 
@@ -229,3 +235,96 @@ async def test_dispatcher_round_trip_with_mid_run_cancel(tmp_path: Path) -> None
     assert types[-1] == "run-terminated"
     assert received[-1].payload.reason == "cancelled"
     assert types.count("assistant-output-increment") < 50
+
+
+async def test_cancelling_while_a_tool_runs_stops_it_and_keeps_its_result_out(
+    tmp_path: Path,
+) -> None:
+    """#68 / #53: a cancel that arrives while a tool is executing stops the tool;
+    its call never reads as completed, and the next turn's model input carries
+    nothing the stopped tool produced."""
+    steps_done: list[int] = []
+    tool_started = anyio.Event()
+    finished: list[bool] = []
+
+    async def slow_work(
+        call_input: dict[str, object], context: RunContext
+    ) -> list[OutputBlock]:
+        tool_started.set()
+        for step in range(100):
+            await anyio.sleep(0.02)
+            steps_done.append(step)
+        finished.append(True)
+        return [TextBlock(text="RESULT-OF-THE-STOPPED-TOOL")]
+
+    requests: list[ModelRequest] = []
+
+    class RecordingModel(ScriptedModel):
+        def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
+            requests.append(request)
+            return super().stream_turn(request)
+
+    model = RecordingModel(
+        script=[
+            ScriptedTurn(
+                increments=[
+                    ToolCallRequest(call_id="slow-1", tool_name="slow_work", input={})
+                ],
+                stop_reason="tool-use",
+            ),
+            ScriptedTurn(increments=[TextIncrement(text="next reply")]),
+        ],
+        context_capacity=100_000,
+    )
+    gateway = ToolGateway()
+    gateway.register(
+        ToolDescriptor(
+            name="slow_work",
+            description="A tool that takes a while.",
+            input_schema={"type": "object", "properties": {}},
+        ),
+        slow_work,
+    )
+    sink = EventCollector()
+    controller = RuntimeController(model=model, gateway=gateway, event_sink=sink)
+    session_id = controller.create_session(working_scope=tmp_path)
+
+    async def cancel_once_running() -> None:
+        await tool_started.wait()
+        await anyio.sleep(0.1)
+        controller.cancel(session_id)
+
+    with anyio.fail_after(30):
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(cancel_once_running)
+            await controller.drive(session_id, [TextBlock(text="go")])
+        steps_at_end = len(steps_done)
+        await anyio.sleep(0.3)
+
+    # The tool's work stopped with the cancel: it did not run to its end, and
+    # nothing of it went on after the run ended.
+    assert not finished, "the tool ran to its end after the run was cancelled"
+    assert len(steps_done) == steps_at_end
+    assert steps_at_end < 100
+
+    # The call reads as stopped, never as completed.
+    completed = [e for e in sink.events if e.type == "tool-call-completed"]
+    assert [e.payload.call_id for e in completed] == ["slow-1"]
+    assert completed[0].payload.outcome == "failure"
+    assert completed[0].payload.error is not None
+    assert "cancelled" in completed[0].payload.error.reason
+    assert sink.events[-1].payload.reason == "cancelled"
+
+    # The next turn's model input carries no result from the stopped call.
+    await controller.drive(session_id, [TextBlock(text="and now?")])
+    next_input = requests[-1].context
+    results = [
+        block
+        for message in next_input
+        for block in message.blocks
+        if isinstance(block, ToolResultBlock) and block.call_id == "slow-1"
+    ]
+    assert len(results) == 1
+    assert results[0].outcome == "failure"
+    assert results[0].outputs == []
+    assert "RESULT-OF-THE-STOPPED-TOOL" not in repr(next_input)

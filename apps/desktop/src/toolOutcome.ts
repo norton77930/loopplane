@@ -26,7 +26,11 @@ export type ToolOutcome =
  * without the tool name in quotes (`'write_file' denied by reviewer`).
  */
 const REFUSED_REASON_IDS: ReadonlySet<string> = new Set(["refused-by-person", "refused-by-person-named"]);
-const CANCELLED_REASON_IDS: ReadonlySet<string> = new Set(["cancelled-waiting", "question-unanswered"]);
+const CANCELLED_REASON_IDS: ReadonlySet<string> = new Set([
+  "cancelled-waiting",
+  "cancelled-running",
+  "question-unanswered",
+]);
 
 function reasonIn(ids: ReadonlySet<string>, reason: string | undefined): boolean {
   if (reason === undefined) return false;

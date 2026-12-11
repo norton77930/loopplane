@@ -14,6 +14,8 @@ import re
 from collections.abc import AsyncIterator, Iterator, Sequence
 from pathlib import Path, PurePath, PureWindowsPath
 
+import anyio
+
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import Question
@@ -462,6 +464,16 @@ def _glob_start(base: Path, prefix: Sequence[str], scope: Path) -> Path | None:
     return start if start.is_dir() else None
 
 
+async def _yield_to_cancel() -> None:
+    """Let the event loop run between the files of a tree walk (#68).
+
+    The walk itself never awaits, so without this a long search holds the
+    loop until it ends: the run's cancel cannot be delivered, and the walk runs
+    to its end after the person stopped it.
+    """
+    await anyio.lowlevel.checkpoint()
+
+
 def _walk_scope(
     root: Path, scope: Path, glob: _GlobPattern | None = None
 ) -> Iterator[tuple[Path, Path]]:
@@ -778,6 +790,7 @@ class InternalToolAdapter:
         scope = context.working_scope.resolve()
         matches: list[str] = []
         for path, resolved in _walk_scope(root, scope):
+            await _yield_to_cancel()
             if len(matches) >= _SEARCH_MATCH_LIMIT:
                 break
             try:
@@ -836,6 +849,7 @@ class InternalToolAdapter:
             start = None
         if start is not None:
             for _, resolved in _walk_scope(start, scope, glob):
+                await _yield_to_cancel()
                 matches.append(resolved.relative_to(scope).as_posix())
                 if len(matches) >= _SEARCH_MATCH_LIMIT:
                     break
@@ -881,6 +895,7 @@ class InternalToolAdapter:
         counts: list[str] = []
         capped = False
         for _, resolved in _walk_scope(root, scope):
+            await _yield_to_cancel()
             try:
                 text = resolved.read_text("utf-8")
             except (OSError, UnicodeDecodeError):

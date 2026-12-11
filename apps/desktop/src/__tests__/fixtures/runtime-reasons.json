@@ -37,6 +37,13 @@
       "zh": "等待你回應時已取消。"
     },
     {
+      "id": "cancelled-running",
+      "kind": "cancelled-running",
+      "text": "cancelled before the tool finished",
+      "parts": {},
+      "zh": "工具完成前已取消。"
+    },
+    {
       "id": "tool-unavailable-autonomous",
       "kind": "tool-unavailable",
       "text": "deploy_site is not available for autonomous use",

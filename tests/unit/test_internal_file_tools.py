@@ -6,12 +6,19 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+import loopplane.tools.internal as internal_tools
 from loopplane.context import RunContext
+from loopplane.events import EventSequencer
+from loopplane.events.emitter import EventEmitter
+from loopplane.gateway import ToolGateway
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
+from loopplane.model import ToolCallRequest
 from loopplane.model.content import TextBlock
 from loopplane.tools import InternalToolAdapter
 
@@ -1065,3 +1072,59 @@ async def test_a_path_with_a_lone_surrogate_names_no_host_path(
 
     assert error.message == "cannot read a\udc80b.txt: no such file or directory"
     _assert_no_host_path(error.message, scope)
+
+
+# --- a cancel reaches a tree walk that is still going (#68) --------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "call_input"),
+    [
+        ("grep", {"pattern": "needle"}),
+        ("search_files", {"pattern": "needle"}),
+        ("glob_files", {"pattern": "**/*.txt"}),
+    ],
+)
+async def test_a_tree_walk_stops_when_the_run_is_cancelled_mid_walk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    call_input: dict[str, object],
+) -> None:
+    # Nothing matches the content patterns, so a walk nobody stops reads all
+    # 200 files; the glob matches each one but stops at its match limit.
+    for index in range(200):
+        (tmp_path / f"f{index:03}.txt").write_text("hay", encoding="utf-8")
+    context = _context(tmp_path)
+    real_walk = internal_tools._walk_scope
+    walked: list[Path] = []
+
+    def walk_then_cancel(*args: Any, **kwargs: Any) -> Iterator[tuple[Path, Path]]:
+        for item in real_walk(*args, **kwargs):
+            walked.append(item[1])
+            if len(walked) == 5:
+                context.cancellation.set()  # Stop pressed while the walk goes on
+            yield item
+
+    monkeypatch.setattr(internal_tools, "_walk_scope", walk_then_cancel)
+    gateway = ToolGateway()
+    gateway.register_adapter(InternalToolAdapter())
+
+    (result,) = await gateway.execute_batch(
+        [ToolCallRequest(call_id="c1", tool_name=tool, input=call_input)],
+        parallel=False,
+        context=context,
+        emitter=EventEmitter(
+            session_id="session-1", sequencer=EventSequencer(), sink=_discard
+        ),
+    )
+
+    assert len(walked) < 20, f"{tool} kept walking the tree after the cancel"
+    assert result.outcome == "failure"
+    assert result.outputs == []
+    assert result.error is not None
+    assert "cancelled" in result.error.reason
+
+
+async def _discard(event: object) -> None:
+    return None

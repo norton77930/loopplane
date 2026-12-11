@@ -9,6 +9,7 @@ const DENIED = "denied by reviewer";
 const QUOTED_DENIED = "'write_file' denied by reviewer";
 const DISCONNECTED = "reviewer disconnected";
 const UNANSWERED = "the question was not answered (no user attached or cancelled)";
+const STOPPED = "cancelled before the tool finished";
 const REPAIRED = "interrupted before completion; repaired on resume";
 
 describe("toolOutcome (096 T010, research R1)", () => {
@@ -48,6 +49,11 @@ describe("toolOutcome (096 T010, research R1)", () => {
 
   it("reads an unanswered question as cancelled", () => {
     expect(toolOutcome({ outcome: "failure", reason: UNANSWERED })).toBe("cancelled");
+  });
+
+  it("reads a tool the run's cancel stopped as cancelled, live and when reopened (#68)", () => {
+    expect(toolOutcome({ outcome: "failure", reason: STOPPED, cancelledHere: true })).toBe("cancelled");
+    expect(toolOutcome({ outcome: "failure", reason: STOPPED })).toBe("cancelled");
   });
 
   it("reads a step with no result as cancelled when the run was cancelled in this window", () => {
