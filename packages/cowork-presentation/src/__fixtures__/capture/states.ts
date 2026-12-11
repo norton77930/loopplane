@@ -165,8 +165,9 @@ const ACTIVITY: ControlName = {
   desktop: { en: "Activity", "zh-TW": "活動" },
   web: { en: "Activity", "zh-TW": "活動" },
 };
-const INSPECT: ControlName = {
-  web: { en: "Inspect", "zh-TW": "檢視" },
+const INSPECTION: ControlName = {
+  desktop: { en: "Inspection", "zh-TW": "檢視" },
+  web: { en: "Inspection", "zh-TW": "檢視" },
 };
 
 export const CAPTURE_STATES: CaptureState[] = [
@@ -317,8 +318,10 @@ export const CAPTURE_STATES: CaptureState[] = [
     view: "inspection",
     surfaces: BOTH,
     run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    // The design shows the conversation panel closed and the foot of the activity column opened.
     then: async (driver) => {
-      if (driver.surface === "web") await driver.click(INSPECT);
+      await driver.clickIfExpanded(CONVERSATIONS);
+      await driver.click(INSPECTION);
     },
   },
   {

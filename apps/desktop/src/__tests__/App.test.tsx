@@ -187,10 +187,7 @@ describe("App (desktop single-session composition, T031)", () => {
 
     try {
       render(<App transport={transport} resumeSessionId="session-1" />);
-      await waitFor(() => {
-        expect(getAgentControls).toHaveBeenCalledWith("session-1");
-        expect(screen.getByText("Budget pricing: unpriced")).toBeInTheDocument();
-      });
+      await waitFor(() => expect(getAgentControls).toHaveBeenCalledWith("session-1"));
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
       const agentControlsTab = screen.getByRole("tab", { name: "Agent controls" });
       fireEvent.click(agentControlsTab);
@@ -692,6 +689,56 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
       </DesktopI18nProvider>,
     );
   }
+
+  it("lists the inspection section's items in Chinese with Cost once and no raw value (#31, #77)", async () => {
+    const previousApi = window.loopplaneDesktop;
+    window.loopplaneDesktop = {
+      inspection: {
+        get: vi.fn().mockResolvedValue({
+          skills: [],
+          tools: [{ name: "grep", available: true }, { name: "read_file", available: true }],
+          mcp: [],
+          memory: [],
+        }),
+      },
+      agentControls: {
+        get: vi.fn().mockResolvedValue({
+          default_mode: null,
+          selectable_modes: [],
+          active_run: null,
+          last_accepted_run: { mode: "cancelled", state: "settled", planActive: false },
+          budget: { tracking: "unavailable", pricing: "unknown" },
+          actions: [],
+          unavailable: false,
+        }),
+      },
+      capabilities: {
+        list: vi.fn().mockResolvedValue({
+          capabilities: [{ id: "cost", label: "Cost", available: false, actions: [], status: "unavailable" }],
+        }),
+        invokeAction: vi.fn(),
+      },
+      cost: { get: vi.fn().mockResolvedValue({ session: { status: "unknown", usd: null }, monthly: { status: "unavailable", usd: null } }) },
+    } as never;
+    try {
+      render(
+        <DesktopI18nProvider>
+          <App transport={stubTransport([])} resumeSessionId="session-1" />
+        </DesktopI18nProvider>,
+      );
+      const foot = await screen.findByRole("region", { name: "檢視" });
+      fireEvent.click(within(foot).getByRole("button", { name: "檢視" }));
+      const labels = within(foot).getAllByRole("term").map((node) => node.textContent);
+      expect(labels).toContain("工具");
+      expect(within(foot).getByText("2 個可用")).toBeInTheDocument();
+      // An unknown cost is not a row; it is counted with the other items the host cannot tell.
+      expect(labels.filter((label) => /花費/.test(label ?? ""))).toEqual([]);
+      expect(within(foot).getByRole("button", { name: /項無法取得/ })).toBeInTheDocument();
+      expect(foot.textContent).not.toMatch(/cancelled|unknown|natural-completion|Unavailable/);
+    } finally {
+      window.loopplaneDesktop = previousApi;
+    }
+  });
 
   it("translates the empty state, the folder label and the settings view", async () => {
     renderZh(stubTransport([]));

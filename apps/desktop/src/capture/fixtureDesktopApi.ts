@@ -61,6 +61,40 @@ export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefi
       get: async () => ({ provider: "anthropic", modelId: fix.current.model, hasKey: true, keyHint: "7Q2c" }),
       catalog: async () => [],
     }),
+    // What the inspection section at the foot of the activity column reads: seven tools, the
+    // default approval posture, this conversation's spend and nothing else the host can tell.
+    inspection: withFallback({
+      get: async (sessionId: string | null) => ({
+        session_id: sessionId,
+        skills: [],
+        tools: ["read_file", "grep", "glob", "run_command", "write_file", "edit_file", "web_fetch"].map((name) => ({ name, available: true })),
+        mcp: [],
+        memory: [],
+        unavailable: false,
+      }),
+    }),
+    agentControls: withFallback({
+      get: async () => ({
+        default_mode: null,
+        selectable_modes: [],
+        active_run: null,
+        last_accepted_run: null,
+        budget: { tracking: "tracked", pricing: "priced", session_guard: "off", monthly_guard: "off" },
+        actions: [],
+        unavailable: false,
+      }),
+    }),
+    capabilities: withFallback({
+      list: async () => ({
+        capabilities: [
+          { id: "cost", label: "Cost", available: false, actions: [], status: "unavailable" },
+          { id: "schedules", label: "Schedules", available: false, actions: [], status: "unavailable" },
+        ],
+      }),
+    }),
+    cost: withFallback({
+      get: async () => ({ session: { status: "priced", usd: "0.042" }, monthly: { status: "unavailable", usd: null } }),
+    }),
     // The settings sections: a few rows each, all editable.
     capabilityManagement: withFallback({
       mcp: withFallback({ list: async () => ({ items: settings.SETTINGS_MCP }) }),
