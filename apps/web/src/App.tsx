@@ -499,6 +499,7 @@ export function App({
       return;
     }
     notify(t("toast.deleted"));
+    conversationNotes.forget(id);
     // The server cancels a live session it deletes; nothing is left to release.
     if (ownedSession.current === id) ownedSession.current = null;
     // Deleting the open session returns the app to an empty/new state (FR-006).
@@ -528,6 +529,7 @@ export function App({
     try {
       const result = await host.bulkDeleteSessions(ids);
       const deleted = new Set(result.deleted);
+      for (const id of result.deleted) conversationNotes.forget(id);
       if (ownedSession.current && deleted.has(ownedSession.current)) ownedSession.current = null;
       if (activeId && deleted.has(activeId)) {
         const fallback = chooseActiveAfterDelete(activeId, sessions, deleted);

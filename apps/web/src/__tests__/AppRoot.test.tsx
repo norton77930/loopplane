@@ -73,6 +73,18 @@ describe("AppRoot", () => {
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
   });
 
+  it("forgets what the device noted about conversations when logging out", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "completed" } }));
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    await screen.findByLabelText("prompt");
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+    expect(screen.getByLabelText("access token")).toBeInTheDocument();
+    expect(localStorage.getItem("loopplane-conversation-notes")).toBeNull();
+  });
+
   it("renders Log out inside the app shell, not above it", async () => {
     sessionStorage.setItem(TOKEN_KEY, "tok-stored");
     render(<AppRoot makeClient={() => stubClient()} />);

@@ -827,6 +827,31 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     expect(within(dialog).getByRole("button", { name: "確認刪除" })).toBeInTheDocument();
   });
 
+  it("forgets what this device noted about a conversation once it is deleted", async () => {
+    localStorage.setItem(
+      "loopplane-conversation-notes",
+      JSON.stringify({ s1: { state: "completed" }, s2: { state: "failed" } }),
+    );
+    const deleteSession = vi.fn(async () => undefined);
+    const transport = stubTransport([], {
+      listSessions: async () => [
+        { session_id: "s1", title: "Fix the CI failure" },
+        { session_id: "s2", title: "Other" },
+      ],
+      deleteSession,
+    } as never);
+    renderZh(transport);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "刪除這個對話" }))[0]!);
+    const dialog = screen.getByRole("dialog", { name: "確認刪除" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "確認刪除" }));
+
+    await waitFor(() => expect(deleteSession).toHaveBeenCalledWith("s1", true));
+    await waitFor(() =>
+      expect(Object.keys(JSON.parse(localStorage.getItem("loopplane-conversation-notes") ?? "{}"))).toEqual(["s2"]),
+    );
+  });
+
   it("words a failed run in plain language and never shows an unknown reason raw", async () => {
     const stopped = (reason: string) =>
       stubTransport([

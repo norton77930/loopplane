@@ -1292,6 +1292,7 @@ export function App({
                     void transport
                       ?.deleteSession(confirmDeleteId, true)
                       .then(async () => {
+                        conversationNotes.forget(confirmDeleteId);
                         if (activeSessionId === confirmDeleteId) {
                           await newSession();
                         }

@@ -3,6 +3,7 @@
 // persisted in sessionStorage (survives a reload within the tab, cleared on close);
 // logout and a 401 clear it. `makeClient` is injectable so tests stub the network.
 
+import { CONVERSATION_NOTES_KEY } from "@loopplane/cowork-presentation";
 import { useMemo, useState } from "react";
 
 import { ApiClient } from "./api/client";
@@ -38,6 +39,13 @@ export function AppRoot({
 
   function logout(wasRejected = false) {
     sessionStorage.removeItem(TOKEN_KEY);
+    // What this device noted about the conversations (when each ran, how it ended) belongs to
+    // the person who was logged in; the next one starts with none.
+    try {
+      localStorage.removeItem(CONVERSATION_NOTES_KEY);
+    } catch {
+      // Storage may be unavailable; the notes are optional.
+    }
     setRejected(wasRejected);
     setToken(null);
   }
