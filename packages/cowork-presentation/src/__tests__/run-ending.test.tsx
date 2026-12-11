@@ -46,11 +46,39 @@ describe("a run's ending, written once at the end of the timeline", () => {
     expect(within(ending()).queryByRole("button")).toBeNull();
   });
 
+  it("says how long a completed run took, after its turns", () => {
+    show(KINDS.completed!);
+
+    // The run began at SENT and its ending arrived four seconds later.
+    expect(ending()).toHaveTextContent("Completed · 3 turns · 4 s");
+  });
+
+  it("says how long a run took in minutes once it passes one", () => {
+    const long = reduce(userPrompt(initialState, "go", SENT), ended("natural-completion", 2), SENT + 372_000);
+    show(long);
+
+    expect(ending()).toHaveTextContent("Completed · 2 turns · 6:12");
+  });
+
+  it("says how long a run you stopped took, in zh-TW too", () => {
+    show(KINDS.stopped!);
+    expect(ending()).toHaveTextContent("Stopped by you · 9 s");
+    show(KINDS.stopped!, {}, "zh-TW");
+    expect(screen.getAllByTestId("run-ending")[1]).toHaveTextContent("已由你停止 · 9 秒");
+  });
+
+  it("leaves the time out of a failure and a limit, which say their cause instead", () => {
+    show(KINDS.failed!);
+    expect(ending()).not.toHaveTextContent(/\d+ s\b/);
+    show(KINDS.limited!);
+    expect(screen.getAllByTestId("run-ending")[1]).not.toHaveTextContent(/\d+ s\b/);
+  });
+
   it("says a run you stopped was stopped by you, and says what is kept", () => {
     show(KINDS.stopped!);
 
     expect(ending()).toHaveTextContent("Stopped by you");
-    expect(ending()).toHaveTextContent("You stopped this run. The reply up to that point is kept.");
+    expect(ending()).toHaveTextContent("The partial reply is kept. Tools that were running were cancelled.");
     expect(within(ending()).queryByRole("button")).toBeNull();
   });
 
@@ -105,7 +133,8 @@ describe("a run's ending, written once at the end of the timeline", () => {
   it("never prints an internal value, whatever the runtime called the ending", () => {
     for (const reason of ["natural-completion", "cancelled", "unrecoverable-error", "turn-budget-exhausted", "budget-exceeded", "tool_loop_detected"]) {
       const { unmount } = show(chatOf([text("x"), ended(reason, 2)]), { onRetry: () => undefined, onFollowUp: () => undefined });
-      expect(ending().textContent).not.toMatch(/natural-completion|cancelled|unrecoverable|budget-exhausted|budget-exceeded|tool_loop|[a-z]+_[a-z]+|\bundefined\b|\bnull\b/);
+      // The stopped ending's own sentence says "cancelled" of the tools; that is its wording, not the reason.
+      expect(ending().textContent!.replace("Tools that were running were cancelled.", "")).not.toMatch(/natural-completion|cancelled|unrecoverable|budget-exhausted|budget-exceeded|tool_loop|[a-z]+_[a-z]+|\bundefined\b|\bnull\b/);
       unmount();
     }
   });

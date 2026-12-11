@@ -180,7 +180,7 @@ describe("describeToolRow (096)", () => {
       />,
     );
 
-    expect(describeToolRow).toHaveBeenCalledWith(expect.objectContaining({ callId: "c1", name: "write_file" }));
+    expect(describeToolRow).toHaveBeenCalledWith(expect.objectContaining({ callId: "c1", name: "write_file" }), { cancelled: false });
     expect(status()).toHaveTextContent("Host: write_file");
     expect(status()).not.toHaveTextContent("failure");
     expect(document.querySelector(".tool-reason")).toBeNull();

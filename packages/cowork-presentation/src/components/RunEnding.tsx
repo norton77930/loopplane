@@ -6,6 +6,7 @@
  * name or an unknown reason reaches the screen as the plain failed ending, not as itself.
  */
 
+import { runElapsed } from "../activity";
 import { endedStateOf, runStateKey, type RunState } from "../runState";
 import { useTranslation } from "../i18n/i18n";
 import type { ChatState, ConversationEntry } from "../state/chat";
@@ -41,6 +42,13 @@ function causeKey(kind: RunState, ending: Terminated): string | undefined {
   }
 }
 
+/** 41 s, or 6:12 once it passes a minute (the same clock as the column's head). */
+function took(ms: number, t: (key: string) => string): string {
+  const total = Math.floor(ms / 1000);
+  if (total < 60) return `${total} ${t("activity.unit.s")}`;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
   const { t } = useTranslation();
   const ending = endingOf(chat);
@@ -51,7 +59,10 @@ export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
     ending.turns === undefined
       ? null
       : t(ending.turns === 1 ? "terminated.turn.one" : "terminated.turn.other").replace("{n}", String(ending.turns));
-  const line = turns ? `${t(runStateKey(kind))} · ${turns}` : t(runStateKey(kind));
+  // A run that finished or was stopped says how long it took; one that failed or hit a limit says why.
+  const elapsed = kind === "completed" || kind === "stopped" ? runElapsed(chat, Date.now()) : undefined;
+  const duration = elapsed !== undefined && elapsed >= 1000 ? took(elapsed, t) : null;
+  const line = [t(runStateKey(kind)), turns, duration].filter(Boolean).join(" · ");
   const action = kind === "failed" ? onRetry : kind === "limited" ? onFollowUp : undefined;
 
   return (

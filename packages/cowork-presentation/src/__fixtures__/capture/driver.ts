@@ -54,11 +54,12 @@ function accessibleName(element: Element): string {
   return (element.getAttribute("aria-label") ?? element.textContent ?? "").trim();
 }
 
-function setTextareaValue(textarea: HTMLTextAreaElement, value: string): void {
+function setFieldValue(field: HTMLTextAreaElement | HTMLInputElement, value: string): void {
   // React tracks the value itself; going through the prototype setter lets its onChange see the edit.
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-  setter?.call(textarea, value);
-  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  setter?.call(field, value);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 /** Type the prompt into the composer and press its send button, as a person would. */
@@ -67,7 +68,7 @@ async function send(prompt: string): Promise<void> {
     () => [...document.querySelectorAll("form textarea")].find((t) => !(t as HTMLTextAreaElement).disabled) as HTMLTextAreaElement | undefined,
     "composer",
   );
-  setTextareaValue(textarea, prompt);
+  setFieldValue(textarea, prompt);
   const submit = await waitFor(() => {
     const button = textarea.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
     return button && !button.disabled ? button : null;
@@ -92,6 +93,11 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
       );
       button.click();
       await wait(300);
+    },
+    async fill(selector: string, value: string) {
+      const field = await waitFor(() => document.querySelector<HTMLInputElement>(selector), selector);
+      setFieldValue(field, value);
+      await wait(200);
     },
     async scrollToTop(selector: string) {
       const element = await waitFor(() => document.querySelector<HTMLElement>(selector), selector);

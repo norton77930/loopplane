@@ -1340,6 +1340,8 @@ export function App({
         )}
         <MessageList
           entries={state.entries}
+          streaming={runState === "streaming"}
+          waitingCall={pendingApproval?.callId}
           loading={phase === "running" || phase === "starting"}
           emptyNotice={emptyStage ? noFolderLine : null}
           emptyHint={

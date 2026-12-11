@@ -401,7 +401,7 @@ const zhTW: RedesignFixture = {
     "user": "還原測試在 Windows 上大約每一百次會失敗一次。找出原因並提出修法。",
     "replyStart": "我先看這個測試,以及它走過的改名路徑。",
     "replyMore": "失敗是 `os.replace` 丟出的 `PermissionError`:防毒掃描還握著暫存檔時就去改名。sidecar 改名時沒有重試,所以只要一個檔案被鎖住,整個還原就失敗。",
-    "replyDone": "**建議修法:**Windows 回傳錯誤 5 時,`os.replace` 最多重試五次、每次稍等一下,並記錄每次重試。我可以寫這個修改,以及一個模擬檔案被鎖住的測試。",
+    "replyDone": "**建議修法**:Windows 回傳錯誤 5 時,`os.replace` 最多重試五次、每次稍等一下,並記錄每次重試。我可以寫這個修改,以及一個模擬檔案被鎖住的測試。",
     "tools": [
       {
         "name": "grep",

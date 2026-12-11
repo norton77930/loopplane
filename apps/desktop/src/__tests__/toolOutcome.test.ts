@@ -152,4 +152,11 @@ describe("the tool row description (096 FR-005, FR-006)", () => {
     expect(describe_("zh-TW", { denied: true })).toEqual({ label: "tool.outcome.refusedByYou" });
     expect(describe_("zh-TW", {}, ["c1"])).toEqual({ label: "tool.outcome.cancelled" });
   });
+
+  it("words a step the shared column says a stop cut as cancelled, not running", () => {
+    const describe = createToolRowDescriber({ t, locale: "en", cancelledCalls: new Set() });
+
+    expect(describe(row({}), { cancelled: true })).toEqual({ label: "tool.outcome.cancelled" });
+    expect(describe(row({}), { cancelled: false })).toEqual({ label: "toolRow.state.running" });
+  });
 });

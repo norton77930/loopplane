@@ -6,7 +6,10 @@
 //   1. focus is inside the docked block when it appears,
 //   2. the polite live region carries the announcement,
 //   3. Tab reaches every action of the block, in order,
-//   4. Enter on "Deny" answers it, the block goes, and focus is not left on <body>,
+//   4. Enter on "Deny" answers it, the block goes, and focus goes back to the element it was on
+//      before the approval arrived (the script puts it on the first button of the rail, where a
+//      person who had been using the window might have left it, and logs it; when the window had
+//      none, it goes to the first entry of the activity column, never <body>),
 //   5. the last tool entry can be scrolled fully clear of the column's bottom edge.
 // The operation log is printed and written to <out>/docked-approval-keyboard.log.
 //
@@ -124,6 +127,7 @@ async function openPage(browser) {
   await page("Page.enable");
   await page("Runtime.enable");
   await page("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page("Page.addScriptToEvaluateOnNewDocument", { source: TRACK_FOCUS });
   await page("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   return page;
 }
@@ -142,6 +146,37 @@ async function key(page, name, shift = false) {
   await page("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: text, windowsVirtualKeyCode: code, modifiers });
   await wait(120);
 }
+
+/**
+ * Runs in the page before its own scripts. It puts focus on the first rail button as soon as the
+ * rail exists (the capture then sends its prompt), remembers the last element focused outside an
+ * approval, and records it at the moment the approval block first appears: the place focus has
+ * to come back to when the approval is answered.
+ */
+const TRACK_FOCUS = `(() => {
+  const state = (window.__kbdFocus = { place: null, arrivalEl: null, atArrival: null });
+  const name = (el) => (el.getAttribute("aria-label") || el.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 60) || el.tagName.toLowerCase();
+  const describe = (el) => (!el || el === document.body ? "body" : el.tagName.toLowerCase() + " '" + name(el) + "'");
+  const inBlock = (el) => !!(el && el.closest && el.closest('[data-testid="approval"], [data-testid="question"]'));
+  // A person who had been using the window has focus somewhere: the capture's own steps (sending the
+  // prompt, a composer that goes off while the run goes) drop it to <body>, so put it back on the
+  // first rail button until the approval arrives.
+  const seat = setInterval(() => {
+    if (state.atArrival) return clearInterval(seat);
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const button = document.querySelector(".rail-button:not([disabled])");
+    if (button) button.focus();
+  }, 20);
+  new MutationObserver(() => {
+    if (state.atArrival || !document.querySelector('[data-testid="approval"]')) return;
+    state.atArrival = true;
+    const active = document.activeElement;
+    state.arrivalEl = active && active !== document.body && !inBlock(active) ? active : null;
+    state.place = describe(state.arrivalEl);
+  }).observe(document, { childList: true, subtree: true });
+  window.__kbdDescribe = describe;
+})()`;
 
 /** What has focus, as a person would name it. */
 const FOCUSED = `(() => {
@@ -174,6 +209,9 @@ async function run(page, surface, theme, lang, url) {
   check(inColumn, "the block is docked in the activity column (not a dialog)");
   check(!(await evaluate(page, `!!document.querySelector('[role="dialog"], [aria-modal="true"]')`)), "no modal dialog is open");
 
+  const before = await evaluate(page, `window.__kbdFocus?.place ?? null`);
+  log(`focus before the approval arrived: ${before}`);
+  check(before !== null && before !== "body", "something outside the block had focus before the approval arrived");
   const arrival = await evaluate(page, FOCUSED);
   log(`focus on arrival: ${JSON.stringify(arrival)}`);
   check(arrival.where === "block", "focus moved into the block when it appeared");
@@ -229,6 +267,9 @@ async function run(page, surface, theme, lang, url) {
   const after = await evaluate(page, FOCUSED);
   log(`focus after the answer: ${JSON.stringify(after)}`);
   check(after.where !== "body", "focus did not fall to <body> after the answer");
+  const back = await evaluate(page, `(() => ({ same: document.activeElement === window.__kbdFocus?.arrivalEl, now: window.__kbdDescribe(document.activeElement) }))()`);
+  log(`focus after the answer: ${back.now}; before the approval: ${before}`);
+  check(back.same, "answering returned focus to the element that had it before the approval arrived");
 }
 
 /** The scroll check on the unanswered approval: the last tool entry can be brought clear of the column's bottom edge. */

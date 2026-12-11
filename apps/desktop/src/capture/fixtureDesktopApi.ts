@@ -26,7 +26,8 @@ export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefi
   const handlers = new Map<string, Set<Handler>>();
   const sessions = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
-    title: conversation.title,
+    // The open conversation is the one the run is about, which may be another than the first of the list.
+    title: index === 0 && run?.title ? run.title : conversation.title,
     starred: false,
   }));
   const workspaces = (unbound ? [] : fix.folders).map((folder, index) => ({

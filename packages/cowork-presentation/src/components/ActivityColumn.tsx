@@ -8,7 +8,7 @@
  * inspection section).
  */
 
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   ENTRY_MARK,
@@ -47,7 +47,13 @@ export interface ToolRowDescription {
   mark?: RunState;
 }
 
-export type DescribeToolRow = (tool: MessageListToolEntry) => ToolRowDescription;
+/** What a host is told about an entry beyond its record. */
+export interface ToolRowContext {
+  /** The call has no result because the run it belonged to was stopped under it. */
+  cancelled: boolean;
+}
+
+export type DescribeToolRow = (tool: MessageListToolEntry, context?: ToolRowContext) => ToolRowDescription;
 
 export interface ActivityColumnProps {
   chat: ChatState;
@@ -93,6 +99,9 @@ function clock(ms: number): string {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
 }
 
+/** How near the end counts as at the end: a person reading the last entry has not scrolled away. */
+const FOLLOW_THRESHOLD = 40;
+
 export function ActivityColumn({
   chat,
   model,
@@ -115,6 +124,31 @@ export function ActivityColumn({
   const ended = (ENDED_STATES as readonly RunState[]).includes(state);
   // The run's ending is the last entry of the timeline, unless the host brings its own.
   const sharedEnding = ending === undefined && endingOf(chat) !== undefined;
+  // The column follows its newest entry, so a call that is running is not left under the foot of a
+  // short column. It stays put while something waits for the person, whose block sits at the top,
+  // and wherever the person scrolled it to.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const holdTop = Boolean(top);
+  const runStart = chat.timing?.runStartedAt;
+  useEffect(() => {
+    following.current = true;
+  }, [runStart]);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (body && following.current && !holdTop) body.scrollTop = body.scrollHeight;
+  }, [chat.entries, state, holdTop]);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => {
+      if (following.current && !holdTop) body.scrollTop = body.scrollHeight;
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [holdTop]);
+  // A call left without a result in a run that ended `cancelled` was cut by the stop.
+  const stopped = state === "stopped";
 
   return (
     <>
@@ -132,7 +166,14 @@ export function ActivityColumn({
           {model ? <span className="run-state-model">{model}</span> : null}
         </div>
       </div>
-      <div className="activity-body">
+      <div
+        className="activity-body"
+        ref={bodyRef}
+        onScroll={(event) => {
+          const body = event.currentTarget;
+          following.current = body.scrollHeight - body.scrollTop - body.clientHeight <= FOLLOW_THRESHOLD;
+        }}
+      >
         {top}
         {tools.length === 0 ? <p className="activity-hint">{ended ? t("activity.noTools") : t("activity.hint")}</p> : null}
         {tools.length > 0 || sharedEnding ? (
@@ -143,6 +184,7 @@ export function ActivityColumn({
                   entry={entry}
                   chat={chat}
                   now={now}
+                  stopped={stopped}
                   describeToolRow={describeToolRow}
                   showScopeRefusals={showScopeRefusals}
                   onAttachReference={onAttachReference}
@@ -206,6 +248,7 @@ function ToolEntry({
   entry,
   chat,
   now,
+  stopped,
   describeToolRow,
   showScopeRefusals,
   onAttachReference,
@@ -213,6 +256,7 @@ function ToolEntry({
   entry: ToolRecord;
   chat: ChatState;
   now: number;
+  stopped: boolean;
   describeToolRow?: DescribeToolRow;
   showScopeRefusals?: boolean;
   onAttachReference?: (reference: string) => void;
@@ -221,7 +265,8 @@ function ToolEntry({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const state: EntryState = entryState(entry, chat, showScopeRefusals);
-  const hostRow = describeToolRow?.(entry);
+  const cancelled = state === "interrupted" && stopped;
+  const hostRow = describeToolRow?.(entry, { cancelled });
   const finished = entry.outcome !== undefined;
   const mark: RunState = (state !== "running" && state !== "waiting" ? hostRow?.mark : undefined) ?? ENTRY_MARK[state];
   const elapsed = entryElapsed(entry, chat, now);
@@ -244,7 +289,7 @@ function ToolEntry({
       status = t("activity.waiting");
       break;
     case "interrupted":
-      status = hostRow?.label ?? t("activity.interrupted");
+      status = hostRow?.label ?? t(cancelled ? "activity.cancelled" : "activity.interrupted");
       break;
     case "answered":
       status = hostRow ? hostRow.label : answerText;

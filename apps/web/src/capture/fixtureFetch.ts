@@ -16,7 +16,7 @@ const json = (body: unknown, status = 200) =>
 export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined): typeof fetch {
   const sessions = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
-    label: conversation.title,
+    label: index === 0 && run?.title ? run.title : conversation.title,
     created_at: fixtureTime(conversation.group, index),
     last_active_at: fixtureTime(conversation.group, index),
     model: fix.current.model,

@@ -170,6 +170,8 @@ button.danger { color: var(--danger); border-color: var(--danger); }
   display: flex; flex-direction: column; min-width: 0; min-height: 0;
   background: var(--bg); border-right: 1px solid var(--rule);
 }
+/* The panel's one child takes the panel's height and shares it: the list gives way, the folder block never runs off the window. */
+.conversation-nav { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .conversation-panel-top { display: flex; flex: none; flex-direction: column; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
 .panel-new {
   display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px;
@@ -200,11 +202,13 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .conversation-open[aria-current="true"]:disabled:hover { background: var(--accent-soft); }
 .conversation-open[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); }
 .conversation-title { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.conversation-meta { grid-column: 2; display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 12px; color: var(--muted); }
+/* The folder chip, the state word and the time wrap onto a second line in a narrow panel: the state word is
+   the point of the row, so it is never cut. */
+.conversation-meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; min-width: 0; font-size: 12px; color: var(--muted); }
 .conversation-time { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.conversation-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.conversation-state { min-width: 0; overflow-wrap: anywhere; }
 .folder-label {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+  display: inline-flex; align-items: center; flex: none; gap: 4px; min-width: 0; max-width: 100%;
   padding: 0 6px; border: 1px solid var(--edge); border-radius: 5px;
   font-size: 11.5px; line-height: 16px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -246,6 +250,9 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .folder-empty { color: var(--muted); font-size: 12px; }
 .folder-backup { border: 0; background: none; padding: 2px 0; color: var(--muted); font-size: 12px; text-align: center; text-decoration: underline; }
 .folder-backup:hover { color: var(--ink); }
+/* Off while a run goes, as the rows are, yet still read: the source draws them as they are when on. */
+.folder-block button:disabled { opacity: 1; cursor: default; }
+.panel-new:disabled { opacity: 1; cursor: default; }
 .folder-bind { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 4px; min-height: 34px; border-radius: 8px; border-color: var(--accent); color: var(--accent); background: var(--bg); font-weight: 600; font-size: 13px; }
 
 /* State marks: one colour pair and one icon per state; the word always sits beside it. */
@@ -299,7 +306,7 @@ button.danger { color: var(--danger); border-color: var(--danger); }
   }
   .icon-rail { grid-row: 1 / span 2; }
   .chat-column { grid-column: 2; grid-row: 1; }
-  .activity-column { display: none; grid-column: 2; grid-row: 2; max-height: min(50dvh, 420px); border-left: 0; border-top: 1px solid var(--rule); }
+  .activity-column { display: none; grid-column: 2; grid-row: 2; max-height: min(44dvh, 360px); border-left: 0; border-top: 1px solid var(--rule); }
   .shell[data-activity-open="true"] .activity-column { display: flex; }
   /* A waiting approval needs the room for its change and four actions. */
   .shell[data-attention="true"] .activity-column { max-height: min(70dvh, 560px); }
@@ -349,11 +356,17 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .message-assistant .markdown { background: transparent; border: 0; padding: 0; }
 .message-assistant .markdown > :first-child { margin-top: 0; }
 .message-assistant .markdown > :last-child { margin-bottom: 0; }
+/* The reply is still being written: a block in the accent colour follows its last character. It is
+   still, so it needs no exception for people who ask for less motion. */
+.message-assistant[data-streaming="true"] .markdown > :last-child::after { content: ""; display: inline-block; width: 0.5em; height: 1.1em; margin-left: 3px; vertical-align: text-bottom; background: var(--accent); }
 
 /* One line each run of tool calls leaves in the transcript; the work itself is in the activity column. */
 .used-tools { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin: 0 auto 0 0; max-width: var(--conversation-max-width); border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--accent); padding: 2px 9px; font-size: 12.5px; font-weight: 600; }
 button.used-tools { cursor: pointer; }
 button.used-tools:hover { background: var(--accent-soft); }
+/* The call an approval waits on: its own line, in the warning colour (the words say it too). */
+.used-tools[data-waiting] { border-color: var(--warn); color: var(--warn); }
+button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
 
 /* Its own strip above the composer, in the flow: the control never covers a line of the transcript. */
 .jump-strip { flex: none; height: 32px; display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--shell-gutter); }
@@ -370,6 +383,8 @@ button.used-tools:hover { background: var(--accent-soft); }
    tool entry's blocks: the covers move with the text, the shadows stay put). */
 .markdown pre {
   background-color: var(--bg-code); padding: 12px 14px; border-radius: 0 0 var(--radius-sm) var(--radius-sm); overflow-x: auto; max-width: 100%;
+  /* Its own line height: code does not take the prose's, which is looser, and looser still in Chinese. */
+  line-height: 1.5;
   scrollbar-width: thin; scrollbar-color: var(--edge) var(--bg-code);
   background-image:
     linear-gradient(to right, var(--bg-code) 50%, transparent),

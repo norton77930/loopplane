@@ -131,6 +131,7 @@ export type {
   ActivityColumnProps,
   DescribeToolRow,
   MessageListToolEntry,
+  ToolRowContext,
   ToolRowDescription,
 } from "./components/ActivityColumn";
 export type { ShellFrameProps } from "./components/ShellFrame";

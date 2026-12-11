@@ -918,6 +918,8 @@ export function App({
       <div className="conversation-view" hidden={showSettings}>
         <MessageList
           entries={state.entries}
+          streaming={runState === "streaming"}
+          waitingCall={state.pendingApproval?.callId}
           onRegenerate={regenerate}
           canRegenerate={state.status !== "running"}
           onFork={(sequence) => void forkFrom(sequence)}

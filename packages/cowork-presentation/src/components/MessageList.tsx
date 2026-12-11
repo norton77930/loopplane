@@ -19,6 +19,10 @@ export interface MessageListProps {
   emptyHint?: string;
   /** What else a new conversation needs said, drawn under that line (the desktop's no-folder notice). */
   emptyNotice?: ReactNode;
+  /** The reply is still being written: a caret follows the end of its text. */
+  streaming?: boolean;
+  /** The call an approval is waiting on: the line for its run of calls says so. */
+  waitingCall?: string;
 }
 
 export function MessageList({
@@ -29,10 +33,14 @@ export function MessageList({
   loading,
   emptyHint,
   emptyNotice,
+  streaming,
+  waitingCall,
 }: MessageListProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
+  const pinnedRef = useRef(true);
+  pinnedRef.current = pinned;
   const showActivity = useShowActivity();
   let lastAssistant = -1;
   entries.forEach((entry, index) => {
@@ -49,17 +57,32 @@ export function MessageList({
     if (pinned && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [entries, pinned]);
 
+  // The room can change under a transcript that is following the newest line (the activity column
+  // folds open below it): follow it down again, or its last lines end up behind the edge.
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   // Tool calls are not part of the conversation's prose: they live in the activity column.
   // A run of them leaves one line here that says how many and opens the column.
-  const blocks: Array<{ index: number; entry: ConversationEntry } | { index: number; tools: number }> = [];
+  const blocks: Array<{ index: number; entry: ConversationEntry } | { index: number; tools: number; waiting: boolean }> = [];
   entries.forEach((entry, index) => {
     if (entry.kind !== "tool") {
       blocks.push({ index, entry });
       return;
     }
+    const waiting = waitingCall !== undefined && entry.callId === waitingCall;
     const last = blocks[blocks.length - 1];
-    if (last && "tools" in last) last.tools += 1;
-    else blocks.push({ index, tools: 1 });
+    if (last && "tools" in last) {
+      last.tools += 1;
+      last.waiting ||= waiting;
+    } else blocks.push({ index, tools: 1, waiting });
   });
 
   return (
@@ -80,7 +103,7 @@ export function MessageList({
         ) : (
           blocks.map((block) =>
             "tools" in block ? (
-              <UsedTools key={block.index} count={block.tools} onOpen={showActivity} />
+              <UsedTools key={block.index} count={block.tools} waiting={block.waiting} onOpen={showActivity} />
             ) : (
               <Entry
                 key={block.index}
@@ -88,6 +111,7 @@ export function MessageList({
                 onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
                 canRegenerate={canRegenerate}
                 onFork={onFork ? () => onFork(block.index + 1) : undefined}
+                streaming={streaming === true && block.index === entries.length - 1}
               />
             ),
           )
@@ -117,17 +141,29 @@ export function MessageList({
   );
 }
 
-/** "used 3 tools": what the run did, one line, with the way to its detail. */
-function UsedTools({ count, onOpen }: { count: number; onOpen: (() => void) | null }) {
+/**
+ * "used 3 tools": what the run did, one line, with the way to its detail. A call an approval
+ * waits on is not counted as used: it has its own line after the others, in the warning colour,
+ * that opens the column where the approval is docked.
+ */
+function UsedTools({ count, waiting, onOpen }: { count: number; waiting: boolean; onOpen: (() => void) | null }) {
   const { t } = useTranslation();
-  const label = t(count === 1 ? "transcript.usedTools.one" : "transcript.usedTools.other").replace("{n}", String(count));
+  const used = waiting ? count - 1 : count;
+  const label = t(used === 1 ? "transcript.usedTools.one" : "transcript.usedTools.other").replace("{n}", String(used));
   const arrow = (
     <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
   );
-  return onOpen ? (
-    <button type="button" className="used-tools" onClick={onOpen}>{label}{arrow}</button>
-  ) : (
-    <span className="used-tools">{label}</span>
+  const line = (text: string, flag?: true) =>
+    onOpen ? (
+      <button type="button" className="used-tools" data-waiting={flag} onClick={onOpen}>{text}{arrow}</button>
+    ) : (
+      <span className="used-tools" data-waiting={flag}>{text}</span>
+    );
+  return (
+    <>
+      {used > 0 ? line(label) : null}
+      {waiting ? line(t("runState.approval"), true) : null}
+    </>
   );
 }
 
@@ -148,11 +184,13 @@ function Entry({
   onRegenerate,
   canRegenerate,
   onFork,
+  streaming,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
   onFork?: () => void;
+  streaming?: boolean;
 }) {
   const { t } = useTranslation();
   switch (entry.kind) {
@@ -161,7 +199,7 @@ function Entry({
     case "reasoning":
       return <ReasoningBlock text={entry.text} />;
     case "assistant":
-      return <article className="message message-assistant" data-kind="assistant" aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
+      return <article className="message message-assistant" data-kind="assistant" data-streaming={streaming ? "true" : undefined} aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
       // Drawn by the activity column; the transcript groups these before it gets here.
       return null;

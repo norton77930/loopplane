@@ -15,6 +15,8 @@ export type CaptureTheme = "light" | "dark";
 /** What the scripted host plays after the prompt is sent. */
 export interface CaptureRun {
   prompt: string;
+  /** The open conversation's title when it is not the fixture's first one (a conversation about other things). */
+  title?: string;
   events: RawEvent[];
   /** How the run ends. Absent while it is still going: a running tool, a waiting approval. */
   end?: { reason: string; turns: number };
@@ -33,6 +35,8 @@ export interface CaptureDriver {
   scrollToTop(selector: string): Promise<void>;
   /** Click it only when it reports itself expanded (`aria-expanded="true"`): a panel that is open is closed, one that is closed is left. */
   clickIfExpanded(name: ControlName): Promise<void>;
+  /** Type a value into the field the selector names, as a person would, without sending it anywhere. */
+  fill(selector: string, value: string): Promise<void>;
   /** Let pending renders and timers settle. */
   settle(ms?: number): Promise<void>;
 }
@@ -127,11 +131,15 @@ const conversation = (fix: RedesignFixture, events: RawEvent[], end?: CaptureRun
   ...(end ? { end } : {}),
 });
 
-const finishedTest = (fix: RedesignFixture): RawEvent[] => [
+/** The test run ends after `seconds` (the prototype's runs take 31 s, the approval's 52 s). */
+const finishedTest = (fix: RedesignFixture, seconds = 31.2): RawEvent[] => [
   started(fix, 2),
-  advance(31_200),
-  completed(fix, 2, 31.2),
+  advance(seconds * 1000),
+  completed(fix, 2, seconds),
 ];
+
+/** The test run going for 47 s of its 120 s, as the prototype's running tool shows it. */
+const runningTest = (fix: RedesignFixture): RawEvent[] => [started(fix, 2), advance(47_000)];
 
 // ---- The states ------------------------------------------------------------
 
@@ -210,7 +218,7 @@ export const CAPTURE_STATES: CaptureState[] = [
     surfaces: BOTH,
     run: (fix) =>
       // Two seconds of look-ups, then the test run has been going for 47 s of its 120 s.
-      conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2), advance(47_000)]),
+      conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
@@ -237,7 +245,8 @@ export const CAPTURE_STATES: CaptureState[] = [
       conversation(fix, [
         text(fix.current.replyStart + "\n\n"),
         ...lookups(fix),
-        ...finishedTest(fix),
+        ...finishedTest(fix, 52),
+        advance(2_000),
         text(fix.current.replyMore + "\n\n"),
         {
           type: "tool-call-started",
@@ -269,6 +278,8 @@ export const CAPTURE_STATES: CaptureState[] = [
           ...lookups(fix),
           ...finishedTest(fix),
           text(fix.current.replyMore + "\n\n" + fix.current.replyDone),
+          // The run took 41 s in all: 33 s of work and the time the reply took to write.
+          advance(7_800),
           usage(2141, 185),
         ],
         { reason: "natural-completion", turns: 3 },
@@ -284,9 +295,11 @@ export const CAPTURE_STATES: CaptureState[] = [
         [
           text(fix.current.replyStart + "\n\n"),
           ...lookups(fix),
+          advance(1_000),
+          // The person presses Stop 9 s into the test run. The runtime reports no result for a call
+          // its run is stopped under: the call stays open and the run ends `cancelled`, 12 s in.
           started(fix, 2),
           advance(9_000),
-          completed(fix, 2, 9, "failure", fix.labels.cancelled),
           text(fix.current.replyMore),
         ],
         { reason: "cancelled", turns: 1 },
@@ -296,7 +309,7 @@ export const CAPTURE_STATES: CaptureState[] = [
   {
     view: "end-failed",
     surfaces: BOTH,
-    run: (fix) => conversation(fix, [], { reason: "unrecoverable-error", turns: 0 }),
+    run: (fix) => conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0 }),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
@@ -310,6 +323,8 @@ export const CAPTURE_STATES: CaptureState[] = [
           ...lookups(fix),
           ...finishedTest(fix),
           text(fix.current.replyMore + "\n\n" + fix.current.replyDone),
+          // 6 min 12 s in all: the run kept going until it reached the limit.
+          advance(338_800),
           usage(196000, 3349),
         ],
         { reason: "turn-budget-exhausted", turns: 12 },
@@ -321,18 +336,19 @@ export const CAPTURE_STATES: CaptureState[] = [
     surfaces: BOTH,
     run: (fix) => ({
       prompt: fix.longCode.user,
+      title: fix.labels.codeTitle,
       events: [
         advance(41_000),
         text("```" + fix.longCode.lang + "\n" + fix.longCode.code + "\n```\n\nlog\n\n```\n" + fix.longCode.longLine + "\n```"),
       ],
-      end: { reason: "natural-completion", turns: 1 },
+      end: { reason: "natural-completion", turns: 3 },
     }),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
     view: "inspection",
     surfaces: BOTH,
-    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
     // The design shows the conversation panel closed and the foot of the activity column opened.
     then: async (driver) => {
       await driver.clickIfExpanded(CONVERSATIONS);
@@ -362,23 +378,29 @@ export const CAPTURE_STATES: CaptureState[] = [
   {
     view: "sidebar",
     surfaces: BOTH,
-    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
   },
   {
     // Meant for narrow widths (--width 800): the panel is closed there until the rail opens it as an overlay.
     view: "narrow-panel",
     surfaces: BOTH,
-    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
     then: (driver) => driver.click(CONVERSATIONS),
   },
   {
     // Meant for narrow widths: the folded activity column opened under the conversation.
     view: "narrow-activity",
     surfaces: BOTH,
-    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), started(fix, 2)]),
+    run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
     then: (driver) => driver.click(ACTIVITY),
   },
-  { view: "login", surfaces: ["web"], signedOut: true },
+  {
+    // The source shows the token typed in: sixteen dots. Nothing is submitted or stored.
+    view: "login",
+    surfaces: ["web"],
+    signedOut: true,
+    then: (driver) => driver.fill('input[type="password"]', "x".repeat(16)),
+  },
 ];
 
 export function captureState(view: string): CaptureState | undefined {

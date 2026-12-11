@@ -234,11 +234,36 @@ describe("a tool entry", () => {
   });
 
   it("does not leave a call spinning after its run has ended", () => {
-    show(chatOf([started("c1", "run_command", { command: "x" }), ended("cancelled")]));
+    show(chatOf([started("c1", "run_command", { command: "x" }), ended("unrecoverable-error", 0)]));
 
     const entry = screen.getByTestId("tool-card");
     expect(entry.closest("li")!.querySelector(".state-mark")).toHaveAttribute("data-state", "stopped");
     expect(entry).toHaveTextContent("Interrupted");
+  });
+
+  it("says a call cut by a stop was cancelled, and how long it had run", () => {
+    // The runtime never reports a result for a call its run was stopped under: the run ends
+    // `cancelled` with the call still open, one second after the call began.
+    show(chatOf([started("c1", "run_command", { command: "pytest" }), ended("cancelled")]));
+
+    const entry = screen.getByTestId("tool-card");
+    expect(entry.closest("li")!.querySelector(".state-mark")).toHaveAttribute("data-state", "stopped");
+    expect(entry).toHaveTextContent("Cancelled");
+    expect(entry).not.toHaveTextContent("Interrupted");
+    expect(entry).toHaveTextContent("1.00 s");
+  });
+
+  it("says a cancelled call in zh-TW", () => {
+    show(chatOf([started("c1", "run_command", { command: "pytest" }), ended("cancelled")]), {}, "zh-TW");
+
+    expect(screen.getByTestId("tool-card")).toHaveTextContent("已取消");
+  });
+
+  it("asks the host to word a call a stop cut, saying that it was cut by a stop", () => {
+    const describeToolRow = vi.fn(() => ({ label: "host word" }));
+    show(chatOf([started("c1", "run_command", { command: "pytest" }), ended("cancelled")]), { describeToolRow });
+
+    expect(describeToolRow).toHaveBeenCalledWith(expect.objectContaining({ callId: "c1" }), { cancelled: true });
   });
 
   it("does not show a call of an earlier, stopped run as running in the next run", () => {
@@ -377,5 +402,85 @@ describe("a host that words its outcomes", () => {
     show(chatOf([started("c1", "write_file", { path: "a" }), done("c1", "", 0.1)]), { describeToolRow: () => ({ label: "Completed" }) });
 
     expect(screen.getByTestId("tool-card").querySelector(".tool-result")).toBeNull();
+  });
+});
+
+describe("keeping the current entry in view", () => {
+  /** A scrolling box with a fixed height that its content (the stubbed scrollHeight) outgrows. */
+  function measured(body: HTMLElement, scrollHeight: number) {
+    Object.defineProperty(body, "scrollHeight", { value: scrollHeight, configurable: true });
+    Object.defineProperty(body, "clientHeight", { value: 200, configurable: true });
+    Object.defineProperty(body, "scrollTop", { value: 0, writable: true, configurable: true });
+  }
+
+  const running = [started("c1", "grep", { pattern: "x" }), done("c1", GREP), started("c2", "run_command", { command: "pytest" })];
+
+  it("scrolls the column to its newest entry as entries arrive, so a running call is not left under the foot", () => {
+    const view = show(chatOf(running.slice(0, 2)));
+    const body = document.querySelector<HTMLElement>(".activity-body")!;
+    measured(body, 900);
+
+    view.rerender(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="en">
+        <ActivityColumn chat={chatOf(running)} now={SENT + 49_000} />
+      </PresentationI18nProvider>,
+    );
+
+    expect(body.scrollTop).toBe(900);
+  });
+
+  it("leaves the column where the person scrolled it", () => {
+    const view = show(chatOf(running.slice(0, 2)));
+    const body = document.querySelector<HTMLElement>(".activity-body")!;
+    measured(body, 900);
+    body.scrollTop = 100;
+    fireEvent.scroll(body);
+
+    view.rerender(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="en">
+        <ActivityColumn chat={chatOf(running)} now={SENT + 49_000} />
+      </PresentationI18nProvider>,
+    );
+
+    expect(body.scrollTop).toBe(100);
+  });
+
+  it("stays at the top while something waits for the person, so the approval is what is read", () => {
+    const view = show(chatOf(running.slice(0, 2)), { top: <p>approval</p> });
+    const body = document.querySelector<HTMLElement>(".activity-body")!;
+    measured(body, 900);
+
+    view.rerender(
+      <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="en">
+        <ActivityColumn chat={chatOf(running)} now={SENT + 49_000} top={<p>approval</p>} />
+      </PresentationI18nProvider>,
+    );
+
+    expect(body.scrollTop).toBe(0);
+  });
+
+  it("follows the entry again when the column is resized, as when the folded column is opened", () => {
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      show(chatOf(running));
+      const body = document.querySelector<HTMLElement>(".activity-body")!;
+      measured(body, 900);
+
+      observers.forEach((callback) => callback());
+
+      expect(body.scrollTop).toBe(900);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

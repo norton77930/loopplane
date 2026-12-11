@@ -196,18 +196,17 @@ describe("App (desktop single-session composition, T031)", () => {
 
       const ending = await screen.findByTestId("run-ending");
       expect(ending).toHaveTextContent("Stopped by you");
-      expect(ending).toHaveTextContent("You stopped this run.");
+      expect(ending).toHaveTextContent("The partial reply is kept. Tools that were running were cancelled.");
     });
 
-    it("does not claim the person stopped a run they never pressed Stop on", async () => {
+    it("still says what is kept when the run was cancelled without a Stop press", async () => {
       const { transport, release } = cancellable();
       await start(transport);
 
       release();
 
       const ending = await screen.findByTestId("run-ending");
-      expect(ending).not.toHaveTextContent("You stopped this run.");
-      expect(ending).toHaveTextContent("stopped before it finished");
+      expect(ending).toHaveTextContent("The partial reply is kept. Tools that were running were cancelled.");
     });
   });
 

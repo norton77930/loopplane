@@ -158,6 +158,11 @@ export function entryElapsed(entry: ToolRecord, chat: ChatState, now: number): n
   const call = chat.timing?.calls[entry.callId];
   if (!call) return undefined;
   if (call.durationMs !== undefined) return call.durationMs;
+  // A call the run ended under never reports a time: it had run until the run ended.
+  const ended = chat.timing?.runEndedAt;
+  if (entry.outcome === undefined && chat.status === "terminated" && ended !== undefined && inCurrentRun(entry, chat)) {
+    return Math.max(0, ended - call.startedAt);
+  }
   if (entry.outcome !== undefined || chat.status !== "running" || !inCurrentRun(entry, chat)) return undefined;
   return Math.max(0, now - call.startedAt);
 }
