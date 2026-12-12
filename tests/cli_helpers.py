@@ -60,6 +60,16 @@ def build_fake_model() -> ScriptedModel:
     )
 
 
+def build_raising_model() -> ScriptedModel:
+    """A builder that fails with a secret-looking message, as a bad key would."""
+    raise RuntimeError("missing key sk-live-0123456789abcdef")
+
+
+def build_not_a_model() -> object:
+    """A builder that returns something that is not a ModelBoundary."""
+    return object()
+
+
 # --- 079 helpers: approvals, questions, and interruption ---------------------
 
 GATED_DESCRIPTOR = ToolDescriptor(

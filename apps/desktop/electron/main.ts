@@ -627,7 +627,8 @@ function createWindow(
         chooseBackupDestination,
         chooseRestoreSource,
         providerVault: {
-          get: () => publicProviderView(readProviderConfig(vaultDeps())),
+          get: () =>
+            publicProviderView(readProviderConfig(vaultDeps()), process.env),
           save: (input) => writeProviderConfig(vaultDeps(), input),
           clear: () => {
             clearProviderConfig(vaultDeps());

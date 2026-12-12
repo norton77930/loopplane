@@ -17,7 +17,7 @@ from typing import TextIO
 
 import anyio
 
-from loopplane.cli.providers import select_model
+from loopplane.cli.providers import ModelConfigurationError, select_model
 from loopplane.cli.remote import RemoteEndpoint, remote_loop
 from loopplane.cli.session import chat_loop, resume_loop, run_once
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
@@ -117,6 +117,11 @@ def dispatch(argv: Sequence[str], out: TextIO | None = None) -> int:
         return 2
     try:
         return anyio.run(_run, args, stream)
+    except ModelConfigurationError as error:
+        # The person named a model that cannot be built. Say so and stop: no turn
+        # runs, so nothing can pass for an answer from that model.
+        stream.write(f"{error}\n")
+        return 2
     except KeyboardInterrupt:
         # Ctrl-C at an idle prompt. The interactive loop installs its own
         # handler only while a turn is running, so this window belongs to the

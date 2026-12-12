@@ -288,6 +288,8 @@ export type ProviderView = {
   modelId: string;
   hasKey: boolean;
   keyHint: string | null;
+  /** "environment" when the provider is supplied by the environment, not saved here. */
+  source?: "environment";
 };
 
 export type ProviderSaveResult =

@@ -15,7 +15,7 @@ import sys
 
 from loopplane.cli.app import build_host, dispatch, make_parser
 from loopplane.cli.prompts import LineSource, parse_approval_answer, question_answer
-from loopplane.cli.providers import DemoModel, select_model
+from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
 from loopplane.cli.remote import (
     RemoteEndpoint,
     input_abandoned,
@@ -44,6 +44,7 @@ __all__ = [
     "DemoModel",
     "EventRenderer",
     "LineSource",
+    "ModelConfigurationError",
     "RemoteEndpoint",
     "build_host",
     "chat_loop",

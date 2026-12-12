@@ -304,6 +304,8 @@ const en: Record<string, string> = {
   "provider.usingWithKey": "Using {provider} · {model} · key {hint}",
   "provider.none":
     "No provider is set up yet, so LoopPlane can only reply with a placeholder.",
+  "provider.fromEnvironment":
+    "The model provider comes from the environment LoopPlane was started in, not from a setting saved here. A provider you save here takes its place after a restart.",
   "provider.field.provider": "Provider",
   "provider.field.model": "Model",
   "provider.field.apiKey": "API key",
@@ -637,6 +639,8 @@ const zhTW: Record<string, string> = {
   "provider.using": "目前使用 {provider} · {model}",
   "provider.usingWithKey": "目前使用 {provider} · {model} · 金鑰 {hint}",
   "provider.none": "尚未設定模型供應商，所以 LoopPlane 目前只能回覆預留的範例文字。",
+  "provider.fromEnvironment":
+    "模型供應商來自啟動 LoopPlane 時的環境設定，不是在這裡儲存的設定。在這裡儲存供應商後，重新啟動即會改用它。",
   "provider.field.provider": "供應商",
   "provider.field.model": "模型",
   "provider.field.apiKey": "API 金鑰",

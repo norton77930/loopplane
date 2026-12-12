@@ -128,6 +128,55 @@ describe("publicProviderView", () => {
   });
 });
 
+describe("publicProviderView with a provider from the environment (#56)", () => {
+  const saved = { provider: "anthropic", modelId: "claude-x", apiKey: FAKE_KEY };
+
+  it("has no provider only when neither the app nor the environment supplies one", () => {
+    expect(publicProviderView(null, {})).toBeNull();
+    expect(publicProviderView(null, { LOOPPLANE_MODEL: "" })).toBeNull();
+    expect(publicProviderView(null, { LOOPPLANE_MODEL: "   " })).toBeNull();
+    // Not a module:function reference, so the sidecar ignores it and uses the demo.
+    expect(publicProviderView(null, { LOOPPLANE_MODEL: "claude-sonnet-5" })).toBeNull();
+    expect(publicProviderView(null, { LOOPPLANE_DESKTOP_PROVIDER: " " })).toBeNull();
+  });
+
+  it("reports a LOOPPLANE_MODEL builder as a provider from the environment", () => {
+    expect(publicProviderView(null, { LOOPPLANE_MODEL: "my_providers:build" })).toEqual({
+      provider: "",
+      modelId: "",
+      hasKey: false,
+      keyHint: null,
+      source: "environment",
+    });
+  });
+
+  it("reports an environment-supplied desktop provider without its key", () => {
+    const view = publicProviderView(null, {
+      LOOPPLANE_DESKTOP_PROVIDER: "anthropic",
+      LOOPPLANE_DESKTOP_MODEL_ID: "claude-x",
+      LOOPPLANE_DESKTOP_API_KEY: FAKE_KEY,
+    });
+
+    expect(view).toEqual({
+      provider: "anthropic",
+      modelId: "claude-x",
+      hasKey: true,
+      keyHint: null,
+      source: "environment",
+    });
+    expect(JSON.stringify(view)).not.toContain(FAKE_KEY);
+  });
+
+  it("lets the in-app setting outrank the environment, as the sidecar does", () => {
+    expect(publicProviderView(saved, { LOOPPLANE_MODEL: "my_providers:build" })).toEqual({
+      provider: "anthropic",
+      modelId: "claude-x",
+      hasKey: true,
+      keyHint: "…4f2a",
+    });
+  });
+});
+
 describe("writeProviderConfig", () => {
   it("encrypts, writes a temp file, then renames", () => {
     const io = fakeIo();
