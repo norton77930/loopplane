@@ -10,6 +10,8 @@ interface Sample {
   id: string;
   kind: string;
   text: string;
+  /** What the English window shows when it is not the runtime's sentence as written (#32). */
+  en?: string;
   parts: Record<string, string>;
   zh: string;
 }
@@ -41,9 +43,20 @@ describe("reason translation (096 T011, research R2)", () => {
   it.each(SAMPLES.map((sample) => [sample.id, sample] as const))(
     "returns the sample %s as written in English",
     (_id, sample) => {
-      expect(translateReason(sample.text, "en")).toBe(sample.text);
+      expect(translateReason(sample.text, "en")).toBe(sample.en ?? sample.text);
     },
   );
+
+  it("calls a bound directory a folder in both languages, never a workspace (#32)", () => {
+    for (const sample of SAMPLES) {
+      for (const shown of [translateReason(sample.text, "en"), translateReason(sample.text, "zh-TW")]) {
+        expect(shown).not.toMatch(/workspace|工作區|工作資料夾|工作目錄/i);
+      }
+    }
+    expect(translateReason("This tool needs a workspace folder bound to the conversation.", "en")).toBe(
+      "This tool needs a folder bound to the conversation.",
+    );
+  });
 
   it.each([
     ["spaces", "notes/my plan v2.txt"],

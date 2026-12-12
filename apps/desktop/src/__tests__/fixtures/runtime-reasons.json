@@ -1,5 +1,5 @@
 {
-  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows. `kind` names the reason of spec 096 FR-005 the sample stands for.",
+  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows; `en` is there only where the English window rewords the sentence (it says folder, never workspace). `kind` names the reason of spec 096 FR-005 the sample stands for.",
   "samples": [
     {
       "id": "outside-folder",
@@ -12,8 +12,9 @@
       "id": "no-folder",
       "kind": "no-folder",
       "text": "This tool needs a workspace folder bound to the conversation.",
+      "en": "This tool needs a folder bound to the conversation.",
       "parts": {},
-      "zh": "這個工具需要先替對話綁定一個工作資料夾。"
+      "zh": "這個工具需要先替對話綁定一個資料夾。"
     },
     {
       "id": "refused-by-person",

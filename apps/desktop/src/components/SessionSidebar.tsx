@@ -30,6 +30,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { useTranslation } from "../i18n";
+import { sessionDisplayTitle } from "../sessionTitle";
 import { WorkspaceName, workspaceDisplayName } from "../workspaceName";
 
 import type { SessionSummaryView, WorkspaceView } from "../sidecar";
@@ -64,10 +65,6 @@ const AVAILABILITY_KEY: Record<string, string> = {
   missing: "workspace.missing",
 };
 
-function sessionTitle(session: SessionSummaryView): string {
-  return session.title?.trim() || session.session_id.slice(0, 8);
-}
-
 export function SessionSidebar({
   sessions,
   workspaces,
@@ -94,6 +91,8 @@ export function SessionSidebar({
     return key ? t(key) : availability;
   };
   const [query, setQuery] = useState("");
+  const sessionTitle = (session: SessionSummaryView): string =>
+    sessionDisplayTitle(session.title, t);
 
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -106,7 +105,8 @@ export function SessionSidebar({
         return { session, at: at === undefined ? null : new Date(at) };
       }),
     );
-  }, [sessions, notes, query]);
+    // The titles depend on the language too.
+  }, [sessions, notes, query, locale]);
   const none = groups.length === 0;
 
   function renderSession(session: SessionSummaryView, at: Date | null) {
@@ -254,7 +254,8 @@ export function SessionSidebar({
                   {availabilityLabel(workspace.availability)}
                 </span>
                 <span className="folder-actions">
-                  {workspace.availability === "relink_required" && (
+                  {/* A folder that is missing offers Relink as well as Remove, as the banner does (#32). */}
+                  {missing && (
                     <button
                       type="button"
                       className="folder-action"
