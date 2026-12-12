@@ -21,6 +21,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+try:
+    from .atomic_replace import replace_file
+except ImportError:  # pragma: no cover
+    from atomic_replace import replace_file  # type: ignore[no-redef]
+
 _FORMAT = "loopplane.desktop.backup"
 _VERSION = {"major": 1, "minor": 0}
 _MAX_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024
@@ -139,7 +144,7 @@ def create_portable_archive(
         if validated != manifest:
             raise ArchiveValidationError("manifest_revalidation_failed")
         _flush_file(temporary)
-        os.replace(temporary, destination)
+        replace_file(temporary, destination)
         _flush_directory(parent)
     except Exception:
         try:

@@ -22,6 +22,14 @@ from loopplane.host import (
     validate_active_generation,
 )
 
+try:
+    from .atomic_replace import replace_file, retry_sharing_denials
+except ImportError:  # pragma: no cover
+    from atomic_replace import (  # type: ignore[no-redef]
+        replace_file,
+        retry_sharing_denials,
+    )
+
 if TYPE_CHECKING:
     from restore import RestoreManager, RestoreReservation
 
@@ -1030,8 +1038,14 @@ def _windows_move_write_through(source: Path, destination: Path) -> None:
     import ctypes
 
     kernel32 = _windows_kernel32()
-    if not kernel32.MoveFileExW(str(source), str(destination), 0x00000008):
-        raise ctypes.WinError(ctypes.get_last_error())
+
+    def move() -> None:
+        # A failed same-volume rename moves nothing, so a scanner's brief
+        # denial is retried; every other error is raised at once.
+        if not kernel32.MoveFileExW(str(source), str(destination), 0x00000008):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    retry_sharing_denials(move)
 
 
 def _regular_file(path: Path) -> bool:
@@ -1791,7 +1805,7 @@ def _durable_replace(path: Path, payload: bytes) -> None:
             destination.write(payload)
             destination.flush()
             os.fsync(destination.fileno())
-        os.replace(temp, path)
+        replace_file(temp, path)
         try:
             fsync_path(path)
             _fsync_directory(path.parent)

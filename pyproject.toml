@@ -106,5 +106,6 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # A generous per-test timeout (thread method = cross-platform) so a stuck test
-# fails fast instead of hanging the suite / CI.
-addopts = "--timeout=60 --timeout-method=thread --basetemp=tmp/pytest"
+# fails fast instead of hanging the suite / CI. The default --basetemp is set
+# in tests/conftest.py (short on Windows, #95); one on the command line wins.
+addopts = "--timeout=60 --timeout-method=thread"
