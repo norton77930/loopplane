@@ -186,11 +186,11 @@ def _damage_archive_manifest(archive: Path, cause: str) -> None:
     else:  # pragma: no cover - table-owned helper
         raise AssertionError(f"unsupported archive damage: {cause}")
     members[0] = (members[0][0], canonical_json(manifest))
-    replacement = archive.with_suffix(".damaged.zip")
-    with zipfile.ZipFile(replacement, "w") as target:
+    # Rewrite in place: the members are already in memory, and a rename over a
+    # just-written file can be refused briefly on Windows (#101).
+    with zipfile.ZipFile(archive, "w") as target:
         for info, data in members:
             target.writestr(info, data)
-    replacement.replace(archive)
 
 
 def _config(root: Path) -> RuntimeConfig:

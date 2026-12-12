@@ -31,6 +31,7 @@ sys.path.insert(0, str(SIDECAR))
 
 from profile import ProfileBusyError  # noqa: E402
 
+from atomic_replace import replace_file  # noqa: E402
 from durability import (  # noqa: E402
     has_restore_journals,
     publish_pristine_generation,
@@ -431,7 +432,7 @@ def test_bootstrap_rejects_generation_directory_alias_without_external_mutation(
         first.release()
 
     external = tmp_path / "external-generation"
-    generation.rename(external)
+    replace_file(generation, external)
     _create_directory_alias(generation, external)
     try:
         second = DesktopRuntimeOwner(profile_root=root)
@@ -468,15 +469,15 @@ def test_bootstrap_rejects_case_aliased_generation_entry_before_profile_mutation
     generations = root / "generations"
     if alias_level == "collection":
         temporary = root / "generations-rename"
-        generations.rename(temporary)
+        replace_file(generations, temporary)
         actual_generation = root / "Generations" / "g0"
-        temporary.rename(root / "Generations")
+        replace_file(temporary, root / "Generations")
     else:
         generation = generations / "g0"
         temporary = generations / "g0-rename"
-        generation.rename(temporary)
+        replace_file(generation, temporary)
         actual_generation = generations / "G0"
-        temporary.rename(actual_generation)
+        replace_file(temporary, actual_generation)
 
     second = DesktopRuntimeOwner(profile_root=root)
     second.acquire()
@@ -894,8 +895,8 @@ def test_host_attach_revalidates_storage_after_config_composition(
         storage_parent = root / "generation-storage"
         if storage_parent.exists():
             temporary = root / "generation-storage-rename"
-            storage_parent.rename(temporary)
-            temporary.rename(root / "Generation-Storage")
+            replace_file(storage_parent, temporary)
+            replace_file(temporary, root / "Generation-Storage")
         else:
             (root / "Generation-Storage" / "G0").mkdir(parents=True)
 
