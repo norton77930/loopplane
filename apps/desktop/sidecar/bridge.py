@@ -119,11 +119,15 @@ def _frame_route(raw: bytes | bytearray | str) -> tuple[str | None, str | None]:
 # Requests answered beside a running ``interaction.submit`` instead of in order
 # behind it (see ``serve_rpc``). The first four belong to the run in flight; the
 # methods decide whether the frame is for that run. ``workspace.probe`` is here
-# for a different reason, which any later addition must meet as well: it never
-# touches the Host or a session, it reads only files that are replaced whole
-# (``os.replace``) and reads them before its first await, and it answers within
-# a bounded time (its disk check has a deadline) -- so running it beside the
-# run cannot change or stall the run (096).
+# for a different reason, which any later read added here must meet as well: it
+# never touches the Host or a session, it reads only files that are replaced
+# whole (``os.replace``) and reads them before its first await, and it answers
+# within a bounded time (its disk check has a deadline) -- so running it beside
+# the run cannot change or stall the run (096). ``workspace.remove`` is here so
+# it is refused rather than queued (#22): the run holds the profile mutation
+# lease until its submit returns, and the method checks that lease with no
+# await before it, so beside a run it is answered busy and the folder stays
+# bound. Any later mutation added here must refuse on that lease the same way.
 _BESIDE_SUBMIT = frozenset(
     {
         "interaction.cancel",
@@ -131,8 +135,16 @@ _BESIDE_SUBMIT = frozenset(
         "interaction.answerQuestion",
         "session.releaseInteractive",
         "workspace.probe",
+        "workspace.remove",
     }
 )
+
+# Requests answered beside a running ``backup.create`` (#25). The backup writes
+# its archive off the event loop, so frames are still read while it runs; every
+# other frame -- a second backup, a restore, any other mutation -- waits for it
+# in order. ``workspace.probe`` meets the rule written for it above and reads
+# nothing the backup writes.
+_BESIDE_BACKUP = frozenset({"workspace.probe"})
 
 
 class _ReadSubmit:
@@ -199,9 +211,16 @@ async def serve_rpc(
     # A ``workspace.probe`` read in that window waits the same way, for the
     # oldest submit read and not yet started, then answers beside it (096).
     # It is not admitted at once: the lane may still be inside, or have queued,
-    # an earlier ``restore.commit`` or ``backup.create``, which a probe must
-    # wait for, and the submit can only start once those have returned.
+    # an earlier ``restore.commit``, which a probe must wait for, and the
+    # submit can only start once that has returned. A ``workspace.remove`` read
+    # in that window waits for that submit too, so it meets the run's lease and
+    # is refused busy rather than removing the folder after the run (#22).
+    # While the lane is inside a ``backup.create`` a probe answers beside it at
+    # once (#25): the backup writes off the event loop, so frames keep being
+    # read, and ``_BESIDE_BACKUP`` lists what may run beside it.
     stops_run = frozenset({"interaction.cancel", "session.releaseInteractive"})
+    waits_for_submit = frozenset({"workspace.probe", "workspace.remove"})
+    backup_running = False
     read_submits: deque[_ReadSubmit] = deque()
     running_submit: _ReadSubmit | None = None
 
@@ -252,10 +271,12 @@ async def serve_rpc(
     async def answer_in_order(
         frames: ObjectReceiveStream[bytes | bytearray | str],
     ) -> None:
-        nonlocal submit_running, running_submit
+        nonlocal submit_running, running_submit, backup_running
         async with frames:
             async for raw in frames:
-                submit_running = _frame_route(raw)[0] == "interaction.submit"
+                method = _frame_route(raw)[0]
+                submit_running = method == "interaction.submit"
+                backup_running = method == "backup.create"
                 if submit_running:
                     running_submit = read_submits.popleft()
                     running_submit.started.set()
@@ -263,6 +284,7 @@ async def serve_rpc(
                     await answer(raw)
                 finally:
                     submit_running = False
+                    backup_running = False
                     running_submit = None
 
     try:
@@ -288,8 +310,11 @@ async def serve_rpc(
                     elif method in stops_run and (pending := submit_for(target)):
                         tasks.start_soon(answer_beside, raw, pending)
                         continue
+                    elif backup_running and method in _BESIDE_BACKUP:
+                        tasks.start_soon(answer_beside, raw)
+                        continue
                     elif (
-                        method == "workspace.probe"
+                        method in waits_for_submit
                         and not submit_running
                         and read_submits
                     ):

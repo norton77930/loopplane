@@ -2304,6 +2304,130 @@ async def test_a_probe_read_behind_a_queued_submit_still_waits_for_restore_commi
     assert [frame["id"] for frame in frames] == ["commit", "probe", "run"]
 
 
+def _slow_backup(rig: SimpleNamespace, *, until: Callable[[], bool]) -> dict:
+    """Make the next Host snapshot export wait (up to a few seconds) until
+    ``until`` holds, so other frames can be sent while a backup is written."""
+
+    import threading
+
+    started = threading.Event()
+    export = rig.host.export_portable_snapshot
+
+    def slow_export(destination: Path):  # type: ignore[no-untyped-def]
+        started.set()
+        deadline = time.monotonic() + 3
+        while not until() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return export(destination)
+
+    rig.host.export_portable_snapshot = slow_export
+    return {"started": started}
+
+
+async def test_a_workspace_probe_is_answered_while_a_backup_is_written(
+    tmp_path: Path,
+) -> None:
+    """#25: ``backup.create`` does not hold up the request loop; a probe sent
+    while the backup is being written is answered before the backup returns.
+    RED before the fix: the probe is read only after the backup returns."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+    backup = _slow_backup(
+        rig, until=lambda: any(frame.get("id") == "probe" for frame in frames)
+    )
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "backup",
+                "backup.create",
+                {
+                    "mutation_id": "m2",
+                    "acknowledgement": True,
+                    "destination_path": str(tmp_path / "during-probe.zip"),
+                },
+            ),
+            ("probe", "workspace.probe", {}, lambda _: backup["started"].is_set()),
+        ],
+    )
+
+    workspace_id = _result(frames, "bind")["workspace"]["id"]
+    assert _result(frames, "probe") == {
+        "workspaces": [{"id": workspace_id, "present": True}]
+    }
+    assert _answered_before(frames, "probe", "backup")
+    assert _result(frames, "backup")["finalized"] is True
+
+
+async def test_mutations_sent_while_a_backup_is_written_wait_for_it_in_order(
+    tmp_path: Path,
+) -> None:
+    """#25 decision: a second ``backup.create`` and a ``workspace.remove`` sent
+    while a backup is written are not refused; they wait for it and then run in
+    the order they were sent, as before the backup stopped holding up the loop."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+    backup = _slow_backup(
+        rig, until=lambda: any(frame.get("id") == "probe" for frame in frames)
+    )
+
+    def sent_during_backup(_frames: list[dict]) -> bool:
+        return backup["started"].is_set()
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("bind", "workspace.bind", {"mutation_id": "m1", "path": str(folder)}),
+            (
+                "backup",
+                "backup.create",
+                {
+                    "mutation_id": "m2",
+                    "acknowledgement": True,
+                    "destination_path": str(tmp_path / "first.zip"),
+                },
+            ),
+            (
+                "backup2",
+                "backup.create",
+                {
+                    "mutation_id": "m3",
+                    "acknowledgement": True,
+                    "destination_path": str(tmp_path / "second.zip"),
+                },
+                sent_during_backup,
+            ),
+            (
+                "remove",
+                "workspace.remove",
+                lambda: {
+                    "mutation_id": "m4",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+                sent_during_backup,
+            ),
+            ("probe", "workspace.probe", {}, sent_during_backup),
+        ],
+    )
+
+    answered = [frame.get("id") for frame in frames if "id" in frame]
+    assert answered.index("backup") < answered.index("backup2")
+    assert answered.index("backup2") < answered.index("remove")
+    assert _result(frames, "backup")["finalized"] is True
+    assert _result(frames, "backup2")["finalized"] is True
+    assert _result(frames, "remove")["removed"] is True
+
+
 # --- 095: quitting while a run waits for the person ---
 
 
@@ -3838,13 +3962,12 @@ async def test_the_next_submit_completes_within_two_seconds_of_a_cancel_with_a_d
 # --- 096: removing a folder while a run that uses it is in flight ---
 
 
-async def test_a_workspace_remove_sent_while_the_submit_runs_waits_for_the_run(
+async def test_a_workspace_remove_sent_while_the_submit_runs_is_refused_busy(
     tmp_path: Path,
 ) -> None:
-    """096 FR-013, research R4: through the connection loop a remove is not one
-    of the requests answered beside a submit, so it is read in order and
-    answered only after the run ends; it then removes the reference. The window
-    disables Remove during a run, so this is what a stray request would meet."""
+    """#22: removing the folder a run is using is refused busy at once and the
+    folder stays bound; it does not wait for the run and then remove it. RED
+    before the fix: the remove waits for the run, so the deadline expires."""
 
     folder = tmp_path / "ws"
     folder.mkdir()
@@ -3854,30 +3977,12 @@ async def test_a_workspace_remove_sent_while_the_submit_runs_waits_for_the_run(
         "done",
     )
     frames = rig.frames
-    sent_at: list[float] = []
-    answered_while_parked: list[bool] = []
 
     def subscription() -> str:
         return _result(frames, "open")["subscription_id"]
 
     def workspace_id() -> str:
         return _result(frames, "bind")["workspace"]["id"]
-
-    def send_remove() -> dict:
-        sent_at.append(time.monotonic())
-        return {"mutation_id": "m4", "workspace_id": workspace_id()}
-
-    def parked_long_enough(_frames: list[dict]) -> bool:
-        return bool(sent_at) and time.monotonic() - sent_at[0] >= 0.3
-
-    def answer_the_dialog() -> dict:
-        answered_while_parked.append(any(f.get("id") == "remove" for f in frames))
-        return {
-            "mutation_id": "m5",
-            "subscription_id": subscription(),
-            "request_id": _request_id(frames, "approval-requested"),
-            "allow": False,
-        }
 
     await _drive(
         rig,
@@ -3901,29 +4006,30 @@ async def test_a_workspace_remove_sent_while_the_submit_runs_waits_for_the_run(
             (
                 "remove",
                 "workspace.remove",
-                send_remove,
+                lambda: {"mutation_id": "m4", "workspace_id": workspace_id()},
                 _requested("approval-requested"),
             ),
             (
                 "answer",
                 "interaction.answerApproval",
-                answer_the_dialog,
-                parked_long_enough,
+                lambda: {
+                    "mutation_id": "m5",
+                    "subscription_id": subscription(),
+                    "request_id": _request_id(frames, "approval-requested"),
+                    "allow": False,
+                },
+                lambda frames: any(frame.get("id") == "remove" for frame in frames),
             ),
-            ("listed", "workspace.list", {}),
+            ("list", "workspace.list", {}),
         ],
         deadline=10,
     )
 
-    assert answered_while_parked == [False]
+    assert _error(frames, "remove")["error"]["data"]["category"] == "busy"
+    assert _answered_before(frames, "remove", "run")
     assert _result(frames, "run")["termination_reason"] == "natural-completion"
-    assert _answered_before(frames, "run", "remove")
-    assert _result(frames, "remove") == {
-        "removed": True,
-        "workspace_id": workspace_id(),
-    }
-    assert _result(frames, "listed") == {"workspaces": []}
-    assert list(folder.iterdir()) == []
+    listed = _result(frames, "list")["workspaces"]
+    assert [workspace["id"] for workspace in listed] == [workspace_id()]
 
 
 async def test_a_workspace_remove_that_meets_a_running_submit_is_refused_busy(
