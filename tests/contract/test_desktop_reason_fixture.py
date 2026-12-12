@@ -267,7 +267,9 @@ def _handler_raises(broker: InteractionBroker, request_id: str) -> None:
     )
 
 
-async def _policy_reason(decider: PolicyDecider, tool: str, scope: Path, **flags: bool) -> str:
+async def _policy_reason(
+    decider: PolicyDecider, tool: str, scope: Path, **flags: bool
+) -> str:
     """The reason of the gateway's result for a call a decide-stage policy refuses."""
     gateway = ToolGateway(decide=decider)
     gateway.register(
@@ -465,9 +467,7 @@ PRODUCERS.update(
         "denied-by-rule-named": lambda parts, scope: _decided_reason(
             rule_dsl_policy(
                 PermissionRuleSet(
-                    rules=(
-                        PermissionRuleSpec(tool=parts["tool"], decision="deny"),
-                    ),
+                    rules=(PermissionRuleSpec(tool=parts["tool"], decision="deny"),),
                     default="allow",
                 )
             ),
