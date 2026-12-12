@@ -175,6 +175,39 @@ describe("AppRoot", () => {
     );
   });
 
+  it("keeps the composer text when a request other than a send is refused", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    const now = new Date().toISOString();
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          token === "tok-wrong"
+            ? stubClient({
+                listSessions: async () => [
+                  { session_id: "old", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
+                ],
+                history: async () => [],
+                // eslint-disable-next-line require-yield
+                streamSession: async function* (): AsyncGenerator<RawEvent> {
+                  throw new ApiError(401);
+                },
+              })
+            : stubClient()
+        }
+      />,
+    );
+
+    fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "half typed" } });
+    fireEvent.click(await screen.findByText("Alpha"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your message is kept");
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await screen.findByLabelText("prompt")).toHaveValue("half typed");
+  });
+
   it("does not carry a typed message past a voluntary log out", async () => {
     sessionStorage.setItem(TOKEN_KEY, "tok-stored");
     render(<AppRoot makeClient={() => stubClient()} />);
