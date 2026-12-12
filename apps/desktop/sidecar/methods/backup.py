@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+import anyio
+
 from loopplane.host import LoopPlaneHost
 
 try:
@@ -323,21 +325,10 @@ class BackupMethods:
         except MutationLeaseBusy as exc:
             raise _BUSY from exc
         try:
-            # The caller-created directory is private staging.  A failed Host
-            # snapshot never reaches archive construction or destination publish.
-            with TemporaryDirectory(
-                prefix=".loopplane-backup-snapshot-", dir=Path(dest).parent
-            ) as temporary:
-                snapshot_root = Path(temporary)
-                snapshot = self._host.export_portable_snapshot(snapshot_root)
-                if not snapshot.ok:
-                    raise RuntimeError("portable snapshot unavailable")
-                portable = self._state.load_portable()
-                result = create_backup_archive(
-                    Path(dest),
-                    profile_portable=portable,
-                    snapshot_root=snapshot_root,
-                )
+            # Written off the event loop so the sidecar keeps reading requests
+            # while the archive is built (#25). The lease taken above stays held
+            # until the thread returns; a cancelled caller waits for it too.
+            result = await anyio.to_thread.run_sync(self._write_archive, Path(dest))
             return {
                 "ok": True,
                 "finalized": result["finalized"],
@@ -354,6 +345,23 @@ class BackupMethods:
         finally:
             if self._lease.held_by("backup", mid):
                 self._lease.release("backup", mid)
+
+    def _write_archive(self, dest: Path) -> dict[str, Any]:
+        # The caller-created directory is private staging.  A failed Host
+        # snapshot never reaches archive construction or destination publish.
+        with TemporaryDirectory(
+            prefix=".loopplane-backup-snapshot-", dir=dest.parent
+        ) as temporary:
+            snapshot_root = Path(temporary)
+            snapshot = self._host.export_portable_snapshot(snapshot_root)
+            if not snapshot.ok:
+                raise RuntimeError("portable snapshot unavailable")
+            portable = self._state.load_portable()
+            return create_backup_archive(
+                dest,
+                profile_portable=portable,
+                snapshot_root=snapshot_root,
+            )
 
     async def restore_validate(self, params: dict[str, Any]) -> dict[str, Any]:
         mid = params.get("mutation_id")

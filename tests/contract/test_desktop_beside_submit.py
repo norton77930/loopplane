@@ -36,8 +36,18 @@ def test_requests_answered_beside_a_running_submit_are_exactly_these() -> None:
                 "interaction.answerQuestion",
                 "session.releaseInteractive",
                 "workspace.probe",
+                "workspace.remove",
             }
         )
         == bridge._BESIDE_SUBMIT
     )
     assert bridge._BESIDE_SUBMIT <= set(bridge._DESKTOP_METHOD_NAMES)
+
+
+def test_requests_answered_beside_a_running_backup_are_exactly_these() -> None:
+    """#25: every other request waits, in order, for ``backup.create``."""
+
+    bridge = _load_bridge()
+
+    assert frozenset({"workspace.probe"}) == bridge._BESIDE_BACKUP
+    assert bridge._BESIDE_BACKUP <= set(bridge._DESKTOP_METHOD_NAMES)
