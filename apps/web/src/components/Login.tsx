@@ -1,7 +1,7 @@
 // The login screen: capture an access token for the unit-022 secured backend
 // (login-auth-gate.md). Redesign (#79): a brand panel beside the form. The token stays masked
 // and an empty value is rejected — the 023 behavior is unchanged. When the backend refused the
-// token the form says why and what to do next.
+// token the form says why and what to do next, and that a message typed before it is kept.
 
 import { useId, useState } from "react";
 
@@ -10,10 +10,13 @@ import { useTranslation } from "../i18n/i18n";
 export function Login({
   onSubmit,
   rejected = false,
+  messageKept = false,
 }: {
   onSubmit: (token: string) => void;
   /** The backend refused the last token: say why and what to do next. */
   rejected?: boolean;
+  /** A message typed before the token was refused waits for the next login. */
+  messageKept?: boolean;
 }) {
   const [value, setValue] = useState("");
   const { t } = useTranslation();
@@ -64,6 +67,7 @@ export function Login({
           {rejected ? (
             <div className="login-error" role="alert" id={noteId}>
               <strong>{t("login.rejected")}</strong> {t("login.rejectedNext")}
+              {messageKept ? <> {t("login.messageKept")}</> : null}
             </div>
           ) : (
             <small className="login-hint" id={noteId}>

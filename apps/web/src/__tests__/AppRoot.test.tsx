@@ -133,6 +133,93 @@ describe("AppRoot", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This access token was not accepted.");
   });
 
+  // #49/#85: the first send with a wrong token answers 401 on opening the session.
+  async function sendWithWrongToken() {
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          token === "tok-wrong"
+            ? stubClient({
+                openSession: async () => {
+                  throw new ApiError(401);
+                },
+              })
+            : stubClient()
+        }
+      />,
+    );
+
+    fireEvent.change(await screen.findByLabelText("prompt"), {
+      target: { value: "please keep this" },
+    });
+    fireEvent.click(screen.getByText("Send"));
+    return screen.findByRole("alert");
+  }
+
+  it("keeps the typed message through a rejected token and puts it back after logging in", async () => {
+    const alert = await sendWithWrongToken();
+    expect(alert).toHaveTextContent("This access token was not accepted.");
+    expect(alert).toHaveTextContent("Paste the token your host printed at start-up, then log in again.");
+
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await screen.findByLabelText("prompt")).toHaveValue("please keep this");
+  });
+
+  it("tells the person their message is kept when the token was rejected", async () => {
+    const alert = await sendWithWrongToken();
+    expect(alert).toHaveTextContent(
+      "Your message is kept and will be back in the message box after you log in.",
+    );
+  });
+
+  it("keeps the composer text when a request other than a send is refused", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    const now = new Date().toISOString();
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          token === "tok-wrong"
+            ? stubClient({
+                listSessions: async () => [
+                  { session_id: "old", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
+                ],
+                history: async () => [],
+                // eslint-disable-next-line require-yield
+                streamSession: async function* (): AsyncGenerator<RawEvent> {
+                  throw new ApiError(401);
+                },
+              })
+            : stubClient()
+        }
+      />,
+    );
+
+    fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "half typed" } });
+    fireEvent.click(await screen.findByText("Alpha"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your message is kept");
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await screen.findByLabelText("prompt")).toHaveValue("half typed");
+  });
+
+  it("does not carry a typed message past a voluntary log out", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    render(<AppRoot makeClient={() => stubClient()} />);
+
+    fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-next" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await screen.findByLabelText("prompt")).toHaveValue("");
+  });
+
   it("does not call a voluntary log out a failed sign-in", async () => {
     sessionStorage.setItem(TOKEN_KEY, "tok-secret");
     render(<AppRoot makeClient={() => stubClient()} />);

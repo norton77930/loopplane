@@ -77,9 +77,13 @@ export function App({
   transport,
   onUnauthorized,
   onLogout,
+  initialDraft = "",
 }: WebPresentationHostOptions & {
   host?: WebPresentationHost;
-  onUnauthorized?: () => void;
+  /** The token was refused; `draft` is the message the person had typed, kept for the next login. */
+  onUnauthorized?: (draft: string) => void;
+  /** A message kept from before a refused token, put back in the composer. */
+  initialDraft?: string;
   /** When wired, the sidebar footer offers Log out inside the shell. */
   onLogout?: () => void;
 }) {
@@ -96,7 +100,11 @@ export function App({
   );
   const [sessionModel, setSessionModel] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [composerDraft, setComposerDraft] = useState("");
+  const [composerDraft, setComposerDraft] = useState(initialDraft);
+  const latestDraft = useRef(initialDraft);
+  useEffect(() => {
+    latestDraft.current = composerDraft;
+  }, [composerDraft]);
   const [composerFocusToken, setComposerFocusToken] = useState(0);
   const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
   const [agentControls, setAgentControls] =
@@ -137,9 +145,10 @@ export function App({
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
-  function fail(error: unknown) {
+  // `draft` is what the composer holds now; a send that failed passes its own message.
+  function fail(error: unknown, draft = latestDraft.current) {
     // Web-only auth status remains classified by the host; the UI owns only its safe outcome.
-    if (host.isUnauthorized(error)) onUnauthorized?.();
+    if (host.isUnauthorized(error)) onUnauthorized?.(draft);
     else setState(errored);
   }
 
@@ -315,7 +324,7 @@ export function App({
         setNotice(afterConflict ? "busy" : "conflict");
       } else {
         setComposerDraft(prompt);
-        fail(error);
+        fail(error, prompt);
       }
       return;
     }
@@ -358,7 +367,7 @@ export function App({
         return;
       }
       setComposerDraft(prompt);
-      fail(error);
+      fail(error, prompt);
     }
   }
 
@@ -388,7 +397,7 @@ export function App({
       } catch (error) {
         if (host.isUnauthorized(error)) {
           setComposerDraft(text);
-          onUnauthorized?.();
+          onUnauthorized?.(text);
           return;
         }
         // 404: that conversation was not live; try the next one.
