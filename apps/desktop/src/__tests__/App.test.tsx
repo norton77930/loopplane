@@ -1615,6 +1615,41 @@ describe("Stop run inside the docked approval and question (095 US5, #76)", () =
     },
   );
 
+  it("keeps a question closed with Escape waiting on screen, and answers it once reopened (#21)", async () => {
+    const { dialog, answerQuestion, cancel } = await openDialog("question");
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByTestId("question")).toBeNull());
+    // The run still waits for the answer, and the screen says so with a way back to it.
+    const waiting = screen.getByTestId("question-waiting");
+    expect(waiting).toHaveTextContent("Pick one");
+    expect(screen.getByTestId("runtime-status").textContent).toMatch(/Running/);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(answerQuestion).not.toHaveBeenCalled();
+
+    fireEvent.click(within(waiting).getByRole("button", { name: "Answer the question" }));
+    const reopened = await screen.findByTestId("question");
+    fireEvent.click(within(reopened).getByRole("radio", { name: "A" }));
+    fireEvent.click(within(reopened).getByRole("button", { name: "Send" }));
+
+    expect(answerQuestion).toHaveBeenCalledWith("question-1", ["A"]);
+    expect(screen.queryByTestId("question-waiting")).toBeNull();
+    expect(screen.queryByTestId("question")).toBeNull();
+  });
+
+  it("stops the run from the waiting line of a question closed with Escape (#21)", async () => {
+    const { dialog, cancel, answerQuestion } = await openDialog("question");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+
+    fireEvent.click(within(screen.getByTestId("question-waiting")).getByRole("button", { name: "Stop run" }));
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(answerQuestion).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId("runtime-status").textContent).toMatch(/Cancelled/));
+    expect(screen.queryByTestId("question-waiting")).toBeNull();
+  });
+
   it.each(["approval", "question"] as const)(
     "activates on Enter and Space like any button in the %s block",
     async (kind) => {

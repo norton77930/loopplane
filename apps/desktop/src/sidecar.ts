@@ -86,6 +86,17 @@ export class SidecarTransport {
   private sessionId: string | null = null;
   /** The current subscription already delivered a run's runtime.outcome. */
   private subscriptionSettled = false;
+  /**
+   * The folder the current subscription was opened with. The runtime fixes a
+   * conversation's tools when its subscription opens (#87).
+   */
+  private subscriptionWorkspaceId: string | null = null;
+  /**
+   * The current subscription's conversation is stored by the runtime: it was
+   * resumed, or a run on it was accepted. One opened by createInteractive whose
+   * first message was refused never ran, so there is nothing to resume (#87).
+   */
+  private subscriptionStored = false;
   private unsubscribePush: (() => void) | null = null;
   private disposed = false;
   /** Renderer-only unsent composer text — never persisted via API. */
@@ -229,6 +240,8 @@ export class SidecarTransport {
     this.subscriptionId = handle.subscription_id;
     this.sessionId = handle.session_id;
     this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = workspaceId ?? null;
+    this.subscriptionStored = true;
   }
 
   async *run(
@@ -236,11 +249,23 @@ export class SidecarTransport {
     options: { workspaceId?: string; permissionMode?: string } = {},
   ): AsyncGenerator<RawEvent> {
     if (this.disposed) throw new Error("transport disposed");
-    if (this.subscriptionId && this.subscriptionSettled && this.sessionId) {
+    if (
+      this.subscriptionId &&
+      this.sessionId &&
+      (this.subscriptionSettled ||
+        this.subscriptionWorkspaceId !== (options.workspaceId ?? null))
+    ) {
       // Main ends a subscription's event stream at its runtime.outcome and
       // fails the connection on any later event for it, so a follow-up run
-      // reopens the same session on a fresh subscription.
-      await this.resume(this.sessionId, options.workspaceId);
+      // reopens the same session on a fresh subscription. A subscription
+      // opened with another folder, or none, offers that folder's tools only,
+      // so it is reopened with the folder this run asks for (#87). A
+      // conversation that never ran is not stored: it is opened anew instead.
+      if (this.subscriptionStored) {
+        await this.resume(this.sessionId, options.workspaceId);
+      } else {
+        await this.release();
+      }
     }
     if (!this.subscriptionId) {
       const handle = await this.api.sessions.createInteractive({
@@ -249,6 +274,8 @@ export class SidecarTransport {
       this.subscriptionId = handle.subscription_id;
       this.sessionId = handle.session_id;
       this.subscriptionSettled = false;
+      this.subscriptionWorkspaceId = options.workspaceId ?? null;
+      this.subscriptionStored = false;
     }
 
     const queue: RawEvent[] = [];
@@ -269,6 +296,7 @@ export class SidecarTransport {
         if (push?.method === "runtime.event") {
           const event = parseNotificationEvent(push.params);
           if (event) {
+            this.subscriptionStored = true;
             if (event.type === "run-terminated") terminalEventSeen = true;
             queue.push(event);
             wakeUp();
@@ -277,6 +305,7 @@ export class SidecarTransport {
         }
         if (push?.method === "runtime.outcome") {
           this.subscriptionSettled = true;
+          this.subscriptionStored = true;
           done = true;
           wakeUp();
         }
@@ -296,6 +325,7 @@ export class SidecarTransport {
         (result) => {
           // The sidecar emits runtime.outcome before it answers submit.
           this.subscriptionSettled = true;
+          this.subscriptionStored = true;
           done = true;
           if (
             result &&
@@ -359,6 +389,8 @@ export class SidecarTransport {
     this.subscriptionId = null;
     this.sessionId = null;
     this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = null;
+    this.subscriptionStored = false;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
   }
@@ -369,6 +401,8 @@ export class SidecarTransport {
     this.subscriptionId = null;
     this.sessionId = null;
     this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = null;
+    this.subscriptionStored = false;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
     try {

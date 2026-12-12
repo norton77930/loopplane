@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from loopplane.host import LoopPlaneHost
+from loopplane.model import TextBlock
 
 try:
     from ..mutation_lease import MutationLeaseBusy, ProfileMutationLease
@@ -20,6 +21,21 @@ except ImportError:  # pragma: no cover
     from protocol import RpcError  # type: ignore[no-redef]
 
 MethodHandler = Callable[[dict[str, Any]], Awaitable[Any]]
+
+
+def _entry_text(entry: object) -> str:
+    """What was said in one history entry: its text blocks, bounded (#20).
+
+    A history entry carries content blocks, not text; an entry with no text
+    (a tool call, or the tool results sent back) reads as empty.
+    """
+
+    blocks = getattr(entry, "blocks", ()) or ()
+    text = "\n\n".join(
+        block.text for block in blocks if isinstance(block, TextBlock) and block.text
+    )
+    return text[:4096]
+
 
 _BUSY = RpcError(
     code=-32004,
@@ -127,15 +143,10 @@ class SessionMethods:
             snap = self._host.history_snapshot(session_id)
         except Exception as exc:
             raise _NOT_FOUND from exc
-        entries = []
-        for item in snap:
-            entries.append(
-                {
-                    "role": getattr(item, "role", None),
-                    "text": getattr(item, "text", None)
-                    or str(getattr(item, "content", "") or "")[:4096],
-                }
-            )
+        entries = [
+            {"role": getattr(item, "role", None), "text": _entry_text(item)}
+            for item in snap
+        ]
         return {"session_id": session_id, "entries": entries, "summary": summary}
 
     async def rename(self, params: dict[str, Any]) -> dict[str, Any]:
