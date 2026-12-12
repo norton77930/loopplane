@@ -248,9 +248,11 @@ describe("SidecarTransport (typed Desktop API)", () => {
     expect(released).toEqual([]);
   });
 
-  it("reopens the conversation with the folder bound after the subscription was opened without it (#87)", async () => {
+  it("opens a fresh conversation with the folder bound when the first one was refused before it ran (#87)", async () => {
     // The runtime fixes a conversation's tools when its subscription opens, so a
-    // subscription opened before the folder was bound offers no file tools.
+    // subscription opened before the folder was bound offers no file tools. A
+    // conversation whose first message was refused never ran: the runtime has
+    // nothing stored to resume, so it is opened anew with the folder.
     const { api, submits } = fakeApi();
     const submit = api.interaction.submit;
     api.interaction.submit = async () => {
@@ -258,13 +260,16 @@ describe("SidecarTransport (typed Desktop API)", () => {
     };
     const opened: unknown[] = [];
     const released: string[] = [];
+    let seq = 0;
     api.sessions.createInteractive = async (params) => {
       opened.push({ create: params });
-      return { session_id: "sess-1", subscription_id: "sub-1" };
+      seq += 1;
+      return { session_id: `sess-${seq}`, subscription_id: `sub-${seq}` };
     };
     api.sessions.resumeInteractive = async (params) => {
       opened.push({ resume: params });
-      return { session_id: "sess-1", subscription_id: "sub-2" };
+      // As the sidecar: a conversation that never ran has no stored session.
+      throw new Error("desktop.error.not_found");
     };
     api.sessions.releaseInteractive = async (subscriptionId) => {
       released.push(subscriptionId);
@@ -280,10 +285,30 @@ describe("SidecarTransport (typed Desktop API)", () => {
 
     expect(opened).toEqual([
       { create: { workspaceId: undefined } },
-      { resume: { sessionId: "sess-1", workspaceId: "w1" } },
+      { create: { workspaceId: "w1" } },
     ]);
     expect(released).toEqual(["sub-1"]);
     expect(submits).toEqual([{ subscriptionId: "sub-2", prompt: "read notes.txt" }]);
+    expect(transport.activeSessionId).toBe("sess-2");
+  });
+
+  it("reopens a conversation that ran with the folder bound, and says so when it is gone (#87)", async () => {
+    const { api, submits } = fakeApi();
+    const opened: unknown[] = [];
+    api.sessions.resumeInteractive = async (params) => {
+      opened.push({ resume: params });
+      throw new Error("desktop.error.not_found");
+    };
+    const transport = new SidecarTransport(api);
+    for await (const _ of transport.run("first")) {
+      /* drain */
+    }
+
+    await expect(transport.run("read notes.txt", { workspaceId: "w1" }).next()).rejects.toThrow(
+      "desktop.error.not_found",
+    );
+    expect(opened).toEqual([{ resume: { sessionId: "sess-1", workspaceId: "w1" } }]);
+    expect(submits).toEqual([{ subscriptionId: "sub-1", prompt: "first" }]);
   });
 
   it("reports a failed reopen without keeping the released subscription", async () => {
