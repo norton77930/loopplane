@@ -55,6 +55,8 @@ const en: Record<string, string> = {
   "sidebar.fork": "Fork conversation",
   "sidebar.delete": "Delete conversation",
   "sidebar.language": "Language",
+  // A conversation with no stored title, and no first message to name it by (#62).
+  "sidebar.untitled": "New conversation",
 
   "workspace.ready": "Ready",
   "workspace.moved": "Moved",
@@ -302,6 +304,23 @@ const en: Record<string, string> = {
   "capability.contexts": "Folder contexts",
   "capability.model_default": "Model default",
   "capability.cost": "Cost",
+  // The action a capability row offers is an id the host sends; the button says it in words (#62).
+  "capability.action.refresh": "Refresh",
+
+  // Status words the shared panels print for a value the host projects. The shared English
+  // is the raw id ("fallback", "natural-completion", "plan"); these are for a reader (#31, #62).
+  "status.fallback": "Host default in use",
+  "status.host-default": "Host default",
+  "status.default": "Asks before acting",
+  "status.plan": "Planning only",
+  "status.acceptEdits": "Edits files without asking",
+  "status.dontAsk": "Runs allowed tools without asking",
+  "status.bypassPermissions": "Approvals bypassed",
+  "audit.reason.natural-completion": "finished",
+  "audit.reason.turn-budget-exhausted": "turn limit reached",
+  "audit.reason.cancelled": "cancelled",
+  "audit.reason.unrecoverable-error": "stopped after an error",
+  "audit.reason.budget-exceeded": "budget exceeded",
 
   "provider.checking": "Checking…",
   "provider.using": "Using {provider} · {model}",
@@ -315,6 +334,7 @@ const en: Record<string, string> = {
   "provider.field.apiKey": "API key",
   "provider.option.ollama": "Ollama (runs on this computer)",
   "provider.keyStored": "Stored — type to replace",
+  "provider.keyFromEnvironment": "The key comes from the environment — type to replace",
   "provider.save": "Save",
   "provider.remove": "Remove",
   "provider.saved":
@@ -355,6 +375,7 @@ const zhTW: Record<string, string> = {
   "sidebar.fork": "分支這個對話",
   "sidebar.delete": "刪除這個對話",
   "sidebar.language": "語言",
+  "sidebar.untitled": "新對話",
 
   "workspace.ready": "就緒",
   "workspace.moved": "已移動",
@@ -642,6 +663,20 @@ const zhTW: Record<string, string> = {
   "capability.contexts": "資料夾情境",
   "capability.model_default": "預設模型",
   "capability.cost": "花費",
+  "capability.action.refresh": "重新整理",
+
+  "status.fallback": "使用主機預設值",
+  "status.host-default": "主機預設",
+  "status.default": "每次動作前都會先問",
+  "status.plan": "只做規劃,不會更動任何東西",
+  "status.acceptEdits": "會直接改檔案,不再詢問",
+  "status.dontAsk": "會直接使用已允許的工具,不再詢問",
+  "status.bypassPermissions": "已略過所有核准",
+  "audit.reason.natural-completion": "正常完成",
+  "audit.reason.turn-budget-exhausted": "已達回合上限",
+  "audit.reason.cancelled": "已取消",
+  "audit.reason.unrecoverable-error": "因錯誤而停止",
+  "audit.reason.budget-exceeded": "已超出預算",
 
   "provider.checking": "檢查中…",
   "provider.using": "目前使用 {provider} · {model}",
@@ -654,6 +689,7 @@ const zhTW: Record<string, string> = {
   "provider.field.apiKey": "API 金鑰",
   "provider.option.ollama": "Ollama（在這台電腦上執行）",
   "provider.keyStored": "已儲存 — 輸入新的即可取代",
+  "provider.keyFromEnvironment": "金鑰來自環境設定 — 輸入新的即可取代",
   "provider.save": "儲存",
   "provider.remove": "移除",
   "provider.saved":

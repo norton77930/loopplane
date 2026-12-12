@@ -8,6 +8,7 @@ const noop = () => undefined;
 
 function sidebar(props: Partial<Parameters<typeof SessionSidebar>[0]> = {}) {
   return render(
+    <DesktopI18nProvider>
     <SessionSidebar
       sessions={[
         { session_id: "s1", title: "Fix the CI failure", starred: true },
@@ -25,7 +26,8 @@ function sidebar(props: Partial<Parameters<typeof SessionSidebar>[0]> = {}) {
       onRelinkWorkspace={noop}
       onSelectWorkspace={noop}
       {...props}
-    />,
+    />
+    </DesktopI18nProvider>,
   );
 }
 
@@ -235,14 +237,18 @@ describe("Folder block (redesign #73)", () => {
     expect(onSelectWorkspace).toHaveBeenCalledWith("w2");
   });
 
-  it("offers Relink only for a moved folder and calls it with the folder's id", () => {
+  it("offers Relink for a moved folder and for a missing one, not for a ready one (#32)", () => {
     const onRelinkWorkspace = vi.fn();
-    sidebar({ workspaces: folders, onRelinkWorkspace });
+    sidebar({ workspaces: folders, onRelinkWorkspace, onRemove: noop });
 
-    const relink = screen.getAllByText("Relink…");
-    expect(relink).toHaveLength(1);
-    fireEvent.click(relink[0]!);
-    expect(onRelinkWorkspace).toHaveBeenCalledWith("w2");
+    const rows = within(screen.getByTestId("workspace-list")).getAllByRole("listitem");
+    expect(within(rows[0]!).queryByText("Relink…")).toBeNull();
+    fireEvent.click(within(rows[1]!).getByText("Relink…"));
+    expect(onRelinkWorkspace).toHaveBeenLastCalledWith("w2");
+    // The folder that is missing offers Relink as well as Remove, as the banner does.
+    expect(within(rows[2]!).getByText("Remove")).toBeInTheDocument();
+    fireEvent.click(within(rows[2]!).getByText("Relink…"));
+    expect(onRelinkWorkspace).toHaveBeenLastCalledWith("w3");
   });
 
   it("binds another folder", () => {
@@ -413,5 +419,26 @@ describe("Folder names in the folder block (096 US3, T029)", () => {
         name: new RegExp(`^${long}`),
       }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("a conversation with no stored title (#62)", () => {
+  const untitled = [
+    { session_id: "0123456789abcdef", title: null },
+    { session_id: "fedcba9876543210", title: "  " },
+  ];
+
+  it.each([
+    ["en", "New conversation"],
+    ["zh-TW", "新對話"],
+  ])("is named in the window's language, never by the start of its id (%s)", (locale, word) => {
+    localStorage.setItem("loopplane-locale", locale);
+    sidebar({ sessions: untitled });
+
+    const list = screen.getByTestId("session-list");
+    expect(list.textContent).not.toContain("01234567");
+    expect(list.textContent).not.toContain("fedcba98");
+    expect(within(list).getAllByText(word)).toHaveLength(2);
+    localStorage.clear();
   });
 });

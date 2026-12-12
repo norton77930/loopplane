@@ -263,7 +263,12 @@ export function ProviderSettings({
             value={apiKey}
             disabled={busy}
             autoComplete="off"
-            placeholder={stored?.hasKey ? t("provider.keyStored") : ""}
+            placeholder={
+              // A key from the environment was not saved here, so it is not "stored" (#106).
+              stored?.hasKey
+                ? t(stored.source === "environment" ? "provider.keyFromEnvironment" : "provider.keyStored")
+                : ""
+            }
             onChange={(event) => setApiKey(event.target.value)}
           />
         </label>

@@ -36,7 +36,7 @@ from unittest import mock
 import anyio
 import pytest
 
-from loopplane.approval import HumanApproval, PolicyDecider
+from loopplane.approval import HumanApproval, PermissionRule, PolicyDecider
 from loopplane.approval.interactions import InteractionBroker
 from loopplane.checkpoint import (
     AssistantMessageRecord,
@@ -49,7 +49,13 @@ from loopplane.events import EventSequencer, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
 from loopplane.events.envelope import ApprovalRequestedEvent
 from loopplane.gateway import ToolGateway
-from loopplane.governance import PermissionRuleSet, PermissionRuleSpec, rule_dsl_policy
+from loopplane.governance import (
+    PermissionRuleSet,
+    PermissionRuleSpec,
+    capability_policy,
+    network_policy,
+    rule_dsl_policy,
+)
 from loopplane.model import ToolCallRequest, ToolDescriptor
 from loopplane.model.content import TextBlock, ToolCallBlock, ToolResultBlock
 from loopplane.tools.internal import InternalToolAdapter
@@ -83,7 +89,16 @@ FR005_KINDS = {
 }
 # Reasons the window knows beyond FR-005's minimum ("at least"): a tool the
 # run's cancel stopped reads Cancelled (096 FR-002; #68).
-LATER_KINDS = {"cancelled-running"}
+# The reasons of a refusal that no person made (the rules, the session's memory,
+# a policy or a failed approval handler; #23) are known beyond that minimum too.
+LATER_KINDS = {
+    "cancelled-running",
+    "denied-earlier",
+    "denied-by-rule",
+    "approval-failed",
+    "capability-policy",
+    "network-disabled",
+}
 
 SAMPLES: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))[
     "samples"
@@ -232,6 +247,41 @@ async def _decided_reason(
                 assert broker is not None
                 reviewer(broker, await _approval_request_id(sink))
     return reasons[0]
+
+
+async def _denied_earlier_reason(scope: Path) -> str:
+    # The person chose "deny for this session" for the tool before.
+    sink = _Collector()
+    context = _context(scope)
+    context.session_approval_memory["write_file"] = "deny"
+    gateway = ToolGateway(decide=HumanApproval())
+    gateway.register(_descriptor("write_file"), _never_runs)
+    return await _result_reason(gateway, "write_file", {}, context, _emitter(sink))
+
+
+def _handler_raises(broker: InteractionBroker, request_id: str) -> None:
+    # What the host's approval relay answers when the handler of the window fails
+    # (`loopplane.host.host`): a denial that carries its own reason.
+    assert broker.resolve_approval(
+        request_id, decision="deny", scope="once", reason="approval handler raised"
+    )
+
+
+async def _policy_reason(
+    decider: PolicyDecider, tool: str, scope: Path, **flags: bool
+) -> str:
+    """The reason of the gateway's result for a call a decide-stage policy refuses."""
+    gateway = ToolGateway(decide=decider)
+    gateway.register(
+        ToolDescriptor(
+            name=tool,
+            description="a tool",
+            input_schema={"type": "object", "properties": {}},
+            **flags,
+        ),
+        _never_runs,
+    )
+    return await _result_reason(gateway, tool, {}, _context(scope))
 
 
 async def _approval_request_id(sink: _Collector) -> str:
@@ -397,6 +447,53 @@ PRODUCERS: dict[str, Callable[[Parts, Path], Awaitable[str]]] = {
     ),
     "question-unanswered": lambda parts, scope: _unanswered_reason(scope),
 }
+
+
+# One sample per matcher and the runtime's own sentence for it (#23).
+PRODUCERS.update(
+    {
+        "denied-earlier": lambda parts, scope: _denied_earlier_reason(scope),
+        "denied-by-permission-rule": lambda parts, scope: _decided_reason(
+            HumanApproval(
+                rules=[
+                    PermissionRule(
+                        matcher=parts["tool"], effect="deny", scope="project"
+                    )
+                ]
+            ),
+            scope,
+            tool=parts["tool"],
+        ),
+        "denied-by-rule-named": lambda parts, scope: _decided_reason(
+            rule_dsl_policy(
+                PermissionRuleSet(
+                    rules=(PermissionRuleSpec(tool=parts["tool"], decision="deny"),),
+                    default="allow",
+                )
+            ),
+            scope,
+            tool=parts["tool"],
+        ),
+        "approval-handler-raised": lambda parts, scope: _decided_reason(
+            HumanApproval(), scope, reviewer=_handler_raises
+        ),
+        "capability-not-read-only": lambda parts, scope: _policy_reason(
+            capability_policy(require_read_only=True), parts["tool"], scope
+        ),
+        "capability-not-concurrency-safe": lambda parts, scope: _policy_reason(
+            capability_policy(require_concurrency_safe=True),
+            parts["tool"],
+            scope,
+            read_only=True,
+        ),
+        "network-disabled": lambda parts, scope: _policy_reason(
+            network_policy(allow_network=False),
+            parts["tool"],
+            scope,
+            network=True,
+        ),
+    }
+)
 
 
 def test_the_fixture_has_a_producer_for_every_sample_and_no_sample_is_unproduced() -> (

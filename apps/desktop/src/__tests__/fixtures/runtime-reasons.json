@@ -1,5 +1,5 @@
 {
-  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows. `kind` names the reason of spec 096 FR-005 the sample stands for.",
+  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows; `en` is there only where the English window rewords the sentence (it says folder, never workspace). `kind` names the reason of spec 096 FR-005 the sample stands for.",
   "samples": [
     {
       "id": "outside-folder",
@@ -12,8 +12,9 @@
       "id": "no-folder",
       "kind": "no-folder",
       "text": "This tool needs a workspace folder bound to the conversation.",
+      "en": "This tool needs a folder bound to the conversation.",
       "parts": {},
-      "zh": "這個工具需要先替對話綁定一個工作資料夾。"
+      "zh": "這個工具需要先替對話綁定一個資料夾。"
     },
     {
       "id": "refused-by-person",
@@ -140,6 +141,55 @@
       "text": "the question was not answered (no user attached or cancelled)",
       "parts": {},
       "zh": "這個問題沒有得到回答（沒有使用者在線，或已取消）。"
+    },
+    {
+      "id": "denied-earlier",
+      "kind": "denied-earlier",
+      "text": "write_file was denied earlier in this session",
+      "parts": { "tool": "write_file" },
+      "zh": "write_file 在這次對話稍早已被拒絕。"
+    },
+    {
+      "id": "denied-by-permission-rule",
+      "kind": "denied-by-rule",
+      "text": "web_fetch is denied by a permission rule",
+      "parts": { "tool": "web_fetch" },
+      "zh": "web_fetch 被權限規則拒絕。"
+    },
+    {
+      "id": "denied-by-rule-named",
+      "kind": "denied-by-rule",
+      "text": "tool 'web_fetch' denied by permission rule",
+      "parts": { "tool": "web_fetch" },
+      "zh": "web_fetch 被權限規則拒絕。"
+    },
+    {
+      "id": "approval-handler-raised",
+      "kind": "approval-failed",
+      "text": "approval handler raised",
+      "parts": {},
+      "zh": "核准流程發生錯誤，已拒絕這個操作。"
+    },
+    {
+      "id": "capability-not-read-only",
+      "kind": "capability-policy",
+      "text": "capability policy: tool 'write_file' is not read-only",
+      "parts": { "tool": "write_file" },
+      "zh": "能力政策只允許唯讀工具，write_file 不是唯讀工具。"
+    },
+    {
+      "id": "capability-not-concurrency-safe",
+      "kind": "capability-policy",
+      "text": "capability policy: tool 'write_file' is not concurrency-safe",
+      "parts": { "tool": "write_file" },
+      "zh": "能力政策只允許可並行的工具，write_file 不可並行。"
+    },
+    {
+      "id": "network-disabled",
+      "kind": "network-disabled",
+      "text": "network egress is disabled: tool 'web_fetch' requires network access",
+      "parts": { "tool": "web_fetch" },
+      "zh": "網路連線已關閉，web_fetch 需要連線所以無法執行。"
     }
   ]
 }

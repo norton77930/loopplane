@@ -445,3 +445,44 @@ describe("ProviderSettings in zh-TW", () => {
     );
   });
 });
+
+describe("the API key field with a provider from the environment (#106)", () => {
+  const fromEnvironment = {
+    provider: "anthropic",
+    modelId: "claude-x",
+    hasKey: true,
+    keyHint: null,
+    source: "environment",
+  } as const;
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    ["en", /key comes from the environment/i, /stored|saved/i],
+    ["zh-TW", /金鑰來自環境/, /已儲存/],
+  ])("says where the key comes from, not that it is stored (%s)", async (locale, says, notSays) => {
+    localStorage.setItem("loopplane-locale", locale);
+    render(
+      <DesktopI18nProvider>
+        <ProviderSettings port={port({ get: async () => fromEnvironment })} />
+      </DesktopI18nProvider>,
+    );
+
+    const field = await screen.findByLabelText(locale === "en" ? "API key" : "API 金鑰");
+    await waitFor(() => expect(field.getAttribute("placeholder")).toMatch(says));
+    expect(field.getAttribute("placeholder")).not.toMatch(notSays);
+  });
+
+  it("still says stored for a key saved in the application", async () => {
+    render(
+      <ProviderSettings
+        port={port({ get: async () => ({ provider: "anthropic", modelId: "claude-x", hasKey: true, keyHint: "…4f2a" }) })}
+      />,
+    );
+
+    const field = await screen.findByLabelText("API key");
+    await waitFor(() => expect(field.getAttribute("placeholder")).toMatch(/stored/i));
+  });
+});

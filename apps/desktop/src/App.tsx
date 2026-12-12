@@ -70,7 +70,9 @@ import {
 import type { RawEvent } from "@web/api/types";
 import type { ConversationEntry } from "@web/state/chat";
 
+import { presentActivityChat } from "./activityPresentation";
 import { useTranslation } from "./i18n";
+import { sessionDisplayTitle } from "./sessionTitle";
 import { createToolRowDescriber } from "./toolOutcome";
 import { WorkspaceName, workspaceDisplayName } from "./workspaceName";
 import { useWorkspaceProbe } from "./useWorkspaceProbe";
@@ -368,6 +370,10 @@ export function App({
   const claimForPane = (ws: PaneWorkspaceState, paneId: string) =>
     claimLease(freeIdleLease(ws), paneId);
   const presentationHost = useRef(createDesktopPresentationHost());
+  /** One name for a conversation in the list, its tab and the header (#62). */
+  const titleOf = (sessionId: string): string =>
+    sessionDisplayTitle(sessions.find((session) => session.session_id === sessionId)?.title, t);
+  const paneTitleFor = titleOf;
 
   const refreshLists = useCallback(async () => {
     if (!transport) return;
@@ -593,9 +599,7 @@ export function App({
     const showSessionPane = (ws: PaneWorkspaceState): PaneWorkspaceState => {
       const existing = ws.panes.find((p) => p.sessionId === activeSessionId);
       if (existing) return focusPane(ws, existing.paneId);
-      const title =
-        sessions.find((s) => s.session_id === activeSessionId)?.title ||
-        activeSessionId.slice(0, 8);
+      const title = paneTitleFor(activeSessionId);
       // A conversation started from a pane with no session yet stays in that
       // pane, which already holds the lease, instead of opening a second one.
       const owner = ws.panes.find((p) => p.paneId === ws.leaseOwnerPaneId);
@@ -608,7 +612,7 @@ export function App({
       return openPane(ws, {
         paneId: `pane-${activeSessionId}`,
         sessionId: activeSessionId,
-        title: title || activeSessionId.slice(0, 8),
+        title,
       });
     };
     setPaneWorkspace((current) => {
@@ -618,6 +622,21 @@ export function App({
       return pane ? claimForPane(ws, pane.paneId).state : ws;
     });
   }, [activeSessionId, sessions]);
+
+  // A title that arrives later, or another language renames the tab too.
+  useEffect(() => {
+    setPaneWorkspace((current) => {
+      let changed = false;
+      const panes = current.panes.map((pane) => {
+        if (!pane.sessionId) return pane;
+        const title = paneTitleFor(pane.sessionId);
+        if (title === pane.title) return pane;
+        changed = true;
+        return { ...pane, title };
+      });
+      return changed ? { ...current, panes } : current;
+    });
+  }, [sessions, activeSessionId, locale]);
 
   // Host-authoritative inspection projection (T065/T066 subset).
   useEffect(() => {
@@ -956,6 +975,14 @@ export function App({
     await refreshLists();
   }
 
+  /** Pick the folder again for one that moved or went missing, then check it (096; #32). */
+  function relinkFolder(workspaceId: string) {
+    void transport
+      ?.chooseAndRelinkWorkspace(workspaceId)
+      .then(() => checkWorkspace(workspaceId))
+      .then(refreshLists);
+  }
+
   /** Choose a folder and bind it; a bound folder turns the automatic pick back on. */
   async function bindFolder() {
     const bound = await transport?.chooseAndBindWorkspace();
@@ -1204,9 +1231,16 @@ export function App({
     </IconRail>
   );
 
+  // The conversation a first run opened is the runtime's before the list is read again: list it
+  // from its first event on, so the sidebar does not say there are none while it works (#62).
+  const listedSessions: SessionSummaryView[] =
+    activeSessionId && !sessions.some((session) => session.session_id === activeSessionId)
+      ? [{ session_id: activeSessionId, title: null }, ...sessions]
+      : sessions;
+
   const leftSidebar = (
     <SessionSidebar
-      sessions={sessions}
+      sessions={listedSessions}
       notes={conversationNotes.notes}
       activeRunState={runState}
       // A folder found unusable shows the existing "Folder missing" state
@@ -1239,9 +1273,7 @@ export function App({
         void transport?.forkSession(id, true, 0).then(refreshLists);
       }}
       onBindWorkspace={() => void bindFolder()}
-      onRelinkWorkspace={(id) => {
-        void transport?.chooseAndRelinkWorkspace(id).then(refreshLists);
-      }}
+      onRelinkWorkspace={relinkFolder}
       onSelectWorkspace={(id) => {
         keepNoFolder.current = false;
         setRemovedFolderLabel(null);
@@ -1257,9 +1289,9 @@ export function App({
 
   const boundWorkspace =
     workspaces.find((workspace) => workspace.id === selectedWorkspaceId) ?? null;
-  const activeSessionTitle =
-    sessions.find((session) => session.session_id === activeSessionId)?.title ??
-    t("header.newSession");
+  const activeSessionTitle = activeSessionId
+    ? titleOf(activeSessionId)
+    : t("header.newSession");
   const runtimeBroken =
     phase === "unavailable" || phase === "incompatible" || phase === "error";
   const runtimeDiagnosticText =
@@ -1270,10 +1302,17 @@ export function App({
         : runtimeDiagnostic.text;
   const postureKey = permissionPostureLabel(agentControls);
   const permissionPosture = postureKey ? t(postureKey) : null;
+  /** An action id the host sends, in words; an id this window has none for is shown as it came. */
+  const actionWord = (action: string): string => {
+    const key = `capability.action.${action}`;
+    const word = t(key);
+    return word === key ? action : word;
+  };
   const displayCapabilities =
     capabilities?.map((capability) => {
       const key = CAPABILITY_LABEL_KEYS[capability.id];
-      return key ? { ...capability, label: t(key) } : capability;
+      const named = key ? { ...capability, label: t(key) } : capability;
+      return { ...named, actions: capability.actions.map(actionWord) };
     }) ?? null;
   const footItems = inspectionFootItems({
     t,
@@ -1618,13 +1657,7 @@ export function App({
             <button
               type="button"
               disabled={blocked}
-              onClick={() => {
-                const id = boundWorkspace.id;
-                void transport
-                  ?.chooseAndRelinkWorkspace(id)
-                  .then(() => checkWorkspace(id))
-                  .then(refreshLists);
-              }}
+              onClick={() => relinkFolder(boundWorkspace.id)}
             >
               {t("composer.relinkFolder")}
             </button>
@@ -1737,7 +1770,7 @@ export function App({
         onDismissLeftSidebar={() => conversationPanel.setOpen(false)}
         rightSidebar={
           <ActivityColumn
-            chat={state}
+            chat={presentActivityChat(state)}
             top={waitingBlock}
             model={providerView?.modelId}
             showScopeRefusals
@@ -1806,7 +1839,15 @@ export function App({
             initialTabId={settingsTabId}
             capabilities={displayCapabilities}
             capabilitiesTabId="capabilities"
-            onCapabilityAction={invokeCapabilityAction}
+            onCapabilityAction={(capabilityId, shown) =>
+              // The button says the action in words; the host is sent the id it offered.
+              invokeCapabilityAction(
+                capabilityId,
+                capabilities
+                  ?.find((capability) => capability.id === capabilityId)
+                  ?.actions.find((action) => actionWord(action) === shown) ?? shown,
+              )
+            }
             onBack={() => setShowSettings(false)}
             renderTab={(tab) =>
               tab === "providers" ? (

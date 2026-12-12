@@ -1,8 +1,9 @@
 import { useState } from "react";
 
-import { AuditView, type AuditEntry } from "@loopplane/cowork-presentation";
+import type { AuditEntry } from "@loopplane/cowork-presentation";
 
 import { useTranslation } from "../i18n";
+import { TurnAudit } from "./TurnAudit";
 
 import type {
   BackupCreateResult,
@@ -239,7 +240,7 @@ export function BackupRestoreView({
       {error && <div role="alert">{error}</div>}
       {!host && <div role="alert">{t("backup.unavailable")}</div>}
 
-      <AuditView
+      <TurnAudit
         entries={auditEntries}
         loading={auditLoading}
         failed={auditFailed}

@@ -6,7 +6,8 @@
  * translation. Each matcher is an exact sentence or an anchored pattern with
  * named captures; a captured path, tool name or number is put into the Chinese
  * sentence as it came. A reason no matcher accepts is shown as written, and in
- * the English window every reason is shown as written.
+ * the English window every reason is shown as written, except one a matcher
+ * rewords with `en` so the window says "folder" and never "workspace" (#32).
  *
  * The sentences are pinned to the runtime by
  * `__tests__/fixtures/runtime-reasons.json`, which
@@ -21,6 +22,8 @@ export interface ReasonMatcher {
   match: string | RegExp;
   /** Traditional Chinese sentence; `{name}` takes the capture of that name. */
   zh: string;
+  /** The English window's sentence, when it is not the runtime's as written. */
+  en?: string;
 }
 
 // A path is whatever the model wrote, so a capture takes anything up to the fixed tail.
@@ -33,7 +36,9 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
   {
     id: "no-folder",
     match: "This tool needs a workspace folder bound to the conversation.",
-    zh: "這個工具需要先替對話綁定一個工作資料夾。",
+    zh: "這個工具需要先替對話綁定一個資料夾。",
+    // The runtime says "workspace folder"; the window says "folder" (#32).
+    en: "This tool needs a folder bound to the conversation.",
   },
   // A refusal arrives without the tool name (the approval boundary) or with it in quotes, as
   // Python writes a repr (the workspace rules). The tool name is already on the row, so the
@@ -109,6 +114,44 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
     match: /^no reviewer available to approve '(?<tool>[^']+)'$/,
     zh: "目前沒有人可以核准。",
   },
+  // A refusal nobody at the window made (#23): the session's memory of an earlier "deny", a
+  // permission rule (the approval boundary writes the tool first, the workspace rules quote it),
+  // a failing approval handler, and the two decide-stage policies.
+  {
+    id: "denied-earlier",
+    match: /^(?<tool>\S+) was denied earlier in this session$/,
+    zh: "{tool} 在這次對話稍早已被拒絕。",
+  },
+  {
+    id: "denied-by-permission-rule",
+    match: /^(?<tool>\S+) is denied by a permission rule$/,
+    zh: "{tool} 被權限規則拒絕。",
+  },
+  {
+    id: "denied-by-rule-named",
+    match: /^tool '(?<tool>[^']+)' denied by permission rule$/,
+    zh: "{tool} 被權限規則拒絕。",
+  },
+  {
+    id: "approval-handler-raised",
+    match: "approval handler raised",
+    zh: "核准流程發生錯誤，已拒絕這個操作。",
+  },
+  {
+    id: "capability-not-read-only",
+    match: /^capability policy: tool '(?<tool>[^']+)' is not read-only$/,
+    zh: "能力政策只允許唯讀工具，{tool} 不是唯讀工具。",
+  },
+  {
+    id: "capability-not-concurrency-safe",
+    match: /^capability policy: tool '(?<tool>[^']+)' is not concurrency-safe$/,
+    zh: "能力政策只允許可並行的工具，{tool} 不可並行。",
+  },
+  {
+    id: "network-disabled",
+    match: /^network egress is disabled: tool '(?<tool>[^']+)' requires network access$/,
+    zh: "網路連線已關閉，{tool} 需要連線所以無法執行。",
+  },
   {
     id: "question-unanswered",
     match: "the question was not answered (no user attached or cancelled)",
@@ -136,8 +179,8 @@ export function reasonId(reason: string): string | undefined {
 
 /** The reason as the window shows it: translated in Traditional Chinese when known, else as written. */
 export function translateReason(reason: string, locale: string): string {
-  if (locale !== "zh-TW") return reason;
   const found = findMatcher(reason);
+  if (locale !== "zh-TW") return found?.matcher.en ?? reason;
   if (!found) return reason;
   const { matcher, groups } = found;
   // A function replacer, so a `$&` in a file name is text and not a replacement pattern.
