@@ -199,7 +199,7 @@ describe("Web presentation-host baseline equivalence (T058)", () => {
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "answer" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const question = await screen.findByTestId("question");
-    fireEvent.click(within(question).getByRole("checkbox", { name: "B" }));
+    fireEvent.click(within(question).getByRole("radio", { name: "B" }));
     fireEvent.click(within(question).getByText("Send"));
     await waitFor(() =>
       expect(answerQuestion).toHaveBeenCalledWith("web-1", "question-1", ["B"]),

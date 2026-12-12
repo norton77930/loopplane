@@ -94,3 +94,16 @@
   opacity: 0.6;
   background: var(--bg-sidebar);
 }
+
+/* A plan arrives as the question's text: keep its line breaks. */
+.dock-prompt {
+  white-space: pre-wrap;
+}
+
+/* A line above the input: why the message was not sent. */
+.composer-notice {
+  margin: 0;
+  padding: 6px 12px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}

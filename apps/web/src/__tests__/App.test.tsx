@@ -124,7 +124,7 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "go" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const dialog = await screen.findByTestId("question");
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "B" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "B" }));
     fireEvent.click(within(dialog).getByText("Send"));
     await waitFor(() => expect(answerQuestion).toHaveBeenCalledWith("s1", "q1", ["B"]));
   });

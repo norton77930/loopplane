@@ -29,6 +29,24 @@ function parse(text: string): { mode: "slash" | "mention" | "none"; query: strin
   return { mode: "none", query: "" };
 }
 
+/** The commands the palette lists for what follows a leading `/`; Enter acts on the same ones. */
+export function matchCommands(commands: PaletteCommand[], query: string): PaletteCommand[] {
+  const lower = query.toLowerCase();
+  return commands.filter(
+    (command) => command.id.includes(lower) || command.label.toLowerCase().includes(lower),
+  );
+}
+
+/**
+ * The command a whole message names, or null when it is ordinary text. A message is a command
+ * only when it is a single `/word` (letters, digits, `_` and `-`): no space and no second
+ * slash. A path (`/usr/bin`) or a slash followed by a sentence is a message.
+ */
+export function commandToken(text: string): string | null {
+  const match = text.trim().match(/^\/([A-Za-z][\w-]*)$/);
+  return match ? match[1] : null;
+}
+
 export function CommandPalette({
   text,
   commands,
@@ -61,10 +79,7 @@ export function CommandPalette({
   }
 
   if (mode === "slash") {
-    const lower = query.toLowerCase();
-    const matches = commands.filter(
-      (command) => command.id.includes(lower) || command.label.toLowerCase().includes(lower),
-    );
+    const matches = matchCommands(commands, query);
     if (matches.length === 0) return null;
     return (
       <ul className="palette" role="listbox" aria-label={t("palette.commands")}>

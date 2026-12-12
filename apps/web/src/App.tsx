@@ -91,6 +91,8 @@ export function App({
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showInspect, setShowInspect] = useState(false);
+  // The question the person closed with Escape without answering it (the run is still waiting).
+  const [closedQuestionId, setClosedQuestionId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const conversationPanel = useConversationPanel();
   const conversationNotes = useConversationNotes();
@@ -685,12 +687,39 @@ export function App({
       onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
       onStopRun={() => void stop()}
     />
+  ) : pendingQuestion && closedQuestionId === pendingQuestion.requestId ? (
+    // Closing the question does not answer it: the run waits until it is answered or stopped.
+    <section
+      className="dock dock-question-waiting"
+      data-testid="question-waiting"
+      role="group"
+      aria-label={t("question.label")}
+    >
+      <div className="dock-head">
+        <span className="dock-label">{t("question.label")}</span>
+        <span>{t("question.closedWaiting")}</span>
+      </div>
+      <div className="dock-body">
+        <p className="dock-prompt">{pendingQuestion.prompt}</p>
+        <div className="dock-actions">
+          <button type="button" className="dock-allow" onClick={() => setClosedQuestionId(null)}>
+            {t("question.reopen")}
+          </button>
+          <button type="button" className="dock-stop" onClick={() => void stop()}>
+            {t("dialog.stopRun")}
+          </button>
+        </div>
+      </div>
+    </section>
   ) : pendingQuestion ? (
     <QuestionDock
       prompt={pendingQuestion.prompt}
       options={pendingQuestion.options}
+      // The question event does not say whether several may be chosen, and the answer the
+      // runtime waits for is one of the options (a plan is approve or reject): draw one choice.
+      multiple={false}
       onAnswer={(answers) => void answer(pendingQuestion.requestId, answers, pendingQuestion.callId)}
-      onClose={() => setState((current) => ({ ...current, pendingQuestion: undefined }))}
+      onClose={() => setClosedQuestionId(pendingQuestion.requestId)}
       onStopRun={() => void stop()}
     />
   ) : null;
