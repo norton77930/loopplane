@@ -793,7 +793,11 @@ changes, and `httpx` stays lazily imported from the existing `net` extra.
 - `LineSource` — the single input source turns and answers are read from (079).
 - `parse_approval_answer` — map a typed line to a permission decision (079).
 - `question_answer` — the answer text for a pending question (079).
-- `select_model` — choose the demo model or an env-configured provider.
+- `select_model` — choose the demo model (when `LOOPPLANE_MODEL` is unset or blank) or the
+  env-configured provider; raises `ModelConfigurationError` when the value is set but no model
+  can be built from it, instead of falling back to the demo model.
+- `ModelConfigurationError` — `LOOPPLANE_MODEL` is set but unusable; its text names the value and
+  a fixed reason, never the builder's error. `dispatch` prints it and exits 2.
 - `DemoModel` — the built-in, credential-free demo model.
 
 ### `loopplane.commands` (units 065, 079)
