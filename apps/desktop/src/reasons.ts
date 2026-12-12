@@ -109,6 +109,44 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
     match: /^no reviewer available to approve '(?<tool>[^']+)'$/,
     zh: "目前沒有人可以核准。",
   },
+  // A refusal nobody at the window made (#23): the session's memory of an earlier "deny", a
+  // permission rule (the approval boundary writes the tool first, the workspace rules quote it),
+  // a failing approval handler, and the two decide-stage policies.
+  {
+    id: "denied-earlier",
+    match: /^(?<tool>\S+) was denied earlier in this session$/,
+    zh: "{tool} 在這次對話稍早已被拒絕。",
+  },
+  {
+    id: "denied-by-permission-rule",
+    match: /^(?<tool>\S+) is denied by a permission rule$/,
+    zh: "{tool} 被權限規則拒絕。",
+  },
+  {
+    id: "denied-by-rule-named",
+    match: /^tool '(?<tool>[^']+)' denied by permission rule$/,
+    zh: "{tool} 被權限規則拒絕。",
+  },
+  {
+    id: "approval-handler-raised",
+    match: "approval handler raised",
+    zh: "核准流程發生錯誤，已拒絕這個操作。",
+  },
+  {
+    id: "capability-not-read-only",
+    match: /^capability policy: tool '(?<tool>[^']+)' is not read-only$/,
+    zh: "能力政策只允許唯讀工具，{tool} 不是唯讀工具。",
+  },
+  {
+    id: "capability-not-concurrency-safe",
+    match: /^capability policy: tool '(?<tool>[^']+)' is not concurrency-safe$/,
+    zh: "能力政策只允許可並行的工具，{tool} 不可並行。",
+  },
+  {
+    id: "network-disabled",
+    match: /^network egress is disabled: tool '(?<tool>[^']+)' requires network access$/,
+    zh: "網路連線已關閉，{tool} 需要連線所以無法執行。",
+  },
   {
     id: "question-unanswered",
     match: "the question was not answered (no user attached or cancelled)",
