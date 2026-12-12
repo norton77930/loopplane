@@ -7,7 +7,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useTranslation } from "../i18n/i18n";
-import { CommandPalette, type PaletteCommand } from "./CommandPalette";
+import { CommandPalette, commandToken, matchCommands, type PaletteCommand } from "./CommandPalette";
 import { SendIcon, StopIcon } from "./icons/Icons";
 
 // A sticky composer (FR-012): a textarea that grows and disables sending while a run is in flight.
@@ -50,11 +50,14 @@ export function Composer({
 }: Props) {
   const { t } = useTranslation();
   const [internalValue, setInternalValue] = useState("");
+  // A `/command` the web app cannot do: it is not sent, and the composer says so until the text changes.
+  const [unavailableCommand, setUnavailableCommand] = useState<string | null>(null);
   const value = controlledValue ?? internalValue;
   const ref = useRef<HTMLTextAreaElement>(null);
 
   function setValue(next: string | ((current: string) => string)) {
     const resolved = typeof next === "function" ? next(value) : next;
+    setUnavailableCommand(null);
     if (controlledValue === undefined) setInternalValue(resolved);
     onValueChange?.(resolved);
   }
@@ -70,6 +73,18 @@ export function Composer({
   function submit() {
     const text = value.trim();
     if (!text || disabled || sendDisabled) return;
+    // A message that is a command is never chat text: run it here, or say it is not available.
+    const token = commandToken(text);
+    if (token) {
+      const [command] = matchCommands(commands, token);
+      if (command) {
+        runCommand(command.id);
+        resetTextareaHeight(ref.current);
+      } else {
+        setUnavailableCommand(text);
+      }
+      return;
+    }
     onSend(text);
     setValue("");
     resetTextareaHeight(ref.current);
@@ -95,6 +110,11 @@ export function Composer({
           onRunCommand={runCommand}
           onInsertMention={insertMention}
         />
+        {unavailableCommand ? (
+          <p className="composer-notice" role="status">
+            {t("composer.commandUnavailable").replace("{command}", unavailableCommand)}
+          </p>
+        ) : null}
         <form
           className="composer"
           onSubmit={(event) => {

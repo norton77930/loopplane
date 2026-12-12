@@ -89,7 +89,7 @@ describe("what the user decided stays on the page", () => {
 
     const dialog = await screen.findByTestId("question");
     expect(within(dialog).getByRole("button", { name: "Send" })).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Weekly summary" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Weekly summary" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
 
     await waitFor(() => expect(answerQuestion).toHaveBeenCalledWith("s1", "q1", ["Weekly summary"]));

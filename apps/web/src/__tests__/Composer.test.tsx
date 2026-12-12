@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { Composer } from "../components/Composer";
+import { I18nProvider } from "../i18n/i18n";
 
 describe("Composer", () => {
   it("integrates supporting controls and prompt into one input surface", () => {
@@ -69,5 +70,68 @@ describe("Composer", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     fireEvent.submit(input.closest("form")!);
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  describe("a message that is a slash command", () => {
+    const COMMANDS = [{ id: "toggle-inspect", label: "Toggle inspection panel" }];
+
+    function typeAndSubmit(text: string) {
+      const onSend = vi.fn();
+      const onCommand = vi.fn();
+      render(<Composer disabled={false} onSend={onSend} onCommand={onCommand} commands={COMMANDS} />);
+      const input = screen.getByLabelText("prompt") as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.submit(input.closest("form")!);
+      return { onSend, onCommand, input };
+    }
+
+    it("runs a command the web app can do instead of sending it", () => {
+      const { onSend, onCommand, input } = typeAndSubmit("/insp");
+      expect(onSend).not.toHaveBeenCalled();
+      expect(onCommand).toHaveBeenCalledWith("toggle-inspect");
+      expect(input.value).toBe("");
+    });
+
+    it("never sends a command the web app does not have, says so, and keeps the text", () => {
+      for (const text of ["/compact", "/memory"]) {
+        const { onSend, onCommand, input } = typeAndSubmit(text);
+        expect(onSend).not.toHaveBeenCalled();
+        expect(onCommand).not.toHaveBeenCalled();
+        expect(input.value).toBe(text);
+        expect(screen.getByRole("status")).toHaveTextContent(`${text} is not available on the web app`);
+        cleanup();
+      }
+    });
+
+    it("drops the notice once the text is edited", () => {
+      const { input } = typeAndSubmit("/compact");
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "/compac" } });
+      expect(screen.queryByRole("status")).toBeNull();
+    });
+
+    it("says so in Chinese in zh-TW", () => {
+      localStorage.setItem("loopplane-locale", "zh-TW");
+      const onSend = vi.fn();
+      render(
+        <I18nProvider>
+          <Composer disabled={false} onSend={onSend} commands={COMMANDS} />
+        </I18nProvider>,
+      );
+      const input = screen.getByLabelText("輸入訊息");
+      fireEvent.change(input, { target: { value: "/memory" } });
+      fireEvent.submit(input.closest("form")!);
+      expect(onSend).not.toHaveBeenCalled();
+      expect(screen.getByRole("status")).toHaveTextContent("/memory 在網頁版無法使用");
+      localStorage.clear();
+    });
+
+    it("still sends text that only starts with a slash: a path, or a slash with a sentence", () => {
+      for (const text of ["/usr/bin is where it lives", "/usr/bin", "/ what is this", "see /compact"]) {
+        const { onSend } = typeAndSubmit(text);
+        expect(onSend, text).toHaveBeenCalledWith(text);
+        cleanup();
+      }
+    });
   });
 });
