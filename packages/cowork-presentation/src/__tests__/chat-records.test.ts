@@ -175,6 +175,57 @@ describe("approval", () => {
   });
 });
 
+describe("approval of an input a before-tool hook changed (ADR 0024 D7)", () => {
+  const original = { path: "a.txt" };
+  const changed = { path: "b.txt" };
+  const started = [
+    ev("tool-call-started", { call_id: "c0", tool_name: "write_file", input: { path: "other.txt" } }),
+    ev("tool-call-started", { call_id: "c1", tool_name: "write_file", input: original }),
+  ];
+  const asked = (extra: Record<string, unknown>) =>
+    run([
+      ...started,
+      ev("approval-requested", {
+        request_id: "r1",
+        call_id: "c1",
+        tool_name: "write_file",
+        input_summary: "path='b.txt'",
+        ...extra,
+      }),
+    ]);
+
+  it("asks about the changed input and shows it on that call's row", () => {
+    const state = asked({ effective_input: changed });
+
+    expect(state.pendingApproval?.inputSummary).toEqual(changed);
+    expect(state.entries[1]).toMatchObject({ callId: "c1", input: changed });
+  });
+
+  it("leaves the row of another call as it was", () => {
+    const before = run(started);
+    const state = asked({ effective_input: changed });
+
+    expect(state.entries[0]).toEqual(before.entries[0]);
+  });
+
+  it("counts an empty object as the changed input", () => {
+    const state = asked({ effective_input: {} });
+
+    expect(state.pendingApproval?.inputSummary).toEqual({});
+    expect(state.entries[1]).toMatchObject({ input: {} });
+  });
+
+  it.each([
+    ["null", { effective_input: null }],
+    ["absent", {}],
+  ])("keeps the started input when the field is %s", (_label, extra) => {
+    const state = asked(extra);
+
+    expect(state.pendingApproval?.inputSummary).toEqual(original);
+    expect(state.entries).toEqual(run(started).entries);
+  });
+});
+
 describe("question", () => {
   const asked = [
     ev("tool-call-started", { call_id: "c1", tool_name: "ask_user", input: {} }),

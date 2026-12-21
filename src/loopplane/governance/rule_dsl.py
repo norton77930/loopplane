@@ -10,11 +10,11 @@ syntax, e.g. ``mcp:*``), an optional ``match`` (a map of input-field name → pa
 :func:`rule_dsl_policy` returns a decide-stage decider that selects the rules whose
 ``tool`` matcher **and** every ``match`` pattern match the call, combines them with a
 SAFE precedence (**deny > ask > allow** — reusing the deny-wins semantics of
-``resolve_rules``), falls back to ``default``, and returns the **existing**
+``resolve_rules``), falls back to ``default``, and returns the matching
 ``PolicyVerdict``: ``allow`` → :class:`PolicyAllow`; ``deny`` → :class:`PolicyDeny`;
-``ask`` → it **reuses the existing approval round-trip** (the same
-``InteractionBroker.request_approval`` the Human Approval boundary uses) and maps the
-human's resolution to allow / deny — no new verdict type, no new approval mechanism.
+``ask`` → :class:`PolicyAsk`. The policy never asks a person itself: the Tool Gateway
+does, through the same approval round-trip the Human Approval boundary uses (ADR 0024
+D2). A session-scoped answer to a rule's ``ask`` is not remembered.
 
 Regexes and path-globs are **compiled eagerly at construction**, so a malformed pattern
 is a clear config error there (fail-closed), never a silently-allowed call at decide
@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from loopplane.approval import PolicyAsk
 from loopplane.governance.base import allow, deny
 
 if TYPE_CHECKING:
@@ -44,8 +45,6 @@ RuleDecision = Literal["allow", "deny", "ask"]
 # Field names treated as paths (their `match` value is a path-glob, not a regex). `path`
 # is the input field every baseline file tool uses (write_file / read_file / edit_file).
 _PATH_FIELDS: frozenset[str] = frozenset({"path", "file"})
-
-_SUMMARY_LIMIT = 200
 
 
 def _is_path_field(field: str) -> bool:
@@ -128,17 +127,13 @@ def _combine(matched: Sequence[_CompiledRule], default: RuleDecision) -> RuleDec
     return "allow"
 
 
-def _summarize_input(call: ToolCallRequest) -> str:
-    summary = ", ".join(f"{key}={value!r}" for key, value in call.input.items())
-    return summary[:_SUMMARY_LIMIT]
-
-
 def rule_dsl_policy(rules: PermissionRuleSet) -> PolicyDecider:
     """Decide a call by the declarative ``rules``: select the rules whose ``tool``
     matcher and every ``match`` pattern match, combine deny > ask > allow, fall back to
-    ``rules.default``; ``allow`` → allow, ``deny`` → deny, ``ask`` → reuse the existing
-    approval round-trip (FR-002, FR-003). ``match`` patterns are compiled here, so an
-    invalid pattern raises a clear config error at construction (FR-005)."""
+    ``rules.default``; ``allow`` → allow, ``deny`` → deny, ``ask`` → an ask verdict the
+    Tool Gateway puts to the reviewer (FR-002, FR-003; ADR 0024 D2). ``match``
+    patterns are compiled here, so an invalid pattern raises a clear config error at
+    construction (FR-005)."""
 
     compiled = [_CompiledRule(rule) for rule in rules.rules]
     default = rules.default
@@ -155,24 +150,9 @@ def rule_dsl_policy(rules: PermissionRuleSet) -> PolicyDecider:
             return allow()
         if decision == "deny":
             return deny(f"tool {call.tool_name!r} denied by permission rule")
-        return await _escalate(call, context)
+        return PolicyAsk(
+            reason=f"no reviewer available to approve {call.tool_name!r}",
+            denied_reason=f"{call.tool_name!r} denied by reviewer",
+        )
 
     return decider
-
-
-async def _escalate(call: ToolCallRequest, context: RunContext) -> PolicyVerdict:
-    """Reuse the existing approval round-trip for an ``ask`` decision (the same path
-    the Human Approval boundary uses): request a human decision and map it to allow /
-    deny; no reviewer attached → deny (never a hang, never a silent allow)."""
-
-    broker = context.interactions
-    if broker is None or not broker.reviewer_attached:
-        return deny(f"no reviewer available to approve {call.tool_name!r}")
-    resolution = await broker.request_approval(
-        call_id=call.call_id,
-        tool_name=call.tool_name,
-        input_summary=_summarize_input(call),
-    )
-    if resolution.decision == "allow":
-        return allow()
-    return deny(resolution.reason or f"{call.tool_name!r} denied by reviewer")

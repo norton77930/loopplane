@@ -194,3 +194,19 @@ async def test_an_undo_that_cannot_write_names_a_fixed_reason(tmp_path: Path) ->
     assert out.message == "cannot undo sub/f.txt: a file already exists there"
     assert "wsroot-k7q" not in out.message
     assert tmp_path.name not in out.message
+
+
+async def test_the_precheck_keeps_the_snapshot(tmp_path: Path) -> None:
+    """ADR 0024 D5: it checks the path scope and undoes nothing."""
+    adapter = InternalToolAdapter(max_file_snapshots=5)
+    ctx = _ctx(tmp_path)
+    await _invoke(adapter, "write_file", {"path": "f.txt", "content": "v1"}, ctx)
+    await _overwrite(adapter, ctx, "f.txt", "v2")
+
+    assert await adapter.precheck("undo_file", {"path": "f.txt"}, ctx) is None
+    refused = await adapter.precheck("undo_file", {"path": "../f.txt"}, ctx)
+
+    assert isinstance(refused, ErrorOutput)
+    assert (tmp_path / "f.txt").read_text() == "v2"
+    await _invoke(adapter, "undo_file", {"path": "f.txt"}, ctx)
+    assert (tmp_path / "f.txt").read_text() == "v1"

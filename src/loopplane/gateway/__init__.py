@@ -12,7 +12,12 @@ from loopplane.gateway.gateway import (
     allow_all,
 )
 from loopplane.gateway.sizing import measure_outputs, reduce_outputs
-from loopplane.gateway.spi import AdapterOutput, ErrorOutput, ToolAdapter
+from loopplane.gateway.spi import (
+    AdapterOutput,
+    ErrorOutput,
+    ToolAdapter,
+    ToolPrecheck,
+)
 from loopplane.gateway.validation import validate_input
 
 __all__ = [
@@ -25,6 +30,7 @@ __all__ = [
     "ToolAdapter",
     "ToolGateway",
     "ToolHandler",
+    "ToolPrecheck",
     "allow_all",
     "measure_outputs",
     "reduce_outputs",

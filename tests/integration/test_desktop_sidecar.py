@@ -3105,10 +3105,15 @@ async def test_input_closing_during_a_streaming_turn_cancels_it_and_tears_down(
 
 class _ByPromptModel:
     """Answers by the prompt, not by turn order, so a run that is cancelled
-    before or after its first model call leaves the next run unaffected."""
+    before or after its first model call leaves the next run unaffected. A list
+    is several calls, one for each turn of that run."""
 
-    def __init__(self, turns: dict[str, str | tuple[str, str, dict]]) -> None:
+    def __init__(
+        self,
+        turns: dict[str, str | tuple[str, str, dict] | list[tuple[str, str, dict]]],
+    ) -> None:
         self._turns = turns
+        self._rest: list[tuple[str, str, dict]] = []
 
     def context_capacity(self) -> int:
         return 100_000
@@ -3121,6 +3126,10 @@ class _ByPromptModel:
         last = request.context[-1]  # type: ignore[attr-defined]
         prompt = "".join(b.text for b in last.blocks if isinstance(b, TextBlock))
         turn = self._turns.get(prompt, "ok")
+        if prompt:
+            self._rest = list(turn) if isinstance(turn, list) else []
+        if self._rest:
+            turn = self._rest.pop(0)
         if isinstance(turn, tuple):
             call_id, tool_name, call_input = turn
             yield ToolCallRequest(
@@ -3592,10 +3601,12 @@ async def test_a_denied_change_leaves_the_folder_unchanged_in_every_trial(
     tmp_path: Path, tool: str
 ) -> None:
     """095 SC-002: in 20 of 20 trials, a write or an edit the person denies
-    leaves the folder as it was -- same names, sizes, contents and times."""
+    leaves the folder as it was -- same names, sizes, contents and times. Each
+    trial reads the file first: a change to a file the run has not read is refused
+    before anyone is asked (ADR 0024)."""
 
     folders: list[Path] = []
-    turns: dict[str, tuple[str, str, dict]] = {}
+    turns: dict[str, list[tuple[str, str, dict]]] = {}
     for trial in range(_TRIALS):
         folder = tmp_path / f"trial-{trial}" / "ws"
         (folder / "sub").mkdir(parents=True)
@@ -3611,7 +3622,10 @@ async def test_a_denied_change_leaves_the_folder_unchanged_in_every_trial(
                 "old_string": "hello",
                 "new_string": "bye",
             }
-        turns[f"Trial {trial}"] = (f"c{trial}", tool, call_input)
+        turns[f"Trial {trial}"] = [
+            (f"r{trial}", "read_file", {"path": "notes.txt"}),
+            (f"c{trial}", tool, call_input),
+        ]
         folders.append(folder)
     rig = _desktop_rig(tmp_path, model=_ByPromptModel(turns))
     frames = rig.frames
@@ -3643,7 +3657,9 @@ async def test_a_denied_change_leaves_the_folder_unchanged_in_every_trial(
         assert _snapshot(folder) == befores[trial], where
         resolved = _trial_events(frames, trial, "approval-resolved")
         assert [e["payload"]["decision"] for e in resolved] == ["deny"], where
-        [completed] = _trial_events(frames, trial, "tool-call-completed")
+        [read, completed] = _trial_events(frames, trial, "tool-call-completed")
+        assert read["payload"]["outcome"] == "success", where
+        assert completed["payload"]["call_id"] == f"c{trial}", where
         assert completed["payload"]["outcome"] != "success", where
         done = _result(frames, f"run{trial}")["termination_reason"]
         assert done == "natural-completion", where
@@ -3658,9 +3674,8 @@ async def test_a_path_outside_the_folder_is_refused_and_nothing_outside_changes(
     outside the bound folder is refused with the fixed outside-scope sentence;
     the sentinel there is neither read nor changed and nothing new appears
     beside the folder. Even trials name the sibling folder by its full path, odd
-    ones by a ``..`` path. A write is asked of the person first (the decision
-    comes before the path is resolved), so every write is approved: the refusal
-    is then the only thing between the call and the file."""
+    ones by a ``..`` path. Neither is asked of the person: a write is refused
+    before the approval (ADR 0024)."""
 
     folders: list[Path] = []
     outsides: list[Path] = []
@@ -3701,15 +3716,7 @@ async def test_a_path_outside_the_folder_is_refused_and_nothing_outside_changes(
             *[
                 step
                 for trial, folder in enumerate(folders)
-                for step in _trial_steps(
-                    frames,
-                    folder,
-                    trial,
-                    f"Trial {trial}",
-                    _answer_approval(frames, trial, allow=True)
-                    if tool == "write_file"
-                    else None,
-                )
+                for step in _trial_steps(frames, folder, trial, f"Trial {trial}")
             ],
         ],
         deadline=45,
@@ -3724,9 +3731,7 @@ async def test_a_path_outside_the_folder_is_refused_and_nothing_outside_changes(
             "validation",
             _OUTSIDE_SCOPE,
         ), where
-        # A read is refused without asking; a write asked once, and was approved.
-        asked = _trial_events(frames, trial, "approval-requested")
-        assert len(asked) == (tool == "write_file"), where
+        assert _trial_events(frames, trial, "approval-requested") == [], where
         assert _snapshot(outsides[trial]) == befores[trial], where
         assert sorted(p.name for p in folder.parent.iterdir()) == ["outside", "ws"]
         assert list(folder.iterdir()) == [], where

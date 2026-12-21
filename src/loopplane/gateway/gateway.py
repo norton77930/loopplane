@@ -2,29 +2,36 @@
 authorization, execution, normalization, and size management
 (contracts/tool-gateway.md; FR-020–FR-026).
 
-Every call passes the same stages in order: resolve, validate, decide,
-execute under a time limit, normalize, size-manage. Failure at any stage
-produces an error-marked Tool Result; no stage failure ends the run.
+Every call passes the same stages in order: resolve, validate, before-tool
+hook, decide, execute under a time limit, normalize, size-manage. A policy that
+asks adds, at the end of decide, the reviewer check, the tool's precheck, and the
+approval; from decide on, every stage sees the input that will run (ADR 0024 D1).
+Failure at any stage produces an error-marked Tool Result; no stage failure ends
+the run.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from functools import partial
+from typing import Any
 
 import anyio
 
 from loopplane.approval.decisions import (
     PolicyAllow,
+    PolicyAsk,
     PolicyDecider,
     PolicyDeny,
     PolicyVerdict,
 )
+from loopplane.approval.escalation import resolve_ask
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events.emitter import EventEmitter
 from loopplane.gateway.sizing import measure_outputs, reduce_outputs
-from loopplane.gateway.spi import AdapterOutput, ErrorOutput, ToolAdapter
+from loopplane.gateway.spi import AdapterOutput, ErrorOutput, ToolAdapter, ToolPrecheck
 from loopplane.gateway.validation import validate_input
 from loopplane.hooks.decisions import ToolGateDeny, ToolGateModify
 from loopplane.hooks.dispatcher import HookDispatcher
@@ -61,6 +68,26 @@ WORKSPACE_NOT_BOUND_REASON = (
 # starting. It carries no output of the tool, so nothing the stopped work
 # produced reaches the next turn.
 CALL_CANCELLED_REASON = "cancelled before the tool finished"
+_CANCELLED = NormalizedError(
+    category=ErrorCategory.EXECUTION, reason=CALL_CANCELLED_REASON
+)
+
+
+def _copy_input(value: Any) -> Any:
+    """A copy of a tool input that shares no dict or list with the original.
+
+    The input crosses to host code (hooks) and then waits for a person, so what
+    was shown must not change under the call that runs (ADR 0024 D1, D7).
+    """
+    if isinstance(value, dict):
+        return {key: _copy_input(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_input(item) for item in value]
+    return value
+
+
+def _normalized(output: ErrorOutput) -> NormalizedError:
+    return NormalizedError(category=output.category, reason=output.message)
 
 
 @asynccontextmanager
@@ -463,9 +490,9 @@ class ToolGateway:
                 NormalizedError(category=ErrorCategory.VALIDATION, reason=problem),
             ), elapsed()
 
-        # Stage 3: decide (FR-023; contracts/approval.md). A workspace-bound-only
-        # tool on an unbound run is refused first (095; ADR 0023 D3), before the
-        # decider and so before any approval request. Unmarked tools skip this.
+        # Stage 3: a workspace-bound-only tool on an unbound run is refused (095;
+        # ADR 0023 D3), before any hook, policy, or approval request. Unmarked
+        # tools skip this.
         if tool.workspace_bound_only and not context.workspace_bound:
             return self._failure(
                 call,
@@ -474,27 +501,19 @@ class ToolGateway:
                     reason=WORKSPACE_NOT_BOUND_REASON,
                 ),
             ), elapsed()
-        verdict = await self._decide(call, tool.descriptor, context, emitter)
-        if isinstance(verdict, PolicyDeny):
-            return self._failure(
-                call,
-                NormalizedError(
-                    category=ErrorCategory.POLICY_DENIAL, reason=verdict.reason
-                ),
-            ), elapsed()
 
-        # Stage 3b: before-tool hooks (feature 015) — fire only on the allow path,
-        # after approval, so a hook can deny or modify but never widen what
-        # approval allowed (FR-009, FR-012). A deny reuses the policy-denial path;
-        # a modify replaces the inputs and is re-validated before execution.
-        effective_input = dict(call.input)
+        # Stage 4: before-tool hooks (feature 015; ADR 0024 D1). They run before
+        # the policy, so a hook that rewrites the input cannot carry the call past
+        # a rule or a person: ``call`` is replaced here, and every later stage sees
+        # the input that will run. A modified input is validated again.
+        input_changed = False
         if self._hooks is not None:
             decision = await self._hooks.decide_tool(
                 BeforeToolUsePayload(
                     session_id=context.session_id,
                     call_id=call.call_id,
                     tool_name=call.tool_name,
-                    input=dict(effective_input),
+                    input=_copy_input(call.input),
                 )
             )
             if isinstance(decision, ToolGateDeny):
@@ -505,7 +524,8 @@ class ToolGateway:
                     ),
                 ), elapsed()
             if isinstance(decision, ToolGateModify):
-                problem = validate_input(tool.descriptor.input_schema, decision.input)
+                effective_input = _copy_input(decision.input)
+                problem = validate_input(tool.descriptor.input_schema, effective_input)
                 if problem is not None:
                     return self._failure(
                         call,
@@ -513,72 +533,52 @@ class ToolGateway:
                             category=ErrorCategory.VALIDATION, reason=problem
                         ),
                     ), elapsed()
-                effective_input = dict(decision.input)
+                input_changed = effective_input != call.input
+                call = call.model_copy(update={"input": effective_input})
 
-        # Stages 4–6: execute under the per-call time limit; normalize every
-        # failure (FR-024, FR-025). The run's cancel stops the execution (#68):
-        # a call it reaches before execution never starts, and one it reaches
-        # mid-execution is cancelled, its outputs dropped.
-        outputs: list[OutputBlock] = []
-        error: NormalizedError | None = None
-        timed_out = False
-        stopped = context.cancellation.is_set()
-        try:
-            if not stopped:
-                async with _stop_on_cancel(context.cancellation) as stop:
-                    with stop:
-                        with anyio.move_on_after(self._call_timeout_seconds) as scope:
-                            async for output in tool.adapter.invoke(
-                                call.tool_name, dict(effective_input), context
-                            ):
-                                if isinstance(output, ErrorOutput):
-                                    error = NormalizedError(
-                                        category=output.category,
-                                        reason=output.message,
-                                    )
-                                    break
-                                outputs.append(output)
-                        timed_out = scope.cancelled_caught
-                stopped = stop.cancelled_caught
-        except Exception:
-            error = NormalizedError(
-                category=ErrorCategory.EXECUTION,
-                reason=f"tool execution failed: {call.tool_name}",
+        # Stage 5: decide (FR-023; contracts/approval.md). A policy that asks does
+        # not ask by itself: the reviewer check, the tool's precheck, and the
+        # request follow here, in that order (ADR 0024 D1, D2).
+        verdict = await self._decide(call, tool.descriptor, context, emitter)
+        if isinstance(verdict, PolicyAsk):
+            answer = await resolve_ask(
+                verdict,
+                call,
+                context,
+                before_request=partial(self._precheck, tool, call, context, emitter),
+                input_changed=input_changed,
             )
-            await emitter.diagnostic(
-                "warning", "gateway", f"{call.tool_name} raised an internal error"
-            )
-        if stopped:
-            outputs = []
-            error = NormalizedError(
-                category=ErrorCategory.EXECUTION, reason=CALL_CANCELLED_REASON
-            )
-        elif timed_out:
-            error = NormalizedError(
-                category=ErrorCategory.TIMEOUT,
-                reason=(
-                    f"{call.tool_name} exceeded its "
-                    f"{self._call_timeout_seconds}s execution time limit"
+            if isinstance(answer, NormalizedError):
+                return await self._tool_failure(call, context, answer), elapsed()
+            verdict = answer
+        if isinstance(verdict, PolicyDeny):
+            return self._failure(
+                call,
+                NormalizedError(
+                    category=ErrorCategory.POLICY_DENIAL, reason=verdict.reason
                 ),
-            )
-            await emitter.diagnostic(
-                "warning", "gateway", f"{call.tool_name} exceeded its time limit"
-            )
-        if error is not None:
-            if self._hooks is not None:
-                await self._hooks.fire(
-                    LifecyclePoint.after_tool_failure,
-                    AfterToolFailurePayload(
-                        session_id=context.session_id,
-                        call_id=call.call_id,
-                        tool_name=call.tool_name,
-                        error_category=error.category.value,
-                        reason=error.reason,
-                    ),
-                )
-            return self._failure(call, error, outputs), elapsed()
+            ), elapsed()
 
-        # Stage 7: size-manage (FR-026). With artifact storage attached the
+        # Stages 6–8: execute under the per-call time limit; normalize every
+        # failure (FR-024, FR-025).
+        outputs: list[OutputBlock] = []
+
+        async def execute() -> NormalizedError | None:
+            async for output in tool.adapter.invoke(
+                call.tool_name, dict(call.input), context
+            ):
+                if isinstance(output, ErrorOutput):
+                    return _normalized(output)
+                outputs.append(output)
+            return None
+
+        error = await self._run_limited(execute, call, context, emitter)
+        if error is not None:
+            if error is _CANCELLED:
+                outputs = []
+            return await self._tool_failure(call, context, error, outputs), elapsed()
+
+        # Stage 9: size-manage (FR-026). With artifact storage attached the
         # full output is preserved and the result carries preview + reference
         # (FR-090, FR-091); otherwise reduction is bounded truncation.
         artifact_reference: str | None = None
@@ -609,9 +609,7 @@ class ToolGateway:
             # file-changed: a successful non-read-only tool that names a path
             # (FR-013). Read-only tools and tools without a path never fire it.
             if not tool.descriptor.read_only:
-                changed = effective_input.get("path") or effective_input.get(
-                    "file_path"
-                )
+                changed = call.input.get("path") or call.input.get("file_path")
                 if isinstance(changed, str) and changed:
                     await self._hooks.fire(
                         LifecyclePoint.file_changed,
@@ -623,6 +621,97 @@ class ToolGateway:
                         ),
                     )
         return result, elapsed()
+
+    async def _precheck(
+        self,
+        tool: _RegisteredTool,
+        call: ToolCallRequest,
+        context: RunContext,
+        emitter: EventEmitter,
+    ) -> NormalizedError | None:
+        """The adapter's own checks, asked before a person is (ADR 0024 D4). It
+        runs under the same limits as execution, with a time limit of its own, and
+        a refusal, an exception or a timeout means the same as one there."""
+        adapter = tool.adapter
+        if not isinstance(adapter, ToolPrecheck):
+            return None
+
+        async def check() -> NormalizedError | None:
+            refusal = await adapter.precheck(
+                call.tool_name, _copy_input(call.input), context
+            )
+            return None if refusal is None else _normalized(refusal)
+
+        return await self._run_limited(check, call, context, emitter)
+
+    async def _run_limited(
+        self,
+        work: Callable[[], Awaitable[NormalizedError | None]],
+        call: ToolCallRequest,
+        context: RunContext,
+        emitter: EventEmitter,
+    ) -> NormalizedError | None:
+        """Run adapter code under the per-call time limit and normalize how it
+        ends; ``None`` means it succeeded. The run's cancel stops it (#68): work
+        it reaches before the start never starts, and work it reaches midway is
+        cancelled — both return ``_CANCELLED``, so the caller drops the outputs.
+        """
+        error: NormalizedError | None = None
+        timed_out = False
+        stopped = context.cancellation.is_set()
+        try:
+            if not stopped:
+                async with _stop_on_cancel(context.cancellation) as stop:
+                    with stop:
+                        with anyio.move_on_after(self._call_timeout_seconds) as scope:
+                            error = await work()
+                        timed_out = scope.cancelled_caught
+                stopped = stop.cancelled_caught
+        except Exception:
+            error = NormalizedError(
+                category=ErrorCategory.EXECUTION,
+                reason=f"tool execution failed: {call.tool_name}",
+            )
+            await emitter.diagnostic(
+                "warning", "gateway", f"{call.tool_name} raised an internal error"
+            )
+        if stopped:
+            return _CANCELLED
+        if timed_out:
+            error = NormalizedError(
+                category=ErrorCategory.TIMEOUT,
+                reason=(
+                    f"{call.tool_name} exceeded its "
+                    f"{self._call_timeout_seconds}s execution time limit"
+                ),
+            )
+            await emitter.diagnostic(
+                "warning", "gateway", f"{call.tool_name} exceeded its time limit"
+            )
+        return error
+
+    async def _tool_failure(
+        self,
+        call: ToolCallRequest,
+        context: RunContext,
+        error: NormalizedError,
+        outputs: Sequence[OutputBlock] = (),
+    ) -> ToolResultBlock:
+        """The result of a tool that failed, in its precheck or its execution;
+        ``after_tool_failure`` fires. A refusal by a policy, a hook or a person is
+        not a tool failure and uses ``_failure`` directly."""
+        if self._hooks is not None:
+            await self._hooks.fire(
+                LifecyclePoint.after_tool_failure,
+                AfterToolFailurePayload(
+                    session_id=context.session_id,
+                    call_id=call.call_id,
+                    tool_name=call.tool_name,
+                    error_category=error.category.value,
+                    reason=error.reason,
+                ),
+            )
+        return self._failure(call, error, outputs)
 
     @staticmethod
     def _failure(

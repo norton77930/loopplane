@@ -1,5 +1,6 @@
-"""The adapter SPI: a tool source provides exactly three capabilities —
-describe, invoke, shutdown (contracts/tool-gateway.md).
+"""The adapter SPI: a tool source provides three capabilities — describe,
+invoke, shutdown (contracts/tool-gateway.md) — and may offer a fourth, a precheck,
+through the separate :class:`ToolPrecheck` protocol (ADR 0024 D4).
 
 Adapters never see policy, timeouts, size management, or event emission;
 those belong to the Gateway.
@@ -42,3 +43,20 @@ class ToolAdapter(Protocol):
     ) -> AsyncIterator[AdapterOutput]: ...
 
     async def shutdown(self) -> None: ...
+
+
+@runtime_checkable
+class ToolPrecheck(Protocol):
+    """Optional, beside :class:`ToolAdapter`: say whether a call would be refused.
+
+    The Tool Gateway calls it, and only the gateway does, when a policy asks for
+    an approval and a reviewer is attached: a returned ``ErrorOutput`` refuses the
+    call like the same output of ``invoke``, and nobody is asked. ``None`` means no
+    objection. It changes nothing and asks nothing. It saves a question whose
+    answer could not matter; it is not a safety control, so ``invoke`` keeps every
+    check (D6).
+    """
+
+    async def precheck(
+        self, name: str, call_input: dict[str, object], context: RunContext
+    ) -> ErrorOutput | None: ...

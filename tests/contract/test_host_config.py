@@ -543,7 +543,8 @@ async def test_empty_deny_permission_rules_deny_an_unmatched_call() -> None:
 async def test_empty_ask_permission_rules_ask_an_unmatched_call() -> None:
     import anyio
 
-    from loopplane.approval import InteractionBroker, PolicyAllow
+    from loopplane.approval import InteractionBroker, PolicyAllow, PolicyAsk
+    from loopplane.approval.escalation import resolve_ask
     from loopplane.context import RunContext
     from loopplane.events import EventSequencer, RuntimeEvent
     from loopplane.events.emitter import EventEmitter
@@ -577,8 +578,16 @@ async def test_empty_ask_permission_rules_ask_an_unmatched_call() -> None:
     )
     result: list[object] = []
 
+    async def no_objection() -> None:
+        return None
+
     async def run() -> None:
-        result.append(await decider(request, _descriptor("run_command"), context, None))
+        # The decider answers "ask"; the Tool Gateway makes the round-trip (ADR 0024).
+        verdict = await decider(request, _descriptor("run_command"), context, None)
+        assert isinstance(verdict, PolicyAsk)
+        result.append(
+            await resolve_ask(verdict, request, context, before_request=no_objection)
+        )
 
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(run)

@@ -11,7 +11,7 @@ components only through their declared interfaces and re-implements none of them
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -33,6 +33,7 @@ from loopplane.gateway import (
     PolicyDecider,
     ToolAdapter,
     ToolGateway,
+    ToolPrecheck,
 )
 from loopplane.governance import (
     PermissionRuleSet,
@@ -431,12 +432,12 @@ def _build_decider(
     (installing it never changes a non-plan-mode run's verdicts). The permission-rule
     DSL (spec 039) adds one more decider when the effective rule set is not an empty
     allow-all — a non-empty set, or an empty set whose default is ``deny`` or ``ask``.
-    It allows/denies/asks each call by those rules (deny-wins, and ``ask`` reuses the
-    existing approval round-trip). An unset set and an empty allow set do not. Set
-    ``workspace_tools`` (095) adds the fixed workspace rules the same way. The
-    ``None`` fast-path is preserved only when there is no approval/skills *and* egress
-    is enabled *and* plan mode is off *and* no such permission rules, so an existing
-    non-network run's allow-all posture is unchanged.
+    It allows/denies/asks each call by those rules (deny-wins, and the gateway puts an
+    ``ask`` to the reviewer once no decider has denied; ADR 0024). An unset set and an
+    empty allow set do not. Set ``workspace_tools`` (095) adds the fixed workspace rules
+    the same way. The ``None`` fast-path is preserved only when there is no
+    approval/skills *and* egress is enabled *and* plan mode is off *and* no such
+    permission rules, so an existing non-network run's allow-all posture is unchanged.
     """
 
     # 066: a named permission_mode resolves to the effective rule set + plan-mode flag
@@ -493,7 +494,7 @@ def _build_decider(
         deciders.append(plan_mode_policy())
     if rules_needed:
         # The declarative permission rules (spec 039): allow/deny/ask each call by the
-        # host's rules; an `ask` reuses the per-run RunContext's approval round-trip.
+        # host's rules; the gateway puts an `ask` to the per-run RunContext's reviewer.
         # Regexes are compiled here, so a malformed rule fails the build (fail-closed).
         assert permission_rules is not None
         deciders.append(rule_dsl_policy(permission_rules))
@@ -504,8 +505,7 @@ def _build_decider(
         deciders.append(per_run_permission_mode_policy(browser_modes))
     if workspace_rules_needed:
         # 095 (ADR 0023 D5): the fixed workspace rules through the same 039 rule
-        # policy. Last, so any earlier deny wins before a person is asked. Its `ask`
-        # requests an approval without touching the session approval memory.
+        # policy. Its `ask` leaves the session approval memory alone.
         deciders.append(rule_dsl_policy(_WORKSPACE_TOOL_RULES))
 
     # Deny-wins composition (all_of) wrapped fail-closed (safe_failure); a single
@@ -593,8 +593,9 @@ class _AllowlistedAdapter:
     """A multi-tool adapter narrowed to the names in an allowlist.
 
     ``describe`` returns that intersection. ``invoke`` refuses any other name
-    before forwarding, so a non-allowlisted tool cannot run. The gateway is the
-    caller of this adapter.
+    before forwarding, so a non-allowlisted tool cannot run, and ``precheck``
+    passes the inner adapter's own one through behind the same allowlist (ADR 0024
+    D4). The gateway is the caller of this adapter.
     """
 
     def __init__(self, adapter: ToolAdapter, allowed: frozenset[str]) -> None:
@@ -606,6 +607,13 @@ class _AllowlistedAdapter:
             [str, dict[str, object], RunContext],
             AsyncIterator[AdapterOutput],
         ] = adapter.invoke
+        self._forward_precheck: (
+            Callable[
+                [str, dict[str, object], RunContext],
+                Awaitable[ErrorOutput | None],
+            ]
+            | None
+        ) = adapter.precheck if isinstance(adapter, ToolPrecheck) else None
 
     def describe(self) -> Sequence[ToolDescriptor]:
         return tuple(
@@ -621,8 +629,21 @@ class _AllowlistedAdapter:
             return self._refuse(name)
         return self._forward(name, call_input, context)
 
+    async def precheck(
+        self, name: str, call_input: dict[str, object], context: RunContext
+    ) -> ErrorOutput | None:
+        if name not in self._allowed:
+            return self._refusal(name)
+        if self._forward_precheck is None:
+            return None
+        return await self._forward_precheck(name, call_input, context)
+
     async def _refuse(self, name: str) -> AsyncIterator[AdapterOutput]:
-        yield ErrorOutput(
+        yield self._refusal(name)
+
+    @staticmethod
+    def _refusal(name: str) -> ErrorOutput:
+        return ErrorOutput(
             category=ErrorCategory.POLICY_DENIAL,
             message=f"tool {name!r} is outside the child allowlist",
         )

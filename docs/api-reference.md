@@ -78,7 +78,7 @@ stream every consumer reads).
 - `RunTerminatedPayload` — its payload.
 - `DiagnosticEvent` — a diagnostic event.
 - `DiagnosticPayload` — its payload.
-- `ApprovalRequestedEvent` — a human-approval-requested event.
+- `ApprovalRequestedEvent` — a human-approval-requested event. Its optional `effective_input` holds the whole input that will run when a `before_tool_use` hook changed it, and is null otherwise.
 - `ApprovalRequestedPayload` — its payload.
 - `ApprovalResolvedEvent` — a human-approval-resolved event.
 - `ApprovalResolvedPayload` — its payload.
@@ -126,6 +126,7 @@ tools and normalizes their output.
 
 - `ToolGateway` — the tool execution chokepoint.
 - `ToolAdapter` — the adapter SPI for a tool source.
+- `ToolPrecheck` — an optional protocol beside `ToolAdapter`: `async def precheck(name, call_input, context)` returns the `ErrorOutput` that `invoke` would give, or `None`. It changes nothing, and only the gateway calls it, before it asks a person.
 - `ToolHandler` — a resolved, callable tool handler.
 - `AdapterOutput` — normalized adapter output.
 - `ErrorOutput` — a normalized adapter error.
@@ -371,7 +372,7 @@ The artifact store and replacement budgeting.
 
 The human approval boundary and permission-rule resolution.
 
-- `HumanApproval` — the human approval boundary.
+- `HumanApproval` — the human approval policy. It returns `PolicyAsk` for a call that needs a person; the Tool Gateway does the asking (ADR 0024).
 - `InteractionBroker` — brokers human interaction requests.
 - `ApprovalResolution` — a resolved approval outcome.
 - `ResolutionSource` — where a resolution came from.
@@ -383,6 +384,7 @@ The human approval boundary and permission-rule resolution.
 - `PolicyVerdict` — a permission verdict.
 - `PolicyAllow` — an allow verdict.
 - `PolicyDeny` — a deny verdict.
+- `PolicyAsk` — a deny verdict that the Tool Gateway may turn into an allow by asking the attached reviewer. `reason` is given when no reviewer is attached, `denied_reason` when the reviewer gives none, and `remember=True` stores a session-scoped answer for the tool, which `HumanApproval` reads (default `False`). Outside the gateway, or in a combinator that knows only allow and deny, it is a deny.
 - `resolve_rules` — resolve permission rules to a verdict.
 
 ### `loopplane.observability`
@@ -635,11 +637,11 @@ Sandbox, policy, and cost governance.
 - `deny` — a deny decision.
 - `SimpleDecision` — a simple allow/deny decision.
 - `as_decider` — adapt a policy to a decider.
-- `all_of` — combine policies (all must allow).
+- `all_of` — combine policies: any deny wins, otherwise any ask, otherwise allow. Several asks become one request.
 - `network_policy` — gate tools that require network egress (opt-in).
 - `plan_mode_policy` — gate non-read-only tools during plan-mode investigation.
 - `per_run_permission_mode_policy` — apply one validated named permission mode to one run while preserving explicit deny and existing safety-policy precedence (unit 077).
-- `rule_dsl_policy` — enforce a host-suppliable declarative permission rule set (allow/deny/ask).
+- `rule_dsl_policy` — enforce a host-suppliable declarative permission rule set (allow/deny/ask). An `ask` is returned as `PolicyAsk`, which the Tool Gateway puts to the reviewer.
 - `PermissionRuleSet` — a host-suppliable permission rule set with a default decision.
 - `PermissionRuleSpec` — one declarative permission rule (tool matcher, optional input match, decision).
 - `permission_mode_ruleset` — build the preset rule set for a named permission mode (unit 066).

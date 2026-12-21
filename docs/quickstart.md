@@ -94,8 +94,8 @@ one `run-terminated` — followed by the four recorded history entries.
 | Piece | Role |
 |---|---|
 | `ModelBoundary` | The one model-facing seam: `stream_turn(request)` yields text/reasoning/tool-call increments and a turn end; `context_capacity()` answers the token budget. Implement it for your provider, or use `ScriptedModel` in tests. |
-| `ToolGateway` | The single chokepoint for every tool call: resolve, validate (undeclared parameters are always rejected), decide, execute under a time limit, normalize, size-manage. Register plain handlers or adapters. |
-| `HumanApproval` | Optional decide-stage policy: persistent allow/deny rules, session-scoped approval memory, reviewer escalation. Without it the gateway allows everything (test posture). |
+| `ToolGateway` | The single chokepoint for every tool call: resolve, validate (undeclared parameters are always rejected), decide, ask a person when a policy says so, execute under a time limit, normalize, size-manage. Register plain handlers or adapters. |
+| `HumanApproval` | Optional decide-stage policy: persistent allow/deny rules, session-scoped approval memory, and an ask verdict the gateway puts to the reviewer. Without it the gateway allows everything (test posture). |
 | `RuntimeController` | Session lifecycle: create, drive, attach, detach, resume, terminate, list. |
 | `Dispatcher` | Drives the round-trip over abstract channels for hosts: submit-input, cancel, approval decisions, question answers. |
 

@@ -92,8 +92,33 @@ Semantic Versioning.
   and every existing desktop request are unchanged, and there is no new
   dependency or default change.
 
+- `loopplane.approval.PolicyAsk`, a `PolicyDeny` subtype for a call that needs
+  a person; `loopplane.gateway.ToolPrecheck`, an optional protocol beside
+  `ToolAdapter` that lets a tool refuse a call before anyone is asked; and an
+  optional `effective_input` on the `approval-requested` event, set only when a
+  hook changed the input (ADR 0024). The event schema version is unchanged.
+
 ### Changed
 
+- **The approval comes last, on the input that will run** (ADR 0024), for every
+  host. The Tool Gateway now runs the `before_tool_use` hook, then the policy,
+  then the tool's precheck, then the approval. A built-in file write outside the
+  working scope, over a file changed since it was read, or in plan mode is
+  refused with its reason and no approval request, and two policies that both
+  ask make one request. A run with no hook and no asking policy is unchanged.
+  - **For hook authors:** `before_tool_use` now also fires for calls that the
+    policy, the precheck or the person then refuses; use `after_tool_use` for
+    calls that ran. The policy judges the input a hook wrote, so a rewrite can no
+    longer pass a rule that denies it, and it can turn a call the policy would
+    deny into one it allows. That input appears in the approval request
+    and in any event replay store, and a token in it can expire while the person
+    decides. Editing a nested value of the payload in place no longer changes the
+    call, unless a hook of the same call returns a modification.
+  - **For direct callers of the policies:** `HumanApproval` and `rule_dsl_policy`
+    return `PolicyAsk` instead of asking. Outside the Tool Gateway, or in a
+    combinator that knows only allow and deny, that is a deny, also with a
+    reviewer attached. `all_of` evaluates the policies after an ask, so a budget
+    or quota policy there may count a call the person then refuses.
 - **091–094** Web conversation presentation (`apps/web`,
   `packages/cowork-presentation`) — the empty conversation is a centred stage,
   a started one keeps the composer at the foot of a reading column, the

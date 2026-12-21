@@ -5,6 +5,7 @@
 from loopplane.approval.approval import HumanApproval, SkillConstraint
 from loopplane.approval.decisions import (
     PolicyAllow,
+    PolicyAsk,
     PolicyDecider,
     PolicyDeny,
     PolicyVerdict,
@@ -27,6 +28,7 @@ __all__ = [
     "InteractionBroker",
     "PermissionRule",
     "PolicyAllow",
+    "PolicyAsk",
     "PolicyDecider",
     "PolicyDeny",
     "PolicyVerdict",

@@ -24,6 +24,8 @@ type ApprovalPayload = {
   tool_name: string;
   call_id?: string;
   input_summary?: unknown;
+  /** The input that will run, sent only when a before-tool hook changed it (ADR 0024). */
+  effective_input?: Record<string, unknown> | null;
 };
 type QuestionPayload = { request_id: string; questions: Array<{ text: string; options: string[] }> };
 type TurnCompletedPayload = { usage: TokenUsage };
@@ -39,7 +41,10 @@ export type ConversationEntry =
       name: string;
       outcome?: "success" | "failure";
       artifactReference?: string;
-      /** What the call was given, as the started event carried it. */
+      /**
+       * What the call was given, as the started event carried it, or as a before-tool
+       * hook changed it when the call asked for approval.
+       */
       input?: Record<string, unknown>;
       /** The text the call returned, or the reason it failed when it returned none. */
       result?: string;
@@ -99,8 +104,9 @@ export interface ChatState {
     toolName: string;
     callId?: string;
     /**
-     * The tool input for the dialog to list: the whole input the call started with when
-     * the client has it, else the approval event's one-line summary (which the runtime cuts).
+     * The tool input for the dialog to list: the input a before-tool hook changed it to,
+     * else the whole input the call started with when the client has it, else the approval
+     * event's one-line summary (which the runtime cuts).
      */
     inputSummary?: unknown;
   };
@@ -286,11 +292,14 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
       const payload = event.payload as ApprovalPayload;
       const callId = payload.call_id ?? lastToolCall(state, (entry) => entry.name === payload.tool_name);
       // The runtime's one-line summary is cut at a fixed length, so a long input arrives
-      // short. The call's own started event carried the whole input: prefer it.
+      // short. The call's own started event carried the whole input: prefer it. That event
+      // comes before the before-tool hook, so an input the hook changed wins over it.
+      const changedInput = isInput(payload.effective_input) ? payload.effective_input : undefined;
       const startedInput = callId ? toolInputOf(state, callId) : undefined;
-      const summary = startedInput ?? payload.input_summary;
+      const summary = changedInput ?? startedInput ?? payload.input_summary;
       return {
         ...state,
+        ...(changedInput && callId ? { entries: withToolInput(state.entries, callId, changedInput) } : {}),
         pendingApproval: {
           requestId: payload.request_id,
           toolName: payload.tool_name,
@@ -429,6 +438,21 @@ function toolInputOf(state: ChatState, callId: string): Record<string, unknown> 
     }
   }
   return undefined;
+}
+
+function isInput(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** `entries` with the input of the latest tool row of this call replaced. */
+function withToolInput(entries: ConversationEntry[], callId: string, input: Record<string, unknown>): ConversationEntry[] {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry?.kind === "tool" && entry.callId === callId) {
+      return [...entries.slice(0, index), { ...entry, input }, ...entries.slice(index + 1)];
+    }
+  }
+  return entries;
 }
 
 function lastToolCall(
