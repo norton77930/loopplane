@@ -9,8 +9,8 @@ this page, they win.
 
 Two rules frame everything below:
 
-- **Every tool call goes through the Tool Gateway.** Resolve → validate → decide → execute
-  → normalize → size-manage. Nothing executes a tool outside it, so permission and
+- **Every tool call goes through the Tool Gateway.** Resolve → validate → hooks → decide →
+  ask a person if needed → execute → normalize → size-manage. Nothing executes a tool outside it, so permission and
   governance have exactly one place to live.
 - **Every capability here is additive and off unless you configure it.** An unset option
   leaves behavior byte-identical.
@@ -80,6 +80,11 @@ not a gateway tool. See [`../model-providers.md`](../model-providers.md).
 
 Permission enforcement lives at the gateway's **decide** stage, and it is
 **deny-wins**: if any decider says deny, the call is denied.
+
+The approval comes last, on the input that will run. When a decider answers "ask", the
+gateway first lets the tool check the call (`ToolPrecheck`), so a person is not asked about
+a write outside the working scope or over a file that changed. A call is asked about once,
+even when two deciders ask.
 
 ### Permission rule DSL (039)
 

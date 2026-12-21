@@ -108,8 +108,10 @@ folder is offered no tool, so the model does not attempt a call that can only fa
 folder bound or changed between two messages applies to the next message without a
 restart.
 
-- **Approval.** `write_file` and `edit_file` ask every time; one approval never covers a
-  later call, and the `session` scope of an answer remembers nothing for these tools.
+- **Approval.** `write_file` and `edit_file` ask every time, except for a call the tool
+  would refuse anyway (outside the folder, or a file unread or changed since it was read),
+  which is refused without asking; one approval never covers a later call,
+  and the `session` scope of an answer remembers nothing for these tools.
   Reading and searching do not ask. The dialog names the tool, the path relative to the
   folder and the change, bounds a long change and states how much is hidden, and opens
   with focus on Deny. The decision is enforced in the runtime, so a window that never

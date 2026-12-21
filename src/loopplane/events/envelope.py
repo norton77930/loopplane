@@ -118,6 +118,9 @@ class ApprovalRequestedPayload(_EventModel):
     call_id: str
     tool_name: str
     input_summary: str
+    # The input that will run, set only when a before-tool hook changed the one on
+    # tool-call-started (ADR 0024 D7); input_summary is built from the same input.
+    effective_input: dict[str, object] | None = None
 
 
 class ApprovalRequestedEvent(_Envelope):

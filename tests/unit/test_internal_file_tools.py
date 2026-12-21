@@ -1168,3 +1168,84 @@ async def test_glob_walk_with_no_match_stops_on_cancel(
 
     assert len(seen) < 20
     assert result.outcome == "failure"
+
+
+# --- the precheck gives the refusal invoke would give (ADR 0024 D4, D5) -------
+
+_NOTEBOOK = '{"cells": [{"cell_type": "code", "source": "a"}]}'
+
+
+@pytest.mark.parametrize(
+    ("tool", "call_input"),
+    [
+        ("write_file", {"path": "../x.txt", "content": "x"}),
+        ("write_file", {"path": "unread.txt", "content": "x"}),
+        ("write_file", {"path": "changed.txt", "content": "x"}),
+        ("edit_file", {"path": "../x.txt", "old_string": "a", "new_string": "b"}),
+        ("edit_file", {"path": "read.txt", "old_string": "a", "new_string": "a"}),
+        ("edit_file", {"path": "none.txt", "old_string": "a", "new_string": "b"}),
+        ("edit_file", {"path": "unread.txt", "old_string": "a", "new_string": "b"}),
+        ("edit_file", {"path": "changed.txt", "old_string": "a", "new_string": "b"}),
+        ("edit_file", {"path": "read.txt", "old_string": "z", "new_string": "b"}),
+        ("edit_file", {"path": "read.txt", "old_string": "a", "new_string": "b"}),
+        ("notebook_edit", {"path": "../n.ipynb", "mode": "delete", "index": 0}),
+        ("notebook_edit", {"path": "changed.txt", "mode": "delete", "index": 0}),
+        ("notebook_edit", {"path": "read.txt", "mode": "delete", "index": 0}),
+        ("notebook_edit", {"path": "n.ipynb", "mode": "delete", "index": 9}),
+        ("notebook_edit", {"path": "n.ipynb", "mode": "insert", "index": 0}),
+        ("read_file", {"path": "../x.txt"}),
+        ("search_files", {"path": "..", "pattern": "x"}),
+        ("glob_files", {"path": "..", "pattern": "*"}),
+        ("grep", {"path": "..", "pattern": "x"}),
+    ],
+)
+async def test_the_precheck_refuses_with_the_words_of_invoke(
+    tmp_path: Path, tool: str, call_input: dict[str, object]
+) -> None:
+    scope = tmp_path / "scope"
+    scope.mkdir()
+    for name in ("read.txt", "unread.txt", "changed.txt"):
+        (scope / name).write_text("a a", "utf-8")
+    (scope / "n.ipynb").write_text(_NOTEBOOK, "utf-8")
+    adapter = InternalToolAdapter()
+    context = _context(scope)
+    for name in ("read.txt", "changed.txt", "n.ipynb"):
+        await _invoke(adapter, "read_file", {"path": name}, context)
+    (scope / "changed.txt").write_text("someone else", "utf-8")
+    before = {path.name: path.read_bytes() for path in scope.iterdir()}
+
+    refused = await adapter.precheck(tool, call_input, context)
+
+    assert isinstance(refused, ErrorOutput)
+    assert await _invoke(adapter, tool, call_input, context) == [refused]
+    assert {path.name: path.read_bytes() for path in scope.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    ("tool", "call_input"),
+    [
+        ("write_file", {"path": "new/deep.txt", "content": "x"}),
+        ("write_file", {"path": "f.txt", "content": "x"}),
+        ("edit_file", {"path": "f.txt", "old_string": "a", "new_string": "b"}),
+        (
+            "notebook_edit",
+            {"path": "n.ipynb", "mode": "replace", "index": 0, "source": "b"},
+        ),
+        ("grep", {"pattern": "x"}),
+        ("run_command", {"command": "exit 1"}),
+    ],
+)
+async def test_a_precheck_that_passes_changes_nothing(
+    tmp_path: Path, tool: str, call_input: dict[str, object]
+) -> None:
+    (tmp_path / "f.txt").write_text("a", "utf-8")
+    (tmp_path / "n.ipynb").write_text(_NOTEBOOK, "utf-8")
+    adapter = InternalToolAdapter()
+    context = _context(tmp_path)
+    for name in ("f.txt", "n.ipynb"):
+        await _invoke(adapter, "read_file", {"path": name}, context)
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    assert await adapter.precheck(tool, call_input, context) is None
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before

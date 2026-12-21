@@ -151,7 +151,13 @@ class EventEmitter:
         )
 
     async def approval_requested(
-        self, *, request_id: str, call_id: str, tool_name: str, input_summary: str
+        self,
+        *,
+        request_id: str,
+        call_id: str,
+        tool_name: str,
+        input_summary: str,
+        effective_input: dict[str, object] | None = None,
     ) -> None:
         await self._sink(
             ApprovalRequestedEvent(
@@ -163,6 +169,7 @@ class EventEmitter:
                     call_id=call_id,
                     tool_name=tool_name,
                     input_summary=input_summary,
+                    effective_input=effective_input,
                 ),
             )
         )

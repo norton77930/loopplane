@@ -10,6 +10,7 @@ child's events never reach the parent's live bus; and the assembly gating.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import anyio
@@ -18,7 +19,7 @@ import pytest
 from loopplane.context import RunContext, SubagentFanout
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import ToolCallCompletedEvent
-from loopplane.gateway.spi import ErrorOutput
+from loopplane.gateway.spi import AdapterOutput, ErrorOutput
 from loopplane.host import LoopPlaneHost, RuntimeConfig
 from loopplane.host.assembly import (
     _make_child_host_builder,
@@ -298,7 +299,7 @@ async def test_allowed_tools_intersects_a_multi_tool_adapter(tmp_path: Path) -> 
         tool_adapters=(InternalToolAdapter(),),
         max_subagent_depth=1,
     )
-    from loopplane.gateway import ErrorOutput
+    from loopplane.gateway import ErrorOutput, ToolPrecheck
     from loopplane.host.assembly import _restrict_config
 
     child_config = _restrict_config(parent_config, ("read_file",))
@@ -331,6 +332,44 @@ async def test_allowed_tools_intersects_a_multi_tool_adapter(tmp_path: Path) -> 
     ]
     assert not (tmp_path / "secret.txt").exists()
     assert denied and all(isinstance(item, ErrorOutput) for item in denied)
+
+    # The precheck passes through behind the same allowlist (ADR 0024 D4).
+    assert isinstance(adapter, ToolPrecheck)
+    allowed = {"path": "note.txt"}
+    outside = {"path": "../note.txt"}
+    assert await adapter.precheck("read_file", allowed, context) is None
+    assert await adapter.precheck("read_file", outside, context) == (
+        await InternalToolAdapter().precheck("read_file", outside, context)
+    )
+    assert [
+        await adapter.precheck(
+            "write_file", {"path": "secret.txt", "content": "nope"}, context
+        )
+    ] == denied
+
+
+async def test_the_allowlist_accepts_an_adapter_without_a_precheck(
+    tmp_path: Path,
+) -> None:
+    from loopplane.host.assembly import _AllowlistedAdapter
+
+    class _Two:
+        def describe(self) -> list[ToolDescriptor]:
+            return [_noop_tool("alpha").descriptor, _noop_tool("beta").descriptor]
+
+        async def invoke(
+            self, name: str, call_input: dict[str, object], context: RunContext
+        ) -> AsyncIterator[AdapterOutput]:
+            yield TextBlock(text="ran")
+
+        async def shutdown(self) -> None:
+            return None
+
+    adapter = _AllowlistedAdapter(_Two(), frozenset({"alpha"}))
+    context = RunContext(session_id="s", working_scope=tmp_path)
+
+    assert await adapter.precheck("alpha", {}, context) is None
+    assert await adapter.precheck("beta", {}, context) is not None
 
 
 async def test_unrestricted_child_inherits_parent_tools(tmp_path: Path) -> None:

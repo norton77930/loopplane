@@ -22,7 +22,23 @@ class PolicyDeny:
     reason: str
 
 
-PolicyVerdict = PolicyAllow | PolicyDeny
+@dataclass(frozen=True)
+class PolicyAsk(PolicyDeny):
+    """A person must decide; the Tool Gateway asks (ADR 0024 D2, D3).
+
+    A policy returns this instead of requesting an approval itself. It is a
+    deny for any code that knows only allow and deny, so an ask nobody handles
+    refuses the call. ``reason`` is the sentence for a run with no reviewer,
+    ``denied_reason`` the one for a reviewer who says no without a reason of
+    their own. ``remember`` lets a session-scoped answer be kept for later calls
+    of the tool.
+    """
+
+    denied_reason: str = "denied by reviewer"
+    remember: bool = False
+
+
+PolicyVerdict = PolicyAllow | PolicyDeny | PolicyAsk
 
 PolicyDecider = Callable[
     [ToolCallRequest, ToolDescriptor, RunContext, EventEmitter],

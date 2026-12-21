@@ -11,7 +11,8 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePath, PureWindowsPath
 
 import anyio
@@ -534,6 +535,19 @@ def _walk_scope(
         yield visit(*stack.pop())
 
 
+@dataclass(frozen=True)
+class _PlannedWrite:
+    """A write that passed every check the tool makes; nothing is written yet."""
+
+    target: Path
+    # (session_id, resolved path): the key of the read record and the snapshots.
+    key: tuple[str, str]
+    # The bytes it replaces; None for a new file.
+    prior: bytes | None
+    encoded: bytes
+    summary: str
+
+
 class InternalToolAdapter:
     def __init__(
         self,
@@ -591,6 +605,35 @@ class InternalToolAdapter:
         async for output in handlers[name](call_input, context):
             yield output
 
+    async def precheck(
+        self, name: str, call_input: dict[str, object], context: RunContext
+    ) -> ErrorOutput | None:
+        """Whether ``invoke`` would refuse this call before doing anything (ADR 0024
+        D4, D5): every check of a tool that writes, and the path scope of the tools
+        that read or undo. Each is the function ``invoke`` itself calls, and none
+        changes anything. ``None`` means no objection, or no check for the tool.
+        """
+        checks: dict[
+            str,
+            Callable[
+                [dict[str, object], RunContext], Path | _PlannedWrite | ErrorOutput
+            ],
+        ] = {
+            "write_file": self._plan_write,
+            "edit_file": self._plan_edit,
+            "notebook_edit": self._plan_notebook_edit,
+            "read_file": self._check_scope,
+            "search_files": self._check_scope,
+            "glob_files": self._check_scope,
+            "grep": self._check_scope,
+            "undo_file": self._check_scope,
+        }
+        check = checks.get(name)
+        if check is None:
+            return None
+        outcome = check(call_input, context)
+        return outcome if isinstance(outcome, ErrorOutput) else None
+
     async def shutdown(self) -> None:
         self._reads.clear()
 
@@ -608,6 +651,16 @@ class InternalToolAdapter:
             raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
         return target
 
+    def _check_scope(
+        self, call_input: dict[str, object], context: RunContext
+    ) -> Path | ErrorOutput:
+        """The resolved ``path`` input (the working scope itself when the tool lets
+        it be left out), or the refusal when it lands outside the scope."""
+        try:
+            return self._resolve(context, str(call_input.get("path", ".")))
+        except _PathOutsideScopeError as exc:
+            return ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+
     def _snapshot(self, key: tuple[str, str], prior: bytes) -> None:
         """Record a file's prior bytes before a mutating overwrite (spec 054). A no-op
         when undo is disabled (cap 0), so the mutating tools stay byte-identical;
@@ -622,10 +675,9 @@ class InternalToolAdapter:
         self, call_input: dict[str, object], context: RunContext
     ) -> AsyncIterator[AdapterOutput]:
         raw = str(call_input["path"])
-        try:
-            target = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+        target = self._check_scope(call_input, context)
+        if isinstance(target, ErrorOutput):
+            yield target
             return
         try:
             data = target.read_bytes()
@@ -647,56 +699,66 @@ class InternalToolAdapter:
     async def _write_file(
         self, call_input: dict[str, object], context: RunContext
     ) -> AsyncIterator[AdapterOutput]:
+        plan = self._plan_write(call_input, context)
+        if isinstance(plan, ErrorOutput):
+            yield plan
+            return
+        try:
+            plan.target.parent.mkdir(parents=True, exist_ok=True)
+            # Bytes, not write_text: no newline translation on any platform.
+            plan.target.write_bytes(plan.encoded)
+        except OSError as exc:
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot write {call_input['path']}: {reason}")
+            return
+        if plan.prior is not None:
+            # Snapshot the overwritten file's prior bytes for undo (spec 054).
+            self._snapshot(plan.key, plan.prior)
+        self._reads[plan.key] = _digest(plan.encoded)
+        yield TextBlock(text=plan.summary)
+
+    def _plan_write(
+        self, call_input: dict[str, object], context: RunContext
+    ) -> _PlannedWrite | ErrorOutput:
+        """Every check ``write_file`` makes before it writes."""
         raw = str(call_input["path"])
         content = str(call_input["content"])
-        try:
-            target = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
-            return
+        target = self._check_scope(call_input, context)
+        if isinstance(target, ErrorOutput):
+            return target
         key = (context.session_id, str(target))
         prior_bytes: bytes | None = None
         if target.exists():
             # The stale-write guard (FR-034); new-file creation is exempt.
             recorded = self._reads.get(key)
             if recorded is None:
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message=(
                         f"stale write rejected: {raw} exists but was not "
                         f"read in this session"
                     ),
                 )
-                return
             try:
                 prior_bytes = target.read_bytes()
             except OSError as exc:
                 reason = _os_error_reason(exc, "the file could not be read")
-                yield ErrorOutput(message=f"cannot write {raw}: {reason}")
-                return
+                return ErrorOutput(message=f"cannot write {raw}: {reason}")
             if _digest(prior_bytes) != recorded:
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message=(
                         f"stale write rejected: {raw} changed since it was "
                         f"last read in this session"
                     ),
                 )
-                return
-        encoded = content.encode("utf-8")
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Bytes, not write_text: no newline translation on any platform.
-            target.write_bytes(encoded)
-        except OSError as exc:
-            reason = _os_error_reason(exc, "the file could not be written")
-            yield ErrorOutput(message=f"cannot write {raw}: {reason}")
-            return
-        if prior_bytes is not None:
-            # Snapshot the overwritten file's prior bytes for undo (spec 054).
-            self._snapshot(key, prior_bytes)
-        self._reads[key] = _digest(encoded)
-        yield TextBlock(text=f"wrote {len(content)} characters to {raw}")
+        return _PlannedWrite(
+            target=target,
+            key=key,
+            prior=prior_bytes,
+            encoded=content.encode("utf-8"),
+            summary=f"wrote {len(content)} characters to {raw}",
+        )
 
     async def _edit_file(
         self, call_input: dict[str, object], context: RunContext
@@ -705,91 +767,97 @@ class InternalToolAdapter:
         the same stale-write guard as `_write_file` (FR-002, FR-003): the file
         must have been read this session and be unchanged since.
         """
+        plan = self._plan_edit(call_input, context)
+        if isinstance(plan, ErrorOutput):
+            yield plan
+            return
+        try:
+            # Bytes, not write_text: no newline translation on any platform.
+            plan.target.write_bytes(plan.encoded)
+        except OSError as exc:
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot edit {call_input['path']}: {reason}")
+            return
+        assert plan.prior is not None
+        self._snapshot(plan.key, plan.prior)  # prior bytes, for undo (spec 054)
+        self._reads[plan.key] = _digest(plan.encoded)
+        yield TextBlock(text=plan.summary)
+
+    def _plan_edit(
+        self, call_input: dict[str, object], context: RunContext
+    ) -> _PlannedWrite | ErrorOutput:
+        """Every check ``edit_file`` makes before it writes."""
         raw = str(call_input["path"])
         old_string = str(call_input["old_string"])
         new_string = str(call_input["new_string"])
         if old_string == new_string:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=(
                     "old_string and new_string are identical; no change requested"
                 ),
             )
-            return
-        try:
-            target = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
-            return
+        target = self._check_scope(call_input, context)
+        if isinstance(target, ErrorOutput):
+            return target
         try:
             data = target.read_bytes()
         except OSError as exc:
             reason = _os_error_reason(exc, "the file could not be read")
-            yield ErrorOutput(message=f"cannot edit {raw}: {reason}")
-            return
+            return ErrorOutput(message=f"cannot edit {raw}: {reason}")
         key = (context.session_id, str(target))
         recorded = self._reads.get(key)
         if recorded is None:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=(
                     f"stale edit rejected: {raw} exists but was not read in "
                     f"this session"
                 ),
             )
-            return
         if _digest(data) != recorded:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=(
                     f"stale edit rejected: {raw} changed since it was last "
                     f"read in this session"
                 ),
             )
-            return
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             # Decoding with replacement and writing back would corrupt the file.
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=_NOT_TEXT)
-            return
+            return ErrorOutput(category=ErrorCategory.VALIDATION, message=_NOT_TEXT)
         occurrences = text.count(old_string)
         if occurrences == 0:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=f"old_string not found in {raw}",
             )
-            return
         if occurrences > 1:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=(
                     f"old_string is not unique in {raw} ({occurrences} "
                     f"occurrences); add surrounding context to disambiguate"
                 ),
             )
-            return
-        encoded = text.replace(old_string, new_string, 1).encode("utf-8")
-        try:
-            # Bytes, not write_text: no newline translation on any platform.
-            target.write_bytes(encoded)
-        except OSError as exc:
-            reason = _os_error_reason(exc, "the file could not be written")
-            yield ErrorOutput(message=f"cannot edit {raw}: {reason}")
-            return
-        self._snapshot(key, data)  # prior bytes, for undo (spec 054)
-        self._reads[key] = _digest(encoded)
-        yield TextBlock(text=f"edited {raw}: replaced 1 occurrence")
+        return _PlannedWrite(
+            target=target,
+            key=key,
+            prior=data,
+            encoded=text.replace(old_string, new_string, 1).encode("utf-8"),
+            summary=f"edited {raw}: replaced 1 occurrence",
+        )
 
     async def _search_files(
         self, call_input: dict[str, object], context: RunContext
     ) -> AsyncIterator[AdapterOutput]:
         pattern = str(call_input["pattern"])
         raw = str(call_input.get("path", "."))
-        try:
-            root = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+        root = self._check_scope(call_input, context)
+        if isinstance(root, ErrorOutput):
+            yield root
             return
         if not root.is_dir():
             yield ErrorOutput(message=f"not a directory: {raw}")
@@ -823,10 +891,9 @@ class InternalToolAdapter:
     ) -> AsyncIterator[AdapterOutput]:
         pattern = str(call_input["pattern"])
         raw = str(call_input.get("path", "."))
-        try:
-            base = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+        base = self._check_scope(call_input, context)
+        if isinstance(base, ErrorOutput):
+            yield base
             return
         if not base.is_dir():
             yield ErrorOutput(message=f"not a directory: {raw}")
@@ -894,10 +961,9 @@ class InternalToolAdapter:
                 message=f"invalid regular expression {raw_pattern!r}: {exc}",
             )
             return
-        try:
-            root = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+        root = self._check_scope(call_input, context)
+        if isinstance(root, ErrorOutput):
+            yield root
             return
         if not root.is_dir():
             yield ErrorOutput(message=f"not a directory: {raw}")
@@ -1104,122 +1170,127 @@ class InternalToolAdapter:
         document is round-tripped so all non-targeted cells / outputs / metadata and the
         top-level ``nbformat`` are preserved; any failure leaves the file unchanged.
         """
+        plan = self._plan_notebook_edit(call_input, context)
+        if isinstance(plan, ErrorOutput):
+            yield plan
+            return
+        try:
+            # Bytes, not write_text: no newline translation on any platform.
+            plan.target.write_bytes(plan.encoded)
+        except OSError as exc:
+            reason = _os_error_reason(exc, "the file could not be written")
+            yield ErrorOutput(message=f"cannot write {call_input['path']}: {reason}")
+            return
+        assert plan.prior is not None
+        self._snapshot(plan.key, plan.prior)  # prior bytes, for undo (spec 054)
+        self._reads[plan.key] = _digest(plan.encoded)
+        yield TextBlock(text=plan.summary)
+
+    def _plan_notebook_edit(
+        self, call_input: dict[str, object], context: RunContext
+    ) -> _PlannedWrite | ErrorOutput:
+        """Every check ``notebook_edit`` makes before it writes; the edited
+        document lives only in memory."""
         raw = str(call_input["path"])
         mode = str(call_input["mode"])
         index_value = call_input["index"]
         if not isinstance(index_value, int) or isinstance(index_value, bool):
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION, message="index must be an integer"
             )
-            return
         index: int = index_value
         if index < 0:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION, message="index must be non-negative"
             )
-            return
-        try:
-            target = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
-            return
+        target = self._check_scope(call_input, context)
+        if isinstance(target, ErrorOutput):
+            return target
         try:
             data = target.read_bytes()
         except OSError as exc:
             reason = _os_error_reason(exc, "the file could not be read")
-            yield ErrorOutput(message=f"cannot edit {raw}: {reason}")
-            return
+            return ErrorOutput(message=f"cannot edit {raw}: {reason}")
         key = (context.session_id, str(target))
         recorded = self._reads.get(key)
         if recorded is None:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=(
                     f"stale edit rejected: {raw} exists but was not read in "
                     f"this session"
                 ),
             )
-            return
         if _digest(data) != recorded:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=(
                     f"stale edit rejected: {raw} changed since it was last "
                     f"read in this session"
                 ),
             )
-            return
         try:
             document = json.loads(data.decode("utf-8", errors="replace"))
         except ValueError as exc:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=f"{raw} is not valid JSON: {exc}",
             )
-            return
         if not isinstance(document, dict) or not isinstance(
             document.get("cells"), list
         ):
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=f"{raw} is not a valid notebook (no 'cells' list)",
             )
-            return
         cells = document["cells"]
         last = len(cells) - 1
         if mode == "delete":
             if not 0 <= index < len(cells):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message=f"cell index {index} out of range (0..{last})",
                 )
-                return
             del cells[index]
             summary = f"deleted cell {index}"
         elif mode == "replace":
             source = call_input.get("source")
             if not 0 <= index < len(cells):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message=f"cell index {index} out of range (0..{last})",
                 )
-                return
             if not isinstance(source, str):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message="replace requires a 'source' string",
                 )
-                return
             cell = cells[index]
             if not isinstance(cell, dict):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message=f"cell {index} is not an object",
                 )
-                return
             cell["source"] = source
             summary = f"replaced cell {index}"
         elif mode == "insert":
             source = call_input.get("source")
             cell_type = call_input.get("cell_type")
             if not 0 <= index <= len(cells):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message=f"insert index {index} out of range (0..{len(cells)})",
                 )
-                return
             if not isinstance(source, str):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message="insert requires a 'source' string",
                 )
-                return
             if cell_type not in ("code", "markdown"):
-                yield ErrorOutput(
+                return ErrorOutput(
                     category=ErrorCategory.VALIDATION,
                     message="insert requires a 'cell_type' of 'code' or 'markdown'",
                 )
-                return
             new_cell: dict[str, object] = {
                 "cell_type": cell_type,
                 "source": source,
@@ -1231,23 +1302,18 @@ class InternalToolAdapter:
             cells.insert(index, new_cell)
             summary = f"inserted {cell_type} cell at {index}"
         else:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=f"invalid mode {mode!r}; expected replace, insert, or delete",
             )
-            return
         serialized = json.dumps(document, indent=1, ensure_ascii=False) + "\n"
-        encoded = serialized.encode("utf-8")
-        try:
-            # Bytes, not write_text: no newline translation on any platform.
-            target.write_bytes(encoded)
-        except OSError as exc:
-            reason = _os_error_reason(exc, "the file could not be written")
-            yield ErrorOutput(message=f"cannot write {raw}: {reason}")
-            return
-        self._snapshot(key, data)  # prior bytes, for undo (spec 054)
-        self._reads[key] = _digest(encoded)
-        yield TextBlock(text=f"{summary} in {raw}")
+        return _PlannedWrite(
+            target=target,
+            key=key,
+            prior=data,
+            encoded=serialized.encode("utf-8"),
+            summary=f"{summary} in {raw}",
+        )
 
     async def _undo_file(
         self, call_input: dict[str, object], context: RunContext
@@ -1255,10 +1321,9 @@ class InternalToolAdapter:
         """Restore a file to its most recent pre-edit snapshot (spec 054), within the
         working scope; re-syncs the stale-write guard so a later edit is accepted."""
         raw = str(call_input["path"])
-        try:
-            target = self._resolve(context, raw)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+        target = self._check_scope(call_input, context)
+        if isinstance(target, ErrorOutput):
+            yield target
             return
         key = (context.session_id, str(target))
         prior: bytes | None = None

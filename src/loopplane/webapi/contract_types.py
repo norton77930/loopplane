@@ -84,6 +84,7 @@ _SESSION_EVENT_FIXTURES: dict[str, dict[str, object]] = {
             "call_id": "call-1",
             "tool_name": "lookup",
             "input_summary": "metadata only",
+            "effective_input": None,
         },
     },
     "question_asked": {
@@ -124,7 +125,13 @@ _SESSION_EVENT_PAYLOAD_FIELDS: dict[str, set[str]] = {
         "error",
         "duration_seconds",
     },
-    "approval_requested": {"request_id", "call_id", "tool_name", "input_summary"},
+    "approval_requested": {
+        "request_id",
+        "call_id",
+        "tool_name",
+        "input_summary",
+        "effective_input",
+    },
     "question_asked": {"request_id", "questions"},
     "turn_completed": {"turn_index", "stop_reason", "usage"},
     "run_terminated": {"reason", "turns_taken"},
@@ -407,6 +414,7 @@ export interface GeneratedApprovalPayload {
   call_id?: string;
   tool_name: string;
   input_summary: string;
+  effective_input?: Record<string, unknown> | null;
 }
 
 export interface GeneratedQuestion {
@@ -867,6 +875,7 @@ export const generatedSessionEventFixtures = {
       call_id: "call-1",
       tool_name: "lookup",
       input_summary: "metadata only",
+      effective_input: null,
     },
   },
   question_asked: {

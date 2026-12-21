@@ -74,11 +74,17 @@ class InteractionBroker:
                 question.event.set()
 
     async def request_approval(
-        self, *, call_id: str, tool_name: str, input_summary: str
+        self,
+        *,
+        call_id: str,
+        tool_name: str,
+        input_summary: str,
+        effective_input: dict[str, object] | None = None,
     ) -> ApprovalResolution:
         """Escalate an "ask" to the reviewer and hold until it resolves
         (FR-112). The resolution event is emitted from this side so it always
-        follows its request in the stream.
+        follows its request in the stream. ``effective_input`` is the input that
+        will run, given only when a hook changed it (ADR 0024 D7).
         """
         request_id = uuid.uuid4().hex
         pending = _PendingApproval()
@@ -88,6 +94,7 @@ class InteractionBroker:
             call_id=call_id,
             tool_name=tool_name,
             input_summary=input_summary,
+            effective_input=effective_input,
         )
         await pending.event.wait()
         del self._approvals[request_id]

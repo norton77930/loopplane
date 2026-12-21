@@ -43,7 +43,8 @@ toolkit never imports the concrete gateway. See [`examples/toolkit_quickstart.py
   order is total, and diagnostics are sorted by `(kind, subject)`.
 - **Fail-safe**: a raising `describe()`, a name collision, or a malformed schema/version maps to a recorded
   diagnostic / explicit error — never a crash, a silent pass, or a silent overwrite.
-- **Non-execution**: the layer reads `describe()` only and **never calls `invoke`**; an import + no-invoke
+- **Non-execution**: the layer reads `describe()` only and **never calls `invoke`** or an adapter's optional
+  `precheck`; an import + no-invoke
   audit enforces it.
 
 ## Boundary

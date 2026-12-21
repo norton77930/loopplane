@@ -183,6 +183,18 @@ def test_serde_round_trip_is_lossless() -> None:
         assert restored == event, f"round trip changed a {event.type} event"
 
 
+def test_effective_input_is_additive_on_an_approval_request() -> None:
+    """ADR 0024 D7: null unless a hook changed the input, and an event stored
+    before the field existed still loads."""
+    [event] = [e for e in _sample_events() if e.type == "approval-requested"]
+    assert event.payload.effective_input is None
+
+    stored = json.loads(serialize_event(event))
+    assert stored["payload"].pop("effective_input") is None
+    assert deserialize_event(json.dumps(stored)) == event
+    assert SCHEMA_VERSION == 1
+
+
 def test_user_input_with_an_image_block_round_trips() -> None:
     # 036: image input reaches the model via the existing UserInputEvent.blocks,
     # with NO schema change. A content-block change MUST be tested (Constitution

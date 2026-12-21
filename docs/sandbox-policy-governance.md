@@ -4,7 +4,7 @@ Constrain **which tool calls are permitted — before any tool runs**. The layer
 deterministic, public-safe **policy deciders** shaped to the Tool Gateway's decide-stage seam: permission,
 path, capability, budget, quota, combinators, and a named sandbox profile.
 
-Every policy returns a Phase-1 `PolicyVerdict` (allow / deny-with-reason) and **never executes, resolves, or
+Every policy returns a Phase-1 `PolicyVerdict` (allow / deny-with-reason / ask) and **never executes, resolves, or
 OS-sandboxes a tool** — the Tool Gateway stays the single chokepoint for execution (Constitution V). The
 layer composes only the public Phase-1 policy/approval contracts and is distinct from the Phase-1 Human
 Approval boundary (which owns interactive approval).
@@ -18,7 +18,7 @@ Approval boundary (which owns interactive approval).
 | `capability_policy(*, require_read_only=, require_concurrency_safe=)` | Denies a tool whose declared flags don't meet the requirement. |
 | `budget_policy(ceiling, *, cost_model=)` + `CostModel(weights, default=1)` | Denies once cumulative cost would exceed the ceiling; the running `spent` is inspectable. |
 | `quota_policy(limits)` | Denies a tool once its per-tool call limit is reached. |
-| `all_of(*policies)` | Deny-wins: the first denying policy short-circuits; all must allow to allow; empty ⇒ deny. |
+| `all_of(*policies)` | Deny > ask > allow: the first denying policy short-circuits; an ask does not, so a later deny still wins and several asks become one request; all must allow to allow; empty ⇒ deny. |
 | `safe_failure(policy)` / `default_deny()` | Any raised policy ⇒ deny (never a silent allow); a terminal always-deny. |
 | `sandbox_profile(*, permission=, path=, capability=, budget=)` | One deny-wins, fail-safe bundle for the gateway's seam. |
 | `as_decider(decision)` / `allow()` / `deny(reason)` | Adapt a simple `(call, descriptor) -> verdict` into the gateway's `PolicyDecider`. |
@@ -37,7 +37,8 @@ gateway = ToolGateway(decide=profile)   # the gateway consults the profile befor
 ```
 
 The host's `ToolGateway` consults the composed decider at its decide stage and obeys the verdict (allow ⇒
-execute; deny ⇒ block). See [`examples/governance_quickstart.py`](../examples/governance_quickstart.py).
+execute; deny ⇒ block; ask ⇒ put the call to the attached reviewer, or block when there is none). An ask is a
+`PolicyDeny` subtype, so your own combinator that knows only allow and deny blocks it. See [`examples/governance_quickstart.py`](../examples/governance_quickstart.py).
 
 ## Determinism, default-deny, non-execution
 

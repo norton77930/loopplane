@@ -116,3 +116,15 @@ def test_generated_types_match_backend_owned_artifact() -> None:
     generated = REPO_ROOT / "apps" / "web" / "src" / "api" / "generated.ts"
 
     assert generated.read_text(encoding="utf-8") == typescript_type_artifact()
+
+
+def test_the_approval_payload_carries_the_input_a_hook_changed() -> None:
+    """ADR 0024 D7: additive and nullable, like ``artifact_reference``."""
+    payload = session_event_contract_fixtures()["approval_requested"]["payload"]
+
+    assert isinstance(payload, dict)
+    assert payload["effective_input"] is None
+    assert (
+        "effective_input?: Record<string, unknown> | null;"
+        in typescript_type_artifact()
+    )

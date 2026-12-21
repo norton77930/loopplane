@@ -14,7 +14,8 @@ import anyio
 import anyio.lowlevel
 import pytest
 
-from loopplane.approval import InteractionBroker, PolicyAllow, PolicyDeny
+from loopplane.approval import InteractionBroker, PolicyAllow, PolicyAsk, PolicyDeny
+from loopplane.approval.escalation import resolve_ask
 from loopplane.context import RunContext
 from loopplane.events import EventSequencer, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
@@ -270,15 +271,23 @@ async def _decide_with_resolution(
     *,
     decision: str,
 ) -> object:
-    """Drive the decider while concurrently resolving its one approval request (the
-    established broker round-trip pattern from tests/contract/test_approval.py)."""
+    """Drive the decider, and the round-trip the Tool Gateway makes for its ask (ADR
+    0024 D2), while concurrently resolving the one approval request (the established
+    broker round-trip pattern from tests/contract/test_approval.py)."""
 
     broker = context.interactions
     assert broker is not None
     result: list[object] = []
 
+    async def no_objection() -> None:
+        return None
+
     async def run() -> None:
-        result.append(await policy(the_call, the_descriptor, context, None))  # type: ignore[operator]
+        verdict = await policy(the_call, the_descriptor, context, None)  # type: ignore[operator]
+        assert isinstance(verdict, PolicyAsk)
+        result.append(
+            await resolve_ask(verdict, the_call, context, before_request=no_objection)  # type: ignore[arg-type]
+        )
 
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(run)

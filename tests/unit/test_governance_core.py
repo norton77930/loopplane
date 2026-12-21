@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
-from loopplane.approval import PolicyAllow, PolicyDeny
-from loopplane.governance import allow, as_decider, deny, path_policy
+from loopplane.approval import PolicyAllow, PolicyAsk, PolicyDeny
+from loopplane.governance import all_of, allow, as_decider, deny, path_policy
 from tests.governance_helpers import call, decide, descriptor
 
 pytestmark = pytest.mark.anyio
@@ -54,4 +54,31 @@ async def test_path_policy_root_slash_contains_children_and_blocks_escape() -> N
     assert isinstance(
         await decide(sandbox, call("read", path="../etc/passwd"), descriptor()),
         PolicyDeny,
+    )
+
+
+# --- all_of over asks (ADR 0024 D2, D3) ---------------------------------------
+
+
+async def test_all_of_evaluates_past_an_ask_and_a_later_deny_wins() -> None:
+    policy = all_of(
+        as_decider(lambda _c, _d: PolicyAsk(reason="ask")),
+        as_decider(lambda _c, _d: deny("blocked")),
+    )
+
+    assert await decide(policy, call("x"), descriptor()) == PolicyDeny("blocked")
+
+
+async def test_all_of_merges_asks_into_the_first_one() -> None:
+    first = PolicyAsk(reason="first", denied_reason="first said no")
+    second = PolicyAsk(reason="second", denied_reason="second said no", remember=True)
+    policy = all_of(
+        as_decider(lambda _c, _d: allow()),
+        as_decider(lambda _c, _d: first),
+        as_decider(lambda _c, _d: second),
+        as_decider(lambda _c, _d: allow()),
+    )
+
+    assert await decide(policy, call("x"), descriptor()) == PolicyAsk(
+        reason="first", denied_reason="first said no", remember=True
     )

@@ -18,10 +18,12 @@ from loopplane.approval import (
     InteractionBroker,
     PermissionRule,
     PolicyAllow,
+    PolicyAsk,
     PolicyDeny,
     PolicyVerdict,
     resolve_rules,
 )
+from loopplane.approval.escalation import resolve_ask
 from loopplane.context import RunContext
 from loopplane.events import EventSequencer, Question, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
@@ -78,9 +80,17 @@ async def _decide(
     sink: _Collector,
     tool_name: str = "echo",
 ) -> PolicyVerdict:
-    return await approval(
-        _call(tool_name), _descriptor(tool_name), context, _emitter(sink)
-    )
+    """The verdict, and the round-trip the Tool Gateway makes when it is an ask
+    (ADR 0024 D2)."""
+    call = _call(tool_name)
+    verdict = await approval(call, _descriptor(tool_name), context, _emitter(sink))
+    if isinstance(verdict, PolicyAsk):
+        return await resolve_ask(verdict, call, context, before_request=_no_objection)
+    return verdict
+
+
+async def _no_objection() -> None:
+    return None
 
 
 # --- rule precedence (FR-114) -------------------------------------------------
@@ -142,6 +152,45 @@ async def test_ask_without_a_reviewer_resolves_as_deny(tmp_path: Path) -> None:
     assert isinstance(verdict, PolicyDeny)
     assert "no reviewer available" in verdict.reason
     assert sink.types == []  # no escalation happened
+
+
+async def test_the_policy_itself_asks_nobody(tmp_path: Path) -> None:
+    """ADR 0024 D2, D3: it returns an ask, which is a deny to code that knows only
+    allow and deny, even with a reviewer attached."""
+    sink = _Collector()
+    broker = _broker(sink)
+    broker.attach_reviewer()
+
+    verdict = await HumanApproval()(
+        _call(), _descriptor(), _context(tmp_path, broker), _emitter(sink)
+    )
+
+    assert isinstance(verdict, PolicyAsk)
+    assert isinstance(verdict, PolicyDeny)
+    assert verdict.reason == "no reviewer available"
+    assert sink.types == []
+
+
+async def test_a_reviewer_who_leaves_before_the_request_does_not_hang_the_call(
+    tmp_path: Path,
+) -> None:
+    sink = _Collector()
+    broker = _broker(sink)
+    broker.attach_reviewer()
+
+    async def disconnect() -> None:
+        broker.on_disconnect()
+
+    with anyio.fail_after(5):
+        verdict = await resolve_ask(
+            PolicyAsk(reason="no reviewer available"),
+            _call(),
+            _context(tmp_path, broker),
+            before_request=disconnect,
+        )
+
+    assert verdict == PolicyDeny(reason="no reviewer available")
+    assert sink.types == []
 
 
 # --- ask escalation round-trip (FR-112, FR-113) --------------------------------

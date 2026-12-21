@@ -1,15 +1,16 @@
 """Policy combinators and safe-failure governance (contracts/policies.md; FR-060,
 FR-071).
 
-``all_of`` composes deciders deny-wins; safe-failure maps any raised policy to a
-deny (never a silent allow).
+``all_of`` composes deciders deny > ask > allow; safe-failure maps any raised
+policy to a deny (never a silent allow).
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from loopplane.approval import PolicyDeny
+from loopplane.approval import PolicyAsk, PolicyDeny
 from loopplane.governance.base import allow, deny
 
 if TYPE_CHECKING:
@@ -21,8 +22,11 @@ if TYPE_CHECKING:
 
 def all_of(*policies: PolicyDecider) -> PolicyDecider:
     """Deny-wins: evaluate the policies in order and short-circuit on the first
-    deny (returning its reason); all must allow to allow. An empty ``all_of()``
-    denies (safe by default) (FR-060)."""
+    deny (returning its reason). A policy that asks does not stop the evaluation,
+    so a later deny still wins before a person is asked; with no deny, any ask
+    asks once, with the first asker's reasons, and the answer is remembered if any
+    asker remembers it. All must allow to allow. An empty ``all_of()`` denies (safe
+    by default) (FR-060; ADR 0024 D2, D3)."""
 
     async def decider(
         call: ToolCallRequest,
@@ -32,11 +36,17 @@ def all_of(*policies: PolicyDecider) -> PolicyDecider:
     ) -> PolicyVerdict:
         if not policies:
             return deny("all_of: no policies (deny by default)")
+        ask: PolicyAsk | None = None
         for policy in policies:
             verdict = await policy(call, descriptor, context, emitter)
-            if isinstance(verdict, PolicyDeny):
+            if isinstance(verdict, PolicyAsk):
+                if ask is None:
+                    ask = verdict
+                elif verdict.remember:
+                    ask = replace(ask, remember=True)
+            elif isinstance(verdict, PolicyDeny):
                 return verdict
-        return allow()
+        return ask if ask is not None else allow()
 
     return decider
 

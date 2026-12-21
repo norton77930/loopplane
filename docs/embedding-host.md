@@ -142,6 +142,14 @@ async def approve(request):
 outcome = await host.run("echo please", on_event, on_approval=approve)
 ```
 
+The handler is asked last, about the input that will run: a call that a rule denies, or
+that a built-in file tool would refuse anyway (outside the working scope, a file changed
+since it was read), ends with its reason and no request. An adapter of your own gets the
+same by implementing the optional `ToolPrecheck` protocol from `loopplane.gateway` (an
+`async def precheck`); keep every check in `invoke` too, because the file can change while
+the person decides. When a hook changed the input, the request carries all of it in
+`effective_input`.
+
 For an interactive loop, open a session and drive the round-trip directly:
 
 ```python

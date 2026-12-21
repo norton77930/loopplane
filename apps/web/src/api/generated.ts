@@ -45,6 +45,7 @@ export interface GeneratedApprovalPayload {
   call_id?: string;
   tool_name: string;
   input_summary: string;
+  effective_input?: Record<string, unknown> | null;
 }
 
 export interface GeneratedQuestion {
@@ -505,6 +506,7 @@ export const generatedSessionEventFixtures = {
       call_id: "call-1",
       tool_name: "lookup",
       input_summary: "metadata only",
+      effective_input: null,
     },
   },
   question_asked: {

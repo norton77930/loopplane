@@ -6,7 +6,7 @@
 
 ## 0. Global invariants (referenced as G# below)
 
-- **G1 — The Gateway is the single tool-execution point** (Constitution V). Every tool concern (registry, resolve, permission, execution, timeout, error normalization, size management) MUST sit behind `ToolGateway`, whose stages run in order: resolve → validate → decide → execute → normalize → size-manage.
+- **G1 — The Gateway is the single tool-execution point** (Constitution V). Every tool concern (registry, resolve, permission, execution, timeout, error normalization, size management) MUST sit behind `ToolGateway`, whose stages run in order: resolve → validate → before-tool hook (validate again if it changed the input) → decide → for an ask: reviewer check → tool precheck → approval → execute → normalize → size-manage (ADR 0024).
 - **G2 — Single event-bus owner** (Constitution VI). `EventSink` (`events/emitter.py`) is the runtime's only outbound seam; consumers (webapi/studio/cli/inspect) MUST NOT re-emit the live bus. `SCHEMA_VERSION` changes are versioned contract changes and MUST pass a human approval gate.
 - **G3 — Persistence**. Checkpointing is append-only and `controller` owns its recording boundary; no other package may write session state on its own.
 - **G4 — Optional dependencies**. Beyond the base deps, a third-party import uses one of four patterns: ① lazy import inside a function; ② injected client + TYPE_CHECKING; ③ package-level extra (`webapi` only); ④ env gate + try/except ImportError (`observability` only). `tests/contract/test_structure_guards.py` enforces this; new extras MUST still be maintainer-approved.
@@ -20,7 +20,7 @@
 - **Responsibility**: turn cycle, model boundary, the single tool chokepoint, normalized events, session records and lifecycle. `loop` never persists, never formats, never authorizes.
 - **Internal-only**: gateway stage implementations, `checkpoint/records.py` serde details, the sequencer, `BatchingSink` internals.
 - **Event-stream rules**: only loop/controller emit events, via `EventEmitter` (G2).
-- **Tool-gateway rules**: approval/budget/fairness participate only as decide-stage or in-loop policies.
+- **Tool-gateway rules**: approval/budget/fairness participate only as decide-stage or in-loop policies. A policy that needs a person SHOULD return `PolicyAsk`; `loopplane.approval` owns the one round-trip and the gateway only places it last, on the input that will run. Only the gateway calls an adapter's optional `precheck` (a wrapping adapter passes it through behind its own checks), which MUST change nothing, and `invoke` MUST keep every check its precheck makes (ADR 0024).
 - **Testing**: event/checkpoint schema changes MUST update contract tests in the same change.
 - **AI cautions**: `SCHEMA_VERSION` / `RECORD_SCHEMA_VERSION` changes need a human gate first; changing a `context.py` Protocol signature breaks tools, assembly and controller at once.
 
@@ -59,7 +59,7 @@
 ## 6. governance
 
 - **Responsibility**: pure decide-stage policy deciders (permission / path / capability / budget / network / plan mode / sandbox profile / rule DSL / `modes.py` `PERMISSION_MODES`).
-- **AI cautions**: a new policy MUST return `PolicyVerdict`, MUST be composable (combinators), MUST be off by default (G5), and MUST NOT execute, resolve or OS-sandbox a tool.
+- **AI cautions**: a new policy MUST return `PolicyVerdict` (`PolicyAsk` to involve a person), MUST be composable (combinators), MUST be off by default (G5), and MUST NOT execute, resolve or OS-sandbox a tool.
 
 ## 7. tools
 

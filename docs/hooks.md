@@ -11,9 +11,9 @@ Nine are observational; two are **gating**.
 
 | Point | When | Kind |
 |---|---|---|
-| `before_tool_use` | after approval, before a tool runs | gating |
+| `before_tool_use` | after the input is validated, before the policy and the approval | gating |
 | `after_tool_use` | after a tool succeeds | observe |
-| `after_tool_failure` | after a tool raises or times out | observe |
+| `after_tool_failure` | after a tool, or its precheck, refuses, raises, times out or is cancelled | observe |
 | `file_changed` | after a successful non-read-only tool that names a path | observe |
 | `user_prompt_submit` | before a prompt reaches the model | gating |
 | `session_start` | a session's first drive | observe |
@@ -65,6 +65,22 @@ credential-free run.
   modifications/annotations compose in registration order. A raising or malformed
   gating hook **abstains** (the run proceeds as if it were absent); it never fails
   open and never aborts.
+- **The approval comes after the hook** (ADR 0024) — a tool call passes
+  `before_tool_use`, then the policy, then the tool's own precheck and the
+  person's approval, then it runs. The policy judges, the person sees, and the
+  tool receives the input the hooks left. A hook cannot move a call past a rule
+  that denies it. Only a returned `ToolGateModify` changes the input; editing the
+  payload in place does not, unless a hook of the same call returns one: hooks
+  share nested values with each other, so do not edit the payload in place.
+- **`before_tool_use` is not "this call will run"** — it also fires for calls
+  that the policy, the precheck or the person then refuses. To act on calls that
+  ran, use `after_tool_use`. A call the policy or the person refuses fires no
+  after-hook.
+- **A hook's input is visible and may wait** — a value that a hook puts into the
+  input of a call that needs approval appears in the approval request
+  (`input_summary`, `effective_input`), in every client that shows it and in any
+  event replay store. Do not put a secret there. The call then waits for the
+  person, so a short-lived token or a timestamp can expire before the tool runs.
 - **Boundaries** — tool hooks fire **inside** the Tool Gateway; a hook never
   resolves, authorizes, or executes a tool, and never re-emits the event bus.
   Hooks are distinct from the normalized Runtime Event Bus.
