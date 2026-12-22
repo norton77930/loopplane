@@ -31,6 +31,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- `glob_files` with a pattern that leaves the folder (`../*`, an absolute path) is
+  refused before anyone is asked, not after the person said yes. A pattern that
+  goes through a folder that does not exist and then leaves (`nosuch/../../*`) is
+  now refused too; it used to answer "no files match" (#118).
 - The Gemini adapter no longer treats a rate limit (429, `RESOURCE_EXHAUSTED`) as a
   context overflow, so a rate limit no longer compacts the conversation and retries.
 - A tool call whose arguments did not arrive complete (cut off at the output

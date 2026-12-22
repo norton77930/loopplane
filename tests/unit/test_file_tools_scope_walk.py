@@ -227,8 +227,8 @@ async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(
 @pytest.mark.parametrize(
     ("pattern", "expected"),
     [
-        ("nosuch/../../elsewhere-q2z/*", "no files match"),
-        ("notes.txt/../../elsewhere-q2z/*", "no files match"),
+        ("nosuch/../../elsewhere-q2z/*", OUTSIDE_SCOPE),
+        ("notes.txt/../../elsewhere-q2z/*", OUTSIDE_SCOPE),
         # Split so the public-safety scan does not read it as a home path.
         ("./C:/Use" + "rs/Public/elsewhere-q2z/*", "no files match"),
         (
@@ -238,7 +238,10 @@ async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(
         ),
         ("..", "no files match"),
         ("../", "no files match"),
-        (r"nosuch\..\..\elsewhere-q2z\*", "no files match"),
+        (
+            r"nosuch\..\..\elsewhere-q2z\*",
+            OUTSIDE_SCOPE if sys.platform == "win32" else "no files match",
+        ),
         ("~/elsewhere-q2z/*", "no files match"),
     ],
 )
