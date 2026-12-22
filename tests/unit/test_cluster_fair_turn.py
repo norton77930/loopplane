@@ -317,7 +317,8 @@ async def test_postgres_two_workers_both_ready_principals_obtain_a_start(
     from tests import fairness_pg_stub
 
     fairness_pg_stub.patch_psycopg(monkeypatch)
-    store = PostgresTurnPermitStore(f"postgresql://stub/{tmp_path}-fair")
+    conninfo = f"postgresql://stub/{tmp_path}-fair"
+    store = PostgresTurnPermitStore(conninfo)
     policy = _policy()
     left = PlatformFairness(policy, turn_permits=store)
     right = PlatformFairness(policy, turn_permits=store)
@@ -336,7 +337,9 @@ async def test_postgres_two_workers_both_ready_principals_obtain_a_start(
         await _wait_for(lambda: started == ["alice"])
         tg.start_soon(hold, left, "alice", alice2_release)
         tg.start_soon(hold, right, "bob", bob_release)
-        await anyio.lowlevel.checkpoint()
+        # The store registers a waiter in a worker thread, so bob is ready only
+        # once his wait is stored; before that, a second alice turn is correct.
+        await _wait_for(lambda: "bob" in fairness_pg_stub.waiting_principals(conninfo))
         alice_release.set()
         await _wait_for(lambda: len(started) >= 2)
         assert started[1] == "bob"
