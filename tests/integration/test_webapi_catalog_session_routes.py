@@ -483,9 +483,12 @@ def test_bulk_delete_stops_live_sessions_and_frees_their_hosts(
             _wait_for_free_host(client, model)
 
 
-def test_bulk_delete_frees_a_single_host(tmp_path: Path) -> None:
-    app = create_app(_plain_host(tmp_path), authenticator=_tokens())
-    with make_client(app) as client:
+@pytest.mark.parametrize("storage", [False, True])
+def test_bulk_delete_frees_a_single_host(tmp_path: Path, storage: bool) -> None:
+    host = build_test_host(
+        tmp_path, model=multi_text_model("a"), tools=(), storage=storage
+    )
+    with make_client(create_app(host, authenticator=_tokens())) as client:
         live = _open(client, ALICE)
 
         assert _bulk_delete(client, [live], ALICE) == [live]
