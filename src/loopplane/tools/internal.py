@@ -453,40 +453,45 @@ def _glob_start(base: Path, prefix: Sequence[str], scope: Path) -> Path | None:
     part, before anything outside is probed, so the answer does not depend on
     what exists outside. A missing part does not end that check: the refusal is
     given before the person is asked, so ``nosuch/../../x`` and ``sub/../../x``
-    must get the same one. A prefix may name a link inside the scope; the walk
-    then starts where it leads.
+    must get the same one, and so must ``nosuch/../linked`` and ``sub/../linked``.
+    A prefix may name a link inside the scope; the walk then starts where it leads.
+    ``..`` after a link is what the platform makes of it: the link's own folder on
+    Windows, the folder above the link's target elsewhere.
+
+    Nothing can cancel this check, so no step looks up more than one name below a
+    path that is already resolved, and no step is looked up twice.
     """
-    current = base
-    # Once a part is missing: how many levels inside the scope the rest would be.
-    # Counted from the text, because resolving a long missing path is slow (every
-    # part is looked up again) and nothing can cancel it.
-    missing_depth: int | None = None
-    # Steps already looked up, so going in and out of a folder again is free.
-    walked: dict[tuple[Path, str], Path] = {}
+    # The resolved folders the prefix went through; ``..`` goes back on Windows.
+    trail: list[tuple[Path, bool]] = [(base, True)]
+    looked_up: dict[tuple[Path, str], tuple[Path, bool]] = {}
+    any_missing = False
+    # Levels below a missing path: nothing exists there, so they are only counted.
+    below_missing = 0
     try:
         for part in prefix:
             if PurePath(part).drive or PurePath(part).root:
                 return None
-            if missing_depth is not None:
-                missing_depth += -1 if part == ".." else 1
-                if missing_depth < 0:
-                    raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
+            current, exists = trail[-1]
+            if not exists and (part != ".." or below_missing):
+                below_missing += -1 if part == ".." else 1
+                continue
+            if part == ".." and os.name == "nt" and len(trail) > 1:
+                trail.pop()
                 continue
             step = (current, part)
-            if step in walked:
-                current = walked[step]
-                continue
-            current = (current / part).resolve()
-            if not current.is_relative_to(scope):
-                raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
-            if part != ".." and not current.is_dir():
-                missing_depth = len(current.relative_to(scope).parts)
-            walked[step] = current
-        if missing_depth is not None:
-            return None
+            if step not in looked_up:
+                found = (current / part).resolve()
+                if not found.is_relative_to(scope):
+                    raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
+                looked_up[step] = (found, found.is_dir())
+            if part == "..":
+                trail = [looked_up[step]]
+            else:
+                trail.append(looked_up[step])
+            any_missing = any_missing or not trail[-1][1]
     except (OSError, RuntimeError):
         return None
-    return current if current.is_dir() else None
+    return None if any_missing else trail[-1][0]
 
 
 async def _yield_to_cancel() -> None:

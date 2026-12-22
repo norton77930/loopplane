@@ -224,13 +224,45 @@ async def test_glob_files_with_a_prefix_through_an_outside_link_is_refused(
     assert listings == []
 
 
-@pytest.mark.parametrize("unit", ["a/", "sub/../", "a/../"])
+async def test_a_glob_refusal_does_not_say_whether_another_folder_exists(
+    scope: Path, make_link: Linker
+) -> None:
+    """The refusal comes before the person is asked, so it may not depend on whether
+    a folder named earlier in the pattern exists (#118 review)."""
+    (scope / "sub").mkdir(exist_ok=True)
+    make_link(scope / "linked", scope.parent / "outside")
+    (scope / "deep" / "a" / "b").mkdir(parents=True)
+    make_link(scope / "far", scope / "deep" / "a" / "b")
+    context = RunContext(session_id="session-1", working_scope=scope)
+    adapter = InternalToolAdapter()
+    for rest in ("linked/*", "far/../../../*", "far/../../../../*", "../*", "*"):
+        answers = [
+            await adapter.precheck("glob_files", {"pattern": first + rest}, context)
+            for first in ("sub/../", "nosuch/../", "nosuch/deeper/../../")
+        ]
+        assert answers[0] == answers[1] == answers[2], rest
+    call = {"pattern": "nosuch/../linked/*"}
+    assert isinstance(await adapter.precheck("glob_files", call, context), ErrorOutput)
+
+
+async def test_two_dots_after_a_link_mean_what_the_platform_makes_of_them(
+    scope: Path, make_link: Linker
+) -> None:
+    _docs_and_alias(scope, make_link)
+    (scope / "work" / "beside.md").write_bytes(b"")
+    (scope / "above.md").write_bytes(b"")
+    found = await _text("glob_files", {"pattern": "work/alias/../*.md"}, scope)
+    assert found == ("work/beside.md" if os.name == "nt" else "above.md")
+
+
+@pytest.mark.parametrize("unit", ["a/", "sub/../", "a/../", "loop/"])
 async def test_a_long_glob_prefix_is_checked_quickly(
-    scope: Path, monkeypatch: pytest.MonkeyPatch, unit: str
+    scope: Path, monkeypatch: pytest.MonkeyPatch, make_link: Linker, unit: str
 ) -> None:
     """The check runs before the person is asked and cannot be cancelled, so a long
     prefix must not make the paths it looks up grow (#118 review)."""
     (scope / "sub").mkdir(exist_ok=True)
+    make_link(scope / "loop", scope)
     looked_up: list[int] = []
     resolve = Path.resolve
 
