@@ -21,6 +21,7 @@ Nothing here touches a host or a runtime.
 from __future__ import annotations
 
 import signal
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -31,8 +32,10 @@ import anyio.to_thread
 
 __all__ = [
     "ApprovalAnswer",
+    "DetachedLines",
     "InterruptState",
     "LineSource",
+    "input_abandoned",
     "interrupt_watch",
     "parse_approval_answer",
     "question_answer",
@@ -87,6 +90,97 @@ class LineSource:
             return await anyio.to_thread.run_sync(
                 self.next_line, abandon_on_cancel=True
             )
+
+
+class _PendingRead:
+    """One read of the operator's next line, on a daemon thread."""
+
+    def __init__(self, read: Callable[[], str | None]) -> None:
+        self._signal = threading.Event()
+        self.done = False
+        self._value: str | None = None
+        self._error: BaseException | None = None
+        threading.Thread(
+            target=self._run, args=(read,), name="loopplane-input", daemon=True
+        ).start()
+
+    def _run(self, read: Callable[[], str | None]) -> None:
+        try:
+            self._value = read()
+        except BaseException as exc:  # noqa: BLE001 - re-raised on the loop
+            self._error = exc
+        finally:
+            self.done = True
+            self._signal.set()
+
+    def wait(self) -> None:
+        self._signal.wait()
+
+    def release(self) -> None:
+        """Wake a waiter without a line, so nothing waits on this read."""
+
+        self._signal.set()
+
+    def value(self) -> str | None:
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+class DetachedLines:
+    """The operator's lines, read so that a pending read never holds the process.
+
+    The real source blocks in ``input()``. Read on an ordinary worker thread, a
+    read nobody will answer — the prompt that was showing when the operator
+    pressed Ctrl-C (#88) or a remote stream gave up (#67) — keeps that thread
+    alive, and the interpreter waits for it on the way out: the terminal sits
+    silent until the operator presses Enter. Here the blocking read runs on a daemon
+    thread, and :meth:`close` releases anything still waiting on it.
+
+    A read abandoned by cancellation is not lost: the next call waits for the
+    same read rather than starting a second one on the same source.
+    """
+
+    def __init__(self, source: LineSource) -> None:
+        self._source = source
+        self._lock = anyio.Lock()
+        self._pending: _PendingRead | None = None
+
+    async def anext_line(self) -> str | None:
+        async with self._lock:
+            read = self._pending
+            if read is None:
+                read = self._pending = _PendingRead(self._source.next_line)
+            await anyio.to_thread.run_sync(read.wait, abandon_on_cancel=True)
+            if not read.done:  # released by close(): the conversation is over
+                return None
+            self._pending = None
+            return read.value()
+
+    def close(self) -> None:
+        read = self._pending
+        if read is not None:
+            read.release()
+            if not read.done:
+                _ABANDONED_READS.append(read)
+
+
+_ABANDONED_READS: list[_PendingRead] = []
+"""Reads still blocked on the operator's input after their conversation ended."""
+
+
+def input_abandoned() -> bool:
+    """Whether a conversation ended with a read of the operator's next
+    line still blocked on the terminal.
+
+    Such a read cannot be interrupted. Its daemon thread does not hold the
+    process open, but on a piped stdin it holds the stream's lock, and the
+    interpreter's shutdown then aborts trying to take it ("could not acquire
+    lock ... at interpreter shutdown"). The console entry point asks this to
+    decide how to leave.
+    """
+
+    return any(not read.done for read in _ABANDONED_READS)
 
 
 @dataclass(frozen=True)

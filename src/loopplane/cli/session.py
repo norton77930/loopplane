@@ -20,7 +20,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TextIO
 
+import anyio
+
 from loopplane.cli.prompts import (
+    DetachedLines,
     LineSource,
     interrupt_watch,
     parse_approval_answer,
@@ -67,10 +70,41 @@ class _InteractiveSink:
     this only adds the answering.
     """
 
-    def __init__(self, renderer: EventRenderer, source: LineSource) -> None:
+    def __init__(self, renderer: EventRenderer, source: DetachedLines) -> None:
         self._renderer = renderer
         self._source = source
         self.session: Session | None = None
+        self._interrupted = False
+        self._waiting: set[anyio.CancelScope] = set()
+
+    def begin_turn(self) -> None:
+        self._interrupted = False
+        self._renderer.resume_text()
+
+    def interrupt(self) -> None:
+        """Stop the running turn, and show none of the text it still sends: the
+        runtime sees the request only when the model sends its next piece (#88)."""
+        self._renderer.stop_text()
+        self._interrupted = True
+        for scope in self._waiting:
+            scope.cancel()
+        if self.session is not None:
+            self.session.cancel()
+
+    async def answer(self) -> str | None:
+        """The operator's next line, or ``None`` at the end of input or when the
+        turn is interrupted while it waits. The next prompt then gets that read's
+        line, so nothing typed later is lost."""
+        if self._interrupted:
+            return None
+        scope = anyio.CancelScope()
+        self._waiting.add(scope)
+        try:
+            with scope:
+                return await self._source.anext_line()
+            return None
+        finally:
+            self._waiting.discard(scope)
 
     async def __call__(self, event: RuntimeEvent) -> None:
         await self._renderer(event)
@@ -78,23 +112,22 @@ class _InteractiveSink:
         if session is None or not isinstance(event, QuestionAskedEvent):
             return
         answers = [
-            question_answer(await self._source.anext_line())
-            for _ in event.payload.questions
+            question_answer(await self.answer()) for _ in event.payload.questions
         ]
         session.answer_question(event.payload.request_id, answers)
 
 
-def _approval_handler(source: LineSource) -> _OnApproval:
-    """An approval handler reading the operator's decision from ``source``.
+def _approval_handler(sink: _InteractiveSink) -> _OnApproval:
+    """An approval handler reading the operator's decision from the terminal.
 
     The host calls this after the consumer has already rendered the request
     (``RunSink`` forwards to the consumer first, then to the relay), so the
-    operator answers something they have seen. End of input denies, which is the
-    safe default.
+    operator answers something they have seen. End of input and an interrupt deny,
+    which is the safe default.
     """
 
     async def on_approval(payload: ApprovalRequestedPayload) -> ApprovalDecision:
-        answer = parse_approval_answer(await source.anext_line())
+        answer = parse_approval_answer(await sink.answer())
         return ApprovalDecision(allow=answer.allow, scope=answer.scope)
 
     return on_approval
@@ -102,7 +135,8 @@ def _approval_handler(source: LineSource) -> _OnApproval:
 
 async def _converse(
     session: Session,
-    source: LineSource,
+    sink: _InteractiveSink,
+    source: DetachedLines,
     out: TextIO,
     host: LoopPlaneHost,
     registry: CommandRegistry,
@@ -137,7 +171,8 @@ async def _converse(
             # idle window would either swallow the interrupt or arm the
             # controller's next-turn cancellation and silently discard the
             # operator's next input.
-            with interrupt_watch(session.cancel) as interrupted:
+            sink.begin_turn()
+            with interrupt_watch(sink.interrupt) as interrupted:
                 try:
                     await session.submit(text)
                 except KeyboardInterrupt:
@@ -168,11 +203,14 @@ async def chat_loop(host: LoopPlaneHost, lines: Iterable[str], out: TextIO) -> N
     conversation.
     """
 
-    source = LineSource(lines)
+    source = DetachedLines(LineSource(lines))
     sink = _InteractiveSink(EventRenderer(out, can_compact=True), source)
-    async with host.session(sink, on_approval=_approval_handler(source)) as session:
-        sink.session = session
-        await _converse(session, source, out, host, default_registry())
+    try:
+        async with host.session(sink, on_approval=_approval_handler(sink)) as session:
+            sink.session = session
+            await _converse(session, sink, source, out, host, default_registry())
+    finally:
+        source.close()
 
 
 async def resume_loop(
@@ -184,10 +222,13 @@ async def resume_loop(
     resumed; the caller renders that as a public-safe failure.
     """
 
-    source = LineSource(lines)
+    source = DetachedLines(LineSource(lines))
     sink = _InteractiveSink(EventRenderer(out, can_compact=True), source)
-    async with host.resume_session(
-        session_id, sink, on_approval=_approval_handler(source)
-    ) as session:
-        sink.session = session
-        await _converse(session, source, out, host, default_registry())
+    try:
+        async with host.resume_session(
+            session_id, sink, on_approval=_approval_handler(sink)
+        ) as session:
+            sink.session = session
+            await _converse(session, sink, source, out, host, default_registry())
+    finally:
+        source.close()

@@ -18,8 +18,8 @@ loopplane --help
 ```
 
 `run` exits 0 when the run completed, 1 when it did not (it ended for any reason
-other than natural completion, or its reply was cut off or declined), and 2 on a
-usage error. `resume` and `remote` exit 1 when they cannot do their work (no store,
+other than natural completion, or its reply was cut off or declined), 2 on a usage
+error, and 130 when `Ctrl-C` stopped it. `resume` and `remote` exit 1 when they cannot do their work (no store,
 unreachable server, rejected credential); how a turn ended does not change the exit
 code of `chat`, `resume` or `remote`.
 
@@ -29,7 +29,9 @@ code of `chat`, `resume` or `remote`.
 the agent carries earlier turns forward. `quit`, `exit`, or end of input closes it.
 
 While a turn is running, `Ctrl-C` **cancels that turn** and returns you to the prompt
-with the conversation intact. At an idle prompt, `Ctrl-C` ends the conversation, as it
+with the conversation intact. No more of the reply is shown from then on; the prompt
+returns once the runtime has stopped the turn, which can take until the model sends its
+next piece. A tool call that was stopped shows as `cancelled`. At an idle prompt, `Ctrl-C` ends the conversation, as it
 always has.
 
 ### Approvals and questions

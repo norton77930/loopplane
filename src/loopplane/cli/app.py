@@ -19,10 +19,13 @@ import anyio
 
 from loopplane.cli.providers import ModelConfigurationError, select_model
 from loopplane.cli.remote import RemoteEndpoint, remote_loop
-from loopplane.cli.session import chat_loop, resume_loop, run_once
+from loopplane.cli.session import INTERRUPTED_NOTICE, chat_loop, resume_loop, run_once
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
 
 TOKEN_ENV = "LOOPPLANE_TOKEN"
+
+EXIT_INTERRUPTED = 130
+"""``run`` stopped by Ctrl-C: 128 + SIGINT, as shells report it."""
 
 _REMOTE_USAGE = f"remote needs --url and a credential (--token or {TOKEN_ENV})\n"
 _RESUME_FAILED = "could not resume (use --store and a valid session id)\n"
@@ -125,6 +128,10 @@ def dispatch(argv: Sequence[str], out: TextIO | None = None) -> int:
         stream.write(f"{error}\n")
         return 2
     except KeyboardInterrupt:
+        if args.command == "run":
+            # A script must not take a half-written answer for a finished one.
+            stream.write(INTERRUPTED_NOTICE)
+            return EXIT_INTERRUPTED
         # Ctrl-C at an idle prompt. The interactive loop installs its own
         # handler only while a turn is running, so this window belongs to the
         # runtime's handling — which cancels the task and re-raises here. End

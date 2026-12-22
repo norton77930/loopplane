@@ -18,6 +18,7 @@ from loopplane.cli.tool_outcome import (
     _BY_REASON,
     _BY_REASON_START,
     _BY_REFUSAL,
+    _CANCELLED,
     _FETCH_CUT,
     outcome_note,
 )
@@ -168,7 +169,8 @@ def test_an_output_stored_in_full_says_so() -> None:
 
 
 def test_the_fixed_texts_match_the_runtime() -> None:
-    assert {CALL_CANCELLED_REASON, WORKSPACE_NOT_BOUND_REASON} <= set(_BY_REASON)
+    assert WORKSPACE_NOT_BOUND_REASON in _BY_REASON
+    assert _CANCELLED == CALL_CANCELLED_REASON
     assert any(map(_INCOMPLETE_INPUT_REASON.startswith, _BY_REASON_START))
     assert _FETCH_CUT == _FETCH_TRUNCATION_MARKER
 

@@ -36,11 +36,11 @@ _BY_CATEGORY: dict[str, str] = {
 _BY_REASON: dict[str, str] = {
     "path resolves outside the working scope": "the path is outside the working folder",
     "no reviewer available": "it needs permission, and nobody was there to give it",
-    "cancelled before the tool finished": "it was cancelled",
     "This tool needs a workspace folder bound to the conversation.": (
         "it needs a folder bound to the conversation"
     ),
 }
+_CANCELLED = "cancelled before the tool finished"
 _BY_REASON_START: dict[str, str] = {
     "stale write rejected: ": "the file was not read first, or changed since",
     "stale edit rejected: ": "the file was not read first, or changed since",
@@ -53,6 +53,16 @@ _CUT = re.compile(
     r"the ([0-9]{1,15})-byte result limit\]"
 )
 _FETCH_CUT = "\n\n[web_fetch response truncated]"
+
+
+def was_cancelled(payload: ToolCallCompletedPayload) -> bool:
+    """Whether a cancel stopped the call: it did not fail, it was not let finish."""
+
+    return (
+        payload.outcome == "failure"
+        and payload.error is not None
+        and payload.error.reason == _CANCELLED
+    )
 
 
 def outcome_note(

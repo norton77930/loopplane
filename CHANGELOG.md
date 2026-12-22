@@ -28,9 +28,14 @@ Semantic Versioning.
 - **Behavior change for scripts:** `loopplane run` now exits 1 when the run did not
   end with `natural-completion`, or ended with a cause (a cut off or declined
   reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.
+- **Behavior change for scripts:** `loopplane run` stopped by `Ctrl-C` exits 130 and
+  prints `[interrupted]`; it exited 0 before (#88).
 
 ### Fixed
 
+- CLI, `Ctrl-C` (#88): at an idle prompt it now ends `chat` and `resume`; the process
+  used to stay until Enter was pressed. During a turn no more of the reply is
+  printed, and a stopped tool call shows `cancelled` instead of `failure`.
 - The Gemini adapter no longer treats a rate limit (429, `RESOURCE_EXHAUSTED`) as a
   context overflow, so a rate limit no longer compacts the conversation and retries.
 - A tool call whose arguments did not arrive complete (cut off at the output

@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import io
+import subprocess
+import sys
+
 import pytest
 
+from loopplane.cli import dispatch
 from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
 from loopplane.model import ModelBoundary, ScriptedModel
 
@@ -68,3 +73,48 @@ def test_dispatch_turns_an_idle_ctrl_c_into_a_clean_exit() -> None:
 
     assert code == 0
     assert out.getvalue() == "\n"
+
+
+def test_dispatch_reports_an_interrupted_run_to_the_script(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#88: `run` stopped by Ctrl-C must not look like a finished answer."""
+
+    def boom(*args: object, **kwargs: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("loopplane.cli.app.anyio.run", boom)
+    out = io.StringIO()
+    assert dispatch(["run", "hi"], out) == 130
+    assert out.getvalue() == "\n[interrupted]\n"
+
+
+_IDLE_INTERRUPT = """
+import signal, threading
+from loopplane.cli import main
+import sys
+sys.argv = ["loopplane", "chat"]
+threading.Timer(1.0, signal.raise_signal, (signal.SIGINT,)).start()
+main()
+"""
+
+
+def test_ctrl_c_at_an_idle_prompt_ends_the_process() -> None:
+    """#88: the read of the next line cannot be interrupted, and the process used to
+    wait for it. Stdin stays open here, as a terminal's does."""
+
+    child = subprocess.Popen(
+        [sys.executable, "-c", _IDLE_INTERRUPT],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.wait(timeout=40) == 0
+        assert child.stdout is not None and child.stderr is not None
+        assert child.stdout.read() == "> \n"
+        assert child.stderr.read() == ""
+    finally:
+        child.kill()
+        child.communicate()
