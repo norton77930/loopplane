@@ -6,10 +6,13 @@ The real tools and policies run here, so a refusal the runtime rewords is notice
 from __future__ import annotations
 
 import io
+import signal
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import get_args
 
+import anyio
 import pytest
 
 from loopplane.cli import chat_loop, run_once
@@ -18,6 +21,7 @@ from loopplane.cli.tool_outcome import (
     _BY_REASON,
     _BY_REASON_START,
     _BY_REFUSAL,
+    _CANCELLED,
     _FETCH_CUT,
     outcome_note,
 )
@@ -31,8 +35,10 @@ from loopplane.gateway.gateway import (
     CALL_CANCELLED_REASON,
     WORKSPACE_NOT_BOUND_REASON,
 )
+from loopplane.gateway.spi import AdapterOutput
 from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement, ToolCallRequest
+from loopplane.model.content import TextBlock
 from loopplane.tools.internal import InternalToolAdapter
 from loopplane.tools.web import _FETCH_TRUNCATION_MARKER
 from tests.cli_helpers import gated_host
@@ -168,7 +174,8 @@ def test_an_output_stored_in_full_says_so() -> None:
 
 
 def test_the_fixed_texts_match_the_runtime() -> None:
-    assert {CALL_CANCELLED_REASON, WORKSPACE_NOT_BOUND_REASON} <= set(_BY_REASON)
+    assert WORKSPACE_NOT_BOUND_REASON in _BY_REASON
+    assert _CANCELLED == CALL_CANCELLED_REASON
     assert any(map(_INCOMPLETE_INPUT_REASON.startswith, _BY_REASON_START))
     assert _FETCH_CUT == _FETCH_TRUNCATION_MARKER
 
@@ -179,3 +186,23 @@ def test_every_category_and_refusal_has_words() -> None:
         ApprovalResolvedPayload.model_fields["resolution_source"].annotation
     )
     assert set(_BY_REFUSAL) <= set(sources)
+
+
+async def test_a_tool_stopped_by_an_interrupt_did_not_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def slow(
+        self: object, tool: str, call_input: object, context: object
+    ) -> AsyncIterator[AdapterOutput]:
+        signal.raise_signal(signal.SIGINT)
+        await anyio.sleep(20)
+        yield TextBlock(text="never")
+
+    monkeypatch.setattr(InternalToolAdapter, "invoke", slow)
+    out = io.StringIO()
+    policy = ApprovalPolicy(default="allow")
+    host = _host(("read_file", {"path": "a"}), approval=policy)
+    with anyio.fail_after(10):
+        await chat_loop(host, ["go", "quit"], out)
+    assert "[tool read_file] cancelled\n" in out.getvalue()
+    assert "failure" not in out.getvalue()

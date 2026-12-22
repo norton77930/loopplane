@@ -33,9 +33,14 @@ Semantic Versioning.
 - **Behavior change for scripts:** `loopplane run` now exits 1 when the run did not
   end with `natural-completion`, or ended with a cause (a cut off or declined
   reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.
+- **Behavior change for scripts:** `loopplane run` stopped by `Ctrl-C` exits 130 and
+  prints `[interrupted]`; it exited 0 before (#88).
 
 ### Fixed
 
+- CLI, `Ctrl-C` (#88): at an idle prompt it now ends `chat` and `resume`; the process
+  used to stay until Enter was pressed. During a turn no more of the reply is
+  printed, and a stopped tool call shows `cancelled` instead of `failure`.
 - `glob_files` with a pattern that leaves the folder (`../*`, an absolute path) is
   refused before anyone is asked, not after the person said yes. A pattern that
   goes through a folder that does not exist and then leaves (`nosuch/../../*`) is

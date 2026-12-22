@@ -14,13 +14,14 @@ import os
 import sys
 
 from loopplane.cli.app import build_host, dispatch, make_parser
-from loopplane.cli.prompts import LineSource, parse_approval_answer, question_answer
-from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
-from loopplane.cli.remote import (
-    RemoteEndpoint,
+from loopplane.cli.prompts import (
+    LineSource,
     input_abandoned,
-    remote_loop,
+    parse_approval_answer,
+    question_answer,
 )
+from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
+from loopplane.cli.remote import RemoteEndpoint, remote_loop
 from loopplane.cli.render import EventRenderer
 from loopplane.cli.session import chat_loop, resume_loop, run_once
 
@@ -29,11 +30,11 @@ def main() -> None:
     """The ``loopplane`` console entry point."""
     code = dispatch(sys.argv[1:])
     if input_abandoned():
-        # A remote conversation ended on its own (its server went away) while
-        # a read of the next line was still waiting on the terminal. Nothing
-        # can interrupt that read, and the interpreter's shutdown would trip
-        # over it, so leave without that shutdown — the remote path holds no
-        # state that needs it.
+        # The conversation ended while a read of the next line was still waiting
+        # on the terminal: Ctrl-C at the prompt, or a remote server that went
+        # away. Nothing can interrupt that read, and the interpreter's shutdown
+        # would trip over it, so leave without that shutdown. The event loop has
+        # already unwound, so the host is closed and nothing is left to save.
         sys.stdout.flush()
         sys.stderr.flush()
         os._exit(code)

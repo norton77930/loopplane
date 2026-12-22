@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import TextIO
 
-from loopplane.cli.tool_outcome import Refusal, outcome_note
+from loopplane.cli.tool_outcome import Refusal, outcome_note, was_cancelled
 from loopplane.events.envelope import (
     ApprovalRequestedEvent,
     ApprovalResolvedEvent,
@@ -81,10 +81,19 @@ class EventRenderer:
         self._tool_names: dict[str, str] = {}
         self._asked: dict[str, str] = {}  # request id -> call id
         self._refused: dict[str, Refusal] = {}  # by call id
+        self._text_stopped = False
+
+    def stop_text(self) -> None:
+        """Show no more assistant text: the operator interrupted this turn."""
+        self._text_stopped = True
+
+    def resume_text(self) -> None:
+        self._text_stopped = False
 
     async def __call__(self, event: RuntimeEvent) -> None:
         if isinstance(event, AssistantOutputIncrementEvent):
-            self._out.write(event.payload.text)
+            if not self._text_stopped:
+                self._out.write(event.payload.text)
         elif isinstance(event, ToolCallStartedEvent):
             self._tool_names[event.payload.call_id] = event.payload.tool_name
             self._out.write(f"\n[tool {event.payload.tool_name}]")
@@ -113,11 +122,13 @@ class EventRenderer:
             self._out.write(f"\n[{event.payload.severity}] {event.payload.message}\n")
 
     def _write_outcome(self, payload: ToolCallCompletedPayload) -> None:
-        note = outcome_note(
-            payload,
-            tool_name=self._tool_names.pop(payload.call_id, None),
-            refusal=self._refused.pop(payload.call_id, None),
-        )
+        tool_name = self._tool_names.pop(payload.call_id, None)
+        refusal = self._refused.pop(payload.call_id, None)
+        # An interrupt answers a waiting permission request with a disconnect.
+        if was_cancelled(payload) or (self._text_stopped and refusal == "disconnect"):
+            self._out.write(" cancelled\n")
+            return
+        note = outcome_note(payload, tool_name=tool_name, refusal=refusal)
         self._out.write(f" {payload.outcome}{f': {note}' if note else ''}\n")
 
     def _note_refusal(self, event: ApprovalResolvedEvent) -> None:

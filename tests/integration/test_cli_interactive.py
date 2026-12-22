@@ -7,12 +7,21 @@ the terminal, and an interrupt that stops a turn without ending the conversation
 from __future__ import annotations
 
 import io
+import signal
+import sys
+import threading
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from loopplane.cli import chat_loop, resume_loop
+from loopplane.cli.prompts import PROMPT
 from loopplane.cli.session import INTERRUPTED_NOTICE
+from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
+from loopplane.model import TextIncrement, TokenUsage, ToolCallRequest, TurnEnd
+from loopplane.tools.internal import InternalToolAdapter
 from tests.cli_helpers import (
     asking_host,
     gated_host,
@@ -267,3 +276,130 @@ async def test_an_interrupt_does_not_leak_into_the_next_turn() -> None:
     assert text.count(INTERRUPTED_NOTICE.strip()) == 1
     assert text.count("[run cancelled") == 1
     assert text.count("[run natural-completion") == 2
+
+
+# --- #88: what the terminal shows once the operator has pressed Ctrl-C --------
+
+
+class _LateModel:
+    """Presses Ctrl-C in its first turn, then still sends text, as a provider does."""
+
+    def __init__(self) -> None:
+        self.turns = 0
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(self, request: object) -> AsyncIterator[object]:
+        self.turns += 1
+        if self.turns == 1:
+            yield TextIncrement(text="early")
+            signal.raise_signal(signal.SIGINT)
+            yield TextIncrement(text="LATE")
+        yield TextIncrement(text=f"reply {self.turns}")
+        yield TurnEnd(stop_reason="end-turn", usage=TokenUsage())
+
+
+async def test_no_more_of_the_reply_is_shown_after_an_interrupt() -> None:
+    out = io.StringIO()
+    host = LoopPlaneHost(RuntimeConfig(model=_LateModel()))
+    await chat_loop(host, ["one", "two", "quit"], out)
+    text = out.getvalue()
+    assert "early" in text
+    assert "LATE" not in text
+    assert "reply 1" not in text
+    # The next turn is shown again.
+    assert "reply 2" in text
+
+
+def _press_ctrl_c() -> None:
+    """SIGINT for the main thread, from another one."""
+    if sys.platform == "win32":
+        signal.raise_signal(signal.SIGINT)
+    else:
+        ident = threading.main_thread().ident
+        assert ident is not None
+        signal.pthread_kill(ident, signal.SIGINT)
+
+
+def _wait_for(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + 8
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+class _ToolModel:
+    """One call to a tool that needs permission, then a plain reply."""
+
+    def __init__(self, tool: str, call_input: dict[str, object]) -> None:
+        self._call = ToolCallRequest(call_id="c1", tool_name=tool, input=call_input)
+        self.turns = 0
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(self, request: object) -> AsyncIterator[object]:
+        self.turns += 1
+        if self.turns == 1:
+            yield self._call
+            yield TurnEnd(stop_reason="tool-use", usage=TokenUsage())
+            return
+        yield TextIncrement(text="second turn ran")
+        yield TurnEnd(stop_reason="end-turn", usage=TokenUsage())
+
+
+@pytest.mark.parametrize(
+    ("tool", "call_input", "prompt"),
+    [
+        ("read_file", {"path": "x.txt"}, "[approve]"),
+        ("ask_user", {"questions": [{"text": "which?"}]}, "[question]"),
+    ],
+)
+async def test_an_interrupt_at_a_waiting_request_stops_the_turn(
+    tool: str, call_input: dict[str, object], prompt: str
+) -> None:
+    """The operator has typed nothing, so only the interrupt can end the wait. The
+    line typed afterwards is the next turn, not a late answer."""
+
+    out = io.StringIO()
+    typed = threading.Event()
+
+    def lines() -> Iterator[str]:
+        yield "go"
+        typed.wait(20)
+        yield "again"
+        yield "quit"
+
+    stopped_by_itself: list[bool] = []
+    # The read that was waiting goes on, so its prompt is shown again.
+    again = INTERRUPTED_NOTICE + PROMPT
+
+    def operator() -> None:
+        # A thread that only sleeps: nothing here may wake the event loop, which
+        # is idle while it waits for the operator.
+        _wait_for(lambda: prompt in out.getvalue())
+        time.sleep(0.3)
+        _press_ctrl_c()
+        stopped_by_itself.append(_wait_for(lambda: again in out.getvalue()))
+        typed.set()
+
+    allow = frozenset({"ask_user"})
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=_ToolModel(tool, call_input),
+            tool_adapters=(InternalToolAdapter(),),
+            approval=ApprovalPolicy(allow=allow, default="ask"),
+        )
+    )
+    thread = threading.Thread(target=operator)
+    thread.start()
+    await chat_loop(host, lines(), out)
+    thread.join()
+
+    text = out.getvalue()
+    assert stopped_by_itself == [True]
+    if tool == "read_file":
+        assert " cancelled\n" in text
+    assert "failure: nobody was there" not in text
+    assert "second turn ran" in text
