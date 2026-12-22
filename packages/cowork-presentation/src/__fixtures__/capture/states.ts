@@ -141,6 +141,27 @@ const finishedTest = (fix: RedesignFixture, seconds = 31.2): RawEvent[] => [
 /** The test run going for 47 s of its 120 s, as the prototype's running tool shows it. */
 const runningTest = (fix: RedesignFixture): RawEvent[] => [started(fix, 2), advance(47_000)];
 
+/** A runtime warning (issue #46), in the runtime's own words. */
+const warning = (category: string, message: string): RawEvent => ({
+  type: "diagnostic",
+  payload: { severity: "warning", category, message },
+});
+/** Both are sent on every turn they apply to, so the runs below repeat them. */
+const NO_PRICE = warning("budget", "model has no configured price; the USD budget cap is not enforced for this turn");
+const NO_LEDGER = warning("budget", "the usage ledger is unavailable; the per-user monthly cap is not enforced for this turn");
+
+/** Finished reads of further files, enough to make the timeline scroll. */
+const moreReads = (count: number): RawEvent[] =>
+  Array.from({ length: count }, (_, index) => index + 4).flatMap((n): RawEvent[] => [
+    { type: "tool-call-started", payload: { call_id: `call-${n}`, tool_name: "read_file", input: { path: `src/part_${n}.py` } } },
+    advance(300),
+    {
+      type: "tool-call-completed",
+      payload: { call_id: `call-${n}`, outcome: "success", duration_seconds: 0.3, outputs: [{ kind: "text", text: "ok" }] },
+    },
+    NO_PRICE,
+  ]);
+
 // ---- The states ------------------------------------------------------------
 
 const BOTH: CaptureSurface[] = ["desktop", "web"];
@@ -369,6 +390,61 @@ export const CAPTURE_STATES: CaptureState[] = [
     surfaces: BOTH,
     run: (fix) =>
       conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0, cause: "not-a-known-cause" }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  // The runtime's warnings in the activity column (issue #46).
+  {
+    view: "notice-running",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [text(fix.current.replyStart + "\n\n"), NO_PRICE, ...lookups(fix), NO_PRICE, ...runningTest(fix)]),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "notice-long",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        NO_PRICE,
+        ...lookups(fix),
+        NO_PRICE,
+        ...moreReads(5),
+        ...runningTest(fix),
+      ]),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "notice-done",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(
+        fix,
+        [
+          text(fix.current.replyStart + "\n\n"),
+          NO_PRICE,
+          ...lookups(fix),
+          NO_PRICE,
+          NO_LEDGER,
+          ...finishedTest(fix),
+          text(fix.current.replyDone),
+          NO_PRICE,
+          NO_LEDGER,
+        ],
+        { reason: "natural-completion", turns: 3 },
+      ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    // A before-message rule refused the message: its reason is on the ending card.
+    view: "notice-blocked",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [warning("hooks", fix.labels.blockReason)], {
+        reason: "cancelled",
+        turns: 0,
+        cause: "prompt-blocked",
+      }),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {
