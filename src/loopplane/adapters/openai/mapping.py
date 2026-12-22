@@ -12,6 +12,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
+from loopplane.adapters._tool_names import ToolNameMap
 from loopplane.model.boundary import (
     Message,
     ModelIncrement,
@@ -31,6 +32,10 @@ from loopplane.model.content import (
     ToolResultBlock,
 )
 
+# The API accepts function names of up to 64 characters.
+MAX_TOOL_NAME = 64
+_IDENTITY = ToolNameMap()
+
 _FINISHES: dict[str, TurnFinish] = {
     "length": "output-limit",
     "content_filter": "declined",
@@ -45,11 +50,11 @@ def _int(value: object) -> int:
     return value if isinstance(value, int) else 0
 
 
-def _digest_text(block: SummaryMarkerBlock) -> str:
+def _digest_text(block: SummaryMarkerBlock, names: ToolNameMap) -> str:
     digest = block.digest
     head = f"[summary of {digest.turn_count} earlier turns]"
     if digest.tool_names:
-        head += " tools: " + ", ".join(digest.tool_names)
+        head += " tools: " + ", ".join(names.to_provider(n) for n in digest.tool_names)
     return "\n".join([head, *digest.excerpts])
 
 
@@ -64,12 +69,14 @@ def _parse_args(raw: str) -> dict[str, object] | None:
     return loaded if isinstance(loaded, dict) else None
 
 
-def build_tools(tools: Iterable[ToolDescriptor]) -> list[dict[str, Any]]:
+def build_tools(
+    tools: Iterable[ToolDescriptor], names: ToolNameMap = _IDENTITY
+) -> list[dict[str, Any]]:
     return [
         {
             "type": "function",
             "function": {
-                "name": tool.name,
+                "name": names.to_provider(tool.name),
                 "description": tool.description,
                 "parameters": tool.input_schema,
             },
@@ -78,7 +85,9 @@ def build_tools(tools: Iterable[ToolDescriptor]) -> list[dict[str, Any]]:
     ]
 
 
-def build_messages(context: Iterable[Message]) -> list[dict[str, Any]]:
+def build_messages(
+    context: Iterable[Message], names: ToolNameMap = _IDENTITY
+) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
     for message in context:
         _reject_unsupported_documents(message.blocks)
@@ -93,7 +102,7 @@ def build_messages(context: Iterable[Message]) -> list[dict[str, Any]]:
                     }
                 )
             continue
-        messages.append(_assistant_or_user(message))
+        messages.append(_assistant_or_user(message, names))
     return messages
 
 
@@ -104,7 +113,7 @@ def _reject_unsupported_documents(blocks: Iterable[Any]) -> None:
         )
 
 
-def _assistant_or_user(message: Message) -> dict[str, Any]:
+def _assistant_or_user(message: Message, names: ToolNameMap) -> dict[str, Any]:
     text_parts: list[dict[str, Any]] = []
     tool_calls: list[dict[str, Any]] = []
     has_image = False
@@ -125,13 +134,13 @@ def _assistant_or_user(message: Message) -> dict[str, Any]:
                     "id": block.call_id,
                     "type": "function",
                     "function": {
-                        "name": block.tool_name,
-                        "arguments": json.dumps(block.input),
+                        "name": names.to_provider(block.tool_name),
+                        "arguments": json.dumps(names.input_to_provider(block.input)),
                     },
                 }
             )
         elif isinstance(block, SummaryMarkerBlock):
-            text_parts.append({"type": "text", "text": _digest_text(block)})
+            text_parts.append({"type": "text", "text": _digest_text(block, names)})
 
     out: dict[str, Any] = {"role": message.role}
     if has_image:
@@ -161,7 +170,8 @@ class OpenAIStreamDecoder:
     the trailing usage-only chunk is included).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, names: ToolNameMap = _IDENTITY) -> None:
+        self._names = names
         self._tools: dict[int, dict[str, str]] = {}
         self._order: list[int] = []
         self._stop_reason = "stop"
@@ -201,8 +211,8 @@ class OpenAIStreamDecoder:
             out.append(
                 ToolCallRequest(
                     call_id=tool["id"] or f"call_{index}",
-                    tool_name=tool["name"],
-                    input=parsed or {},
+                    tool_name=self._names.to_internal(tool["name"]),
+                    input=self._names.input_to_internal(parsed or {}),
                     input_incomplete=parsed is None or lost,
                 )
             )

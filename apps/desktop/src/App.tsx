@@ -32,6 +32,7 @@ import {
   RuntimeUnavailable,
   openPane,
   permissionPostureLabel,
+  statusLabel,
   releaseLease,
   setPaneDraft,
   shouldSubmitOnKey,
@@ -204,16 +205,20 @@ export function stoppedText(
   return key ? t(key) : t("status.stopped.unknown");
 }
 
+/** The causes the header has its own words for. */
+type WordedCause = "cut" | "blocked";
+
 /**
  * A finished run's ending, worded: a clean finish says so, anything else names its cause.
- * A cut reply ends as a clean finish but never reads as one (ADR 0026).
+ * A cut reply ends as a clean finish but never reads as one (ADR 0026), and a message a rule
+ * blocked ends as cancelled although nobody cancelled it (#46): their cause words them.
  */
 export function outcomeText(
   reason: string | null,
   t: (key: string, values?: Record<string, string>) => string,
-  replyCut = false,
+  cause?: WordedCause,
 ): string {
-  if (replyCut) return t("status.replyCut");
+  if (cause) return t(cause === "cut" ? "status.replyCut" : "status.messageBlocked");
   return !reason || reason === "natural-completion" || reason === "completed"
     ? t("status.finished")
     : stoppedText(reason, t);
@@ -223,8 +228,8 @@ export function outcomeText(
  * Which ending the status chip shows. A reason this window has no words for reads "Stopped"
  * (see `stoppedText`), so it is coloured as stopped too, not as failed.
  */
-function outcomeEnding(reason: string | null, replyCut: boolean): RunState {
-  if (replyCut) return "limited";
+function outcomeEnding(reason: string | null, cause?: WordedCause): RunState {
+  if (cause) return cause === "cut" ? "limited" : "failed";
   if (!reason || reason === "natural-completion" || reason === "completed") return "completed";
   return reason in STOPPED_REASON_KEYS ? endedStateOf(reason) : "stopped";
 }
@@ -1162,14 +1167,20 @@ export function App({
     switching;
 
   const ending = endingOf(state);
-  // A natural completion reads "limited" only when its reply was cut off.
-  const replyCut =
-    ending?.reason === "natural-completion" && endedStateOf(ending.reason, ending.byUser, ending.cause) === "limited";
+  const ended = ending ? endedStateOf(ending.reason, ending.byUser, ending.cause) : undefined;
+  // A natural completion reads "limited" only when its reply was cut off, and a cancelled run
+  // reads "failed" only when a rule blocked its message.
+  const wordedCause: WordedCause | undefined =
+    ending?.reason === "natural-completion" && ended === "limited"
+      ? "cut"
+      : ending?.reason === "cancelled" && ended === "failed"
+        ? "blocked"
+        : undefined;
 
   /** Which ending the status chip's dot shows once a run is over; the words beside it say it too. */
   const endingKind =
     phase === "outcome"
-      ? outcomeEnding(outcomeLabel, replyCut)
+      ? outcomeEnding(outcomeLabel, wordedCause)
       : undefined;
 
   const statusText = (() => {
@@ -1186,7 +1197,7 @@ export function App({
         return t("status.cancelling");
       case "outcome":
         return outcomeLabel
-          ? t("status.outcome", { reason: outcomeText(outcomeLabel, t, replyCut) })
+          ? t("status.outcome", { reason: outcomeText(outcomeLabel, t, wordedCause) })
           : t("status.runFinished");
       case "error":
         return t("runtime.retry");
@@ -1313,7 +1324,13 @@ export function App({
         ? t(runtimeDiagnostic.key)
         : runtimeDiagnostic.text;
   const postureKey = permissionPostureLabel(agentControls);
-  const permissionPosture = postureKey ? t(postureKey) : null;
+  // A mode with no posture phrase comes back as its own id: say it with the word Agent
+  // controls uses, and leave one that has no word there as the runtime wrote it.
+  const permissionPosture = !postureKey
+    ? null
+    : t(postureKey) === postureKey
+      ? statusLabel(t, postureKey)
+      : t(postureKey);
   /** An action id the host sends, in words; an id this window has none for is shown as it came. */
   const actionWord = (action: string): string => {
     const key = `capability.action.${action}`;
@@ -1356,7 +1373,7 @@ export function App({
         // A clean finish says "Finished". Any other terminal reason stays visible
         // in words rather than being smoothed into "Finished"; the exact reason
         // also remains in Inspection.
-        return outcomeText(outcomeLabel, t, replyCut);
+        return outcomeText(outcomeLabel, t, wordedCause);
       default:
         return t("status.ready");
     }
@@ -1614,11 +1631,13 @@ export function App({
           loading={phase === "running" || phase === "starting"}
           emptyNotice={emptyStage ? noFolderLine : null}
           emptyHint={
-            boundWorkspace
-              ? t("empty.hintFolder", {
-                  folder: workspaceDisplayName(boundWorkspace.label, t).full,
-                })
-              : t("empty.hintNoFolder")
+            !boundWorkspace
+              ? t("empty.hintNoFolder")
+              : unusableWorkspaceIds.has(boundWorkspace.id)
+                ? t("empty.hintFolderUnavailable")
+                : t("empty.hintFolder", {
+                    folder: workspaceDisplayName(boundWorkspace.label, t).full,
+                  })
           }
           // The shared list has supported these since it was extracted; Desktop
           // simply never passed them, so the controls were hidden.

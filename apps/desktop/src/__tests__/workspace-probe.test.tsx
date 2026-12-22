@@ -184,6 +184,29 @@ describe("what a reply shows (096 FR-018 to FR-020)", () => {
     expect(revalidateWorkspace).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["en", "Ask about loopplane, or anything else.", "Relink the folder to ask about its files, or ask about anything else."],
+    ["zh-TW", "可以問 loopplane 裡的檔案,或任何其他事情。", "重新連結資料夾後,就可以問裡面的檔案。也可以直接問其他事情。"],
+  ] as const)("does not offer to ask about a folder that is gone (%s, #111)", async (locale, offer, relink) => {
+    localStorage.setItem("loopplane-locale", locale);
+    try {
+      const { pending } = setup();
+      await advance(0);
+      expect(screen.getByText(offer)).toBeInTheDocument();
+
+      await advance(8_000);
+      await answer(pending, 0, [{ id: "w1", present: false }]);
+      expect(screen.queryByText(offer)).not.toBeInTheDocument();
+      expect(screen.getByText(relink)).toBeInTheDocument();
+
+      await advance(8_000);
+      await answer(pending, 1, [{ id: "w1", present: true }]);
+      expect(screen.getByText(offer)).toBeInTheDocument();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
   it("restores the stored availability when the folder is present again", async () => {
     const { pending } = setup();
     await advance(0);

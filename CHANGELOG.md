@@ -8,6 +8,11 @@ Semantic Versioning.
 
 ### Added
 
+- The web and desktop activity column shows the runtime's warnings: a spending or
+  monthly limit that is not applied, a message that was not sent, an answer that was
+  not used, a damaged or repaired conversation record, each once per run. A message a
+  rule blocked shows the rule's reason on the run's ending, and the desktop header
+  says it was blocked instead of cancelled (issue #46).
 - A run says why it ended (ADR 0026). `run-terminated` gains an optional `cause`
   code, null when the reason says everything or the cause is not known; the five
   reasons and the schema version are unchanged, and no provider text is carried.
@@ -35,6 +40,14 @@ Semantic Versioning.
   refused before anyone is asked, not after the person said yes. A pattern that
   goes through a folder that does not exist and then leaves (`nosuch/../../*`) is
   now refused too; it used to answer "no files match" (#118).
+- OpenAI, OpenRouter and Ollama: a tool whose name the API does not accept (every MCP
+  tool, `<server>:<tool>`, or a name over 64 characters) no longer makes the request
+  fail. The adapter sends a safe name and maps it back, as the Anthropic one already
+  did; events and approvals keep the original name (#102).
+- Desktop: the session line says "Host default" instead of `host-default`, the
+  values under Agent controls read as words ("Unknown", not `unknown`), and a new
+  conversation whose folder is gone suggests relinking it instead of asking about it
+  (issues #110, #111).
 - The Gemini adapter no longer treats a rate limit (429, `RESOURCE_EXHAUSTED`) as a
   context overflow, so a rate limit no longer compacts the conversation and retries.
 - A tool call whose arguments did not arrive complete (cut off at the output

@@ -275,6 +275,14 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .run-state { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; }
 .run-state-word { font-size: 21px; font-weight: 700; line-height: 1.25; color: var(--c, var(--ink)); }
 .run-state-model { flex-basis: 100%; font-size: 12px; color: var(--muted); font-family: var(--mono); overflow-wrap: anywhere; }
+/* The run's warnings (issue #46): at most 40% of the column, scrolling inside itself past that.
+   The wrapper is always there for its live region and takes no room while empty. */
+.run-notices-region { flex: none; display: flex; flex-direction: column; max-height: 40%; }
+.run-notices { min-height: 0; overflow-y: auto; padding: 10px 16px 12px; border-bottom: 1px solid var(--warn); background: var(--warn-soft); color: var(--ink); font-size: 13px; line-height: 1.5; }
+.run-notices h3 { margin: 0 0 4px; font-size: 13px; color: var(--warn); font-variant-numeric: tabular-nums; }
+.run-notices ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.run-notices strong { font-weight: 600; }
+.run-notices p { margin: 0; overflow-wrap: anywhere; }
 .activity-body { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .inspection-foot .inspection { background: none; border-left: 0; overflow: visible; }
 .inspection-foot .inspection-tabs { background: var(--bg2); position: static; }
