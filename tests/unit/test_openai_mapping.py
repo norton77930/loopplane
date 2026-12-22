@@ -232,3 +232,46 @@ def test_decoder_tool_call_accumulates_arguments() -> None:
     assert call.call_id == "call_1"
     assert call.tool_name == "echo"
     assert call.input == {"text": "hi"}
+
+
+def _decode(finish: str, *arguments: str) -> list[tuple[str, object, bool]]:
+    ns = SimpleNamespace
+    decoder = OpenAIStreamDecoder()
+    calls = [
+        ns(index=i, id=f"c{i}", function=ns(name="echo", arguments=raw))
+        for i, raw in enumerate(arguments)
+    ]
+    decoder.feed(
+        ns(
+            usage=None,
+            choices=[
+                ns(delta=ns(content=None, tool_calls=calls), finish_reason=finish)
+            ],
+        )
+    )
+    return [
+        (item.call_id, item.input, item.input_incomplete)
+        for item in decoder.finish()
+        if isinstance(item, ToolCallRequest)
+    ]
+
+
+@pytest.mark.parametrize("raw", ['{"text": "h', "[1]", "nul"])
+def test_decoder_marks_arguments_that_are_not_an_object(raw: str) -> None:
+    assert _decode("tool_calls", raw) == [("c0", {}, True)]
+
+
+@pytest.mark.parametrize("raw", ["", " ", "null"])
+def test_decoder_empty_arguments_are_a_call_with_no_arguments(raw: str) -> None:
+    assert _decode("tool_calls", raw) == [("c0", {}, False)]
+
+
+def test_decoder_marks_only_the_last_call_of_a_cut_turn() -> None:
+    assert _decode("length", "", "") == [("c0", {}, False), ("c1", {}, True)]
+
+
+def test_decoder_keeps_a_complete_call_and_the_order_in_a_cut_turn() -> None:
+    assert _decode("length", '{"text": "a"}', '{"te') == [
+        ("c0", {"text": "a"}, False),
+        ("c1", {}, True),
+    ]

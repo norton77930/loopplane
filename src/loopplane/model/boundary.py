@@ -72,18 +72,24 @@ class ReasoningIncrement(_Shape):
 class ToolCallRequest(_Shape):
     """A tool-call request as the model emitted it; the input is raw and is
     validated later by the Gateway.
+
+    ``input_incomplete`` is set by a provider adapter when the arguments did not
+    arrive whole; ``input`` is then empty and the Gateway refuses the call.
     """
 
     call_id: str
     tool_name: str
     input: dict[str, object]
     provider_signature: str | None = Field(default=None, min_length=1)
+    input_incomplete: bool = False
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler: Any) -> dict[str, Any]:
         data = cast(dict[str, Any], handler(self))
         if self.provider_signature is None:
             data.pop("provider_signature", None)
+        if not self.input_incomplete:
+            data.pop("input_incomplete", None)
         return data
 
 

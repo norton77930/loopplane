@@ -47,14 +47,15 @@ def _digest_text(block: SummaryMarkerBlock) -> str:
     return "\n".join([head, *digest.excerpts])
 
 
-def _parse_args(raw: str) -> dict[str, object]:
+def _parse_args(raw: str) -> dict[str, object] | None:
+    """The argument object, or ``None`` when the text is not a whole JSON object."""
     if not raw:
         return {}
     try:
         loaded = json.loads(raw)
     except (ValueError, TypeError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
+        return None
+    return loaded if isinstance(loaded, dict) else None
 
 
 def build_tools(tools: Iterable[ToolDescriptor]) -> list[dict[str, Any]]:
@@ -180,13 +181,23 @@ class OpenAIStreamDecoder:
 
     def finish(self) -> list[ModelIncrement]:
         out: list[ModelIncrement] = []
+        cut = self._stop_reason == "length"
         for index in self._order:
             tool = self._tools[index]
+            # Some compatible servers send a blank or "null" for a call without
+            # arguments.
+            raw = tool["args"].strip()
+            raw = "" if raw == "null" else raw
+            parsed = _parse_args(raw)
+            # At the output limit, a last call with no argument text may have had
+            # arguments that never started to arrive.
+            lost = cut and index == self._order[-1] and not raw
             out.append(
                 ToolCallRequest(
                     call_id=tool["id"] or f"call_{index}",
                     tool_name=tool["name"],
-                    input=_parse_args(tool["args"]),
+                    input=parsed or {},
+                    input_incomplete=parsed is None or lost,
                 )
             )
         out.append(

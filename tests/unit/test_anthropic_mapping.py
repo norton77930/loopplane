@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
+import pytest
+
+from loopplane.adapters.anthropic import AnthropicConfig, AnthropicModel
 from loopplane.adapters.anthropic.mapping import (
     AnthropicStreamDecoder,
     build_messages,
@@ -11,6 +15,7 @@ from loopplane.adapters.anthropic.mapping import (
 )
 from loopplane.model import (
     Message,
+    ModelRequest,
     ReasoningIncrement,
     TextIncrement,
     ToolCallRequest,
@@ -23,6 +28,7 @@ from loopplane.model.content import (
     ToolCallBlock,
     ToolResultBlock,
 )
+from tests.integration.provider_stubs import AnthropicStubClient
 
 
 def test_build_messages_maps_blocks() -> None:
@@ -163,10 +169,105 @@ def test_decoder_reasoning_and_tool_call() -> None:
             delta=ns(type="input_json_delta", partial_json='"hi"}'),
         )
     )
-    calls = decoder.feed(ns(type="content_block_stop", index=1))
+    assert decoder.feed(ns(type="content_block_stop", index=1)) == []  # held
+    *calls, _end = decoder.feed(ns(type="message_stop"))
     assert len(calls) == 1
     call = calls[0]
     assert isinstance(call, ToolCallRequest)
     assert call.call_id == "t1"
     assert call.tool_name == "echo"
     assert call.input == {"text": "hi"}
+
+
+def _tool_block(index: int, raw: str, *, stopped: bool = True) -> list[Any]:
+    ns = SimpleNamespace
+    events = [
+        ns(
+            type="content_block_start",
+            index=index,
+            content_block=ns(type="tool_use", id=f"t{index}", name="echo"),
+        ),
+        ns(
+            type="content_block_delta",
+            index=index,
+            delta=ns(type="input_json_delta", partial_json=raw),
+        ),
+    ]
+    if stopped:
+        events.append(ns(type="content_block_stop", index=index))
+    return events
+
+
+def _text_block(index: int) -> list[Any]:
+    ns = SimpleNamespace
+    return [
+        ns(type="content_block_start", index=index, content_block=ns(type="text")),
+        ns(type="content_block_stop", index=index),
+    ]
+
+
+def _decode(stop_reason: str, *blocks: list[Any]) -> list[tuple[str, object, bool]]:
+    ns = SimpleNamespace
+    decoder = AnthropicStreamDecoder()
+    events = [event for block in blocks for event in block]
+    events += [
+        ns(type="message_delta", delta=ns(stop_reason=stop_reason), usage=None),
+        ns(type="message_stop"),
+    ]
+    out = [item for event in events for item in decoder.feed(event)]
+    assert isinstance(out[-1], TurnEnd)
+    return [
+        (item.call_id, item.input, item.input_incomplete)
+        for item in out
+        if isinstance(item, ToolCallRequest)
+    ]
+
+
+@pytest.mark.parametrize("raw", ['{"text": "h', "[1]", "nul"])
+def test_decoder_marks_arguments_that_are_not_an_object(raw: str) -> None:
+    assert _decode("tool_use", _tool_block(0, raw)) == [("t0", {}, True)]
+
+
+@pytest.mark.parametrize("raw", ["", " ", "null"])
+def test_decoder_empty_arguments_are_a_call_with_no_arguments(raw: str) -> None:
+    assert _decode("tool_use", _tool_block(0, raw)) == [("t0", {}, False)]
+
+
+@pytest.mark.parametrize("stop", ["max_tokens", "model_context_window_exceeded"])
+def test_decoder_marks_only_the_last_block_of_a_cut_turn(stop: str) -> None:
+    calls = _decode(stop, _tool_block(0, ""), _tool_block(1, ""))
+    assert calls == [("t0", {}, False), ("t1", {}, True)]
+    assert _decode(stop, _tool_block(0, ""), _text_block(1)) == [("t0", {}, False)]
+
+
+def test_decoder_keeps_a_complete_call_and_the_order_in_a_cut_turn() -> None:
+    calls = _decode(
+        "max_tokens", _tool_block(0, '{"text": "a"}'), _tool_block(1, '{"te')
+    )
+    assert calls == [("t0", {"text": "a"}, False), ("t1", {}, True)]
+
+
+def test_decoder_releases_a_block_left_open_as_incomplete() -> None:
+    calls = _decode(
+        "max_tokens",
+        _tool_block(0, '{"text": "a"}'),
+        _tool_block(1, '{"text": "b"}', stopped=False),
+    )
+    assert calls == [("t0", {"text": "a"}, False), ("t1", {}, True)]
+
+
+@pytest.mark.anyio
+async def test_a_stream_closed_without_message_stop_keeps_its_calls() -> None:
+    client = AnthropicStubClient(
+        [[*_tool_block(0, '{"text": "a"}'), *_tool_block(1, "{", stopped=False)]]
+    )
+    model = AnthropicModel(AnthropicConfig(model="claude-stub", client=client))
+
+    out = [item async for item in model.stream_turn(ModelRequest(context=[]))]
+
+    assert [type(item) for item in out] == [ToolCallRequest, ToolCallRequest, TurnEnd]
+    assert [
+        (item.call_id, item.input, item.input_incomplete)
+        for item in out
+        if isinstance(item, ToolCallRequest)
+    ] == [("t0", {"text": "a"}, False), ("t1", {}, True)]

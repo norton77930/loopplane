@@ -64,6 +64,13 @@ WORKSPACE_NOT_BOUND_REASON = (
     "This tool needs a workspace folder bound to the conversation."
 )
 
+# The refusal of a call whose arguments did not arrive whole. One fixed sentence
+# that quotes none of them.
+_INCOMPLETE_INPUT_REASON = (
+    "the tool arguments arrived incomplete, so the tool was not run; "
+    "send the call again with complete, shorter arguments"
+)
+
 # #68 / #53: the result of a call the run's cancel stopped, or kept from
 # starting. It carries no output of the tool, so nothing the stopped work
 # produced reaches the next turn.
@@ -482,8 +489,13 @@ class ToolGateway:
         def elapsed() -> float:
             return anyio.current_time() - started
 
-        # Stage 2: validate before any execution (FR-022).
-        problem = validate_input(tool.descriptor.input_schema, call.input)
+        # Stage 2: validate before any execution (FR-022). Arguments that did not
+        # arrive whole are refused first: their empty input can pass the schema.
+        problem = (
+            _INCOMPLETE_INPUT_REASON
+            if call.input_incomplete
+            else validate_input(tool.descriptor.input_schema, call.input)
+        )
         if problem is not None:
             return self._failure(
                 call,
