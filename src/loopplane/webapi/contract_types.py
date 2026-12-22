@@ -109,7 +109,11 @@ _SESSION_EVENT_FIXTURES: dict[str, dict[str, object]] = {
     },
     "run_terminated": {
         "type": "run-terminated",
-        "payload": {"reason": "natural-completion", "turns_taken": 1},
+        "payload": {
+            "reason": "natural-completion",
+            "turns_taken": 1,
+            "cause": None,
+        },
     },
 }
 
@@ -134,7 +138,7 @@ _SESSION_EVENT_PAYLOAD_FIELDS: dict[str, set[str]] = {
     },
     "question_asked": {"request_id", "questions"},
     "turn_completed": {"turn_index", "stop_reason", "usage"},
-    "run_terminated": {"reason", "turns_taken"},
+    "run_terminated": {"reason", "turns_taken", "cause"},
 }
 
 _CAPABILITY_FIXTURES: dict[str, dict[str, object]] = {
@@ -443,6 +447,7 @@ export interface GeneratedTurnCompletedPayload {
 export interface GeneratedTerminatedPayload {
   reason: string;
   turns_taken: number;
+  cause?: string | null;
 }
 
 export interface GeneratedOpenedSession {
@@ -900,7 +905,7 @@ export const generatedSessionEventFixtures = {
   },
   run_terminated: {
     type: "run-terminated",
-    payload: { reason: "natural-completion", turns_taken: 1 },
+    payload: { reason: "natural-completion", turns_taken: 1, cause: null },
   },
 } as const satisfies Record<string, GeneratedRawEvent>;
 """

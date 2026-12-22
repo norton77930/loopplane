@@ -11,7 +11,11 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-from loopplane.adapters._model_errors import ModelProviderError, error_text
+from loopplane.adapters._model_errors import (
+    ModelProviderError,
+    classify_error,
+    error_text,
+)
 from loopplane.adapters.gemini.config import GeminiConfig
 from loopplane.adapters.gemini.mapping import (
     GeminiStreamDecoder,
@@ -24,8 +28,8 @@ from loopplane.model.boundary import ContextOverflowError, ModelIncrement, Model
 def _is_overflow(exc: BaseException) -> bool:
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     text = error_text(exc).lower()
-    if status in (429, "RESOURCE_EXHAUSTED") or "resource_exhausted" in text:
-        return True
+    # A rate limit (429, RESOURCE_EXHAUSTED) is not an overflow: compacting the
+    # conversation would not help it.
     if status in (400, "INVALID_ARGUMENT") or "invalid_argument" in text:
         return (
             "token" in text
@@ -39,7 +43,9 @@ def _translate_error(exc: BaseException) -> BaseException:
         return ContextOverflowError(
             "gemini reported the prompt exceeds the model context window"
         )
-    return ModelProviderError(f"gemini request failed: {type(exc).__name__}")
+    return ModelProviderError(
+        f"gemini request failed: {type(exc).__name__}", cause=classify_error(exc)
+    )
 
 
 class GeminiModel:

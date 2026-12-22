@@ -29,7 +29,28 @@ type ApprovalPayload = {
 };
 type QuestionPayload = { request_id: string; questions: Array<{ text: string; options: string[] }> };
 type TurnCompletedPayload = { usage: TokenUsage };
-type TerminatedPayload = { reason: string; turns_taken: number };
+type TerminatedPayload = { reason: string; turns_taken: number; cause?: unknown };
+
+/** The closed list of causes a `run-terminated` can carry (ADR 0026 D1). */
+export const RUN_END_CAUSES = [
+  "auth-rejected",
+  "model-not-found",
+  "rate-limited",
+  "provider-unavailable",
+  "connection-failed",
+  "billing",
+  "context-too-long",
+  "output-limit",
+  "declined",
+  "prompt-blocked",
+] as const;
+
+export type RunEndCause = (typeof RUN_END_CAUSES)[number];
+
+/** A cause this client has words for; anything else is dropped, so the general text shows. */
+function knownCause(value: unknown): RunEndCause | undefined {
+  return RUN_END_CAUSES.find((cause) => cause === value);
+}
 
 export type ConversationEntry =
   | { kind: "user"; text: string }
@@ -75,6 +96,8 @@ export type ConversationEntry =
       source?: "stop" | "outcome";
       /** The user's own Stop ended the run. */
       byUser?: true;
+      /** Why it ended, when the reason does not say it all (ADR 0026). */
+      cause?: RunEndCause;
     };
 
 /**
@@ -328,7 +351,13 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
     }
     case "run-terminated": {
       const payload = event.payload as TerminatedPayload;
-      const ended: ConversationEntry = { kind: "terminated", reason: payload.reason, turns: payload.turns_taken };
+      const cause = knownCause(payload.cause);
+      const ended: ConversationEntry = {
+        kind: "terminated",
+        reason: payload.reason,
+        turns: payload.turns_taken,
+        ...(cause ? { cause } : {}),
+      };
       const at = unconfirmedEnding(state.entries);
       if (at >= 0) {
         // The stream's own word on a run the client already closed: replace, never repeat.

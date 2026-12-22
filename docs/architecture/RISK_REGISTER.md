@@ -10,7 +10,7 @@ An IDE "organize imports" action hoists the TYPE_CHECKING-only import and nothin
 
 - **Affected**: `src/loopplane/events/envelope.py` (`SCHEMA_VERSION`), SSE/replay/checkpoint serde
 - **Why AI errs**: "just add one field" looks additive but is an outward contract change
-- **Mitigation**: G2; a version bump + compatibility note · **Gate**: always · **Verify**: events/webapi/checkpoint contract tests
+- **Mitigation**: G2; a compatibility note, plus a version bump unless the change is an additive optional field (stored events still load without it) · **Gate**: always · **Verify**: events/webapi/checkpoint contract tests
 
 ## R3 — Gateway bypass (High / Med)
 

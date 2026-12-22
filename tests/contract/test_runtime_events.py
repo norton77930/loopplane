@@ -11,6 +11,8 @@ import json
 from datetime import UTC, datetime
 from typing import get_args
 
+import pytest
+
 from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events import (
     SCHEMA_VERSION,
@@ -24,6 +26,7 @@ from loopplane.events import (
     QuestionAskedEvent,
     ReplayCompletedEvent,
     ReplayStartedEvent,
+    RunEndCause,
     RunTerminatedEvent,
     RuntimeEvent,
     ToolCallCompletedEvent,
@@ -193,6 +196,40 @@ def test_effective_input_is_additive_on_an_approval_request() -> None:
     assert stored["payload"].pop("effective_input") is None
     assert deserialize_event(json.dumps(stored)) == event
     assert SCHEMA_VERSION == 1
+
+
+def test_cause_is_additive_on_a_run_ending() -> None:
+    """ADR 0026 D1: null when the reason says it all, and an event stored before
+    the field existed still loads."""
+    [event] = [e for e in _sample_events() if e.type == "run-terminated"]
+    assert event.payload.cause is None
+
+    stored = json.loads(serialize_event(event))
+    assert stored["payload"].pop("cause") is None
+    assert deserialize_event(json.dumps(stored)) == event
+    assert SCHEMA_VERSION == 1
+
+
+@pytest.mark.parametrize("cause", get_args(RunEndCause))
+def test_a_listed_cause_round_trips(cause: str) -> None:
+    [event] = [e for e in _sample_events() if e.type == "run-terminated"]
+    stored = json.loads(serialize_event(event))
+    stored["payload"]["cause"] = cause
+
+    restored = deserialize_event(json.dumps(stored))
+
+    assert isinstance(restored, RunTerminatedEvent)
+    assert restored.payload.cause == cause
+    assert json.loads(serialize_event(restored)) == stored
+
+
+@pytest.mark.parametrize("unknown", ["a-cause-from-the-future", 7, {"a": 1}])
+def test_an_unknown_cause_loads_as_no_cause(unknown: object) -> None:
+    [event] = [e for e in _sample_events() if e.type == "run-terminated"]
+    stored = json.loads(serialize_event(event))
+    stored["payload"]["cause"] = unknown
+
+    assert deserialize_event(json.dumps(stored)) == event
 
 
 def test_user_input_with_an_image_block_round_trips() -> None:

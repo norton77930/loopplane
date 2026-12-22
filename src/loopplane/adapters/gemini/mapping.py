@@ -30,6 +30,7 @@ from loopplane.model.boundary import (
     ToolCallRequest,
     ToolDescriptor,
     TurnEnd,
+    TurnFinish,
 )
 from loopplane.model.content import (
     DocumentBlock,
@@ -43,6 +44,11 @@ from loopplane.model.content import (
 # Google's official sentinel to skip thought_signature validation when a real
 # per-function_call signature is not preserved (Gemini thought-signatures docs FAQ).
 SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator"
+
+
+_DECLINED_FINISHES = frozenset(
+    {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"}
+)
 
 
 def _int(value: object) -> int:
@@ -139,6 +145,7 @@ class GeminiStreamDecoder:
     def __init__(self) -> None:
         self._calls: list[ToolCallRequest] = []
         self._stop_reason = "stop"
+        self._prompt_blocked = False
         self._input = 0
         self._output = 0
         self._cached = 0
@@ -147,6 +154,10 @@ class GeminiStreamDecoder:
     def feed(self, chunk: object) -> list[ModelIncrement]:
         self._apply_usage(getattr(chunk, "usage_metadata", None))
         out: list[ModelIncrement] = []
+        feedback = getattr(chunk, "prompt_feedback", None)
+        blocked = getattr(feedback, "block_reason", None)
+        if blocked is not None and not getattr(chunk, "candidates", None):
+            self._prompt_blocked = True
         for candidate in getattr(chunk, "candidates", None) or []:
             finish = getattr(candidate, "finish_reason", None)
             if finish is not None:
@@ -161,6 +172,7 @@ class GeminiStreamDecoder:
         out.append(
             TurnEnd(
                 stop_reason=self._stop_reason,
+                finish=self._finish(),
                 usage=TokenUsage(
                     input_tokens=self._input,
                     output_tokens=self._output,
@@ -170,6 +182,15 @@ class GeminiStreamDecoder:
             )
         )
         return out
+
+    def _finish(self) -> TurnFinish | None:
+        # The SDK's enum prints as "FinishReason.MAX_TOKENS".
+        word = self._stop_reason.rsplit(".", 1)[-1]
+        if word == "MAX_TOKENS":
+            return "output-limit"
+        if self._prompt_blocked or word in _DECLINED_FINISHES:
+            return "declined"
+        return None
 
     def _part(self, part: object) -> list[ModelIncrement]:
         call = getattr(part, "function_call", None)

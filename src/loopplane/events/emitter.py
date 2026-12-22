@@ -28,6 +28,7 @@ from loopplane.events.envelope import (
     QuestionAnsweredPayload,
     QuestionAskedEvent,
     QuestionAskedPayload,
+    RunEndCause,
     RunTerminatedEvent,
     RunTerminatedPayload,
     RuntimeEvent,
@@ -239,12 +240,20 @@ class EventEmitter:
             )
         )
 
-    async def run_terminated(self, reason: TerminationReason, turns_taken: int) -> None:
+    async def run_terminated(
+        self,
+        reason: TerminationReason,
+        turns_taken: int,
+        *,
+        cause: RunEndCause | None = None,
+    ) -> None:
         await self._sink(
             RunTerminatedEvent(
                 session_id=self._session_id,
                 sequence=self._sequence(),
                 occurred_at=self._now(),
-                payload=RunTerminatedPayload(reason=reason, turns_taken=turns_taken),
+                payload=RunTerminatedPayload(
+                    reason=reason, turns_taken=turns_taken, cause=cause
+                ),
             )
         )

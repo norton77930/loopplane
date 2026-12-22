@@ -25,6 +25,7 @@ from loopplane.events.envelope import (
     ApprovalRequestedPayload,
     DiagnosticEvent,
     DiagnosticPayload,
+    RunEndCause,
 )
 from loopplane.fairness import PlatformFairnessGate
 from loopplane.host.agent_controls import (
@@ -97,6 +98,8 @@ class RunOutcome:
     turns_taken: int
     history: tuple[HistoryEntry, ...]
     consumer_failures: tuple[str, ...] = field(default=())
+    # Why the run ended, when the reason does not say it (ADR 0026 D1).
+    cause: RunEndCause | None = None
 
 
 def _coerce_blocks(prompt: Prompt) -> list[ContentBlock]:
@@ -141,6 +144,7 @@ def _build_outcome(controller: RuntimeController, run: DrivenRun) -> RunOutcome:
         turns_taken=run.turns_taken,
         history=controller.history_snapshot(session_id),
         consumer_failures=tuple(run.consumer_failures),
+        cause=run.terminal_cause,
     )
 
 

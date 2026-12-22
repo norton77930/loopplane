@@ -6,7 +6,7 @@
  * waiting and limited share amber, so the word and the icon tell them apart.
  */
 
-import type { ChatState } from "./state/chat";
+import type { ChatState, RunEndCause } from "./state/chat";
 
 export type RunState =
   | "idle"
@@ -41,10 +41,15 @@ export function isEndedState(value: unknown): value is Extract<RunState, "comple
   return typeof value === "string" && (ENDED_STATES as readonly string[]).includes(value);
 }
 
-/** Which ending a run's reason stands for. */
-export function endedStateOf(reason: string | undefined, byUser?: boolean): RunState {
-  if (byUser || reason === "cancelled") return "stopped";
-  if (reason === "natural-completion") return "completed";
+/** Which ending a run's reason stands for. A reply that was cut off is not completed. */
+export function endedStateOf(reason: string | undefined, byUser?: boolean, cause?: RunEndCause): RunState {
+  if (byUser) return "stopped";
+  // Nobody pressed Stop: a rule kept the message from the model.
+  if (cause === "prompt-blocked") return "failed";
+  if (reason === "cancelled") return "stopped";
+  if (reason === "natural-completion") {
+    return cause === "output-limit" || cause === "context-too-long" ? "limited" : "completed";
+  }
   if (reason === "turn-budget-exhausted" || reason === "budget-exceeded") return "limited";
   return "failed";
 }
@@ -63,7 +68,7 @@ export function chatRunState(chat: ChatState): RunState {
     }
     case "terminated": {
       const ending = [...chat.entries].reverse().find((entry) => entry.kind === "terminated");
-      return ending?.kind === "terminated" ? endedStateOf(ending.reason, ending.byUser) : "completed";
+      return ending?.kind === "terminated" ? endedStateOf(ending.reason, ending.byUser, ending.cause) : "completed";
     }
   }
 }

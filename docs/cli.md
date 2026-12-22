@@ -17,8 +17,11 @@ loopplane remote --url https://host       # drive an agent on a remote server
 loopplane --help
 ```
 
-`run` exits 0 on success and 2 on a usage error. `resume` and `remote` exit 1 when
-they cannot do their work (no store, unreachable server, rejected credential).
+`run` exits 0 when the run completed, 1 when it did not (it ended for any reason
+other than natural completion, or its reply was cut off or declined), and 2 on a
+usage error. `resume` and `remote` exit 1 when they cannot do their work (no store,
+unreachable server, rejected credential); how a turn ended does not change the exit
+code of `chat`, `resume` or `remote`.
 
 ## Interactive conversations
 
@@ -112,6 +115,11 @@ The CLI prints only public-safe metadata and assistant text: assistant output, a
 carrying only what you need to decide, and a final `[run <reason>, <n> turn(s)]`. No
 secret, private path, or raw exception appears — on either the local or the remote
 path.
+
+When the runtime knows why a run ended, one sentence follows that line with what
+happened and what to do next, for example a rejected key, a busy provider, a lost
+connection or a reply cut off at the output limit (ADR 0026). A run that used up its
+turns says so too. The sentence is the CLI's own; no provider text is shown.
 
 ## Using a real model
 

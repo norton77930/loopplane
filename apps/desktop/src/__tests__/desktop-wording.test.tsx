@@ -287,3 +287,55 @@ describe("the turn audit in backup and restore (#62)", () => {
     expect(audit.textContent).toMatch(date);
   });
 });
+
+describe.each([
+  ["en", "Reply cut off", "Stopped at a limit", "The reply was cut off at the output limit.", "Finished"],
+  ["zh-TW", "回覆被截斷", "已達上限而停止", "回覆達到輸出上限而被截斷。", "已完成"],
+] as const)("a reply cut at the output limit (%s, ADR 0026)", (locale, header, listWord, sentence, finished) => {
+  it("reads as cut in the header when the context window filled up", async () => {
+    const t = transport({
+      activeSessionId: SID,
+      run: async function* () {
+        yield { type: "assistant-output-increment", payload: { text: "half", turn_index: 0 } } as RawEvent;
+        yield {
+          type: "run-terminated",
+          payload: { reason: "natural-completion", turns_taken: 1, cause: "context-too-long" },
+        } as RawEvent;
+      },
+    });
+    await mount(locale, t);
+
+    await run(t);
+
+    const chip = screen.getByTestId("runtime-status");
+    expect(chip).toHaveTextContent(header);
+    expect(chip).not.toHaveTextContent(finished);
+    expect(chip).toHaveAttribute("data-ending", "limited");
+  });
+
+  it("reads as cut in the header, the announcement, the list and the card", async () => {
+    const t = transport({
+      activeSessionId: SID,
+      run: async function* () {
+        yield { type: "assistant-output-increment", payload: { text: "half", turn_index: 0 } } as RawEvent;
+        yield {
+          type: "run-terminated",
+          payload: { reason: "natural-completion", turns_taken: 1, cause: "output-limit" },
+        } as RawEvent;
+      },
+    });
+    await mount(locale, t);
+
+    await run(t);
+
+    const chip = screen.getByTestId("runtime-status");
+    expect(chip).toHaveTextContent(header);
+    expect(chip).not.toHaveTextContent(finished);
+    expect(chip).toHaveAttribute("data-ending", "limited");
+    expect(within(chip).getByRole("status").getAttribute("aria-label")).toContain(header);
+    expect(within(screen.getByTestId("session-list")).getByRole("button", { name: new RegExp(listWord) })).toBeInTheDocument();
+    expect(screen.getByTestId("run-ending")).toHaveAttribute("data-state", "limited");
+    expect(screen.getByTestId("run-ending")).toHaveTextContent(sentence);
+  });
+});
+

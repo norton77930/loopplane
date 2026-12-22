@@ -11,7 +11,11 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-from loopplane.adapters._model_errors import ModelProviderError, error_text
+from loopplane.adapters._model_errors import (
+    ModelProviderError,
+    classify_error,
+    error_text,
+)
 from loopplane.adapters.anthropic.config import AnthropicConfig
 from loopplane.adapters.anthropic.mapping import (
     AnthropicStreamDecoder,
@@ -35,7 +39,9 @@ def _translate_error(exc: BaseException) -> BaseException:
         return ContextOverflowError(
             "anthropic reported the prompt exceeds the model context window"
         )
-    return ModelProviderError(f"anthropic request failed: {type(exc).__name__}")
+    return ModelProviderError(
+        f"anthropic request failed: {type(exc).__name__}", cause=classify_error(exc)
+    )
 
 
 class AnthropicModel:

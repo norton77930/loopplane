@@ -89,6 +89,7 @@ describe("generated web contract types", () => {
     expect(event.payload).toEqual({
       reason: "natural-completion",
       turns_taken: 1,
+      cause: null,
     });
   });
 });

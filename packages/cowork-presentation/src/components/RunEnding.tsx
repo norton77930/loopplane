@@ -30,6 +30,8 @@ export function endingOf(chat: ChatState): Terminated | undefined {
 }
 
 function causeKey(kind: RunState, ending: Terminated): string | undefined {
+  // A known cause says more than the general text of its kind; the person's own Stop keeps its own.
+  if (ending.cause && !ending.byUser) return `runEnding.cause.${ending.cause}`;
   switch (kind) {
     case "stopped":
       return ending.byUser ? "runEnding.stopped.byUser" : "runEnding.stopped.other";
@@ -53,7 +55,7 @@ export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
   const { t } = useTranslation();
   const ending = endingOf(chat);
   if (!ending) return null;
-  const kind = endedStateOf(ending.reason, ending.byUser);
+  const kind = endedStateOf(ending.reason, ending.byUser, ending.cause);
   const cause = causeKey(kind, ending);
   const turns =
     ending.turns === undefined

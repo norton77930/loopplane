@@ -13,6 +13,7 @@ from pathlib import Path
 
 import anyio
 
+from loopplane.adapters.openai import OpenAIConfig, OpenAIModel
 from loopplane.context import RunContext
 from loopplane.events.envelope import Question
 from loopplane.host import (
@@ -26,6 +27,7 @@ from loopplane.model import (
     OutputBlock,
     ScriptedFailure,
     ScriptedModel,
+    ScriptedOverflow,
     ScriptedTurn,
     TextBlock,
     TextIncrement,
@@ -33,6 +35,11 @@ from loopplane.model import (
     ToolCallRequest,
     ToolDescriptor,
     TurnEnd,
+)
+from tests.integration.provider_stubs import (
+    OpenAIStubClient,
+    StubAPIError,
+    _openai_chunks,
 )
 
 _NO_INPUT_SCHEMA: dict[str, object] = {
@@ -63,6 +70,40 @@ def build_fake_model() -> ScriptedModel:
 def build_raising_model() -> ScriptedModel:
     """A builder that fails with a secret-looking message, as a bad key would."""
     raise RuntimeError("missing key sk-live-0123456789abcdef")
+
+
+PROVIDER_MARKER = "MARKER-provider-text-5b1e"
+
+
+def _openai_model(turn: object) -> OpenAIModel:
+    client = OpenAIStubClient([turn])
+    return OpenAIModel(OpenAIConfig(model="gpt-stub", client=client))
+
+
+def build_rejected_key_model() -> OpenAIModel:
+    """The real adapter over a provider that refuses the key."""
+    return _openai_model(
+        StubAPIError(PROVIDER_MARKER, status_code=401, code="invalid_api_key")
+    )
+
+
+def build_cut_reply_model() -> OpenAIModel:
+    """The real adapter over a reply cut at the output limit."""
+    chunks = _openai_chunks(("text", "half a"))
+    chunks[1].choices[0].finish_reason = "length"
+    return _openai_model(chunks)
+
+
+def build_foreign_failure_model() -> ScriptedModel:
+    """A host's own model failing with an exception that names no cause."""
+    return ScriptedModel(
+        script=[ScriptedFailure(error=RuntimeError(PROVIDER_MARKER))],
+        context_capacity=100_000,
+    )
+
+
+def build_overflow_model() -> ScriptedModel:
+    return ScriptedModel(script=[ScriptedOverflow()], context_capacity=100_000)
 
 
 def build_not_a_model() -> object:

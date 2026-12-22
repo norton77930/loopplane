@@ -18,10 +18,13 @@ Write an adapter satisfying `loopplane.model.ModelBoundary`
 | `stream_turn(request)` yields `TextIncrement` | provider streaming text deltas |
 | … yields `ReasoningIncrement` | provider reasoning/thinking deltas, when exposed |
 | … yields `ToolCallRequest(call_id, tool_name, input)` | provider tool-use blocks; pass the input through raw — the Gateway validates it |
+| … sets `ToolCallRequest.input_incomplete` | arguments that did not arrive whole (cut off, or not an object); send `input` empty and the Gateway refuses the call |
 | … ends with `TurnEnd(stop_reason, usage)` | provider stop reason + token usage (input, output, cached, reasoning) |
+| … sets `TurnEnd.finish` | `output-limit` when the reply was cut at the output limit, `context-too-long` when it was cut because the context window filled up, `declined` when the model or its safety filter declined; otherwise leave it unset |
 | `context_capacity()` | the model's context window size |
 | raise `ContextOverflowError` | the provider's context-too-long error, so the loop can compact and retry exactly once |
-| any other failure | let it propagate; the loop terminates the run as `unrecoverable-error` |
+| raise `ModelFailure(..., cause=...)` | a failure you recognize, such as a rejected key or a rate limit (`ModelFailureCause` lists the codes; any other value ends the run with no cause); the message and the cause carry no provider text |
+| any other failure | let it propagate; the loop terminates the run as `unrecoverable-error` with no cause |
 
 Build the request from `ModelRequest`: `context` is a list of role+blocks
 messages (text, tool-call, tool-result, summary-marker blocks), `tools` are

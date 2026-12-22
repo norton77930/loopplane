@@ -169,7 +169,7 @@ async def chat_loop(host: LoopPlaneHost, lines: Iterable[str], out: TextIO) -> N
     """
 
     source = LineSource(lines)
-    sink = _InteractiveSink(EventRenderer(out), source)
+    sink = _InteractiveSink(EventRenderer(out, can_compact=True), source)
     async with host.session(sink, on_approval=_approval_handler(source)) as session:
         sink.session = session
         await _converse(session, source, out, host, default_registry())
@@ -185,7 +185,7 @@ async def resume_loop(
     """
 
     source = LineSource(lines)
-    sink = _InteractiveSink(EventRenderer(out), source)
+    sink = _InteractiveSink(EventRenderer(out, can_compact=True), source)
     async with host.resume_session(
         session_id, sink, on_approval=_approval_handler(source)
     ) as session:

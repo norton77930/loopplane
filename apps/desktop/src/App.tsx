@@ -37,6 +37,7 @@ import {
   shouldSubmitOnKey,
   chatRunState,
   endedStateOf,
+  endingOf,
   useConversationNotes,
   useConversationPanel,
   useRunNotes,
@@ -203,11 +204,16 @@ export function stoppedText(
   return key ? t(key) : t("status.stopped.unknown");
 }
 
-/** A finished run's ending, worded: a clean finish says so, anything else names its cause. */
+/**
+ * A finished run's ending, worded: a clean finish says so, anything else names its cause.
+ * A cut reply ends as a clean finish but never reads as one (ADR 0026).
+ */
 export function outcomeText(
   reason: string | null,
   t: (key: string, values?: Record<string, string>) => string,
+  replyCut = false,
 ): string {
+  if (replyCut) return t("status.replyCut");
   return !reason || reason === "natural-completion" || reason === "completed"
     ? t("status.finished")
     : stoppedText(reason, t);
@@ -217,7 +223,8 @@ export function outcomeText(
  * Which ending the status chip shows. A reason this window has no words for reads "Stopped"
  * (see `stoppedText`), so it is coloured as stopped too, not as failed.
  */
-function outcomeEnding(reason: string | null): RunState {
+function outcomeEnding(reason: string | null, replyCut: boolean): RunState {
+  if (replyCut) return "limited";
   if (!reason || reason === "natural-completion" || reason === "completed") return "completed";
   return reason in STOPPED_REASON_KEYS ? endedStateOf(reason) : "stopped";
 }
@@ -1154,10 +1161,15 @@ export function App({
     phase === "starting" ||
     switching;
 
+  const ending = endingOf(state);
+  // A natural completion reads "limited" only when its reply was cut off.
+  const replyCut =
+    ending?.reason === "natural-completion" && endedStateOf(ending.reason, ending.byUser, ending.cause) === "limited";
+
   /** Which ending the status chip's dot shows once a run is over; the words beside it say it too. */
   const endingKind =
     phase === "outcome"
-      ? outcomeEnding(outcomeLabel)
+      ? outcomeEnding(outcomeLabel, replyCut)
       : undefined;
 
   const statusText = (() => {
@@ -1174,7 +1186,7 @@ export function App({
         return t("status.cancelling");
       case "outcome":
         return outcomeLabel
-          ? t("status.outcome", { reason: outcomeText(outcomeLabel, t) })
+          ? t("status.outcome", { reason: outcomeText(outcomeLabel, t, replyCut) })
           : t("status.runFinished");
       case "error":
         return t("runtime.retry");
@@ -1344,7 +1356,7 @@ export function App({
         // A clean finish says "Finished". Any other terminal reason stays visible
         // in words rather than being smoothed into "Finished"; the exact reason
         // also remains in Inspection.
-        return outcomeText(outcomeLabel, t);
+        return outcomeText(outcomeLabel, t, replyCut);
       default:
         return t("status.ready");
     }
