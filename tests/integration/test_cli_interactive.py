@@ -372,6 +372,8 @@ async def test_an_interrupt_at_a_waiting_request_stops_the_turn(
         yield "quit"
 
     stopped_by_itself: list[bool] = []
+    # The read that was waiting goes on, so its prompt is shown again.
+    again = INTERRUPTED_NOTICE + PROMPT
 
     def operator() -> None:
         # A thread that only sleeps: nothing here may wake the event loop, which
@@ -379,9 +381,7 @@ async def test_an_interrupt_at_a_waiting_request_stops_the_turn(
         _wait_for(lambda: prompt in out.getvalue())
         time.sleep(0.3)
         _press_ctrl_c()
-        stopped_by_itself.append(
-            _wait_for(lambda: INTERRUPTED_NOTICE in out.getvalue())
-        )
+        stopped_by_itself.append(_wait_for(lambda: again in out.getvalue()))
         typed.set()
 
     allow = frozenset({"ask_user"})
@@ -399,8 +399,6 @@ async def test_an_interrupt_at_a_waiting_request_stops_the_turn(
 
     text = out.getvalue()
     assert stopped_by_itself == [True]
-    # The read that was waiting goes on, so its prompt is shown again.
-    assert INTERRUPTED_NOTICE + PROMPT in text
     if tool == "read_file":
         assert " cancelled\n" in text
     assert "failure: nobody was there" not in text
