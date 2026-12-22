@@ -145,18 +145,14 @@ already covered it.
 
 ## Recommended next release
 
-`v0.6.0`, covering units **084–096**, the redesign (#71–#79) and the fixes in
-`[Unreleased]`. All of these units are `Verified` on the board as of 2026-12-22. It is a
-MINOR bump: opt-in capabilities, plus changes to existing behavior that the changelog
-lists under "Changed" (the approval comes last, a stop cancels the running tool, and a
-`LOOPPLANE_MODEL` that cannot build a model is an error). Timing is the maintainer's call.
-
-This release is the first to contain the fix for the security advisory
-GHSA-wchx-64g2-f738. After it ships, set the advisory's patched version.
+`v0.6.0` (units **084–096**, the redesign and the fixes that followed) is the latest
+release. No next release is planned yet: use PATCH for fixes and MINOR for new units.
 
 `LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2026-12-22, which means dry run: a tag
-validates and builds, but publishes nothing and creates no GitHub Release. Do the one-time
-setup above first if the intent is a real publish; otherwise a tag is a safe rehearsal.
+validates and builds, but publishes nothing to PyPI and creates no GitHub Release. For
+`v0.6.0` the maintainer chose a GitHub-only release, so its GitHub Release is created by
+hand from the changelog section after the tag's run passes. Do the one-time setup above
+first if the intent is a real publish.
 
 Give each unit its own `- **NNN**` changelog entry. `release_sync_check.py` does not read
 a range such as `091–094` as an entry.

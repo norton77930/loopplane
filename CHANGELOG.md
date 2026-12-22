@@ -6,6 +6,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - **084** MCP interactive OAuth (`loopplane.adapters.mcp`, `loopplane.host`,
@@ -936,6 +938,8 @@ quality by unit 014.
   **first-run example prompts**. With 032, the product-polish sprint (030–032) is complete; the
   backend is untouched throughout (only unit 030 was additive backend, no ADR).
 
+[0.6.0]: https://github.com/norton77930/loopplane/releases/tag/v0.6.0
+[0.5.0]: https://github.com/norton77930/loopplane/releases/tag/v0.5.0
 [0.4.0]: https://github.com/norton77930/loopplane/releases/tag/v0.4.0
 [0.3.0]: https://github.com/norton77930/loopplane/releases/tag/v0.3.0
 [0.2.0]: https://github.com/norton77930/loopplane/releases/tag/v0.2.0
