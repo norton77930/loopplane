@@ -3,8 +3,8 @@ FR-009; spec 079 FR-005).
 
 ``EventRenderer`` is an ``EventSink`` that writes only public-safe metadata and
 assistant text — never raw tool input/output, a secret, a private path, or an
-exception. Tool I/O stays inside the runtime; the CLI shows the tool name and
-outcome only.
+exception. Tool I/O stays inside the runtime; the CLI shows the tool name, the
+outcome and, for a failure or a cut output, a fixed phrase of its own (issue #42).
 
 Unit 079 adds two more renderable events: a permission request and an agent
 question. Both carry only what an operator needs to decide — for an approval,
@@ -19,8 +19,10 @@ from __future__ import annotations
 
 from typing import TextIO
 
+from loopplane.cli.tool_outcome import Refusal, outcome_note
 from loopplane.events.envelope import (
     ApprovalRequestedEvent,
+    ApprovalResolvedEvent,
     AssistantOutputIncrementEvent,
     DiagnosticEvent,
     QuestionAskedEvent,
@@ -29,6 +31,7 @@ from loopplane.events.envelope import (
     RunTerminatedPayload,
     RuntimeEvent,
     ToolCallCompletedEvent,
+    ToolCallCompletedPayload,
     ToolCallStartedEvent,
 )
 
@@ -75,17 +78,24 @@ class EventRenderer:
     def __init__(self, out: TextIO, *, can_compact: bool = False) -> None:
         self._out = out
         self._can_compact = can_compact
+        self._tool_names: dict[str, str] = {}
+        self._asked: dict[str, str] = {}  # request id -> call id
+        self._refused: dict[str, Refusal] = {}  # by call id
 
     async def __call__(self, event: RuntimeEvent) -> None:
         if isinstance(event, AssistantOutputIncrementEvent):
             self._out.write(event.payload.text)
         elif isinstance(event, ToolCallStartedEvent):
+            self._tool_names[event.payload.call_id] = event.payload.tool_name
             self._out.write(f"\n[tool {event.payload.tool_name}]")
         elif isinstance(event, ToolCallCompletedEvent):
-            self._out.write(f" {event.payload.outcome}\n")
+            self._write_outcome(event.payload)
         elif isinstance(event, ApprovalRequestedEvent):
             request = event.payload
+            self._asked[request.request_id] = request.call_id
             self._out.write(f"\n[approve] {request.tool_name}  [{APPROVAL_ANSWERS}]\n")
+        elif isinstance(event, ApprovalResolvedEvent):
+            self._note_refusal(event)
         elif isinstance(event, QuestionAskedEvent):
             for question in event.payload.questions:
                 self._out.write(f"\n[question] {question.text}\n")
@@ -101,6 +111,22 @@ class EventRenderer:
                 self._out.write(f"{sentence}\n")
         elif isinstance(event, DiagnosticEvent):
             self._out.write(f"\n[{event.payload.severity}] {event.payload.message}\n")
+
+    def _write_outcome(self, payload: ToolCallCompletedPayload) -> None:
+        note = outcome_note(
+            payload,
+            tool_name=self._tool_names.pop(payload.call_id, None),
+            refusal=self._refused.pop(payload.call_id, None),
+        )
+        self._out.write(f" {payload.outcome}{f': {note}' if note else ''}\n")
+
+    def _note_refusal(self, event: ApprovalResolvedEvent) -> None:
+        call_id = self._asked.pop(event.payload.request_id, None)
+        source = event.payload.resolution_source
+        if call_id is None or event.payload.decision != "deny":
+            return
+        if source == "reviewer" or source == "disconnect":
+            self._refused[call_id] = source
 
     def _ending_sentence(self, payload: RunTerminatedPayload) -> str | None:
         if payload.cause is None:
