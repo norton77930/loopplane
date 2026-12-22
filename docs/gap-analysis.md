@@ -17,11 +17,11 @@
   tools, parallel executor, swarm peer messaging, background tasks, scheduling, STT/TTS,
   model proxy + billing, 3 sandbox modes, 4 MCP transports + OAuth, multi-level budgets,
   Postgres).
-- **LoopPlane** — its own specs (001–084; 001–083 released through v0.5.0, 084 Verified on
+- **LoopPlane** — its own specs (001–096; 001–083 released through v0.5.0, 084–096 Verified on
   the board and not yet released) verified against
   `src/loopplane/` and `apps/`. The v0.4.0 line (044–063) closed the large majority of the
   gaps below and the later line closed most of what remained; this document reflects the
-  implemented capability surface through unit 084.
+  implemented capability surface through unit 096.
 
 Matrix legend: ✅ has an equivalent capability · ◑ partial / different shape · ❌ absent.
 Cells reflect *presence of an equivalent capability*, not feature-for-feature parity. The
@@ -106,7 +106,7 @@ worth stating rather than leaving a reader to infer it from silence.
 - **G22 — Multi-level budget caps** (per-message / session / user-monthly USD) →
   **055 + 062 + 063** (in-loop USD caps + a durable per-(principal, month) ledger).
 
-### Closed in 064–084
+### Closed in 064–096
 
 - **G10 — Named permission modes** → **066** (acceptEdits / bypassPermissions / dontAsk /
   plan as preset rule sets over the 039 DSL, selected by `RuntimeConfig.permission_mode`).
@@ -172,7 +172,7 @@ The comparison is not one-directional. LoopPlane leads on:
 - **Clean boundaries** — a single Tool Gateway (V) and Event Bus (VI) with enforced
   import boundaries, making the runtime auditable and embeddable.
 
-## C4. Forward roadmap (through unit 084, prioritized)
+## C4. Forward roadmap (through unit 096, prioritized)
 
 The previous edition of this roadmap (written post-v0.4.0) has itself been largely
 executed by the 064–077 line plus the out-of-sequence 080–081 delivery work: every former
@@ -188,12 +188,13 @@ completion authority; new roadmap items would be specced as later units.
 
 Since that paragraph was written, **078** (Desktop cowork parity), **079** (CLI/remote
 parity), **082** (open-source release readiness) and **083** (Desktop capability parity)
-have all closed `Verified`; **084** closes the tracked G12 interactive-OAuth tail in the
-current worktree. The other units do not change the remaining tail below: 078 and 083
+have all closed `Verified`, and so have **084**–**096**. **084** closes the tracked G12
+interactive-OAuth tail, 085–090 are the platform, sandbox and fan-out items listed above
+and below, and 091–096 are web and Desktop presentation and Desktop file tools. The other units do not change the remaining tail below: 078 and 083
 brought Desktop to parity with an existing surface, 079 added remote *control* rather than
 the remote *execution* G9 asks for, and 082 was repository tooling. G13 (IDE extension) in
 particular is untouched — a packaged Desktop app is not an IDE integration. The agent board
-remains the authority for 084's final delivery status.
+remains the authority for delivery status.
 
 **P1 — platform depth (the remaining distributed tail)**
 - **G20 remaining** — live run migration of an in-progress turn. Unit 087

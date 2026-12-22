@@ -3,12 +3,13 @@
 ## Supported versions
 
 LoopPlane is pre-1.0 and under active development. Security fixes are applied to
-the latest released `0.1.x` line and the `main` branch.
+the `main` branch and ship in the next release; older releases get no backports.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
-| < 0.1   | :x:                |
+| Version        | Supported          |
+| -------------- | ------------------ |
+| `main`         | :white_check_mark: |
+| Latest release | :white_check_mark: |
+| Older releases | :x:                |
 
 ## Reporting a vulnerability
 

@@ -1,6 +1,6 @@
 # LoopPlane Capabilities
 
-> A functional-scope overview of what LoopPlane provides today, derived from units 001–090
+> A functional-scope overview of what LoopPlane provides today, derived from units 001–096
 > and verified against the source tree. For per-unit status and the
 > roadmap autopilot, see [`loopplane-agent-board.md`](loopplane-agent-board.md); for the
 > comparison against reference agent harnesses and the forward roadmap, see
@@ -14,30 +14,28 @@ LoopPlane is a **spec-first, embeddable agent-harness runtime**. It drives a
 **Tool Gateway**, and extends outward into loop automation, governance, multi-provider
 model support, agent-capability tools, and full CLI / web / desktop host surfaces.
 
-Units 001–083 are released through **v0.5.0**. Units 084–090 are recorded in the
-**Unreleased** section of [`../CHANGELOG.md`](../CHANGELOG.md).
+Units 001–083 are released through **v0.5.0**. Units 084–096 are Verified and not
+released yet; they are in the **Unreleased** section of
+[`../CHANGELOG.md`](../CHANGELOG.md), with the redesign and the fixes that followed.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through
 `WeightedPlatformFairness`, with memory and isolated Postgres coordination. Weights
 divide start opportunities across ready tenants without multiplying entitlement by
 queue depth; active/consecutive caps remain hard. Coordinator outages fall back to
-local fairness. This unit is not a release; current validation status is on the board.
+local fairness.
 
 Unit 088 adds an opt-in drain on one admission worker. The worker refuses new
 runs, finishes the run it already holds, and a peer can then accept that person.
-An in-progress turn does not move. This unit is not a release; current validation
-status is on the board.
+An in-progress turn does not move.
 
 Unit 089 adds an opt-in `DockerCommandExecutor` for `run_command`. It has no
 network, a read-only root, no extra privileges, and an empty environment, and it
 mounts only the working directory. The operator names an image that is already
-local. The default path stays the host executor. This unit is not a release;
-current validation status is on the board.
+local. The default path stays the host executor.
 
 Unit 090 adds an opt-in count of `spawn_subagent` children for one root run.
 The next root run starts a new count. Leaving `max_subagent_fanout` unset does
-not count them. Background, schedule, and swarm keep their own caps. This unit
-is not a release; current validation status is on the board.
+not count them. Background, schedule, and swarm keep their own caps.
 
 LoopPlane is built under a project constitution. The principles most visible in the
 capability surface are:
@@ -69,8 +67,8 @@ capability surface are:
 | **Cost & efficiency** | 040–042 | Anthropic prompt caching (explicit stable-prefix breakpoints), configurable proactive auto-compaction (threshold-based), and an optional fail-safe cheap-model compaction summarizer. | `loopplane.adapters.anthropic`, `loopplane.loop` |
 | **Extensibility** | 015, 016 | A lifecycle hook system (a registry + eleven lifecycle points; two gating points may gate / modify) and a manifest-based plugin system bundling skills + namespaced MCP servers + hooks behind an enable-list. | `loopplane.{hooks,plugins}` |
 | **Host surfaces** | 011, 012, 017–019, 022, 023, 056, 065 | A web / API host (REST + SSE) with principal authentication and per-principal session scoping; an in-process studio / desktop host; a CLI host; a from-scratch web SPA with a login flow; an Electron desktop GUI over a local sidecar bridge; an optional OAuth / JWT verifier (056, behind `loopplane[oauth]`) that drops into the auth seam; and backend-semantic slash commands (`/cost`, `/model`, `/memory`, `/compact`) answered by the CLI and web hosts without a model round-trip (065 — host UX over a fail-safe `CommandRegistry`, not a gateway tool). | `loopplane.{webapi,studio,cli,commands}`, `apps/web`, `apps/desktop` |
-| **Transports & platform** | 057–061, 067, 071, 072, 084–086 | MCP across all four transports — `stdio` / `http` / `sse` / `websocket` (057) — plus MCP resources surfaced as gateway-routed synthetic tools (059) and opt-in interactive OAuth for `http` / `sse` through host-owned authorization and token-store seams (084, ADR 0019); resumable session SSE via an in-memory ring buffer + `Last-Event-ID` replay (058), made durable across processes and workers by an opt-in `EventReplayStore` with File / SQLite / Postgres backends (071, ADR 0012); a Postgres checkpoint backend (060, behind `loopplane[postgres]`); a per-principal `TenantHostPool` giving each principal an isolated host with in-flight caps (061) plus opt-in cross-process admission grants so those caps stay cluster-scoped across web/API workers (085, ADR 0020, default-off); per-tenant fairness / quota above the pool with public-safe 429 / SSE rejection (072, ADR 0013, default-off) and opt-in cluster-wide fair model-turn interleaving for already-admitted work (086, ADR 0021, default-off); and JWKS refresh hardening for the JWT verifier — negative-kid cache, refresh throttle, single-flight (067). | `loopplane.adapters.mcp`, `loopplane.{webapi,checkpoint,fairness}` |
-| **Web UI product experience** | 025–032, 074–077, 080–081 | A modern agent UI: markdown + collapsible tool cards + theming + two-pane shell + stop control (025); reasoning / question-options / token-usage signals (026); read-only inspection panels (027); model selection + file attachments (028); i18n + syntax highlighting + command palette + cost estimate (029); session management (030); message actions (031); interaction resilience — modals / retry / toasts / skeletons (032); live WebSocket/session parity (074); first-class capability management (075), durable/principal-safe hardening (076), and safe shared-detail plus lifecycle remediation (081); an accessible responsive presentation refactor (080); and host-owned Agent Controls (077) with one-run permission selection, mutable plan posture, authoritative exact cost/enum-only budget status, structured upload and metadata-only artifact/context references, and deterministic zero-request suggestions. The browser never owns enforcement or receives provider credentials, raw rules, caps/rates, private paths, or resource content. | `apps/web`, `loopplane.{host,webapi,governance,budget}` |
+| **Transports & platform** | 057–061, 067, 071, 072, 084–088 | MCP across all four transports — `stdio` / `http` / `sse` / `websocket` (057) — plus MCP resources surfaced as gateway-routed synthetic tools (059) and opt-in interactive OAuth for `http` / `sse` through host-owned authorization and token-store seams (084, ADR 0019); resumable session SSE via an in-memory ring buffer + `Last-Event-ID` replay (058), made durable across processes and workers by an opt-in `EventReplayStore` with File / SQLite / Postgres backends (071, ADR 0012); a Postgres checkpoint backend (060, behind `loopplane[postgres]`); a per-principal `TenantHostPool` giving each principal an isolated host with in-flight caps (061) plus opt-in cross-process admission grants so those caps stay cluster-scoped across web/API workers (085, ADR 0020, default-off); per-tenant fairness / quota above the pool with public-safe 429 / SSE rejection (072, ADR 0013, default-off) and opt-in cluster-wide fair model-turn interleaving for already-admitted work (086, ADR 0021, default-off), opt-in weighted model-start shares (087) and an opt-in drain of one worker between runs (088); and JWKS refresh hardening for the JWT verifier — negative-kid cache, refresh throttle, single-flight (067). | `loopplane.adapters.mcp`, `loopplane.{webapi,checkpoint,fairness}` |
+| **Web UI product experience** | 025–032, 074–077, 080–081, 091–094 | A modern agent UI: markdown + collapsible tool cards + theming + two-pane shell + stop control (025); reasoning / question-options / token-usage signals (026); read-only inspection panels (027); model selection + file attachments (028); i18n + syntax highlighting + command palette + cost estimate (029); session management (030); message actions (031); interaction resilience — modals / retry / toasts / skeletons (032); live WebSocket/session parity (074); first-class capability management (075), durable/principal-safe hardening (076), and safe shared-detail plus lifecycle remediation (081); an accessible responsive presentation refactor (080); and host-owned Agent Controls (077) with one-run permission selection, mutable plan posture, authoritative exact cost/enum-only budget status, structured upload and metadata-only artifact/context references, and deterministic zero-request suggestions; and a chat-first conversation layout (091–094), since then redesigned together with Desktop around an activity column (#71–#79). The browser never owns enforcement or receives provider credentials, raw rules, caps/rates, private paths, or resource content. | `apps/web`, `loopplane.{host,webapi,governance,budget}` |
 | **Desktop cowork parity** | 078 | Desktop reaches cowork parity with Web and becomes independently installable. The cowork surface moves into the first-party `@loopplane/cowork-presentation` package that both apps render from through their own adapters (Web keeps talking to the unit-011 HTTP host; Desktop talks to a local sidecar). Adds a JSON-RPC V1 stdio protocol whose sidecar negotiates before composing the Host, OS profile ownership with validated generations, projects and chooser-bound workspaces, multi-pane single-active interactive leases, a checkpoint audit view, and an unencrypted-by-disclosure portable backup excluding unsent drafts and credentials with a validate / commit / cancel restore lease. Delivery replaces the unit-024 bare route with four scripts behind a third external-human review: one tokenized verifier emitting a bounded descriptor, two token-free descriptor-only wrappers for the PyInstaller freeze and the `electron-builder` package, and a built-in .NET UI-Automation smoke over a copy outside the checkout. PyInstaller stays build-only, absent from `pyproject.toml` and `uv.lock`. Web outward contracts, the Event Bus, checkpoint records, Gateway invocation, and every default are unchanged. | `packages/cowork-presentation`, `apps/desktop`, `loopplane.host` |
 | **Desktop capability parity** | 083 | Desktop's operator gains the governance surface Web already had, with zero runtime change (`src/loopplane` untouched). Cost visibility: a `cost.get` projection joins session spend (live tracker) and month-to-date spend (durable ledger) with the unpriced / partially-priced / unavailable / zero distinction carried from the host's agent-controls budget posture — shown in the conversation pane and Inspection, never rendered as `$0` when unpriced. The six Web settings panels move into `@loopplane/cowork-presentation` behind narrow service ports (Web becomes thin `ApiClient` adapters; its untouched contract + Vitest suites prove outward behavior unchanged). Capability management over sidecar RPC: MCP / skills / memory (14 methods) and schedules / workspace contexts / model default (15 methods) — every projection a field-by-field allowlist (no endpoint URL, credential, owner id, or raw problem text reaches the renderer), every durable mutation behind the profile mutation lease with main-generated mutation ids, per-domain availability cards on `capabilities.list`, and 29 guarded IPC channels each with an untrusted-sender test. Settings grows from three tabs to nine, bilingual (en / zh-TW). Per-session model *selection* (US2) and composer host commands (US5) are deliberately stopped pending maintainer decisions: a selection cannot take effect on a single-adapter host (`ModelRequest` carries no model id), and `CommandRegistry` lives outside the sidecar boundary allow-list. | `apps/desktop`, `packages/cowork-presentation` |
 | **Packaging & release** | 014, 024, 073 | Release packaging and docs (wheel / sdist, `py.typed`, public API reference, CI gates); desktop packaging (a PyInstaller-frozen sidecar + electron-builder + a spawn resolver); and a code-review remediation pass over units 001–072 — locked CI gates with `apps/web/**` path coverage, public-safe MCP / `web_fetch` error seams, `web_fetch` size limits, and a Spec Kit task-drift audit (073). | packaging metadata, `apps/desktop` |
@@ -98,7 +96,7 @@ mode declaration) restores the pre-084 path. There is no dependency, data migrat
 event/content schema change, or default-value change to reverse; a host-owned encrypted
 vault can be removed independently.
 
-## Desktop workspace tools (unit 095)
+## Desktop workspace tools (units 095 and 096)
 
 The desktop model gets file tools only when the conversation has a bound folder. They
 are `read_file`, `glob_files`, `search_files`, `grep`, `write_file`, `edit_file` and
@@ -128,6 +126,13 @@ restart.
   unusable, the line names it and offers "Relink folder"; plain messages are still
   answered. A workspace may not be the desktop profile folder, contain it, or lie inside
   it.
+- **Steps and folders (096).** Every finished tool step reads one of five outcomes:
+  Completed, Refused by you, Refused: outside the folder, Failed or Cancelled. A bound
+  folder can be removed from the sidebar without touching its files, and a folder that
+  disappears from disk is shown as missing within seconds.
+- **Where they appear.** Since the redesign (#76) the approval and the question are
+  docked in the activity column instead of covering the conversation. "Dialog" in this
+  section means that block.
 - **Opt-in and boundaries.** The runtime side is `RuntimeConfig.workspace_tools`
   (default `None`) plus `workspace_bound` on `host.session` / `host.resume_session`; other
   hosts are unchanged. The desktop sidecar still imports no tool or gateway module and
@@ -199,10 +204,10 @@ quota (072) — are **no longer** in this list.
   sandboxing tools other than `run_command` (the POSIX jail ships in 052; the opt-in
   container executor ships in 089; the POSIX jail still raises off POSIX); remote /
   distributed agent execution (children run in-process).
-- **Platform tail:** many-writer durability and cross-process / distributed pooling and
-  scheduling above the per-principal host pool (061) — 071 makes SSE replay durable and
-  072 adds in-process fairness / per-tenant quota, but execution remains in-process
-  single-worker.
+- **Platform tail:** many-writer durability and moving a run in progress to another
+  worker. Admission (085), fair and weighted turns (086, 087) and a drain between runs
+  (088) work across web/API workers when turned on, but one run stays in the process
+  that started it.
 - **Editing & history:** prior-message editing and in-session message search (074 added
   session-level fork / search / star, not per-message editing or search).
 - **Parity:** IDE extension (VS Code / JetBrains), STT / TTS / voice, and output styles.
@@ -213,7 +218,7 @@ them, see [`gap-analysis.md`](gap-analysis.md).
 ## Note on spec status
 
 The per-unit `specs/*/spec.md` files are marked `Status: Draft` even though every unit
-(001–075) is implemented and verified (001–063 released, 064–075 pending release). The
+(001–096) is implemented and verified (001–083 released, 084–096 pending release). The
 marker reflects the spec template default, not the implementation status; the
 authoritative per-unit status lives in
 [`loopplane-agent-board.md`](loopplane-agent-board.md) (all units **Verified**) and the

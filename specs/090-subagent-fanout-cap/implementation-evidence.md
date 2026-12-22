@@ -2,7 +2,7 @@
 
 **Date**: 2026-10-08
 **Branch**: `090-subagent-fanout-cap` (parent `942f53a`)
-**Status**: Implemented. Not Verified. Not committed. Not published.
+**Status**: Verified 2026-12-22 on the maintainer's approval. Merged into `main` with pull request #10 (merge commit `0d867f6`).
 
 ## Behavior in this tree
 
@@ -27,6 +27,12 @@
 - `uv run ruff check` and `ruff format --check` passed on the touched Python files after an import sort in the spawn test and a format of `background.py`.
 - The full pytest suite was not re-run. Do not treat the 089 figure
   (2422 passed / 33 skipped) as coverage for this unit.
+
+## Full suite after the merge
+
+The full suite ran on Windows on 2026-12-22, on the tree of `b8ebac6`, which
+contains this unit: 3118 passed, 75 skipped, 0 failed. CI passed on Ubuntu and
+Windows for `9382f04`, the merge of that commit.
 
 ## Line counts
 
