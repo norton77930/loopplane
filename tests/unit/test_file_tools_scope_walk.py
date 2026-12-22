@@ -210,7 +210,73 @@ async def test_glob_files_with_a_prefix_through_an_outside_link_is_refused(
     assert isinstance(error, ErrorOutput)
     assert error.category == "validation"
     assert error.message == OUTSIDE_SCOPE
+    # Refused before anyone is asked, with nothing listed at all (#118).
     _assert_outside_never_listed(scope, listings)
+    listings.clear()
+    context = RunContext(session_id="session-1", working_scope=scope)
+    adapter = InternalToolAdapter()
+    refused = await adapter.precheck(
+        "glob_files",
+        {"pattern": pattern},
+        context,
+    )
+    assert refused == error
+    assert listings == []
+
+
+async def test_a_glob_refusal_does_not_say_whether_another_folder_exists(
+    scope: Path, make_link: Linker
+) -> None:
+    """The refusal comes before the person is asked, so it may not depend on whether
+    a folder named earlier in the pattern exists (#118 review)."""
+    (scope / "sub").mkdir(exist_ok=True)
+    make_link(scope / "linked", scope.parent / "outside")
+    (scope / "deep" / "a" / "b").mkdir(parents=True)
+    make_link(scope / "far", scope / "deep" / "a" / "b")
+    context = RunContext(session_id="session-1", working_scope=scope)
+    adapter = InternalToolAdapter()
+    for rest in ("linked/*", "far/../../../*", "far/../../../../*", "../*", "*"):
+        answers = [
+            await adapter.precheck("glob_files", {"pattern": first + rest}, context)
+            for first in ("sub/../", "nosuch/../", "nosuch/deeper/../../")
+        ]
+        assert answers[0] == answers[1] == answers[2], rest
+    call = {"pattern": "nosuch/../linked/*"}
+    assert isinstance(await adapter.precheck("glob_files", call, context), ErrorOutput)
+
+
+async def test_two_dots_after_a_link_mean_what_the_platform_makes_of_them(
+    scope: Path, make_link: Linker
+) -> None:
+    _docs_and_alias(scope, make_link)
+    (scope / "work" / "beside.md").write_bytes(b"")
+    (scope / "above.md").write_bytes(b"")
+    found = await _text("glob_files", {"pattern": "work/alias/../*.md"}, scope)
+    assert found == ("work/beside.md" if os.name == "nt" else "above.md")
+
+
+@pytest.mark.parametrize("unit", ["a/", "sub/../", "a/../", "loop/"])
+async def test_a_long_glob_prefix_is_checked_quickly(
+    scope: Path, monkeypatch: pytest.MonkeyPatch, make_link: Linker, unit: str
+) -> None:
+    """The check runs before the person is asked and cannot be cancelled, so a long
+    prefix must not make the paths it looks up grow (#118 review)."""
+    (scope / "sub").mkdir(exist_ok=True)
+    make_link(scope / "loop", scope)
+    looked_up: list[int] = []
+    resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        looked_up.append(len(self.parts))
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    context = RunContext(session_id="session-1", working_scope=scope)
+    adapter = InternalToolAdapter()
+    call = {"pattern": unit * 500 + "*"}
+    assert await adapter.precheck("glob_files", call, context) is None
+    assert max(looked_up) <= len(scope.parts) + 2
+    assert len(looked_up) < 20
 
 
 async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(
@@ -227,8 +293,8 @@ async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(
 @pytest.mark.parametrize(
     ("pattern", "expected"),
     [
-        ("nosuch/../../elsewhere-q2z/*", "no files match"),
-        ("notes.txt/../../elsewhere-q2z/*", "no files match"),
+        ("nosuch/../../elsewhere-q2z/*", OUTSIDE_SCOPE),
+        ("notes.txt/../../elsewhere-q2z/*", OUTSIDE_SCOPE),
         # Split so the public-safety scan does not read it as a home path.
         ("./C:/Use" + "rs/Public/elsewhere-q2z/*", "no files match"),
         (
@@ -238,7 +304,10 @@ async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(
         ),
         ("..", "no files match"),
         ("../", "no files match"),
-        (r"nosuch\..\..\elsewhere-q2z\*", "no files match"),
+        (
+            r"nosuch\..\..\elsewhere-q2z\*",
+            OUTSIDE_SCOPE if sys.platform == "win32" else "no files match",
+        ),
         ("~/elsewhere-q2z/*", "no files match"),
     ],
 )

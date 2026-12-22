@@ -36,6 +36,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- `glob_files` with a pattern that leaves the folder (`../*`, an absolute path) is
+  refused before anyone is asked, not after the person said yes. A pattern that
+  goes through a folder that does not exist and then leaves (`nosuch/../../*`) is
+  now refused too; it used to answer "no files match" (#118).
 - OpenAI, OpenRouter and Ollama: a tool whose name the API does not accept (every MCP
   tool, `<server>:<tool>`, or a name over 64 characters) no longer makes the request
   fail. The adapter sends a safe name and maps it back, as the Anthropic one already

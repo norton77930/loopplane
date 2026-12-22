@@ -161,6 +161,26 @@ async def test_a_write_outside_the_folder_is_refused_without_asking(
     assert not (scope.parent / "out.txt").exists()
 
 
+@pytest.mark.parametrize("pattern", ["../*", "nosuch/../../*", "/etc/*"])
+async def test_a_glob_pattern_outside_the_folder_is_refused_without_asking(
+    scope: Path, pattern: str
+) -> None:
+    """#118: the pattern can leave the folder just as `path` can."""
+    run = await _drive(_internal_tools(), scope, ("glob_files", {"pattern": pattern}))
+
+    assert run.asked == []
+    refused = run.completed("c1")
+    assert refused.error.category == ErrorCategory.VALIDATION
+    assert refused.error.reason == "path resolves outside the working scope"
+
+
+async def test_a_glob_pattern_inside_the_folder_still_asks(scope: Path) -> None:
+    run = await _drive(_internal_tools(), scope, ("glob_files", {"pattern": "*.txt"}))
+
+    assert run.asked == ["glob_files"]
+    assert run.completed("c1").outcome == "success"
+
+
 async def test_a_stale_write_is_refused_without_asking(
     composition: dict[str, Any], scope: Path
 ) -> None:
