@@ -217,6 +217,9 @@ async def test_late_approval_request_does_not_reach_the_next_session(
             _thread_run(a, tool, "thread guarded") as run,
         ):
             await a.aclose()
+            # A closed session asks nobody (#133). Put its reviewer back, so that a
+            # late request exists and its routing is still what is tested here.
+            host._assembled.controller.attach_reviewer(a.session_id)
             async with host.session(for_b, on_approval=approve_b) as b:
                 tool.let_go()
                 await a_asked.wait()

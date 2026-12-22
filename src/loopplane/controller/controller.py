@@ -727,8 +727,10 @@ class RuntimeController:
             session.active_plan_mode = None
             session.driving = False
             session.last_active_at = datetime.now(UTC)
-            # The signal is one-shot; arm a fresh one for the next run.
+            # The signal is one-shot; arm a fresh one for the next run, which may
+            # ask the reviewer again.
             session.cancellation = anyio.Event()
+            session.broker.end_run()
 
     async def attach(self, session_id: str) -> None:
         """Bind the single driving consumer (research A8), replacing any
@@ -1090,9 +1092,13 @@ class RuntimeController:
 
     def cancel(self, session_id: str) -> None:
         """Request cancellation: takes effect pre-turn and mid-stream and
-        never raises to the caller (FR-003).
+        never raises to the caller (FR-003). A pending approval denies and a
+        pending question cancels, so the run cannot hang on them (FR-115); the
+        next run may ask again.
         """
-        self._require(session_id).cancellation.set()
+        session = self._require(session_id)
+        session.cancellation.set()
+        session.broker.stop_run()
 
     def history_snapshot(self, session_id: str) -> tuple[HistoryEntry, ...]:
         """A point-in-time history snapshot that cannot mutate internal

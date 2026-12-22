@@ -385,3 +385,79 @@ async def test_question_without_a_reviewer_returns_none(tmp_path: Path) -> None:
 
     assert await broker.ask_question([Question(text="hello?")]) is None
     assert sink.types == []
+
+
+# --- a stopped run (issue #133) ---------------------------------------------------
+
+
+async def test_a_stop_settles_what_is_pending_and_the_next_run_may_ask_again(
+    tmp_path: Path,
+) -> None:
+    sink = _Collector()
+    broker = _broker(sink)
+    broker.attach_reviewer()
+    context = _context(tmp_path, broker)
+    approval = HumanApproval(rules=[])
+    verdicts: list[PolicyVerdict] = []
+    answers: list[list[str] | None] = []
+
+    async def decide(tool_name: str) -> None:
+        verdicts.append(await _decide(approval, context, sink, tool_name))
+
+    async def ask() -> None:
+        answers.append(await broker.ask_question([Question(text="anyone there?")]))
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(decide, "tool-a")
+            task_group.start_soon(ask)
+            while not (
+                sink.of_type("approval-requested") and sink.of_type("question-asked")
+            ):
+                await anyio.lowlevel.checkpoint()
+            broker.stop_run()
+        assert isinstance(verdicts.pop(), PolicyDeny)
+        assert answers == [None]
+
+        # Still the stopped run: nobody settles a request made now, so none is made.
+        await decide("tool-b")
+        await ask()
+        assert isinstance(verdicts.pop(), PolicyDeny)
+        assert answers == [None, None]
+        assert len(sink.of_type("approval-requested")) == 1
+        assert len(sink.of_type("question-asked")) == 1
+
+        broker.end_run()
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(decide, "tool-c")
+            while len(sink.of_type("approval-requested")) < 2:
+                await anyio.lowlevel.checkpoint()
+            request_id = sink.of_type("approval-requested")[1].payload.request_id
+            assert broker.resolve_approval(request_id, decision="allow", scope="once")
+            task_group.start_soon(ask)
+            while len(sink.of_type("question-asked")) < 2:
+                await anyio.lowlevel.checkpoint()
+            request_id = sink.of_type("question-asked")[1].payload.request_id
+            assert broker.answer_question(request_id, ["me"])
+        assert verdicts == [PolicyAllow()]
+        assert answers == [None, None, ["me"]]
+
+
+async def test_the_end_of_a_run_does_not_bring_back_a_reviewer_who_left(
+    tmp_path: Path,
+) -> None:
+    sink = _Collector()
+    broker = _broker(sink)
+    broker.attach_reviewer()
+    broker.stop_run()
+    broker.on_disconnect()
+    broker.end_run()
+
+    with anyio.fail_after(5):
+        verdict = await _decide(
+            HumanApproval(rules=[]), _context(tmp_path, broker), sink, "tool-a"
+        )
+        assert await broker.ask_question([Question(text="hello?")]) is None
+
+    assert isinstance(verdict, PolicyDeny)
+    assert sink.of_type("approval-requested") == []

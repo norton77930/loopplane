@@ -38,6 +38,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- After a stop, the same conversation is asked for permission and questions again.
+  Every later call that needed approval used to be denied until the conversation was
+  reopened (CLI, desktop, host API; #133). Closing a session now also ends a request
+  that is still open; the run used to wait for an answer nobody could give.
 - CLI, `Ctrl-C` (#88): at an idle prompt it now ends `chat` and `resume`; the process
   used to stay until Enter was pressed. During a turn no more of the reply is
   printed, and a stopped tool call shows `cancelled` instead of `failure`.
