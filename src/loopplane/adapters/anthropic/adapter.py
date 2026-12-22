@@ -92,4 +92,5 @@ class AnthropicModel:
             raise _translate_error(exc) from exc
 
         if not decoder.ended:
-            yield decoder.turn_end()
+            for increment in decoder.finish():
+                yield increment

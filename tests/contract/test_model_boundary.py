@@ -150,3 +150,14 @@ def test_overflow_error_is_not_a_generic_failure_alias() -> None:
 def test_scripted_substitute_satisfies_the_boundary_protocol() -> None:
     model = ScriptedModel(script=[], context_capacity=1)
     assert isinstance(model, ModelBoundary)
+
+
+def test_complete_tool_call_serializes_without_the_incomplete_flag() -> None:
+    call = ToolCallRequest(call_id="c1", tool_name="echo", input={})
+    assert call.model_dump() == {"call_id": "c1", "tool_name": "echo", "input": {}}
+
+    cut = ToolCallRequest(
+        call_id="c1", tool_name="echo", input={}, input_incomplete=True
+    )
+    assert cut.model_dump()["input_incomplete"] is True
+    assert ToolCallRequest.model_validate(cut.model_dump()) == cut

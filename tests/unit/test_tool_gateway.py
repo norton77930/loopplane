@@ -213,3 +213,37 @@ async def test_scoped_remove_and_shutdown_are_idempotent() -> None:
 
     assert gateway.descriptors("alice") == []
     assert adapter.shutdown_calls == 1
+
+
+async def test_incomplete_input_is_refused_before_the_adapter_runs(
+    tmp_path: Path,
+) -> None:
+    gateway = ToolGateway()
+    adapter = _RecordingAdapter("managed", label="ran")
+    await gateway.replace_scoped_adapter("alice", "docs", adapter)
+
+    results = await gateway.execute_batch(
+        [
+            ToolCallRequest(
+                call_id=f"call-{name}",
+                tool_name=name,
+                input={},
+                input_incomplete=True,
+            )
+            for name in ("managed", "missing")
+        ],
+        parallel=False,
+        context=_context(tmp_path, "alice"),
+        emitter=EventEmitter(
+            session_id="session-1", sequencer=EventSequencer(), sink=_discard
+        ),
+    )
+
+    assert adapter.invocations == []
+    refused, unknown = results
+    assert refused.outcome == "failure"
+    assert refused.error is not None
+    assert refused.error.category == "validation"
+    assert "arrived incomplete" in refused.error.reason
+    assert unknown.error is not None
+    assert unknown.error.category == "unknown-tool"  # resolution still comes first

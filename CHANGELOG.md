@@ -6,6 +6,15 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- A tool call whose arguments did not arrive complete (cut off at the output
+  limit, or not a JSON object) no longer runs with empty input. The Anthropic and
+  OpenAI-compatible adapters mark the call, and the Gateway fails it with a
+  validation error before any hook, approval or execution, so the model can send
+  it again. The Anthropic adapter now yields a turn's tool calls together, just
+  before the turn ends.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

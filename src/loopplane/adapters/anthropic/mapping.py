@@ -148,6 +148,9 @@ def _rewrite(value: Any, table: dict[str, str]) -> Any:
 
 _IDENTITY = ToolNameMap()
 
+# The stop reasons that mean the turn was cut off before the model finished.
+_OUTPUT_LIMIT_STOPS = frozenset({"max_tokens", "model_context_window_exceeded"})
+
 
 def build_tools(
     tools: Iterable[ToolDescriptor], names: ToolNameMap = _IDENTITY
@@ -285,14 +288,18 @@ def _mark_stable_message_prefix(
 class AnthropicStreamDecoder:
     """Turns the Anthropic raw message stream into normalized increments.
 
-    Stateful across one turn: text/reasoning deltas yield increments immediately, a
-    completed ``tool_use`` block yields a :class:`ToolCallRequest`, and ``message_stop``
-    yields the single :class:`TurnEnd`.
+    Stateful across one turn: text/reasoning deltas yield increments immediately.
+    Each ``tool_use`` block becomes a :class:`ToolCallRequest`, held until ``finish``
+    because the stop reason, which says whether the turn was cut off, arrives after
+    the blocks. ``message_stop`` yields the held calls and the single
+    :class:`TurnEnd`.
     """
 
     def __init__(self, names: ToolNameMap = _IDENTITY) -> None:
         self._names = names
-        self._tools: dict[int, dict[str, str]] = {}
+        self._open: dict[int, dict[str, str]] = {}
+        self._closed: dict[int, dict[str, str]] = {}
+        self._last_block = 0
         self._stop_reason = "end_turn"
         self._input = 0
         self._output = 0
@@ -314,24 +321,36 @@ class AnthropicStreamDecoder:
         if kind == "content_block_delta":
             return self._delta(event)
         if kind == "content_block_stop":
-            return self._close_block(event)
+            self._close_block(event)
+            return []
         if kind == "message_delta":
             self._apply_message_delta(event)
             return []
         if kind == "message_stop":
             self._ended = True
-            return [self.turn_end()]
+            return self.finish()
         return []
 
-    def turn_end(self) -> TurnEnd:
-        return TurnEnd(
-            stop_reason=self._stop_reason,
-            usage=TokenUsage(
-                input_tokens=self._input,
-                output_tokens=self._output,
-                cached_tokens=self._cached,
-            ),
+    def finish(self) -> list[ModelIncrement]:
+        """The turn's tool calls, in block order, then its :class:`TurnEnd`.
+
+        A block that never got ``content_block_stop`` is released as incomplete.
+        """
+        out: list[ModelIncrement] = [
+            self._tool_call(index, tool)
+            for index, tool in sorted({**self._open, **self._closed}.items())
+        ]
+        out.append(
+            TurnEnd(
+                stop_reason=self._stop_reason,
+                usage=TokenUsage(
+                    input_tokens=self._input,
+                    output_tokens=self._output,
+                    cached_tokens=self._cached,
+                ),
+            )
         )
+        return out
 
     def _apply_input_usage(self, event: object) -> None:
         usage = getattr(getattr(event, "message", None), "usage", None)
@@ -340,9 +359,10 @@ class AnthropicStreamDecoder:
 
     def _open_block(self, event: object) -> None:
         block = getattr(event, "content_block", None)
+        index = _int(getattr(event, "index", 0))
+        self._last_block = index
         if getattr(block, "type", None) == "tool_use":
-            index = _int(getattr(event, "index", 0))
-            self._tools[index] = {
+            self._open[index] = {
                 "id": str(getattr(block, "id", "")),
                 "name": str(getattr(block, "name", "")),
                 "json": "",
@@ -362,31 +382,41 @@ class AnthropicStreamDecoder:
         elif kind == "input_json_delta":
             index = _int(getattr(event, "index", 0))
             partial = getattr(delta, "partial_json", None)
-            if index in self._tools and isinstance(partial, str):
-                self._tools[index]["json"] += partial
+            if index in self._open and isinstance(partial, str):
+                self._open[index]["json"] += partial
         return []
 
-    def _close_block(self, event: object) -> list[ModelIncrement]:
+    def _close_block(self, event: object) -> None:
         index = _int(getattr(event, "index", 0))
-        tool = self._tools.pop(index, None)
-        if tool is None:
-            return []
-        raw = tool["json"]
+        tool = self._open.pop(index, None)
+        if tool is not None:
+            self._closed[index] = tool
+
+    def _tool_call(self, index: int, tool: dict[str, str]) -> ToolCallRequest:
+        # Some compatible servers send a blank or "null" for a call without arguments.
+        raw = tool["json"].strip()
+        raw = "" if raw == "null" else raw
         parsed: dict[str, object] = {}
-        if raw:
+        incomplete = index in self._open
+        if raw and not incomplete:
             try:
                 loaded = json.loads(raw)
             except (ValueError, TypeError):
                 loaded = None
             if isinstance(loaded, dict):
                 parsed = loaded
-        return [
-            ToolCallRequest(
-                call_id=tool["id"],
-                tool_name=self._names.to_internal(tool["name"]),
-                input=self._names.input_to_internal(parsed),
-            )
-        ]
+            else:
+                incomplete = True
+        elif not raw and self._stop_reason in _OUTPUT_LIMIT_STOPS:
+            # At the output limit, a last block with no argument text may have
+            # had arguments that never started to arrive.
+            incomplete = incomplete or index == self._last_block
+        return ToolCallRequest(
+            call_id=tool["id"],
+            tool_name=self._names.to_internal(tool["name"]),
+            input=self._names.input_to_internal(parsed),
+            input_incomplete=incomplete,
+        )
 
     def _apply_message_delta(self, event: object) -> None:
         stop = getattr(getattr(event, "delta", None), "stop_reason", None)
