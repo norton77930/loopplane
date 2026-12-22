@@ -210,7 +210,41 @@ async def test_glob_files_with_a_prefix_through_an_outside_link_is_refused(
     assert isinstance(error, ErrorOutput)
     assert error.category == "validation"
     assert error.message == OUTSIDE_SCOPE
+    # Refused before anyone is asked, with nothing listed at all (#118).
     _assert_outside_never_listed(scope, listings)
+    listings.clear()
+    context = RunContext(session_id="session-1", working_scope=scope)
+    adapter = InternalToolAdapter()
+    refused = await adapter.precheck(
+        "glob_files",
+        {"pattern": pattern},
+        context,
+    )
+    assert refused == error
+    assert listings == []
+
+
+@pytest.mark.parametrize("unit", ["a/", "sub/../", "a/../"])
+async def test_a_long_glob_prefix_is_checked_quickly(
+    scope: Path, monkeypatch: pytest.MonkeyPatch, unit: str
+) -> None:
+    """The check runs before the person is asked and cannot be cancelled, so a long
+    prefix must not make the paths it looks up grow (#118 review)."""
+    (scope / "sub").mkdir(exist_ok=True)
+    looked_up: list[int] = []
+    resolve = Path.resolve
+
+    def spy(self: Path, strict: bool = False) -> Path:
+        looked_up.append(len(self.parts))
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", spy)
+    context = RunContext(session_id="session-1", working_scope=scope)
+    adapter = InternalToolAdapter()
+    call = {"pattern": unit * 500 + "*"}
+    assert await adapter.precheck("glob_files", call, context) is None
+    assert max(looked_up) <= len(scope.parts) + 2
+    assert len(looked_up) < 20
 
 
 async def test_glob_files_with_a_wildcard_does_not_follow_an_outside_link(

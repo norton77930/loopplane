@@ -452,27 +452,41 @@ def _glob_start(base: Path, prefix: Sequence[str], scope: Path) -> Path | None:
     ``linked/../``): that raises ``_PathOutsideScopeError`` at the first such
     part, before anything outside is probed, so the answer does not depend on
     what exists outside. A missing part does not end that check: the refusal is
-    given before the person is asked, so it must not tell a name that exists in the
-    scope from one that does not. A prefix may name a link inside the scope; the walk
+    given before the person is asked, so ``nosuch/../../x`` and ``sub/../../x``
+    must get the same one. A prefix may name a link inside the scope; the walk
     then starts where it leads.
     """
     current = base
-    missing = False
+    # Once a part is missing: how many levels inside the scope the rest would be.
+    # Counted from the text, because resolving a long missing path is slow (every
+    # part is looked up again) and nothing can cancel it.
+    missing_depth: int | None = None
+    # Steps already looked up, so going in and out of a folder again is free.
+    walked: dict[tuple[Path, str], Path] = {}
     try:
         for part in prefix:
             if PurePath(part).drive or PurePath(part).root:
                 return None
-            current = current / part
-            if not current.resolve().is_relative_to(scope):
+            if missing_depth is not None:
+                missing_depth += -1 if part == ".." else 1
+                if missing_depth < 0:
+                    raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
+                continue
+            step = (current, part)
+            if step in walked:
+                current = walked[step]
+                continue
+            current = (current / part).resolve()
+            if not current.is_relative_to(scope):
                 raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
             if part != ".." and not current.is_dir():
-                missing = True
-        if missing:
+                missing_depth = len(current.relative_to(scope).parts)
+            walked[step] = current
+        if missing_depth is not None:
             return None
-        start = current.resolve()
     except (OSError, RuntimeError):
         return None
-    return start if start.is_dir() else None
+    return current if current.is_dir() else None
 
 
 async def _yield_to_cancel() -> None:
@@ -918,22 +932,24 @@ class InternalToolAdapter:
         base = self._check_scope(call_input, context)
         if isinstance(base, ErrorOutput):
             return base
+        outside = ErrorOutput(category=ErrorCategory.VALIDATION, message=_OUTSIDE_SCOPE)
         try:
             glob = _GlobPattern(pattern)
-            # Checked for directory-only patterns too, so a prefix that leaves
-            # the scope is refused rather than repeated in "no files match".
-            start = _glob_start(base, glob.prefix, context.working_scope.resolve())
-        except (NotImplementedError, _PathOutsideScopeError):
+        except NotImplementedError:
             # An absolute, drive-rooted or root-anchored pattern names a host
             # path; like a refused `path`, it is not repeated.
-            return ErrorOutput(
-                category=ErrorCategory.VALIDATION, message=_OUTSIDE_SCOPE
-            )
+            return outside
         except ValueError as exc:
             return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
                 message=f"invalid glob pattern{_shown_pattern(pattern)}: {exc}",
             )
+        try:
+            # Checked for directory-only patterns too, so a prefix that leaves
+            # the scope is refused rather than repeated in "no files match".
+            start = _glob_start(base, glob.prefix, context.working_scope.resolve())
+        except _PathOutsideScopeError:
+            return outside
         return _PlannedGlob(base=base, glob=glob, start=start)
 
     async def _glob_files(
