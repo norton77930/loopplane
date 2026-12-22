@@ -39,7 +39,7 @@ from tests.cli_helpers import gated_host
 
 pytestmark = pytest.mark.anyio
 
-SECRET = "MARKER-tool-text-77aa"
+MARKER = "MARKER-tool-text-77aa"
 
 
 def _host(*calls: tuple[str, dict[str, object]], **config: object) -> LoopPlaneHost:
@@ -65,7 +65,7 @@ def _host(*calls: tuple[str, dict[str, object]], **config: object) -> LoopPlaneH
 async def _lines(host: LoopPlaneHost) -> list[str]:
     out = io.StringIO()
     await run_once(host, "go", out)
-    assert SECRET not in out.getvalue()
+    assert MARKER not in out.getvalue()
     return [line for line in out.getvalue().splitlines() if line.startswith("[tool ")]
 
 
@@ -75,14 +75,14 @@ def _working_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_a_path_outside_the_folder() -> None:
-    assert await _lines(_host(("read_file", {"path": f"../{SECRET}"}))) == [
+    assert await _lines(_host(("read_file", {"path": f"../{MARKER}"}))) == [
         "[tool read_file] failure: the path is outside the working folder"
     ]
 
 
 async def test_a_stale_write_and_a_stale_edit(tmp_path: Path) -> None:
-    (tmp_path / f"{SECRET}.txt").write_text("old", encoding="utf-8")
-    path = f"{SECRET}.txt"
+    (tmp_path / f"{MARKER}.txt").write_text("old", encoding="utf-8")
+    path = f"{MARKER}.txt"
     edit = {"path": path, "old_string": "old", "new_string": "new"}
     note = "failure: the file was not read first, or changed since"
     assert await _lines(
@@ -93,7 +93,7 @@ async def test_a_stale_write_and_a_stale_edit(tmp_path: Path) -> None:
 async def test_a_command_that_fails_shows_its_exit_code_not_its_output() -> None:
     command = (
         f'"{sys.executable}" -c "import sys; '
-        f"sys.stderr.write('{SECRET}'); sys.exit(3)\""
+        f"sys.stderr.write('{MARKER}'); sys.exit(3)\""
     )
     assert await _lines(_host(("run_command", {"command": command}))) == [
         "[tool run_command] failure: exit code 3"
@@ -101,13 +101,13 @@ async def test_a_command_that_fails_shows_its_exit_code_not_its_output() -> None
 
 
 async def test_a_missing_file_gets_the_general_words() -> None:
-    assert await _lines(_host(("read_file", {"path": SECRET}))) == [
+    assert await _lines(_host(("read_file", {"path": MARKER}))) == [
         "[tool read_file] failure: the tool reported an error"
     ]
 
 
 async def test_an_unknown_tool_and_bad_input() -> None:
-    assert await _lines(_host(("nope", {}), ("read_file", {SECRET: 1}))) == [
+    assert await _lines(_host(("nope", {}), ("read_file", {MARKER: 1}))) == [
         "[tool nope] failure: there is no such tool",
         "[tool read_file] failure: the tool did not accept the input",
     ]
