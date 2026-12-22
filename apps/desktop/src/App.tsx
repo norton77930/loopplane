@@ -32,6 +32,7 @@ import {
   RuntimeUnavailable,
   openPane,
   permissionPostureLabel,
+  statusLabel,
   releaseLease,
   setPaneDraft,
   shouldSubmitOnKey,
@@ -1323,7 +1324,13 @@ export function App({
         ? t(runtimeDiagnostic.key)
         : runtimeDiagnostic.text;
   const postureKey = permissionPostureLabel(agentControls);
-  const permissionPosture = postureKey ? t(postureKey) : null;
+  // A mode with no posture phrase comes back as its own id: say it with the word Agent
+  // controls uses, and leave one that has no word there as the runtime wrote it.
+  const permissionPosture = !postureKey
+    ? null
+    : t(postureKey) === postureKey
+      ? statusLabel(t, postureKey)
+      : t(postureKey);
   /** An action id the host sends, in words; an id this window has none for is shown as it came. */
   const actionWord = (action: string): string => {
     const key = `capability.action.${action}`;
@@ -1624,11 +1631,13 @@ export function App({
           loading={phase === "running" || phase === "starting"}
           emptyNotice={emptyStage ? noFolderLine : null}
           emptyHint={
-            boundWorkspace
-              ? t("empty.hintFolder", {
-                  folder: workspaceDisplayName(boundWorkspace.label, t).full,
-                })
-              : t("empty.hintNoFolder")
+            !boundWorkspace
+              ? t("empty.hintNoFolder")
+              : unusableWorkspaceIds.has(boundWorkspace.id)
+                ? t("empty.hintFolderUnavailable")
+                : t("empty.hintFolder", {
+                    folder: workspaceDisplayName(boundWorkspace.label, t).full,
+                  })
           }
           // The shared list has supported these since it was extracted; Desktop
           // simply never passed them, so the controls were hidden.
