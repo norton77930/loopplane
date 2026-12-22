@@ -17,6 +17,11 @@ from typing import TextIO
 
 import anyio
 
+from loopplane.cli.prompts import (
+    PROMPT,
+    read_broken_by_turn_interrupt,
+    turn_interrupts,
+)
 from loopplane.cli.providers import ModelConfigurationError, select_model
 from loopplane.cli.remote import RemoteEndpoint, remote_loop
 from loopplane.cli.session import INTERRUPTED_NOTICE, chat_loop, resume_loop, run_once
@@ -66,14 +71,22 @@ def _stdin_lines(out: TextIO) -> Iterator[str]:
     entirely: the interactive loop catches that one and cancels only the turn
     (spec 079 FR-010, FR-013).
     """
+    show_prompt = True
     while True:
-        out.write("> ")
-        out.flush()
+        if show_prompt:
+            out.write(PROMPT)
+            out.flush()
+        show_prompt = True
+        interrupts = turn_interrupts()
         try:
-            yield input()
+            line = input()
         except (EOFError, KeyboardInterrupt):
+            if read_broken_by_turn_interrupt(interrupts):
+                show_prompt = False  # still the same prompt
+                continue
             out.write("\n")
             return
+        yield line
 
 
 async def _run(args: argparse.Namespace, out: TextIO) -> int:

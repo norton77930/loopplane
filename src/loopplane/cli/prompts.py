@@ -20,8 +20,11 @@ Nothing here touches a host or a runtime.
 
 from __future__ import annotations
 
+import asyncio
 import signal
+import sys
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -40,6 +43,9 @@ __all__ = [
     "parse_approval_answer",
     "question_answer",
 ]
+
+
+PROMPT = "> "
 
 
 class LineSource:
@@ -157,6 +163,12 @@ class DetachedLines:
             self._pending = None
             return read.value()
 
+    @property
+    def reading(self) -> bool:
+        """Whether a read of the next line is already waiting for the operator."""
+
+        return self._pending is not None and not self._pending.done
+
     def close(self) -> None:
         read = self._pending
         if read is not None:
@@ -232,6 +244,31 @@ class InterruptState:
         return fired
 
 
+_turn_interrupts = 0
+"""How many times Ctrl-C was taken by a running turn (:func:`interrupt_watch`)."""
+
+
+def turn_interrupts() -> int:
+    return _turn_interrupts
+
+
+def read_broken_by_turn_interrupt(before: int) -> bool:
+    """Whether a read that just failed was broken by a Ctrl-C meant for the turn.
+
+    On a Windows console the key press also breaks the read that is waiting, on
+    whatever thread, and ``input()`` reports the end of input. The input has not
+    ended. ``before`` is :func:`turn_interrupts` from when the read began. The
+    signal handler runs on another thread and may be a moment later than the read.
+    """
+
+    if sys.platform != "win32" or not sys.stdin.isatty():
+        return False
+    deadline = time.monotonic() + 0.25
+    while _turn_interrupts == before and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return _turn_interrupts != before
+
+
 @contextmanager
 def interrupt_watch(on_interrupt: Callable[[], None]) -> Iterator[InterruptState]:
     """Route Ctrl-C to ``on_interrupt`` for the duration of a conversation.
@@ -259,10 +296,20 @@ def interrupt_watch(on_interrupt: Callable[[], None]) -> Iterator[InterruptState
     """
 
     state = InterruptState()
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
 
     def handler(signum: int, frame: object) -> None:
+        global _turn_interrupts
+        _turn_interrupts += 1
         state.fired = True
         on_interrupt()
+        if loop is not None:
+            # An idle loop sleeps on in the system call after a handler returns
+            # (POSIX): what the callback asked for would wait for the next event.
+            loop.call_soon_threadsafe(lambda: None)
 
     try:
         previous = signal.signal(signal.SIGINT, handler)

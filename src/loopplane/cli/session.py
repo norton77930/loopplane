@@ -23,6 +23,7 @@ from typing import TextIO
 import anyio
 
 from loopplane.cli.prompts import (
+    PROMPT,
     DetachedLines,
     LineSource,
     interrupt_watch,
@@ -188,6 +189,11 @@ async def _converse(
                 # The watch cancelled the turn; it ended through the runtime's
                 # normal cancellation path, and the conversation is still open.
                 out.write(INTERRUPTED_NOTICE)
+                if source.reading:
+                    # The read a waiting request had started goes on as the next
+                    # prompt, and it showed its own prompt long ago.
+                    out.write(PROMPT)
+                    out.flush()
     finally:
         # Leaving for good: cancel resolves anything still pending, and no
         # further turn will observe the signal.

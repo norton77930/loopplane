@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import io
 import signal
+import sys
 import threading
-from collections.abc import AsyncIterator, Iterator
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 
-import anyio
 import pytest
 
 from loopplane.cli import chat_loop, resume_loop
+from loopplane.cli.prompts import PROMPT
 from loopplane.cli.session import INTERRUPTED_NOTICE
 from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
 from loopplane.model import TextIncrement, TokenUsage, ToolCallRequest, TurnEnd
@@ -310,6 +312,23 @@ async def test_no_more_of_the_reply_is_shown_after_an_interrupt() -> None:
     assert "reply 2" in text
 
 
+def _press_ctrl_c() -> None:
+    """SIGINT for the main thread, from another one."""
+    if sys.platform == "win32":
+        signal.raise_signal(signal.SIGINT)
+    else:
+        ident = threading.main_thread().ident
+        assert ident is not None
+        signal.pthread_kill(ident, signal.SIGINT)
+
+
+def _wait_for(condition: Callable[[], bool]) -> bool:
+    deadline = time.monotonic() + 8
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
 class _ToolModel:
     """One call to a tool that needs permission, then a plain reply."""
 
@@ -352,14 +371,17 @@ async def test_an_interrupt_at_a_waiting_request_stops_the_turn(
         yield "again"
         yield "quit"
 
-    async def operator() -> None:
-        while prompt not in out.getvalue():
-            await anyio.sleep(0.01)
-        await anyio.sleep(0.05)
-        signal.raise_signal(signal.SIGINT)
-        with anyio.fail_after(10):
-            while INTERRUPTED_NOTICE not in out.getvalue():
-                await anyio.sleep(0.01)
+    stopped_by_itself: list[bool] = []
+
+    def operator() -> None:
+        # A thread that only sleeps: nothing here may wake the event loop, which
+        # is idle while it waits for the operator.
+        _wait_for(lambda: prompt in out.getvalue())
+        time.sleep(0.3)
+        _press_ctrl_c()
+        stopped_by_itself.append(
+            _wait_for(lambda: INTERRUPTED_NOTICE in out.getvalue())
+        )
         typed.set()
 
     allow = frozenset({"ask_user"})
@@ -370,11 +392,15 @@ async def test_an_interrupt_at_a_waiting_request_stops_the_turn(
             approval=ApprovalPolicy(allow=allow, default="ask"),
         )
     )
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(operator)
-        await chat_loop(host, lines(), out)
+    thread = threading.Thread(target=operator)
+    thread.start()
+    await chat_loop(host, lines(), out)
+    thread.join()
 
     text = out.getvalue()
+    assert stopped_by_itself == [True]
+    # The read that was waiting goes on, so its prompt is shown again.
+    assert INTERRUPTED_NOTICE + PROMPT in text
     if tool == "read_file":
         assert " cancelled\n" in text
     assert "failure: nobody was there" not in text

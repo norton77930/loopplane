@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import signal
 import subprocess
 import sys
 
 import pytest
 
 from loopplane.cli import dispatch
+from loopplane.cli.app import _stdin_lines
+from loopplane.cli.prompts import interrupt_watch
 from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
 from loopplane.model import ModelBoundary, ScriptedModel
 
@@ -90,11 +93,23 @@ def test_dispatch_reports_an_interrupted_run_to_the_script(
 
 
 _IDLE_INTERRUPT = """
-import signal, threading
+import signal, sys, threading
 from loopplane.cli import main
-import sys
+
+def press():
+    if sys.platform == "win32":
+        signal.raise_signal(signal.SIGINT)
+    else:
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+
+write = sys.stdout.write
+def watched(text):
+    if text == "> ":
+        threading.Timer(0.3, press).start()
+    return write(text)
+
+sys.stdout.write = watched
 sys.argv = ["loopplane", "chat"]
-threading.Timer(1.0, signal.raise_signal, (signal.SIGINT,)).start()
 main()
 """
 
@@ -118,3 +133,34 @@ def test_ctrl_c_at_an_idle_prompt_ends_the_process() -> None:
     finally:
         child.kill()
         child.communicate()
+
+
+class _ConsoleStdin:
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("taken_by_a_turn", [True, False])
+def test_a_console_read_broken_by_ctrl_c_ends_the_input_only_when_idle(
+    monkeypatch: pytest.MonkeyPatch, taken_by_a_turn: bool
+) -> None:
+    """On a Windows console the Ctrl-C key also breaks the read that is waiting, and
+    ``input()`` says the input has ended (#88 review)."""
+
+    reads = iter(["broken", "typed later"])
+
+    def read() -> str:
+        line = next(reads)
+        if line == "broken":
+            if taken_by_a_turn:
+                with interrupt_watch(lambda: None):
+                    signal.raise_signal(signal.SIGINT)
+            raise EOFError
+        return line
+
+    monkeypatch.setattr("builtins.input", read)
+    monkeypatch.setattr("loopplane.cli.prompts.sys.platform", "win32")
+    monkeypatch.setattr("loopplane.cli.prompts.sys.stdin", _ConsoleStdin())
+    out = io.StringIO()
+    lines = _stdin_lines(out)
+    assert next(lines, None) == ("typed later" if taken_by_a_turn else None)
