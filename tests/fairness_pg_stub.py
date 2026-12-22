@@ -111,6 +111,14 @@ class _FakeConnection:
         return None
 
 
+def waiting_principals(conninfo: str) -> list[str]:
+    """Principals whose wait for a permit is committed, for tests to wait on."""
+
+    with _LOCK:
+        store = _STORES.get(conninfo)
+        return [row[1] for row in store["waiters"].values()] if store else []
+
+
 def patch_psycopg(monkeypatch: pytest.MonkeyPatch) -> None:
     import psycopg
 
