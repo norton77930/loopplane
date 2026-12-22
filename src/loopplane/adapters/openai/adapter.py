@@ -11,7 +11,11 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-from loopplane.adapters._model_errors import ModelProviderError, error_text
+from loopplane.adapters._model_errors import (
+    ModelProviderError,
+    classify_error,
+    error_text,
+)
 from loopplane.adapters.openai.config import OpenAIConfig
 from loopplane.adapters.openai.mapping import (
     OpenAIStreamDecoder,
@@ -39,7 +43,9 @@ def _translate_error(exc: BaseException) -> BaseException:
         return ContextOverflowError(
             "openai reported the prompt exceeds the model context window"
         )
-    return ModelProviderError(f"openai request failed: {type(exc).__name__}")
+    return ModelProviderError(
+        f"openai request failed: {type(exc).__name__}", cause=classify_error(exc)
+    )
 
 
 class OpenAIModel:

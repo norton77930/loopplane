@@ -20,6 +20,7 @@ from loopplane.model.boundary import (
     ToolCallRequest,
     ToolDescriptor,
     TurnEnd,
+    TurnFinish,
 )
 from loopplane.model.content import (
     DocumentBlock,
@@ -29,6 +30,11 @@ from loopplane.model.content import (
     ToolCallBlock,
     ToolResultBlock,
 )
+
+_FINISHES: dict[str, TurnFinish] = {
+    "length": "output-limit",
+    "content_filter": "declined",
+}
 
 
 class UnsupportedContentError(ValueError):
@@ -203,6 +209,7 @@ class OpenAIStreamDecoder:
         out.append(
             TurnEnd(
                 stop_reason=self._stop_reason,
+                finish=_FINISHES.get(self._stop_reason),
                 usage=TokenUsage(
                     input_tokens=self._input,
                     output_tokens=self._output,

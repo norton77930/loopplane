@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import get_args
 
 import anyio.lowlevel
 
@@ -36,11 +37,14 @@ from loopplane.model.boundary import (
     ContextOverflowError,
     Message,
     ModelBoundary,
+    ModelFailure,
+    ModelFailureCause,
     ModelRequest,
     ReasoningIncrement,
     TextIncrement,
     ToolCallRequest,
     TurnEnd,
+    TurnFinish,
 )
 from loopplane.model.content import (
     ContentBlock,
@@ -49,6 +53,14 @@ from loopplane.model.content import (
     ToolCallBlock,
     ToolResultBlock,
 )
+
+
+def _failure_cause(exc: Exception) -> ModelFailureCause | None:
+    """The cause a model's failure names, if it is one a failure can have."""
+    # A host's own model is not type-checked here, so the value is checked.
+    if isinstance(exc, ModelFailure) and exc.cause in get_args(ModelFailureCause):
+        return exc.cause
+    return None
 
 
 def partition_calls(
@@ -68,6 +80,7 @@ class _TurnOutcome:
     text_parts: list[str]
     calls: list[ToolCallRequest]
     turn_ended: bool
+    finish: TurnFinish | None = None
 
 
 class AgentLoop:
@@ -148,7 +161,9 @@ class AgentLoop:
             )
             if isinstance(decision, PromptBlock):
                 await self._emitter.diagnostic("warning", "hooks", decision.reason)
-                await self._emitter.run_terminated("cancelled", 0)
+                await self._emitter.run_terminated(
+                    "cancelled", 0, cause="prompt-blocked"
+                )
                 return
             if isinstance(decision, PromptAnnotate):
                 input_blocks = [*input_blocks, TextBlock(text=decision.text)]
@@ -220,7 +235,9 @@ class AgentLoop:
                         )
                     ):
                         await self._emitter.run_terminated(
-                            "unrecoverable-error", turns_completed
+                            "unrecoverable-error",
+                            turns_completed,
+                            cause="context-too-long",
                         )
                         return
                     retried_after_overflow = True
@@ -229,9 +246,11 @@ class AgentLoop:
                     # retry recomposes (spec 042; FAIL-SAFE overlay).
                     if self._summarizer is not None:
                         await self._summarize_compaction(before_overflow)
-                except Exception:
+                except Exception as exc:
                     await self._emitter.run_terminated(
-                        "unrecoverable-error", turns_completed
+                        "unrecoverable-error",
+                        turns_completed,
+                        cause=_failure_cause(exc),
                     )
                     return
 
@@ -280,7 +299,7 @@ class AgentLoop:
                         ),
                     )
                 await self._emitter.run_terminated(
-                    "natural-completion", turns_completed
+                    "natural-completion", turns_completed, cause=outcome.finish
                 )
                 return
 
@@ -376,6 +395,7 @@ class AgentLoop:
                     turn_index, increment.stop_reason, increment.usage
                 )
                 outcome.turn_ended = True
+                outcome.finish = increment.finish
                 # USD budget accounting (spec 055; ADR 0005): record this turn's cost. A
                 # fail-soft `None` (model has no price) accumulates nothing and emits a
                 # public-safe warning; the cap is just not enforced for that turn. No-op

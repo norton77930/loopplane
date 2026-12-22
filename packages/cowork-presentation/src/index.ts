@@ -127,6 +127,7 @@ export {
 export type { IconRailProps } from "./components/IconRail";
 export { ActivityToggle, ShellFrame, useShowActivity } from "./components/ShellFrame";
 export { ActivityColumn } from "./components/ActivityColumn";
+export { endingOf } from "./components/RunEnding";
 export type {
   ActivityColumnProps,
   DescribeToolRow,

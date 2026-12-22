@@ -86,9 +86,19 @@ model = OpenAIModel(OpenAIConfig(model="<the served model name>", client=client)
   `ToolCallRequest` that the **gateway** validates and executes, and the model continues
   after the result (the standard loop round-trip).
 - **Context overflow** — when the provider reports the prompt exceeds the model window,
-  the adapter signals the loop to compact history and retry once.
+  the adapter signals the loop to compact history and retry once. A rate limit is not
+  an overflow.
 - **Failures** — provider and transport errors surface as the loop's normalized failure;
   the credential and raw SDK internals never reach the caller or the event stream.
+- **Why a run ended** — `run-terminated` carries an optional `cause` code (ADR 0026).
+  An adapter raises `ModelFailure` with a `cause` for a failure it recognizes
+  (`auth-rejected`, `model-not-found`, `rate-limited`, `provider-unavailable`,
+  `connection-failed`, `billing`) and no cause for one it does not: it never
+  guesses, so a 403 or 404 without a recognized error name has none. It sets
+  `TurnEnd.finish` to `output-limit`, `context-too-long` (the context window filled
+  up during the reply) or `declined`; `stop_reason` stays the provider's own word.
+- **Cut-off tool calls** — when a tool call's arguments did not arrive whole, the
+  adapter sets `ToolCallRequest.input_incomplete`, and the gateway refuses the call.
 - **Usage** — token usage (input/output/cached/reasoning, where the provider reports it)
   is carried on the turn-completed event.
 

@@ -39,8 +39,11 @@ model for offline tests.
 - `ToolDescriptor` — a tool's public descriptor (name and schema).
 - `SummaryDigest` — a context-summary digest.
 - `SummaryMarkerBlock` — a marker bounding a summarized region.
-- `TurnEnd` — the end-of-turn marker.
+- `TurnEnd` — the end-of-turn marker, with how the reply finished when it was cut or declined.
+- `TurnFinish` — the closed list of values for that finish.
 - `ContextOverflowError` — raised when context capacity is exceeded.
+- `ModelFailure` — a failed model call that may name why it failed (ADR 0026).
+- `ModelFailureCause` — the closed list of codes for why a model call failed.
 - `ScriptedModel` — a deterministic scripted model for tests.
 - `ScriptedTurn` — one scripted turn for `ScriptedModel`.
 - `ScriptEntry` — an entry in a model script.
@@ -60,6 +63,7 @@ stream every consumer reads).
 - `EventSink` — consumer interface for runtime events.
 - `SCHEMA_VERSION` — the runtime-event schema version.
 - `TerminationReason` — why a run terminated.
+- `RunEndCause` — the closed list of codes for why a run ended, when the reason does not say.
 - `serialize_event` — serialize a runtime event (public-safe).
 - `deserialize_event` — reconstruct a runtime event from its serialized form.
 - `UserInputEvent` — a user-input event.

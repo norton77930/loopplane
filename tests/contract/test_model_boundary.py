@@ -14,6 +14,7 @@ from loopplane.model.boundary import (
     GenerationLimits,
     Message,
     ModelBoundary,
+    ModelFailure,
     ModelRequest,
     ReasoningIncrement,
     TextIncrement,
@@ -150,6 +151,25 @@ def test_overflow_error_is_not_a_generic_failure_alias() -> None:
 def test_scripted_substitute_satisfies_the_boundary_protocol() -> None:
     model = ScriptedModel(script=[], context_capacity=1)
     assert isinstance(model, ModelBoundary)
+
+
+def test_a_model_failure_names_no_cause_unless_given_one() -> None:
+    """ADR 0026 D3: the exception a model raises to say why it failed."""
+    assert ModelFailure("failed").cause is None
+
+    failure = ModelFailure("failed", cause="rate-limited")
+    assert failure.cause == "rate-limited"
+    assert str(failure) == "failed"
+
+
+def test_turn_end_serializes_a_finish_only_when_it_is_set() -> None:
+    """ADR 0026 D4: additive; an ordinary turn end is unchanged."""
+    plain = TurnEnd(stop_reason="end-turn", usage=TokenUsage())
+    assert set(plain.model_dump()) == {"stop_reason", "usage"}
+
+    cut = TurnEnd(stop_reason="length", usage=TokenUsage(), finish="output-limit")
+    assert cut.model_dump()["finish"] == "output-limit"
+    assert TurnEnd.model_validate(cut.model_dump()) == cut
 
 
 def test_complete_tool_call_serializes_without_the_incomplete_flag() -> None:

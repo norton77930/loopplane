@@ -24,7 +24,9 @@ from loopplane.events.envelope import (
     AssistantOutputIncrementEvent,
     DiagnosticEvent,
     QuestionAskedEvent,
+    RunEndCause,
     RunTerminatedEvent,
+    RunTerminatedPayload,
     RuntimeEvent,
     ToolCallCompletedEvent,
     ToolCallStartedEvent,
@@ -33,12 +35,46 @@ from loopplane.events.envelope import (
 APPROVAL_ANSWERS = "y/n/a/never"
 """The answer legend shown with every permission request."""
 
+_CAUSE_SENTENCES: dict[RunEndCause, str] = {
+    "auth-rejected": "The model provider rejected the API key. "
+    "Check the key and its permissions.",
+    "model-not-found": "The model provider does not know this model. "
+    "Check the model name.",
+    "rate-limited": "The model provider is receiving too many requests. "
+    "Wait a moment, then try again.",
+    "provider-unavailable": "The model provider is busy or has a problem. "
+    "Wait a moment, then try again.",
+    "connection-failed": "The model provider could not be reached. "
+    "Check the network connection, then try again.",
+    "billing": "The model provider account has no credit or quota left. "
+    "Check its billing, then try again.",
+    "context-too-long": "The conversation is too long for this model. "
+    "Start a new conversation or send a shorter message.",
+    "output-limit": "The reply was cut off at the output limit. "
+    "Ask the model to continue.",
+    "declined": "The model declined to answer. Try rephrasing the request.",
+    "prompt-blocked": "A hook blocked this message, so the model did not see it.",
+}
+# Where the conversation can be compacted, say so.
+_TOO_LONG_WITH_COMPACT = (
+    "The conversation is too long for this model. "
+    "Use /compact, or start a new conversation."
+)
+_TURN_BUDGET_SENTENCE = (
+    "The run used all the turns it was allowed. Send another message to carry on."
+)
+
 
 class EventRenderer:
-    """An ``EventSink`` writing metadata-safe terminal output to ``out``."""
+    """An ``EventSink`` writing metadata-safe terminal output to ``out``.
 
-    def __init__(self, out: TextIO) -> None:
+    ``can_compact`` says the caller accepts ``/compact``, which an ending for a
+    too-long conversation then offers.
+    """
+
+    def __init__(self, out: TextIO, *, can_compact: bool = False) -> None:
         self._out = out
+        self._can_compact = can_compact
 
     async def __call__(self, event: RuntimeEvent) -> None:
         if isinstance(event, AssistantOutputIncrementEvent):
@@ -60,5 +96,17 @@ class EventRenderer:
             self._out.write(
                 f"\n[run {payload.reason}, {payload.turns_taken} turn(s)]\n"
             )
+            sentence = self._ending_sentence(payload)
+            if sentence is not None:
+                self._out.write(f"{sentence}\n")
         elif isinstance(event, DiagnosticEvent):
             self._out.write(f"\n[{event.payload.severity}] {event.payload.message}\n")
+
+    def _ending_sentence(self, payload: RunTerminatedPayload) -> str | None:
+        if payload.cause is None:
+            if payload.reason == "turn-budget-exhausted":
+                return _TURN_BUDGET_SENTENCE
+            return None
+        if payload.cause == "context-too-long" and self._can_compact:
+            return _TOO_LONG_WITH_COMPACT
+        return _CAUSE_SENTENCES[payload.cause]

@@ -8,12 +8,12 @@ vocabulary-wide schema version; evolution within a version is additive only
 
 from __future__ import annotations
 
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, get_args
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from loopplane.errors import NormalizedError
-from loopplane.model.boundary import TokenUsage
+from loopplane.model.boundary import ModelFailureCause, TokenUsage, TurnFinish
 from loopplane.model.content import ContentBlock, OutputBlock
 
 SCHEMA_VERSION: Final[int] = 1
@@ -203,9 +203,24 @@ TerminationReason = Literal[
 ]
 
 
+RunEndCause = Literal[ModelFailureCause, TurnFinish, "prompt-blocked"]
+"""Why a run ended, when its reason does not say it (ADR 0026 D1). A closed list
+of codes; never provider text.
+"""
+
+
 class RunTerminatedPayload(_EventModel):
     reason: TerminationReason
     turns_taken: int
+    # Why the run ended, when the reason does not say it (ADR 0026 D1).
+    cause: RunEndCause | None = None
+
+    @field_validator("cause", mode="before")
+    @classmethod
+    def _known_cause(cls, value: object) -> object:
+        # A code this version does not know loads as no cause, so a newer
+        # writer's ending is still read; nothing but a listed code is carried.
+        return value if value in get_args(RunEndCause) else None
 
 
 class RunTerminatedEvent(_Envelope):

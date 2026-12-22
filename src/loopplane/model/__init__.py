@@ -5,6 +5,8 @@ from loopplane.model.boundary import (
     GenerationLimits,
     Message,
     ModelBoundary,
+    ModelFailure,
+    ModelFailureCause,
     ModelIncrement,
     ModelRequest,
     ReasoningIncrement,
@@ -13,6 +15,7 @@ from loopplane.model.boundary import (
     ToolCallRequest,
     ToolDescriptor,
     TurnEnd,
+    TurnFinish,
 )
 from loopplane.model.capabilities import accepts_media, supports_structured_output
 from loopplane.model.content import (
@@ -42,6 +45,8 @@ __all__ = [
     "ImageBlock",
     "Message",
     "ModelBoundary",
+    "ModelFailure",
+    "ModelFailureCause",
     "ModelIncrement",
     "ModelRequest",
     "OutputBlock",
@@ -61,6 +66,7 @@ __all__ = [
     "ToolDescriptor",
     "ToolResultBlock",
     "TurnEnd",
+    "TurnFinish",
     "accepts_media",
     "supports_structured_output",
 ]

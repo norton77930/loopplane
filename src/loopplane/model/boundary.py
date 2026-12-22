@@ -93,9 +93,28 @@ class ToolCallRequest(_Shape):
         return data
 
 
+TurnFinish = Literal["output-limit", "declined", "context-too-long"]
+"""How a reply ended short of an ordinary finish (ADR 0026 D4)."""
+
+
 class TurnEnd(_Shape):
+    """The end of one turn.
+
+    ``stop_reason`` is the provider's own word. ``finish`` is set by a provider
+    adapter when the reply was cut off or the model declined to answer
+    (ADR 0026 D4); the last turn's value becomes the run's cause.
+    """
+
     stop_reason: str
     usage: TokenUsage
+    finish: TurnFinish | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: Any) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if self.finish is None:
+            data.pop("finish", None)
+        return data
 
 
 ModelIncrement = TextIncrement | ReasoningIncrement | ToolCallRequest | TurnEnd
@@ -105,6 +124,30 @@ class ContextOverflowError(Exception):
     """Distinct signal: the assembled context exceeds the model's capacity,
     so the loop can compact and retry exactly once (FR-008).
     """
+
+
+ModelFailureCause = Literal[
+    "auth-rejected",
+    "model-not-found",
+    "rate-limited",
+    "provider-unavailable",
+    "connection-failed",
+    "billing",
+]
+"""Why a model call failed (ADR 0026 D3). A closed list of codes; never provider
+text.
+"""
+
+
+class ModelFailure(Exception):
+    """A model call that failed. A model that knows why names a ``cause``, and the
+    loop puts it on ``run-terminated`` (ADR 0026 D3). A value outside
+    ``ModelFailureCause`` ends the run with no cause.
+    """
+
+    def __init__(self, *args: object, cause: ModelFailureCause | None = None) -> None:
+        super().__init__(*args)
+        self.cause = cause
 
 
 @runtime_checkable

@@ -75,8 +75,10 @@ def _stdin_lines(out: TextIO) -> Iterator[str]:
 
 async def _run(args: argparse.Namespace, out: TextIO) -> int:
     if args.command == "run":
-        await run_once(build_host(args.store), args.prompt, out)
-        return 0
+        outcome = await run_once(build_host(args.store), args.prompt, out)
+        # A script learns that the run failed or is incomplete (ADR 0026 D6).
+        complete = outcome.termination_reason == "natural-completion"
+        return 0 if complete and outcome.cause is None else 1
     if args.command == "chat":
         await chat_loop(build_host(args.store), _stdin_lines(out), out)
         return 0

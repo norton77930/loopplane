@@ -128,3 +128,13 @@ def test_the_approval_payload_carries_the_input_a_hook_changed() -> None:
         "effective_input?: Record<string, unknown> | null;"
         in typescript_type_artifact()
     )
+
+
+def test_the_ending_carries_a_nullable_cause() -> None:
+    """ADR 0026 D1: additive and nullable; the field set names it."""
+    payload = session_event_contract_fixtures()["run_terminated"]["payload"]
+
+    assert isinstance(payload, dict)
+    assert "cause" in payload
+    assert payload["cause"] is None
+    assert "cause?: string | null;" in typescript_type_artifact()

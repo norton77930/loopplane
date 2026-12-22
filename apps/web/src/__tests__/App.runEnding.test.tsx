@@ -43,7 +43,7 @@ interface FakeServer {
   cancels: number;
 }
 
-function fakeServer({ cancelSettlesSubmit = true } = {}): FakeServer {
+function fakeServer({ cancelSettlesSubmit = true, sessions = [] as unknown[] } = {}): FakeServer {
   let stream: ReadableStreamDefaultController<Uint8Array> | null = null;
   const pendingSubmits: Array<(body: unknown) => void> = [];
   const server: FakeServer = {
@@ -57,7 +57,7 @@ function fakeServer({ cancelSettlesSubmit = true } = {}): FakeServer {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (method === "POST" && url.endsWith("/v1/sessions")) return json({ session_id: "s1" });
-      if (method === "GET" && url.endsWith("/v1/sessions")) return json([]);
+      if (method === "GET" && url.endsWith("/v1/sessions")) return json(sessions);
       if (method === "PATCH") return json({ resolved: true });
       if (url.endsWith("/s1/events")) {
         const body = new ReadableStream<Uint8Array>({
@@ -358,5 +358,47 @@ describe("App model error ending (N5)", () => {
     await waitFor(() => expect(server.submits).toEqual(["fail now", "fail now"]));
     // The retried run is under way, so the old ending is gone and no longer offers Retry.
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
+describe("App run ending with a cause (ADR 0026)", () => {
+  const listed = {
+    session_id: "s1",
+    label: "Long answer",
+    created_at: "2026-12-22T00:00:00Z",
+    last_active_at: "2026-12-22T00:00:00Z",
+    starred: false,
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }) as unknown as typeof window.matchMedia;
+  });
+
+  it("shows a cut reply as limited on the card and in the list, also after the conversation is left", async () => {
+    const server = fakeServer({ sessions: [listed] });
+    render(<App client={new ApiClient({ fetch: server.fetch })} />);
+    sendPrompt("write a long answer");
+    await waitFor(() => expect(server.submits).toHaveLength(1));
+    server.emit(increment("half of it "));
+    await screen.findByText(/half of it/);
+
+    // The submit answers first and knows no cause; the stream's own ending brings it.
+    server.settleSubmit(runResult("natural-completion", 1));
+    await waitFor(() => expect(status()).toHaveTextContent("Ended"));
+    server.emit({ type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1, cause: "output-limit" } });
+
+    await waitFor(() => expect(screen.getByTestId("run-ending")).toHaveAttribute("data-state", "limited"));
+    expect(screen.getByTestId("run-ending")).toHaveTextContent("The reply was cut off at the output limit.");
+    expect(screen.getByRole("button", { name: "Long answer — Stopped at a limit" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]!);
+    expect(screen.queryByTestId("run-ending")).toBeNull();
+    expect(screen.getByRole("button", { name: "Long answer — Stopped at a limit" })).toBeInTheDocument();
   });
 });

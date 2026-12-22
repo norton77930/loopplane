@@ -19,7 +19,7 @@ export interface CaptureRun {
   title?: string;
   events: RawEvent[];
   /** How the run ends. Absent while it is still going: a running tool, a waiting approval. */
-  end?: { reason: string; turns: number };
+  end?: { reason: string; turns: number; cause?: string };
 }
 
 /** Accessible names of a control, per surface and language. */
@@ -329,6 +329,46 @@ export const CAPTURE_STATES: CaptureState[] = [
         ],
         { reason: "turn-budget-exhausted", turns: 12 },
       ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  // Why a run ended, on its ending card (ADR 0026).
+  {
+    view: "end-auth-rejected",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0, cause: "auth-rejected" }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "end-context-too-long",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0, cause: "context-too-long" }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    // The conversation list stays open: it must say the same as the card.
+    view: "end-output-limit",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(
+        fix,
+        [text(fix.current.replyStart + "\n\n"), ...lookups(fix), advance(9_000), text(partialReply(fix.current.replyMore))],
+        { reason: "natural-completion", turns: 2, cause: "output-limit" },
+      ),
+  },
+  {
+    view: "end-declined",
+    surfaces: BOTH,
+    run: (fix) => conversation(fix, [advance(2_000)], { reason: "natural-completion", turns: 1, cause: "declined" }),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    // A cause newer than this client: the card shows the general text, never the code.
+    view: "end-unknown-cause",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0, cause: "not-a-known-cause" }),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {

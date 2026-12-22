@@ -74,6 +74,7 @@ export interface GeneratedTurnCompletedPayload {
 export interface GeneratedTerminatedPayload {
   reason: string;
   turns_taken: number;
+  cause?: string | null;
 }
 
 export interface GeneratedOpenedSession {
@@ -531,6 +532,6 @@ export const generatedSessionEventFixtures = {
   },
   run_terminated: {
     type: "run-terminated",
-    payload: { reason: "natural-completion", turns_taken: 1 },
+    payload: { reason: "natural-completion", turns_taken: 1, cause: null },
   },
 } as const satisfies Record<string, GeneratedRawEvent>;

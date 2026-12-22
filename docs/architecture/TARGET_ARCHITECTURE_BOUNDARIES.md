@@ -69,7 +69,7 @@
 ## 8. adapters
 
 - **Responsibility**: external model/tool-source integration (anthropic/gemini/openai/openai_compat/mcp).
-- **AI cautions**: keep cross-adapter alignment points in step: `provider_signature`, `cache_control`, `DocumentBlock` mapping. Errors MUST be normalized to a public-safe form.
+- **AI cautions**: keep cross-adapter alignment points in step: `provider_signature`, `cache_control`, `DocumentBlock` mapping, the `TurnEnd.finish` mapping, and `classify_error` (`adapters/_model_errors.py`). Errors MUST be normalized to a public-safe form.
 
 ## 9. toolkit
 

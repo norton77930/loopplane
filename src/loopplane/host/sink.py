@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
-from loopplane.events import RuntimeEvent
+from loopplane.events import RunEndCause, RuntimeEvent
 from loopplane.events.emitter import EventSink
 
 if TYPE_CHECKING:
@@ -51,6 +51,7 @@ class DrivenRun:
         self.binding = binding
         self.terminal_reason: str | None = None
         self.turns_taken: int = 0
+        self.terminal_cause: RunEndCause | None = None
         self.consumer_failures: list[str] = []
 
 
@@ -123,6 +124,7 @@ class RunSink:
         if run is not None and event.type == "run-terminated":
             run.terminal_reason = event.payload.reason
             run.turns_taken = event.payload.turns_taken
+            run.terminal_cause = event.payload.cause
 
         if binding is not None and binding.target is not None:
             try:

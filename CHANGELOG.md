@@ -6,8 +6,29 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- A run says why it ended (ADR 0026). `run-terminated` gains an optional `cause`
+  code, null when the reason says everything or the cause is not known; the five
+  reasons and the schema version are unchanged, and no provider text is carried.
+  The Anthropic, OpenAI-compatible and Gemini adapters name a rejected key, an
+  unknown model, a rate limit, a busy provider, a lost connection, a billing
+  problem, and a reply that was cut off or declined; the loop names a conversation
+  that is too long and a prompt a hook blocked. A host's own model can raise
+  `ModelFailure` with a `cause` or set `TurnEnd.finish`, `RunOutcome.cause` returns
+  it, and the CLI prints a sentence with the next step. The CLI also prints one when
+  a run used all the turns it was allowed.
+
+### Changed
+
+- **Behavior change for scripts:** `loopplane run` now exits 1 when the run did not
+  end with `natural-completion`, or ended with a cause (a cut off or declined
+  reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.
+
 ### Fixed
 
+- The Gemini adapter no longer treats a rate limit (429, `RESOURCE_EXHAUSTED`) as a
+  context overflow, so a rate limit no longer compacts the conversation and retries.
 - A tool call whose arguments did not arrive complete (cut off at the output
   limit, or not a JSON object) no longer runs with empty input. The Anthropic and
   OpenAI-compatible adapters mark the call, and the Gateway fails it with a

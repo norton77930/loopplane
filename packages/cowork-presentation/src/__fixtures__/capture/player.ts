@@ -24,7 +24,8 @@ export async function playRun(run: CaptureRun, emit: (event: RawEvent) => void):
     await new Promise((resolve) => setTimeout(resolve, 15));
   }
   if (!run.end) return new Promise<PlayedEnd>(() => undefined);
-  emit({ type: "run-terminated", payload: { reason: run.end.reason, turns_taken: run.end.turns } });
+  const { reason, turns, cause } = run.end;
+  emit({ type: "run-terminated", payload: { reason, turns_taken: turns, ...(cause ? { cause } : {}) } });
   return { termination_reason: run.end.reason, turns_taken: run.end.turns };
 }
 

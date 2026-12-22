@@ -21,6 +21,7 @@ from loopplane.model.boundary import (
     ToolCallRequest,
     ToolDescriptor,
     TurnEnd,
+    TurnFinish,
 )
 from loopplane.model.content import (
     ContentBlock,
@@ -150,6 +151,13 @@ _IDENTITY = ToolNameMap()
 
 # The stop reasons that mean the turn was cut off before the model finished.
 _OUTPUT_LIMIT_STOPS = frozenset({"max_tokens", "model_context_window_exceeded"})
+# What the run's ending says of a stop (ADR 0026). A full context window is not
+# the output limit: asking the model to continue would hit it again.
+_FINISHES: dict[str, TurnFinish] = {
+    "max_tokens": "output-limit",
+    "model_context_window_exceeded": "context-too-long",
+    "refusal": "declined",
+}
 
 
 def build_tools(
@@ -343,6 +351,7 @@ class AnthropicStreamDecoder:
         out.append(
             TurnEnd(
                 stop_reason=self._stop_reason,
+                finish=_FINISHES.get(self._stop_reason),
                 usage=TokenUsage(
                     input_tokens=self._input,
                     output_tokens=self._output,
