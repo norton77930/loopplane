@@ -14,9 +14,8 @@ LoopPlane is a **spec-first, embeddable agent-harness runtime**. It drives a
 **Tool Gateway**, and extends outward into loop automation, governance, multi-provider
 model support, agent-capability tools, and full CLI / web / desktop host surfaces.
 
-Units 001–083 are released through **v0.5.0**. Units 084–096 are Verified and not
-released yet; they are in the **Unreleased** section of
-[`../CHANGELOG.md`](../CHANGELOG.md), with the redesign and the fixes that followed.
+Units 001–096 are released through **v0.6.0**, with the redesign and the fixes that
+followed; [`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through
 `WeightedPlatformFairness`, with memory and isolated Postgres coordination. Weights
@@ -218,7 +217,7 @@ them, see [`gap-analysis.md`](gap-analysis.md).
 ## Note on spec status
 
 The per-unit `specs/*/spec.md` files are marked `Status: Draft` even though every unit
-(001–096) is implemented and verified (001–083 released, 084–096 pending release). The
+(001–096) is implemented and verified (released through v0.6.0). The
 marker reflects the spec template default, not the implementation status; the
 authoritative per-unit status lives in
 [`loopplane-agent-board.md`](loopplane-agent-board.md) (all units **Verified**) and the

@@ -6,6 +6,8 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - **084** MCP interactive OAuth (`loopplane.adapters.mcp`, `loopplane.host`,
@@ -15,7 +17,8 @@ Semantic Versioning.
   write-back. Desktop owns the system browser and OS-encrypted persistence outside the
   portable profile; the renderer, backups, events, and public errors receive no token
   material. Static bearer tokens, Web, `stdio`, and `websocket` behavior are unchanged;
-  there is no new dependency, migration, schema change, or default change.
+  there is no new dependency, migration, schema change, or default change
+  (ADR 0019).
 - **085** Distributed host-pool admission (`loopplane.webapi`) — opt-in cluster-scoped
   principal grants so two web/API workers cannot run the same principal twice or
   multiply in-flight / outstanding-work caps. Default `create_app(admission=None)` is
@@ -225,9 +228,10 @@ Semantic Versioning.
 - `loopplane remote`: a dropped stream is retried in the middle of a turn, the
   command exits after it gives up, a submit that fails while the server is
   reachable is reported at once, and a refusal shows the host's reason (#67).
-- Limits fail closed (`loopplane.fairness`, `loopplane.tools`): losing a turn or
-  admission lease ends the work that held it, and the local jail refuses to run a
-  command when a required resource limit cannot be applied.
+- Limits fail closed (`loopplane.fairness`, `loopplane.webapi`, `loopplane.tools`):
+  losing a turn or admission lease that is already held ends the work that held it,
+  also where 086 and 087 degrade when a new permit cannot be taken. The local jail
+  refuses to run a command when a required resource limit cannot be applied.
 - Desktop: a slow or crashed runtime start is retried up to three times, and the
   final message names the cause (#57). A follow-up message, a new conversation and
   a switch back no longer end in "Disconnected", and one launch is no longer
@@ -254,7 +258,7 @@ Semantic Versioning.
   Each event, approval request and outcome field now goes only to the run that
   produced it. `RunOutcome.consumer_failures` lists the failures of one run and
   no longer adds up over the submits of a session. No event, checkpoint, route
-  or option changed (ADR 0025).
+  or option changed (ADR 0025, GHSA-wchx-64g2-f738).
 - Artifact retrieve and metadata return not-found unless the reference is
   the store's own generated form, so a reference with separators cannot
   reach another session's files.
@@ -936,6 +940,8 @@ quality by unit 014.
   **first-run example prompts**. With 032, the product-polish sprint (030–032) is complete; the
   backend is untouched throughout (only unit 030 was additive backend, no ADR).
 
+[0.6.0]: https://github.com/norton77930/loopplane/releases/tag/v0.6.0
+[0.5.0]: https://github.com/norton77930/loopplane/releases/tag/v0.5.0
 [0.4.0]: https://github.com/norton77930/loopplane/releases/tag/v0.4.0
 [0.3.0]: https://github.com/norton77930/loopplane/releases/tag/v0.3.0
 [0.2.0]: https://github.com/norton77930/loopplane/releases/tag/v0.2.0
