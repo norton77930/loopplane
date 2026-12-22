@@ -98,6 +98,15 @@ Semantic Versioning.
   optional `effective_input` on the `approval-requested` event, set only when a
   hook changed the input (ADR 0024). The event schema version is unchanged.
 
+- The web and desktop windows follow the operating system's light or dark theme
+  until the person picks one (#72).
+- Web: the login screen says why a token was refused and what to do next, and
+  keeps the message the person was sending (#79, #49, #85).
+- Desktop: a **Restart runtime** button when the local runtime stops after it was
+  ready (#58).
+- `loopplane.cli.ModelConfigurationError`, raised by `select_model` for a
+  `LOOPPLANE_MODEL` value that cannot build a model (#54).
+
 ### Changed
 
 - **The approval comes last, on the input that will run** (ADR 0024), for every
@@ -119,11 +128,15 @@ Semantic Versioning.
     combinator that knows only allow and deny, that is a deny, also with a
     reviewer attached. `all_of` evaluates the policies after an ask, so a budget
     or quota policy there may count a call the person then refuses.
-- **091–094** Web conversation presentation (`apps/web`,
-  `packages/cowork-presentation`) — the empty conversation is a centred stage,
-  a started one keeps the composer at the foot of a reading column, the
-  sidebar is quieter, and tool calls, reasoning and run endings render as
-  lines instead of pills and cards. No runtime, route, or event change.
+- **091** Web chat stage (`apps/web`, `packages/cowork-presentation`) — the empty
+  conversation is a centred stage, and a started one keeps the composer at the
+  foot of a reading column. No runtime, route, or event change in 091–094.
+- **092** Web chat surface — a quieter sidebar, one composer card, and a
+  transcript without standing speaker labels.
+- **093** Web column calm — the remaining console chrome leaves the conversation
+  column.
+- **094** Web transcript lines — tool calls, reasoning and run endings render as
+  lines instead of pills and cards.
 - Web approval dialog shows the tool input above its buttons; a long input
   scrolls inside its own block and the buttons stay visible.
 - Web tool rows record what the person did: a denied call reads "Denied by
@@ -140,6 +153,29 @@ Semantic Versioning.
   class instead of operating-system text or a host path, and a scope refusal
   is one fixed sentence that does not repeat the input. `read_file` and
   `edit_file` refuse content that is not valid UTF-8 with one fixed sentence.
+
+- **New look for the web and desktop windows** (#71–#79) — an icon rail, a
+  conversation list grouped by day, the conversation, and an activity column that
+  holds the run state, one entry per tool call, the files a run read or changed,
+  the ending and the inspection details. Settings opens beside the rail. The
+  words on screen are Conversation, run and folder. No route or event changed.
+- **Approval and question are docked in the activity column** (#76), in place of
+  the dialogs that the 095 and 096 entries describe, so the conversation stays
+  readable while they wait. "Always allow this session" now reads "Allow for this
+  conversation". Escape on a question leaves it waiting, with a way to answer it
+  or stop the run (#21, #103).
+- **A stop now cancels the running tool** (`loopplane.gateway`), for every host: a
+  call the cancel reaches is recorded as failed, with the reason "cancelled before
+  the tool finished" and no output, so the next turn no longer uses its result.
+  Work that already runs in a thread can still finish in the background (#68).
+- **CLI: `LOOPPLANE_MODEL` that cannot build a model is an error.** The command
+  names the value and exits with code 2 instead of answering with the demo model.
+  An unset or blank value still uses the demo model (#54).
+- CLI: the approval prompt shows the tool name only, not a summary of its input,
+  in `chat` and `remote` (#67).
+- Web: a message that is a single `/word` is never sent to the model; a command
+  from the palette runs, and any other shows a notice (#47). A question or a plan
+  takes one choice (#51).
 
 ### Fixed
 
@@ -182,6 +218,31 @@ Semantic Versioning.
 - Desktop (095): closing a conversation pane while its run waits on a dialog
   now ends that run as cancelled instead of blocking later requests until the
   app quits.
+
+- Anthropic: MCP tools no longer make every request fail with HTTP 400. Tool names
+  the API does not accept are mapped to safe ones on the wire and back; events and
+  approvals keep the original names (#39).
+- `loopplane remote`: a dropped stream is retried in the middle of a turn, the
+  command exits after it gives up, a submit that fails while the server is
+  reachable is reported at once, and a refusal shows the host's reason (#67).
+- Limits fail closed (`loopplane.fairness`, `loopplane.tools`): losing a turn or
+  admission lease ends the work that held it, and the local jail refuses to run a
+  command when a required resource limit cannot be applied.
+- Desktop: a slow or crashed runtime start is retried up to three times, and the
+  final message names the cause (#57). A follow-up message, a new conversation and
+  a switch back no longer end in "Disconnected", and one launch is no longer
+  limited to seven messages.
+- Desktop: a past conversation shows its text again, also after a relaunch (#20),
+  and a message sent after binding a folder can use that folder (#87).
+- Desktop: a provider that comes from the environment is shown as such (#56, #106).
+- Desktop: a folder cannot be removed during a run, and writing a backup no longer
+  blocks the window (#22, #25). Backup and restore retry a file that Windows
+  briefly holds (#101), and a system clock change no longer expires a
+  restore that is waiting for confirmation.
+- Desktop: wording, conversation titles, tool cards and zh-TW refusal reasons
+  (#23, #31, #32, #62).
+- Web and desktop: bold text in Chinese, Japanese and Korean replies no longer
+  shows literal asterisks (#84).
 
 ### Security
 
