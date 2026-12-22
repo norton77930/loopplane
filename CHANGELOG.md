@@ -18,6 +18,10 @@ Semantic Versioning.
   `ModelFailure` with a `cause` or set `TurnEnd.finish`, `RunOutcome.cause` returns
   it, and the CLI prints a sentence with the next step. The CLI also prints one when
   a run used all the turns it was allowed.
+- The CLI says why a tool failed (a refused permission, a rule or hook, a path
+  outside the folder, a file that was not read first, a command's exit code, a
+  timeout) and when an output was cut for the model. The phrases are the CLI's own;
+  the tool's error text is still not shown (issue #42).
 
 ### Changed
 

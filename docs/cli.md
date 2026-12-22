@@ -111,10 +111,17 @@ and every other command keeps working.
 ## Rendering
 
 The CLI prints only public-safe metadata and assistant text: assistant output, a
-`[tool <name>] <outcome>` marker (never raw tool I/O), approval and question prompts
+`[tool <name>] <outcome>` marker (never raw tool I/O; see below), approval and question prompts
 carrying only what you need to decide, and a final `[run <reason>, <n> turn(s)]`. No
 secret, private path, or raw exception appears — on either the local or the remote
 path.
+
+A failed tool says why in a fixed phrase after the outcome, for example
+`[tool run_command] failure: exit code 3` or
+`[tool read_file] failure: the path is outside the working folder`. The tool's own
+error text is not shown, because it can quote a path or a command's output. An output
+that was cut for the model says so: `[tool read_file] success: output cut, the model
+got 65,536 of 70,000 bytes`.
 
 When the runtime knows why a run ended, one sentence follows that line with what
 happened and what to do next, for example a rejected key, a busy provider, a lost
