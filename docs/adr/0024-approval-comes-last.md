@@ -79,7 +79,8 @@ A person is asked to approve a call, says yes, and the call is then refused
 - **D5 — The first prechecks.** `write_file`, `edit_file` and `notebook_edit`:
   the checks each already makes before it writes, such as path scope and the
   stale guard. `read_file`, `search_files`, `glob_files`, `grep` and
-  `undo_file`: path scope only; the precheck of `undo_file` does not consume a
+  `undo_file`: path scope only, for `glob_files` of its `pattern` too, which is
+  also refused when it is not a valid pattern (#118); the precheck of `undo_file` does not consume a
   snapshot. `invoke` and the precheck call the same function, so there is one
   definition of each check.
 - **D6 — Execution checks again.** `invoke` keeps every check. A file can
@@ -166,8 +167,6 @@ A person is asked to approve a call, says yes, and the call is then refused
   exists before anyone approves; before, a person had to say yes first. This
   follows from D5. It matters where a rule denies `read_file` on a path but only
   asks for `write_file` there.
-- `glob_files` still asks about a `pattern` that leaves the folder, and refuses
-  it afterwards; its precheck covers `path` only (D5).
 - A custom policy that asks through the broker itself does not know that a
   hook changed the input, so its dialog still shows the model's input unless the
   policy passes `effective_input` itself.

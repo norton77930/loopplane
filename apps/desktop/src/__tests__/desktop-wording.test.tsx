@@ -289,6 +289,31 @@ describe("the turn audit in backup and restore (#62)", () => {
 });
 
 describe.each([
+  ["en", "Message blocked", "Cancelled"],
+  ["zh-TW", "訊息被擋下", "已取消"],
+] as const)("a message a rule blocked (%s, #46)", (locale, header, cancelled) => {
+  it("reads as blocked in the header, as the card says, not as cancelled", async () => {
+    const t = transport({
+      activeSessionId: SID,
+      run: async function* () {
+        yield { type: "diagnostic", payload: { severity: "warning", category: "hooks", message: "RULE-TEXT" } } as RawEvent;
+        yield { type: "run-terminated", payload: { reason: "cancelled", turns_taken: 0, cause: "prompt-blocked" } } as RawEvent;
+      },
+    });
+    await mount(locale, t);
+
+    await run(t);
+
+    const chip = screen.getByTestId("runtime-status");
+    expect(chip).toHaveTextContent(header);
+    expect(chip).not.toHaveTextContent(cancelled);
+    expect(chip).toHaveAttribute("data-ending", "failed");
+    expect(within(chip).getByRole("status").getAttribute("aria-label")).toContain(header);
+    expect(screen.getByTestId("run-ending")).toHaveTextContent("RULE-TEXT");
+  });
+});
+
+describe.each([
   ["en", "Reply cut off", "Stopped at a limit", "The reply was cut off at the output limit.", "Finished"],
   ["zh-TW", "回覆被截斷", "已達上限而停止", "回覆達到輸出上限而被截斷。", "已完成"],
 ] as const)("a reply cut at the output limit (%s, ADR 0026)", (locale, header, listWord, sentence, finished) => {
@@ -339,3 +364,60 @@ describe.each([
   });
 });
 
+describe.each([
+  ["en", "Agent controls", "Host default", "Unknown"],
+  ["zh-TW", "代理控制", "主機預設", "未知"],
+] as const)("values the runtime projects (%s, #110)", (locale, tab, hostDefault, unknown) => {
+  it("reads as words in the session line", async () => {
+    installApi({
+      agentControls: {
+        get: async () => ({
+          default_mode: null,
+          selectable_modes: [],
+          active_run: null,
+          last_accepted_run: { mode: "host-default" },
+          budget: { tracking: "available", pricing: "unknown", session_guard: "unknown", monthly_guard: "unknown" },
+          actions: [],
+        }),
+      },
+    });
+    await mount(locale, transport());
+
+    await waitFor(() => {
+      const items = [...document.querySelectorAll(".session-context-item")].map((node) => node.textContent);
+      expect(items).toContain(hostDefault);
+    });
+    expect(document.body.textContent).not.toContain("host-default");
+  });
+
+  it("reads as words under Agent controls", async () => {
+    await mount(locale, transport());
+    await openSettings(tab);
+
+    const values = [...document.querySelectorAll(".agent-control-facts dd")].map((node) => node.textContent);
+    // Pricing, and the message, conversation, monthly and pre-turn guards.
+    expect(values.filter((value) => value === unknown)).toHaveLength(5);
+    expect(values).not.toContain("unknown");
+    if (locale === "en") {
+      for (const value of values) expect(value, String(value)).toMatch(/^[^a-z]/);
+    }
+  });
+});
+
+it("still shows a permission mode it has no word for as the runtime wrote it", async () => {
+  installApi({
+    agentControls: {
+      get: async () => ({
+        default_mode: null,
+        selectable_modes: [],
+        active_run: null,
+        last_accepted_run: { mode: "someFutureMode" },
+        budget: { tracking: "available", pricing: "unknown", session_guard: "unknown", monthly_guard: "unknown" },
+        actions: [],
+      }),
+    },
+  });
+  await mount("en", transport());
+
+  expect(await screen.findByText("someFutureMode", { selector: ".session-context-item" })).toBeInTheDocument();
+});

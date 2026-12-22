@@ -57,6 +57,11 @@ def _is_showable_pattern(pattern: str) -> bool:
     )
 
 
+def _shown_pattern(pattern: str) -> str:
+    """The pattern as a message repeats it, or nothing when it may not."""
+    return f" {pattern!r}" if _is_showable_pattern(pattern) else ""
+
+
 def _os_error_reason(exc: OSError, fallback: str) -> str:
     """A fixed reason for ``exc`` that names no path and carries no OS text.
 
@@ -446,23 +451,47 @@ def _glob_start(base: Path, prefix: Sequence[str], scope: Path) -> Path | None:
     outside ``scope``, even if a later part comes back in (``../<scope>/``,
     ``linked/../``): that raises ``_PathOutsideScopeError`` at the first such
     part, before anything outside is probed, so the answer does not depend on
-    what exists outside. A prefix may name a link inside the scope; the walk
-    then starts where it leads.
+    what exists outside. A missing part does not end that check: the refusal is
+    given before the person is asked, so ``nosuch/../../x`` and ``sub/../../x``
+    must get the same one, and so must ``nosuch/../linked`` and ``sub/../linked``.
+    A prefix may name a link inside the scope; the walk then starts where it leads.
+    ``..`` after a link is what the platform makes of it: the link's own folder on
+    Windows, the folder above the link's target elsewhere.
+
+    Nothing can cancel this check, so no step looks up more than one name below a
+    path that is already resolved, and no step is looked up twice.
     """
-    current = base
+    # The resolved folders the prefix went through; ``..`` goes back on Windows.
+    trail: list[tuple[Path, bool]] = [(base, True)]
+    looked_up: dict[tuple[Path, str], tuple[Path, bool]] = {}
+    any_missing = False
+    # Levels below a missing path: nothing exists there, so they are only counted.
+    below_missing = 0
     try:
         for part in prefix:
             if PurePath(part).drive or PurePath(part).root:
                 return None
-            current = current / part
-            if not current.resolve().is_relative_to(scope):
-                raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
-            if part != ".." and not current.is_dir():
-                return None
-        start = current.resolve()
+            current, exists = trail[-1]
+            if not exists and (part != ".." or below_missing):
+                below_missing += -1 if part == ".." else 1
+                continue
+            if part == ".." and os.name == "nt" and len(trail) > 1:
+                trail.pop()
+                continue
+            step = (current, part)
+            if step not in looked_up:
+                found = (current / part).resolve()
+                if not found.is_relative_to(scope):
+                    raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
+                looked_up[step] = (found, found.is_dir())
+            if part == "..":
+                trail = [looked_up[step]]
+            else:
+                trail.append(looked_up[step])
+            any_missing = any_missing or not trail[-1][1]
     except (OSError, RuntimeError):
         return None
-    return start if start.is_dir() else None
+    return None if any_missing else trail[-1][0]
 
 
 async def _yield_to_cancel() -> None:
@@ -548,6 +577,16 @@ class _PlannedWrite:
     summary: str
 
 
+@dataclass(frozen=True)
+class _PlannedGlob:
+    """A glob whose path and pattern stay inside the scope; nothing is listed yet."""
+
+    base: Path
+    glob: _GlobPattern
+    # Where the walk starts; None when the pattern's literal prefix names nothing.
+    start: Path | None
+
+
 class InternalToolAdapter:
     def __init__(
         self,
@@ -609,14 +648,16 @@ class InternalToolAdapter:
         self, name: str, call_input: dict[str, object], context: RunContext
     ) -> ErrorOutput | None:
         """Whether ``invoke`` would refuse this call before doing anything (ADR 0024
-        D4, D5): every check of a tool that writes, and the path scope of the tools
-        that read or undo. Each is the function ``invoke`` itself calls, and none
-        changes anything. ``None`` means no objection, or no check for the tool.
+        D4, D5): every check of a tool that writes, and the scope of the tools that
+        read or undo (for a glob, of its pattern too). Each is the function
+        ``invoke`` itself calls, and none changes anything. ``None`` means no
+        objection, or no check for the tool.
         """
         checks: dict[
             str,
             Callable[
-                [dict[str, object], RunContext], Path | _PlannedWrite | ErrorOutput
+                [dict[str, object], RunContext],
+                Path | _PlannedWrite | _PlannedGlob | ErrorOutput,
             ],
         ] = {
             "write_file": self._plan_write,
@@ -624,7 +665,7 @@ class InternalToolAdapter:
             "notebook_edit": self._plan_notebook_edit,
             "read_file": self._check_scope,
             "search_files": self._check_scope,
-            "glob_files": self._check_scope,
+            "glob_files": self._plan_glob,
             "grep": self._check_scope,
             "undo_file": self._check_scope,
         }
@@ -886,44 +927,51 @@ class InternalToolAdapter:
         else:
             yield TextBlock(text=f"no matches for {pattern!r}")
 
-    async def _glob_files(
+    def _plan_glob(
         self, call_input: dict[str, object], context: RunContext
-    ) -> AsyncIterator[AdapterOutput]:
+    ) -> _PlannedGlob | ErrorOutput:
+        """Where a glob looks, or why its ``path`` or ``pattern`` is refused. A
+        refusal says nothing about what the folder holds: the person may not have
+        allowed the search yet."""
         pattern = str(call_input["pattern"])
-        raw = str(call_input.get("path", "."))
         base = self._check_scope(call_input, context)
         if isinstance(base, ErrorOutput):
-            yield base
-            return
-        if not base.is_dir():
-            yield ErrorOutput(message=f"not a directory: {raw}")
-            return
-        scope = context.working_scope.resolve()
-        # Every message below that names the pattern goes through this.
-        shown = f" {pattern!r}" if _is_showable_pattern(pattern) else ""
+            return base
+        outside = ErrorOutput(category=ErrorCategory.VALIDATION, message=_OUTSIDE_SCOPE)
         try:
             glob = _GlobPattern(pattern)
         except NotImplementedError:
             # An absolute, drive-rooted or root-anchored pattern names a host
             # path; like a refused `path`, it is not repeated.
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=_OUTSIDE_SCOPE)
-            return
+            return outside
         except ValueError as exc:
-            yield ErrorOutput(
+            return ErrorOutput(
                 category=ErrorCategory.VALIDATION,
-                message=f"invalid glob pattern{shown}: {exc}",
+                message=f"invalid glob pattern{_shown_pattern(pattern)}: {exc}",
             )
-            return
-        matches: list[str] = []
         try:
             # Checked for directory-only patterns too, so a prefix that leaves
             # the scope is refused rather than repeated in "no files match".
-            start = _glob_start(base, glob.prefix, scope)
-        except _PathOutsideScopeError as exc:
-            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+            start = _glob_start(base, glob.prefix, context.working_scope.resolve())
+        except _PathOutsideScopeError:
+            return outside
+        return _PlannedGlob(base=base, glob=glob, start=start)
+
+    async def _glob_files(
+        self, call_input: dict[str, object], context: RunContext
+    ) -> AsyncIterator[AdapterOutput]:
+        planned = self._plan_glob(call_input, context)
+        if isinstance(planned, ErrorOutput):
+            yield planned
             return
-        if glob.names_directories:
-            start = None
+        if not planned.base.is_dir():
+            raw = str(call_input.get("path", "."))
+            yield ErrorOutput(message=f"not a directory: {raw}")
+            return
+        scope = context.working_scope.resolve()
+        glob = planned.glob
+        start = None if glob.names_directories else planned.start
+        matches: list[str] = []
         if start is not None:
             for hit in _walk_scope(start, scope, glob):
                 await _yield_to_cancel()
@@ -936,6 +984,7 @@ class InternalToolAdapter:
         if matches:
             yield TextBlock(text="\n".join(matches))
         else:
+            shown = _shown_pattern(str(call_input["pattern"]))
             yield TextBlock(text=f"no files match{shown}")
 
     async def _grep(

@@ -1196,6 +1196,12 @@ _NOTEBOOK = '{"cells": [{"cell_type": "code", "source": "a"}]}'
         ("read_file", {"path": "../x.txt"}),
         ("search_files", {"path": "..", "pattern": "x"}),
         ("glob_files", {"path": "..", "pattern": "*"}),
+        ("glob_files", {"pattern": "../*"}),
+        ("glob_files", {"pattern": "../scope/*"}),
+        ("glob_files", {"pattern": "nosuch/../../*"}),
+        ("glob_files", {"pattern": "/etc/*"}),
+        ("glob_files", {"pattern": "C:/x/*" if os.name == "nt" else "//x/*"}),
+        ("glob_files", {"pattern": "a**b/*"}),
         ("grep", {"path": "..", "pattern": "x"}),
     ],
 )
@@ -1232,6 +1238,10 @@ async def test_the_precheck_refuses_with_the_words_of_invoke(
             {"path": "n.ipynb", "mode": "replace", "index": 0, "source": "b"},
         ),
         ("grep", {"pattern": "x"}),
+        ("glob_files", {"pattern": "**/*.txt"}),
+        ("glob_files", {"pattern": "nosuch/../*.txt"}),
+        # Not said before the person answers: what the folder holds.
+        ("glob_files", {"path": "nosuch", "pattern": "*"}),
         ("run_command", {"command": "exit 1"}),
     ],
 )
