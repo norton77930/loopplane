@@ -59,7 +59,7 @@ from loopplane.host.inspect import (
     skills_view,
     tools_view,
 )
-from loopplane.host.sink import RunSink
+from loopplane.host.sink import DrivenRun, RunBinding, RunSink
 from loopplane.host.snapshot import (
     DesktopPortableSnapshotProvider,
     PortableSnapshotProvider,
@@ -129,17 +129,18 @@ def output_schema_request_error(
     return None
 
 
-def _build_outcome(
-    controller: RuntimeController, session_id: str, sink: RunSink
-) -> RunOutcome:
-    """Snapshot the run's outcome while the sink is still bound, so a retained
-    handle can never later read another run's fields."""
+def _build_outcome(controller: RuntimeController, run: DrivenRun) -> RunOutcome:
+    """Snapshot the run's outcome from its own fields, whatever is bound now.
+
+    ``history`` is read by session id: when the session was resumed while this
+    run still worked, it is the resumed session's history."""
+    session_id = run.binding.session_id
     return RunOutcome(
         session_id=session_id,
-        termination_reason=sink.terminal_reason or "unknown",
-        turns_taken=sink.turns_taken,
+        termination_reason=run.terminal_reason or "unknown",
+        turns_taken=run.turns_taken,
         history=controller.history_snapshot(session_id),
-        consumer_failures=tuple(sink.consumer_failures),
+        consumer_failures=tuple(run.consumer_failures),
     )
 
 
@@ -262,7 +263,7 @@ class LoopPlaneHost:
                 principal_id=principal_id,
                 model=self._effective_model(model, principal_id),
             )
-            self._bind(sink, controller, session_id, on_event, on_approval)
+            binding = self._bind(sink, controller, session_id, on_event, on_approval)
             # Worktree isolation (spec 051): a per-session manager from the working
             # scope (no task group — synchronous git ops); cleaned up in the finally
             # below. ``None`` when worktrees are disabled.
@@ -272,61 +273,65 @@ class LoopPlaneHost:
             self._active = False
             raise
         try:
-            if (
-                controller.max_background_tasks >= 1
-                or controller.max_schedules >= 1
-                or controller.max_swarm_members >= 1
-            ):
-                # Background tasks (048) + schedules (049) + swarm (050): own a task
-                # group so the tools can launch child runs; cancel pending work at end
-                # (an interval timer / running member would otherwise block exit).
-                async with anyio.create_task_group() as task_group:
-                    supervisor = controller.make_background_supervisor(task_group)
-                    schedule_supervisor = controller.make_schedule_supervisor(
-                        task_group
-                    )
-                    # A MEMBER child host carries the SHARED supervisor (it runs as that
-                    # member); a top-level run builds its own. Cancel only what we own.
-                    swarm_supervisor: SwarmSupervisor | None
-                    if self._swarm_supervisor is not None:
-                        swarm_supervisor = self._swarm_supervisor
-                        own_swarm = False
-                    else:
-                        swarm_supervisor = controller.make_swarm_supervisor(task_group)
-                        own_swarm = True
+            with sink.driving(binding) as run:
+                if (
+                    controller.max_background_tasks >= 1
+                    or controller.max_schedules >= 1
+                    or controller.max_swarm_members >= 1
+                ):
+                    # Background tasks (048) + schedules (049) + swarm (050): own a
+                    # task group so the tools can launch child runs; cancel pending
+                    # work at end (an interval timer / running member would otherwise
+                    # block exit).
+                    async with anyio.create_task_group() as task_group:
+                        supervisor = controller.make_background_supervisor(task_group)
+                        schedule_supervisor = controller.make_schedule_supervisor(
+                            task_group
+                        )
+                        # A MEMBER child host carries the SHARED supervisor (it runs as
+                        # that member); a top-level run builds its own. Cancel only what
+                        # we own.
+                        swarm_supervisor: SwarmSupervisor | None
+                        if self._swarm_supervisor is not None:
+                            swarm_supervisor = self._swarm_supervisor
+                            own_swarm = False
+                        else:
+                            swarm_supervisor = controller.make_swarm_supervisor(
+                                task_group
+                            )
+                            own_swarm = True
+                        await controller.drive(
+                            session_id,
+                            _coerce_blocks(prompt),
+                            output_schema=output_schema,
+                            permission_mode=permission_mode,
+                            background_supervisor=supervisor,
+                            schedule_supervisor=schedule_supervisor,
+                            swarm_supervisor=swarm_supervisor,
+                            swarm_member_id=self._swarm_member_id,
+                            worktree_manager=worktree_manager,
+                        )
+                        if supervisor is not None:
+                            supervisor.cancel_all()
+                        if schedule_supervisor is not None:
+                            schedule_supervisor.cancel_all()
+                        if own_swarm and swarm_supervisor is not None:
+                            swarm_supervisor.cancel_all()
+                else:
                     await controller.drive(
                         session_id,
                         _coerce_blocks(prompt),
                         output_schema=output_schema,
                         permission_mode=permission_mode,
-                        background_supervisor=supervisor,
-                        schedule_supervisor=schedule_supervisor,
-                        swarm_supervisor=swarm_supervisor,
-                        swarm_member_id=self._swarm_member_id,
                         worktree_manager=worktree_manager,
                     )
-                    if supervisor is not None:
-                        supervisor.cancel_all()
-                    if schedule_supervisor is not None:
-                        schedule_supervisor.cancel_all()
-                    if own_swarm and swarm_supervisor is not None:
-                        swarm_supervisor.cancel_all()
-            else:
-                await controller.drive(
-                    session_id,
-                    _coerce_blocks(prompt),
-                    output_schema=output_schema,
-                    permission_mode=permission_mode,
-                    worktree_manager=worktree_manager,
-                )
-            outcome = _build_outcome(controller, session_id, sink)
-            if output_schema is not None:
-                await _report_structured_output(outcome, output_schema, sink)
+                outcome = _build_outcome(controller, run)
+                if output_schema is not None:
+                    await _report_structured_output(outcome, output_schema, sink)
         finally:
             if worktree_manager is not None:
                 await worktree_manager.cleanup()
-            sink.unbind()
-            self._active = False
+            self._release(binding)
         return outcome
 
     @asynccontextmanager
@@ -353,10 +358,6 @@ class LoopPlaneHost:
         controller = self._assembled.controller
         sink = self._assembled.sink
 
-        def cleanup() -> None:
-            sink.unbind()
-            self._active = False
-
         try:
             await self._assembled.capability_manager.activate_principal(principal_id)
             session_id = controller.create_session(
@@ -366,12 +367,13 @@ class LoopPlaneHost:
                 workspace_bound=workspace_bound,
             )
             controller.attach_reviewer(session_id)
-            self._bind(sink, controller, session_id, on_event, on_approval)
-            session = Session(controller, session_id, sink, self._config)
+            binding = self._bind(sink, controller, session_id, on_event, on_approval)
+            session = Session(controller, session_id, sink, self._config, binding)
         except BaseException:
-            cleanup()
+            sink.unbind()
+            self._active = False
             raise
-        session._cleanup = cleanup
+        session._cleanup = lambda: self._release(binding)
         try:
             yield session
         finally:
@@ -455,14 +457,9 @@ class LoopPlaneHost:
                 workspace_bound=workspace_bound,
             )
             controller.attach_reviewer(session_id)
-            self._bind(sink, controller, session_id, on_event, on_approval)
-            session = Session(controller, session_id, sink, self._config)
-
-            def cleanup() -> None:
-                sink.unbind()
-                self._active = False
-
-            session._cleanup = cleanup
+            binding = self._bind(sink, controller, session_id, on_event, on_approval)
+            session = Session(controller, session_id, sink, self._config, binding)
+            session._cleanup = lambda: self._release(binding)
             yield session
         finally:
             if "session" in locals():
@@ -996,6 +993,14 @@ class LoopPlaneHost:
             )
         self._active = True
 
+    def _release(self, binding: RunBinding) -> None:
+        """Free the host from ``binding``. A late or repeated call does nothing:
+        the host then belongs to whichever binding is current."""
+        sink = self._assembled.sink
+        if sink.current is binding:
+            sink.unbind()
+            self._active = False
+
     def _bind(
         self,
         sink: RunSink,
@@ -1003,10 +1008,9 @@ class LoopPlaneHost:
         session_id: str,
         on_event: EventSink,
         on_approval: OnApproval | None,
-    ) -> None:
+    ) -> RunBinding:
         if on_approval is None:
-            sink.bind(on_event)
-            return
+            return sink.bind(session_id, on_event)
         controller.attach_reviewer(session_id)
 
         async def relay(payload: ApprovalRequestedPayload) -> None:
@@ -1031,7 +1035,7 @@ class LoopPlaneHost:
                 reason=decision.reason,
             )
 
-        sink.bind(on_event, approval_relay=relay)
+        return sink.bind(session_id, on_event, approval_relay=relay)
 
 
 def _require_bound_scope(workspace_bound: bool, working_scope: Path | None) -> None:
@@ -1050,11 +1054,13 @@ class Session:
         session_id: str,
         sink: RunSink,
         config: RuntimeConfig,
+        binding: RunBinding,
     ) -> None:
         self._controller = controller
         self._session_id = session_id
         self._sink = sink
         self._config = config
+        self._binding = binding
         self._outcome: RunOutcome | None = None
         self._cleanup: Callable[[], Awaitable[None] | None] | None = None
 
@@ -1071,16 +1077,18 @@ class Session:
         permission_mode = validate_browser_permission_mode(
             self._config, permission_mode
         )
-        await self._controller.drive(
-            self._session_id,
-            _coerce_blocks(prompt),
-            output_schema=output_schema,
-            permission_mode=permission_mode,
-        )
-        self._outcome = _build_outcome(self._controller, self._session_id, self._sink)
-        if output_schema is not None:
-            await _report_structured_output(self._outcome, output_schema, self._sink)
-        return self._outcome
+        with self._sink.driving(self._binding) as run:
+            await self._controller.drive(
+                self._session_id,
+                _coerce_blocks(prompt),
+                output_schema=output_schema,
+                permission_mode=permission_mode,
+            )
+            outcome = _build_outcome(self._controller, run)
+            self._outcome = outcome
+            if output_schema is not None:
+                await _report_structured_output(outcome, output_schema, self._sink)
+        return outcome
 
     def cancel(self) -> None:
         self._controller.cancel(self._session_id)

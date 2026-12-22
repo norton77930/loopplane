@@ -3,6 +3,8 @@
 - **Status**: **Accepted** (2026-09-02) — authored at the unit 085 plan step and
   accepted by the maintainer before implementation began, as spec 085 FR-020
   requires for the R2 cross-process concurrency trigger.
+- **Amended by**: ADR **0025**, for D1 here: the per-host gate admits one session or run at a time,
+  but a stopped run may still be ending on the host.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: Supersedes nothing. **Extends ADR 0009** (pool-above-host)
   and **ADR 0013** (in-process fairness). Discharges the 0009 D5 / 0013 D8 deferral of

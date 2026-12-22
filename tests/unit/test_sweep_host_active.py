@@ -68,7 +68,7 @@ async def test_run_setup_failure_leaves_host_reusable(
         install(host, patch)
         with pytest.raises(RuntimeError, match="setup failed"):
             await host.run("hi", _discard)
-        assert host._assembled.sink._target is None
+        assert host._assembled.sink.current is None
 
     outcome = await host.run("hi", _discard)
     assert outcome.termination_reason == "natural-completion"
@@ -94,7 +94,7 @@ async def test_session_setup_failure_leaves_host_reusable(
         with pytest.raises(RuntimeError, match="setup failed"):
             async with host.session(_discard):
                 pass
-        assert host._assembled.sink._target is None
+        assert host._assembled.sink.current is None
 
     async with host.session(_discard) as session:
         assert session is not None
