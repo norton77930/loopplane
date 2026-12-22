@@ -38,6 +38,9 @@ Semantic Versioning.
 
 ### Fixed
 
+- Web: `POST /v1/sessions/bulk-delete` stops a live session before it deletes it, as
+  the single delete does. It used to answer 500, and its host refused every new
+  session with 409 afterwards (#136).
 - After a stop, the same conversation is asked for permission and questions again.
   Every later call that needed approval used to be denied until the conversation was
   reopened (CLI, desktop, host API; #133). Closing a session now also ends a request

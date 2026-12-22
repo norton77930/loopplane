@@ -96,6 +96,15 @@ def build_router(state: RouterState) -> APIRouter:
         if routed is not None and routed[0] == principal.id:
             del session_hosts[session_id]
 
+    def _stop_live(session_id: str, principal: Principal) -> None:
+        # Always before the delete: a deleted session cannot be cancelled, and
+        # an entry that is never closed keeps its host occupied. If the delete
+        # then fails, the session is kept but no longer live.
+        entry = sessions.get(session_id)
+        if entry is not None and entry.owner == principal.id:
+            entry.session.cancel()
+            entry.close.set()
+
     # --- US4: inspection (read-only, metadata-only) -------------------------
 
     @router.get("/sessions")
@@ -121,6 +130,8 @@ def build_router(state: RouterState) -> APIRouter:
     async def bulk_delete_sessions(
         body: BulkDeleteRequest, principal: Principal = Depends(require)
     ) -> BulkDeleteResult:
+        for session_id in dict.fromkeys(body.session_ids):
+            _stop_live(session_id, principal)
         if len(store_hosts) == 1:
             deleted = host.bulk_delete_sessions(
                 body.session_ids, principal_id=principal.id
@@ -144,10 +155,6 @@ def build_router(state: RouterState) -> APIRouter:
                         )
             deleted = [sid for sid in dict.fromkeys(body.session_ids) if sid in removed]
         for session_id in deleted:
-            entry = sessions.get(session_id)
-            if entry is not None and entry.owner == principal.id:
-                entry.session.cancel()
-                entry.close.set()
             if len(store_hosts) > 1:
                 _forget_route(session_id, principal)
             if event_replay_store is not None:
@@ -229,10 +236,7 @@ def build_router(state: RouterState) -> APIRouter:
         # Delete a session the caller owns (030): cancel a live entry first, then
         # remove the durable records. Non-owner / unknown -> 404.
         owning_host = _session_host_or_404(session_id, principal)
-        entry = sessions.get(session_id)
-        if entry is not None:
-            entry.session.cancel()
-            entry.close.set()
+        _stop_live(session_id, principal)
         owning_host.delete_session(session_id)
         if len(store_hosts) > 1:
             _forget_route(session_id, principal)
