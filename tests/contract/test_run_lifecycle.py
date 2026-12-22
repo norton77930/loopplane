@@ -25,6 +25,7 @@ from loopplane.checkpoint.records import SessionMetaPayload, SessionMetaRecord
 from loopplane.controller.controller import RuntimeController
 from loopplane.controller.dispatcher import (
     BatchingSink,
+    Cancel,
     ConsumerRequest,
     Dispatcher,
     SubmitInput,
@@ -445,6 +446,34 @@ async def test_disconnect_mid_run_denies_pending_approvals_and_never_hangs(
     resolved = next(e for e in sink.events if e.type == "approval-resolved")
     assert resolved.payload.decision == "deny"
     assert resolved.payload.resolution_source == "disconnect"
+    terminated = next(e for e in sink.events if e.type == "run-terminated")
+    assert terminated.payload.reason == "cancelled"
+
+
+async def test_a_cancel_request_settles_a_pending_approval(tmp_path: Path) -> None:
+    sink = EventCollector()
+    controller = _controller(
+        _tool_script(), sink, tmp_path, durable=False, decide=HumanApproval(rules=[])
+    )
+    session_id = controller.create_session(working_scope=tmp_path)
+    send_requests, receive_requests = anyio.create_memory_object_stream[
+        ConsumerRequest
+    ](math.inf)
+    dispatcher = Dispatcher(
+        controller=controller, session_id=session_id, inbound=receive_requests
+    )
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(dispatcher.run)
+            await send_requests.send(SubmitInput(blocks=(TextBlock(text="go"),)))
+            while not any(e.type == "approval-requested" for e in sink.events):
+                await anyio.lowlevel.checkpoint()
+            await send_requests.send(Cancel())
+            while not any(e.type == "run-terminated" for e in sink.events):
+                await anyio.lowlevel.checkpoint()
+            send_requests.close()
+
     terminated = next(e for e in sink.events if e.type == "run-terminated")
     assert terminated.payload.reason == "cancelled"
 

@@ -3964,6 +3964,66 @@ async def test_the_next_submit_completes_within_two_seconds_of_a_cancel_with_a_d
     print(f"cancel to the next submit completing: {_summary(gaps)}")
 
 
+async def test_a_conversation_asks_again_after_a_stop(tmp_path: Path) -> None:
+    """#133: after a stop with an approval pending, the next message in the same
+    conversation raises an approval of its own, and an allowed write happens."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    write = {"path": "out.txt", "content": "written"}
+    model = _ByPromptModel(
+        {"first": ("c1", "write_file", write), "second": ("c2", "write_file", write)}
+    )
+    rig = _desktop_rig(tmp_path, model=model)
+    frames = rig.frames
+
+    def stop_then_allow(sub: Callable[[], str]) -> list[tuple]:
+        return [
+            (
+                "stop",
+                "interaction.cancel",
+                lambda: {"mutation_id": "stop", "subscription_id": sub()},
+                _raised("approval-requested", 1),
+            ),
+            (
+                "again",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "again",
+                    "subscription_id": sub(),
+                    "prompt": "second",
+                },
+            ),
+            (
+                "allow",
+                "interaction.answerApproval",
+                lambda: {
+                    "mutation_id": "allow",
+                    "subscription_id": sub(),
+                    "request_id": _events(frames, "approval-requested")[1]["payload"][
+                        "request_id"
+                    ],
+                    "allow": True,
+                },
+                _raised("approval-requested", 2),
+            ),
+        ]
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            *_trial_steps(
+                frames, folder, 0, "first", stop_then_allow, settled_by="again"
+            ),
+        ],
+    )
+
+    assert _result(frames, "run0")["termination_reason"] == "cancelled"
+    assert _result(frames, "again")["termination_reason"] == "natural-completion"
+    assert (folder / "out.txt").read_text(encoding="utf-8") == "written"
+
+
 # --- 096: removing a folder while a run that uses it is in flight ---
 
 

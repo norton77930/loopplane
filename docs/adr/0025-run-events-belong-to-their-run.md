@@ -83,6 +83,8 @@ Accepted limits, all older than this change:
   refuse such a resume.
 - **Closing without cancelling.** A run that asks for approval after such a
   release waits until it is cancelled. The web host always cancels first.
+  *Update 2026-12-23 (#133): no longer so. Closing a session now counts as the
+  reviewer leaving, so such a request is denied and an open one is settled.*
 - **Runs that are still ending are not counted.** Pool and admission limits
   count open sessions, so they do not bound these runs. A released `Session`
   handle can also still start a run, whose events then reach no consumer.

@@ -45,21 +45,40 @@ class InteractionBroker:
     def __init__(self, *, emitter: EventEmitter) -> None:
         self._emitter = emitter
         self._reviewer_attached = False
+        self._run_stopped = False
         self._approvals: dict[str, _PendingApproval] = {}
         self._questions: dict[str, _PendingQuestion] = {}
 
     @property
     def reviewer_attached(self) -> bool:
-        return self._reviewer_attached
+        """Whether a request made now would reach someone."""
+        return self._reviewer_attached and not self._run_stopped
 
     def attach_reviewer(self) -> None:
         self._reviewer_attached = True
 
+    def stop_run(self) -> None:
+        """The run was stopped: settle what is pending, and let nothing more be
+        asked until ``end_run``, because nothing would settle it (#133).
+        """
+        self._run_stopped = True
+        self._settle_pending()
+
+    def end_run(self) -> None:
+        """The run is over: the next one may ask again, if a reviewer is there."""
+        self._run_stopped = False
+
     def on_disconnect(self) -> None:
+        """The reviewer has gone: settle what is pending, and ask nobody until
+        one is attached again.
+        """
+        self._reviewer_attached = False
+        self._settle_pending()
+
+    def _settle_pending(self) -> None:
         """Resolve everything pending: approvals deny, questions cancel
         (FR-115); nothing ever hangs.
         """
-        self._reviewer_attached = False
         for pending in self._approvals.values():
             if pending.resolution is None:
                 pending.resolution = ApprovalResolution(
@@ -132,7 +151,7 @@ class InteractionBroker:
         """Ask the user a non-permission question (FR-116); None means no
         user is available or the question was cancelled by disconnect.
         """
-        if not self._reviewer_attached:
+        if not self.reviewer_attached:
             return None
         request_id = uuid.uuid4().hex
         pending = _PendingQuestion()

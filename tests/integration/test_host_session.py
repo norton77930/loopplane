@@ -15,8 +15,14 @@ from loopplane.host import (
     ApprovalPolicy,
     LoopPlaneHost,
     RuntimeConfig,
+    Session,
 )
-from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
+from loopplane.model import (
+    ScriptedModel,
+    ScriptedTurn,
+    TextIncrement,
+    ToolCallRequest,
+)
 
 from .conftest import (
     ECHO_TOOL,
@@ -264,3 +270,131 @@ async def test_session_outcome_is_a_stable_snapshot(tmp_path: Path) -> None:
     # session's snapshot must not change.
     await host.run("again", EventCollector())
     assert session.outcome().termination_reason == "cancelled"
+
+
+# --- asking again after a stop (issue #133) ---
+
+
+def _asking_host(tmp_path: Path, *calls: tuple[str, ...]) -> LoopPlaneHost:
+    """Each item is one model turn: the ids of its ``echo`` calls, or no id for text."""
+
+    script = [
+        ScriptedTurn(
+            increments=[
+                ToolCallRequest(call_id=i, tool_name="echo", input={"text": i})
+                for i in ids
+            ],
+            stop_reason="tool-use",
+        )
+        if ids
+        else ScriptedTurn(increments=[TextIncrement(text="ok")])
+        for ids in calls
+    ]
+    return LoopPlaneHost(
+        RuntimeConfig(
+            model=ScriptedModel(script=script, context_capacity=100_000),
+            tools=(ECHO_TOOL,),
+            approval=ApprovalPolicy(ask=frozenset({"echo"})),
+        ),
+        working_scope=tmp_path,
+    )
+
+
+class _Reviewer(EventCollector):
+    """Stops the run at the calls in ``stop_at`` and allows every other one."""
+
+    def __init__(self, *stop_at: str) -> None:
+        super().__init__()
+        self.stop_at = stop_at
+        self.asked: list[str] = []
+        self.session: Session | None = None
+
+    async def __call__(self, event: object) -> None:
+        await super().__call__(event)  # type: ignore[arg-type]
+        if event.type != "approval-requested":  # type: ignore[attr-defined]
+            return
+        payload = event.payload  # type: ignore[attr-defined]
+        self.asked.append(payload.call_id)
+        assert self.session is not None
+        if payload.call_id in self.stop_at:
+            self.session.cancel()
+        else:
+            self.session.answer_approval(payload.request_id, allow=True)
+
+
+async def test_a_session_asks_again_after_a_stop(tmp_path: Path) -> None:
+    host = _asking_host(tmp_path, ("c1",), ("c2",), (), ("c3",), ("c4",), ())
+    reviewer = _Reviewer("c1", "c3")
+    reasons = []
+    with anyio.fail_after(10):
+        async with host.session(reviewer) as session:
+            reviewer.session = session
+            for prompt in ("one", "two", "three", "four"):
+                reasons.append((await session.submit(prompt)).termination_reason)
+
+    assert reviewer.asked == ["c1", "c2", "c3", "c4"]
+    done = "natural-completion"
+    assert reasons == ["cancelled", done, "cancelled", done]
+    outcomes = {
+        e.payload.call_id: e.payload.outcome
+        for e in reviewer.events
+        if e.type == "tool-call-completed"
+    }
+    assert (outcomes["c2"], outcomes["c4"]) == ("success", "success")
+
+
+async def test_a_stopped_run_asks_for_none_of_its_other_calls(tmp_path: Path) -> None:
+    host = _asking_host(tmp_path, ("c1", "c2", "c3"), ("c4",), ())
+    reviewer = _Reviewer("c1")
+    with anyio.fail_after(10):
+        async with host.session(reviewer) as session:
+            reviewer.session = session
+            assert (await session.submit("one")).termination_reason == "cancelled"
+            assert reviewer.asked == ["c1"]
+            await session.submit("two")
+
+    assert reviewer.asked == ["c1", "c4"]
+
+
+async def test_a_stop_between_runs_does_not_silence_the_run_after_the_next(
+    tmp_path: Path,
+) -> None:
+    host = _asking_host(tmp_path, ("c1",), ())
+    reviewer = _Reviewer()
+    with anyio.fail_after(10):
+        async with host.session(reviewer) as session:
+            reviewer.session = session
+            session.cancel()
+            assert (await session.submit("one")).termination_reason == "cancelled"
+            await session.submit("two")
+
+    assert reviewer.asked == ["c1"]
+
+
+async def test_a_closed_session_asks_nobody(tmp_path: Path) -> None:
+    """A caller can keep the handle (a web socket does) and submit after the
+    session closed; nobody is left to answer, so the call is denied, not held."""
+
+    host = _asking_host(tmp_path, ("c1",), ("c2",), ())
+    reviewer = _Reviewer("c1")
+    with anyio.fail_after(10):
+        async with host.session(reviewer) as session:
+            reviewer.session = session
+            await session.submit("one")
+        outcome = await session.submit("two")
+
+    assert reviewer.asked == ["c1"]
+    assert outcome.termination_reason == "natural-completion"
+
+
+async def test_closing_a_session_ends_a_request_still_open(tmp_path: Path) -> None:
+    host = _asking_host(tmp_path, ("c1",), ())
+    sink = EventCollector()
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as task_group:
+            async with host.session(sink) as session:
+                task_group.start_soon(session.submit, "one")
+                while "approval-requested" not in sink.types:
+                    await anyio.lowlevel.checkpoint()
+
+    assert session.outcome().termination_reason == "natural-completion"

@@ -9,7 +9,7 @@ and re-implements no runtime internal (FR-001, FR-060).
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
@@ -1004,6 +1004,11 @@ class LoopPlaneHost:
         if sink.current is binding:
             sink.unbind()
             self._active = False
+            # Nobody is left to answer: a run that outlives its session, or is
+            # submitted through a handle kept after it, must not wait for one. A
+            # session deleted before it closed is no longer known, and cannot run.
+            with suppress(KeyError):
+                self._assembled.controller.on_reviewer_disconnect(binding.session_id)
 
     def _bind(
         self,
@@ -1096,9 +1101,6 @@ class Session:
 
     def cancel(self) -> None:
         self._controller.cancel(self._session_id)
-        # Resolve anything the loop is parked on (a pending approval/question)
-        # so a cancelled interactive run can never hang on a reviewer (FR-115).
-        self._controller.on_reviewer_disconnect(self._session_id)
 
     async def aclose(self) -> None:
         cleanup = self._cleanup
