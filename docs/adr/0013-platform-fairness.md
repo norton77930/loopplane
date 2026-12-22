@@ -1,6 +1,8 @@
 # ADR 0013: Platform fairness
 
 - **Status**: Accepted (2026-06-22)
+- **Amended by**: ADR **0025**, for D1 here: the per-host gate admits one session or run at a time,
+  but a stopped run may still be ending on the host.
 - **Deciders**: LoopPlane maintainer (pre-settled on the roadmap board); spec
   072 (`platform-fairness`).
 - **Supersedes / superseded by**: Extends ADR 0009. Does not supersede ADR

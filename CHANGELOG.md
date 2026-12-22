@@ -185,6 +185,15 @@ Semantic Versioning.
 
 ### Security
 
+- **Run events and outcomes stay with their own run** (`loopplane.host`) — a run
+  that was stopped while its tool could not be interrupted, such as
+  `run_command`, could send its late events, including the tool's output, to the
+  next session on the same host and overwrite that session's outcome. This
+  affected web hosts whose users share one host, and two sessions of one user.
+  Each event, approval request and outcome field now goes only to the run that
+  produced it. `RunOutcome.consumer_failures` lists the failures of one run and
+  no longer adds up over the submits of a session. No event, checkpoint, route
+  or option changed (ADR 0025).
 - Artifact retrieve and metadata return not-found unless the reference is
   the store's own generated form, so a reference with separators cannot
   reach another session's files.

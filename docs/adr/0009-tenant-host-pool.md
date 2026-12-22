@@ -1,6 +1,8 @@
 # ADR 0009: Per-principal host pool (G20-A, the isolation slice)
 
 - **Status**: Accepted (2026-06-20)
+- **Amended by**: ADR **0025**, for D4 here: the per-host gate admits one session or run at a time,
+  but a stopped run may still be ending on the host.
 - **Deciders**: LoopPlane maintainer (chose **pool-above-host** at the 061 plan consult); spec 061
   (tenant-host-pool). The LAST unit of the G22 + Tier-4 batch.
 - **Related**: Constitution **III** (a bounded, opt-in concurrency primitive), **IV** (a serving

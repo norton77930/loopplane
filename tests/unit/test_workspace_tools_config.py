@@ -825,11 +825,11 @@ async def test_write_with_no_reviewer_attached_is_denied_and_creates_nothing(
     )
     assembled = host._assembled
     events = _Events()
-    assembled.sink.bind(events)
+    session_id = assembled.controller.create_session(
+        working_scope=scope, workspace_bound=True
+    )
+    assembled.sink.bind(session_id, events)
     try:
-        session_id = assembled.controller.create_session(
-            working_scope=scope, workspace_bound=True
-        )
         await assembled.controller.drive(session_id, [TextBlock(text="go")])
     finally:
         assembled.sink.unbind()

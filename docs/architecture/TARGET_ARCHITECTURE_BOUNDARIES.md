@@ -29,7 +29,7 @@
 - **Responsibility**: the embedding seam (`LoopPlaneHost`/`RuntimeConfig`), the single composition root `assemble`, the CLI host (console script `loopplane`), and slash commands.
 - **Forbidden**: `commands` MUST NOT become a tool and MUST NOT bypass the Gateway or the event bus.
 - **Internal-only**: assembly wiring internals, `_resolve_permission_mode`.
-- **Event-stream rules**: consume, never re-emit (G2).
+- **Event-stream rules**: consume, never re-emit (G2). An event and the outcome fields go to the run that emitted them, never to whichever session is bound now (ADR 0025).
 - **Docs**: keep `docs/embedding-host.md` and `docs/cli.md` in sync.
 - **AI cautions**: the lazy imports in `assembly.py` are deliberate (optional extras and the engineering → host → assembly import cycle); do not "tidy" them.
 
