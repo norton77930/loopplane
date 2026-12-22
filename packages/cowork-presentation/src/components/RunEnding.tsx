@@ -29,6 +29,13 @@ export function endingOf(chat: ChatState): Terminated | undefined {
   return last?.kind === "terminated" ? last : undefined;
 }
 
+/** The blocking rule's reason, when the ending card is where it is said. */
+export function blockedReason(chat: ChatState): string | undefined {
+  const ending = endingOf(chat);
+  if (ending?.cause !== "prompt-blocked" || ending.byUser) return undefined;
+  return chat.notices?.find((notice) => notice.kind === "blocked")?.message;
+}
+
 function causeKey(kind: RunState, ending: Terminated): string | undefined {
   // A known cause says more than the general text of its kind; the person's own Stop keeps its own.
   if (ending.cause && !ending.byUser) return `runEnding.cause.${ending.cause}`;
@@ -65,6 +72,7 @@ export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
   const elapsed = kind === "completed" || kind === "stopped" ? runElapsed(chat, Date.now()) : undefined;
   const duration = elapsed !== undefined && elapsed >= 1000 ? took(elapsed, t) : null;
   const line = [t(runStateKey(kind)), turns, duration].filter(Boolean).join(" · ");
+  const reason = blockedReason(chat);
   const action = kind === "failed" ? onRetry : kind === "limited" ? onFollowUp : undefined;
 
   return (
@@ -73,6 +81,8 @@ export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
       <div className="run-ending-card">
         <div className="run-ending-line">{line}</div>
         {cause ? <p className="run-ending-cause">{t(cause)}</p> : null}
+        {/* Replaced by a function, so a "$" in the host's words stays as written. */}
+        {reason !== undefined ? <p className="run-ending-cause">{t("runEnding.reason").replace("{reason}", () => reason)}</p> : null}
         {action ? (
           <button type="button" className={`run-ending-action ${kind === "failed" ? "primary" : "warn"}`} onClick={action}>
             {t(kind === "failed" ? "terminated.failed.retry" : "runEnding.followUp")}
