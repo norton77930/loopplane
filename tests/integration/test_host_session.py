@@ -398,3 +398,14 @@ async def test_closing_a_session_ends_a_request_still_open(tmp_path: Path) -> No
                     await anyio.lowlevel.checkpoint()
 
     assert session.outcome().termination_reason == "natural-completion"
+
+
+async def test_a_session_deleted_before_it_closes_leaves_the_host_usable(
+    tmp_path: Path,
+) -> None:
+    host = _asking_host(tmp_path, ())
+    async with host.session(EventCollector()) as session:
+        host.delete_session(session.session_id)
+
+    outcome = await host.run("hi", EventCollector())
+    assert outcome.termination_reason == "natural-completion"

@@ -1006,7 +1006,7 @@ class LoopPlaneHost:
             self._active = False
             # Nobody is left to answer: a run that outlives its session, or is
             # submitted through a handle kept after it, must not wait for one. A
-            # session deleted before it closed is no longer known, and cannot run.
+            # session deleted before it closed is no longer known here.
             with suppress(KeyError):
                 self._assembled.controller.on_reviewer_disconnect(binding.session_id)
 
