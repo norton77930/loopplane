@@ -102,7 +102,10 @@ def build_router(state: RouterState) -> APIRouter:
         # then fails, the session is kept but no longer live.
         entry = sessions.get(session_id)
         if entry is not None and entry.owner == principal.id:
-            entry.session.cancel()
+            # Another delete may have removed the session while this entry is
+            # still closing.
+            with suppress(KeyError):
+                entry.session.cancel()
             entry.close.set()
 
     # --- US4: inspection (read-only, metadata-only) -------------------------
@@ -130,7 +133,14 @@ def build_router(state: RouterState) -> APIRouter:
     async def bulk_delete_sessions(
         body: BulkDeleteRequest, principal: Principal = Depends(require)
     ) -> BulkDeleteResult:
-        for session_id in dict.fromkeys(body.session_ids):
+        # Stop only what the delete covers: a live session with no durable record
+        # yet is not listed, so it is not deleted and stays live.
+        listed = {
+            summary.session_id
+            for summary in _across_hosts(lambda h: h.list_sessions())
+            if summary.principal_id == principal.id
+        }
+        for session_id in listed.intersection(body.session_ids):
             _stop_live(session_id, principal)
         if len(store_hosts) == 1:
             deleted = host.bulk_delete_sessions(
