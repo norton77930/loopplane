@@ -29,6 +29,7 @@ type ApprovalPayload = {
 };
 type QuestionPayload = { request_id: string; questions: Array<{ text: string; options: string[] }> };
 type TurnCompletedPayload = { usage: TokenUsage };
+type DiagnosticPayload = { severity: "info" | "warning" | "error"; category: string; message: string };
 type TerminatedPayload = { reason: string; turns_taken: number; cause?: unknown };
 
 /** The closed list of causes a `run-terminated` can carry (ADR 0026 D1). */
@@ -50,6 +51,33 @@ export type RunEndCause = (typeof RUN_END_CAUSES)[number];
 /** A cause this client has words for; anything else is dropped, so the general text shows. */
 function knownCause(value: unknown): RunEndCause | undefined {
   return RUN_END_CAUSES.find((cause) => cause === value);
+}
+
+/**
+ * The runtime's warnings this client has its own words for, each recognised by its category
+ * and the start of its message: the rest of the message is an id or a line number.
+ */
+const NOTICE_KINDS = [
+  { kind: "price", category: "budget", start: "model has no configured price" },
+  { kind: "ledger", category: "budget", start: "the usage ledger is unavailable" },
+  { kind: "input-rejected", category: "dispatcher", start: "input rejected" },
+  { kind: "reply-ignored", category: "dispatcher", start: "approval decision ignored" },
+  { kind: "reply-ignored", category: "dispatcher", start: "question answer ignored" },
+  { kind: "record-lost", category: "checkpoint", start: "skipped a corrupt checkpoint record" },
+  { kind: "call-repaired", category: "checkpoint", start: "repaired dangling tool call" },
+  // What a host's hook dispatcher reports for a hook that raised or timed out.
+  { kind: "rule-skipped", category: "hooks", start: "a hook for " },
+  // Any other message: a rule's reason for blocking is in the host's own words.
+  { kind: "blocked", category: "hooks", start: "" },
+] as const;
+
+export type NoticeKind = (typeof NOTICE_KINDS)[number]["kind"] | "unknown";
+
+/** A warning of the current run. */
+export interface RunNotice {
+  kind: NoticeKind;
+  /** The runtime's text; only an unknown warning and a blocking rule's reason are shown. */
+  message: string;
 }
 
 export type ConversationEntry =
@@ -143,6 +171,8 @@ export interface ChatState {
   usage: UsageState;
   status: "idle" | "running" | "terminated" | "error";
   timing?: RunTiming;
+  /** The current run's warnings, one of each; absent when there are none. */
+  notices?: RunNotice[];
 }
 
 export const ZERO_USAGE: TokenUsage = {
@@ -167,8 +197,9 @@ function withTiming(state: ChatState, change: (timing: RunTiming) => RunTiming):
 /** `now` is the time the message was sent; tests pass their own. */
 export function userPrompt(state: ChatState, text: string, now: number = Date.now()): ChatState {
   const { runEndedAt: _ended, ...earlier } = state.timing ?? NO_TIMING;
+  const { notices: _notices, ...kept } = state;
   return {
-    ...state,
+    ...kept,
     entries: [...state.entries, { kind: "user", text }],
     status: "running",
     timing: { ...earlier, runStartedAt: now },
@@ -349,6 +380,8 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
       const payload = event.payload as TurnCompletedPayload;
       return { ...state, usage: { last: payload.usage, total: sumUsage(state.usage.total, payload.usage) } };
     }
+    case "diagnostic":
+      return withNotice(state, event.payload as DiagnosticPayload);
     case "run-terminated": {
       const payload = event.payload as TerminatedPayload;
       const cause = knownCause(payload.cause);
@@ -387,6 +420,20 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
     default:
       return state;
   }
+}
+
+/** `state` with this warning added, unless it is not one for the person or is already there. */
+function withNotice(state: ChatState, { severity, category, message }: DiagnosticPayload): ChatState {
+  // A gateway warning names no call, and the tool's own card already says it.
+  if (severity === "info" || category === "gateway") return state;
+  const known = NOTICE_KINDS.find((each) => each.category === category && message.startsWith(each.start));
+  const kind: NoticeKind = known?.kind ?? "unknown";
+  if (kind === "blocked" && !message.trim()) return state;
+  // A kind with fixed words is one notice; one shown in the runtime's words, one per message.
+  const byMessage = kind === "blocked" || kind === "unknown";
+  const notices = state.notices ?? [];
+  if (notices.some((notice) => notice.kind === kind && (!byMessage || notice.message === message))) return state;
+  return { ...state, notices: [...notices, { kind, message }] };
 }
 
 /**

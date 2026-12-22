@@ -8,6 +8,11 @@ Semantic Versioning.
 
 ### Added
 
+- The web and desktop activity column shows the runtime's warnings: a spending or
+  monthly limit that is not applied, a message that was not sent, an answer that was
+  not used, a damaged or repaired conversation record, each once per run. A message a
+  rule blocked shows the rule's reason on the run's ending, and the desktop header
+  says it was blocked instead of cancelled (issue #46).
 - A run says why it ended (ADR 0026). `run-terminated` gains an optional `cause`
   code, null when the reason says everything or the cause is not known; the five
   reasons and the schema version are unchanged, and no provider text is carried.

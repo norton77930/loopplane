@@ -75,6 +75,7 @@ const en: Record<string, string> = {
   "status.unavailable": "Runtime unavailable",
   "status.finished": "Finished",
   "status.replyCut": "Reply cut off",
+  "status.messageBlocked": "Message blocked",
 
   "composer.placeholder": "Message LoopPlane…",
   "composer.send": "Send",
@@ -393,6 +394,7 @@ const zhTW: Record<string, string> = {
   "status.unavailable": "執行環境無法使用",
   "status.finished": "已完成",
   "status.replyCut": "回覆被截斷",
+  "status.messageBlocked": "訊息被擋下",
 
   "composer.placeholder": "傳訊息給 LoopPlane…",
   "composer.send": "送出",

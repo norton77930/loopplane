@@ -289,6 +289,31 @@ describe("the turn audit in backup and restore (#62)", () => {
 });
 
 describe.each([
+  ["en", "Message blocked", "Cancelled"],
+  ["zh-TW", "訊息被擋下", "已取消"],
+] as const)("a message a rule blocked (%s, #46)", (locale, header, cancelled) => {
+  it("reads as blocked in the header, as the card says, not as cancelled", async () => {
+    const t = transport({
+      activeSessionId: SID,
+      run: async function* () {
+        yield { type: "diagnostic", payload: { severity: "warning", category: "hooks", message: "RULE-TEXT" } } as RawEvent;
+        yield { type: "run-terminated", payload: { reason: "cancelled", turns_taken: 0, cause: "prompt-blocked" } } as RawEvent;
+      },
+    });
+    await mount(locale, t);
+
+    await run(t);
+
+    const chip = screen.getByTestId("runtime-status");
+    expect(chip).toHaveTextContent(header);
+    expect(chip).not.toHaveTextContent(cancelled);
+    expect(chip).toHaveAttribute("data-ending", "failed");
+    expect(within(chip).getByRole("status").getAttribute("aria-label")).toContain(header);
+    expect(screen.getByTestId("run-ending")).toHaveTextContent("RULE-TEXT");
+  });
+});
+
+describe.each([
   ["en", "Reply cut off", "Stopped at a limit", "The reply was cut off at the output limit.", "Finished"],
   ["zh-TW", "回覆被截斷", "已達上限而停止", "回覆達到輸出上限而被截斷。", "已完成"],
 ] as const)("a reply cut at the output limit (%s, ADR 0026)", (locale, header, listWord, sentence, finished) => {

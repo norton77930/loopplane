@@ -5,7 +5,7 @@
  * It reads the conversation's own records and nothing else. The places other parts of the
  * column fill are slots: `top` for what is waiting for the person (an approval or a
  * question), `ending` for how the run ended, and `children` for the foot of the column (the
- * inspection section).
+ * inspection section). The run's warnings sit between the head and the scrolling body.
  */
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -29,6 +29,7 @@ import { chatRunState, runStateKey, ENDED_STATES, type RunState } from "../runSt
 import type { ChatState } from "../state/chat";
 import { describeToolInput } from "../toolInput";
 import { RunEnding, endingOf } from "./RunEnding";
+import { RunNotices } from "./RunNotices";
 import { StateGlyph, StateMark } from "./StateMark";
 
 /** A tool record of the conversation, as the column draws it. */
@@ -180,6 +181,7 @@ export function ActivityColumn({
           {model ? <span className="run-state-model">{model}</span> : null}
         </div>
       </div>
+      <RunNotices chat={chat} endingCard={ending === undefined} />
       <div
         className="activity-body"
         ref={bodyRef}
