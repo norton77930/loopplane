@@ -31,6 +31,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: the session line says "Host default" instead of `host-default`, the
+  values under Agent controls read as words ("Unknown", not `unknown`), and a new
+  conversation whose folder is gone suggests relinking it instead of asking about it
+  (issues #110, #111).
 - The Gemini adapter no longer treats a rate limit (429, `RESOURCE_EXHAUSTED`) as a
   context overflow, so a rate limit no longer compacts the conversation and retries.
 - A tool call whose arguments did not arrive complete (cut off at the output

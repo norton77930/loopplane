@@ -339,3 +339,60 @@ describe.each([
   });
 });
 
+describe.each([
+  ["en", "Agent controls", "Host default", "Unknown"],
+  ["zh-TW", "代理控制", "主機預設", "未知"],
+] as const)("values the runtime projects (%s, #110)", (locale, tab, hostDefault, unknown) => {
+  it("reads as words in the session line", async () => {
+    installApi({
+      agentControls: {
+        get: async () => ({
+          default_mode: null,
+          selectable_modes: [],
+          active_run: null,
+          last_accepted_run: { mode: "host-default" },
+          budget: { tracking: "available", pricing: "unknown", session_guard: "unknown", monthly_guard: "unknown" },
+          actions: [],
+        }),
+      },
+    });
+    await mount(locale, transport());
+
+    await waitFor(() => {
+      const items = [...document.querySelectorAll(".session-context-item")].map((node) => node.textContent);
+      expect(items).toContain(hostDefault);
+    });
+    expect(document.body.textContent).not.toContain("host-default");
+  });
+
+  it("reads as words under Agent controls", async () => {
+    await mount(locale, transport());
+    await openSettings(tab);
+
+    const values = [...document.querySelectorAll(".agent-control-facts dd")].map((node) => node.textContent);
+    // Pricing, and the message, conversation, monthly and pre-turn guards.
+    expect(values.filter((value) => value === unknown)).toHaveLength(5);
+    expect(values).not.toContain("unknown");
+    if (locale === "en") {
+      for (const value of values) expect(value, String(value)).toMatch(/^[^a-z]/);
+    }
+  });
+});
+
+it("still shows a permission mode it has no word for as the runtime wrote it", async () => {
+  installApi({
+    agentControls: {
+      get: async () => ({
+        default_mode: null,
+        selectable_modes: [],
+        active_run: null,
+        last_accepted_run: { mode: "someFutureMode" },
+        budget: { tracking: "available", pricing: "unknown", session_guard: "unknown", monthly_guard: "unknown" },
+        actions: [],
+      }),
+    },
+  });
+  await mount("en", transport());
+
+  expect(await screen.findByText("someFutureMode", { selector: ".session-context-item" })).toBeInTheDocument();
+});

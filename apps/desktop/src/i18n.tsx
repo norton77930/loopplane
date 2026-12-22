@@ -167,6 +167,7 @@ const en: Record<string, string> = {
 
   "empty.hintFolder": "Ask about {folder}, or anything else.",
   "empty.hintNoFolder": "Ask a question, or tell me what you want done.",
+  "empty.hintFolderUnavailable": "Relink the folder to ask about its files, or ask about anything else.",
 
   "cost.sessionLabel": "Conversation spend",
   "cost.partial": "partially priced",
@@ -312,6 +313,19 @@ const en: Record<string, string> = {
   // is the raw id ("fallback", "natural-completion", "plan"); these are for a reader (#31, #62).
   "status.fallback": "Host default in use",
   "status.host-default": "Host default",
+  "status.priced": "Priced",
+  "status.partially_unpriced": "Partially priced",
+  "status.unpriced": "Unpriced",
+  "status.available": "Available",
+  "status.enabled": "Enabled",
+  "status.disabled": "Disabled",
+  "status.within": "Within the limit",
+  "status.near": "Near the limit",
+  "status.exceeded": "Over the limit",
+  "status.unknown": "Unknown",
+  "status.allow": "Allow",
+  "status.ask": "Ask",
+  "status.deny": "Deny",
   "status.default": "Asks before acting",
   "status.plan": "Planning only",
   "status.acceptEdits": "Edits files without asking",
@@ -477,6 +491,7 @@ const zhTW: Record<string, string> = {
 
   "empty.hintFolder": "可以問 {folder} 裡的檔案,或任何其他事情。",
   "empty.hintNoFolder": "直接發問,或告訴我你想完成什麼。",
+  "empty.hintFolderUnavailable": "重新連結資料夾後,就可以問裡面的檔案。也可以直接問其他事情。",
 
   // Shared vocabulary (packages/cowork-presentation/src/vocabulary.ts). The
   // approval wording matters most: it is where someone decides what the agent
@@ -669,6 +684,19 @@ const zhTW: Record<string, string> = {
 
   "status.fallback": "使用主機預設值",
   "status.host-default": "主機預設",
+  "status.priced": "已計價",
+  "status.partially_unpriced": "部分計價",
+  "status.unpriced": "未計價",
+  "status.available": "可用",
+  "status.enabled": "已啟用",
+  "status.disabled": "已停用",
+  "status.within": "額度內",
+  "status.near": "接近上限",
+  "status.exceeded": "已超出",
+  "status.unknown": "未知",
+  "status.allow": "允許",
+  "status.ask": "詢問",
+  "status.deny": "拒絕",
   "status.default": "每次動作前都會先問",
   "status.plan": "只做規劃,不會更動任何東西",
   "status.acceptEdits": "會直接改檔案,不再詢問",
