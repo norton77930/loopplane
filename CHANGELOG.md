@@ -36,6 +36,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- OpenAI, OpenRouter and Ollama: a tool whose name the API does not accept (every MCP
+  tool, `<server>:<tool>`, or a name over 64 characters) no longer makes the request
+  fail. The adapter sends a safe name and maps it back, as the Anthropic one already
+  did; events and approvals keep the original name (#102).
 - Desktop: the session line says "Host default" instead of `host-default`, the
   values under Agent controls read as words ("Unknown", not `unknown`), and a new
   conversation whose folder is gone suggests relinking it instead of asking about it

@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 
+from loopplane.adapters._tool_names import ToolNameMap
 from loopplane.adapters.anthropic import AnthropicConfig, AnthropicModel
-from loopplane.adapters.anthropic.mapping import ToolNameMap, build_messages
+from loopplane.adapters.anthropic.mapping import build_messages
 from loopplane.model import (
     Message,
     ModelIncrement,
