@@ -16,10 +16,10 @@ from loopplane.adapters._model_errors import (
     classify_error,
     error_text,
 )
+from loopplane.adapters._tool_names import ToolNameMap
 from loopplane.adapters.anthropic.config import AnthropicConfig
 from loopplane.adapters.anthropic.mapping import (
     AnthropicStreamDecoder,
-    ToolNameMap,
     apply_prompt_caching,
     build_messages,
     build_tools,

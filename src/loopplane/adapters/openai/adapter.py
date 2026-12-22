@@ -16,8 +16,10 @@ from loopplane.adapters._model_errors import (
     classify_error,
     error_text,
 )
+from loopplane.adapters._tool_names import ToolNameMap
 from loopplane.adapters.openai.config import OpenAIConfig
 from loopplane.adapters.openai.mapping import (
+    MAX_TOOL_NAME,
     OpenAIStreamDecoder,
     build_messages,
     build_tools,
@@ -71,13 +73,16 @@ class OpenAIModel:
         return self._config.supports_structured_output
 
     async def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
+        names = ToolNameMap.for_request(
+            request.tools, request.context, max_length=MAX_TOOL_NAME
+        )
         kwargs: dict[str, Any] = {
             "model": self._config.model,
-            "messages": build_messages(request.context),
+            "messages": build_messages(request.context, names),
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        tools = build_tools(request.tools)
+        tools = build_tools(request.tools, names)
         if tools:
             kwargs["tools"] = tools
         max_output = request.limits.max_output_tokens or self._config.max_output_tokens
@@ -101,7 +106,7 @@ class OpenAIModel:
         except Exception as exc:
             raise _translate_error(exc) from exc
 
-        decoder = OpenAIStreamDecoder()
+        decoder = OpenAIStreamDecoder(names)
         try:
             async for chunk in stream:
                 for increment in decoder.feed(chunk):

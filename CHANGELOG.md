@@ -31,6 +31,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- OpenAI, OpenRouter and Ollama: a tool whose name the API does not accept (every MCP
+  tool, `<server>:<tool>`, or a name over 64 characters) no longer makes the request
+  fail. The adapter sends a safe name and maps it back, as the Anthropic one already
+  did; events and approvals keep the original name (#102).
 - The Gemini adapter no longer treats a rate limit (429, `RESOURCE_EXHAUSTED`) as a
   context overflow, so a rate limit no longer compacts the conversation and retries.
 - A tool call whose arguments did not arrive complete (cut off at the output
