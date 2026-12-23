@@ -117,8 +117,11 @@ def _frame_route(raw: bytes | bytearray | str) -> tuple[str | None, str | None]:
 
 
 # Requests answered beside a running ``interaction.submit`` instead of in order
-# behind it (see ``serve_rpc``). The first four belong to the run in flight; the
-# methods decide whether the frame is for that run. ``workspace.probe`` is here
+# behind it (see ``serve_rpc``). Those in ``_OF_THE_RUN`` belong to the run in
+# flight; the methods decide whether the frame is for that run. A cancel or
+# release is routed by its subscription, and an answer cannot be sent before its
+# run has asked. Every other one here is for no run, so it also waits for a
+# submit that has been read and not yet started. ``workspace.probe`` is here
 # for a different reason, which any later read added here must meet as well: it
 # never touches the Host or a session, it reads only files that are replaced
 # whole (``os.replace``) and reads them before its first await, and it answers
@@ -128,16 +131,15 @@ def _frame_route(raw: bytes | bytearray | str) -> tuple[str | None, str | None]:
 # lease until its submit returns, and the method checks that lease with no
 # await before it, so beside a run it is answered busy and the folder stays
 # bound. Any later mutation added here must refuse on that lease the same way.
-_BESIDE_SUBMIT = frozenset(
+_OF_THE_RUN = frozenset(
     {
         "interaction.cancel",
         "interaction.answerApproval",
         "interaction.answerQuestion",
         "session.releaseInteractive",
-        "workspace.probe",
-        "workspace.remove",
     }
 )
+_BESIDE_SUBMIT = _OF_THE_RUN | {"workspace.probe", "workspace.remove"}
 
 # Requests answered beside a running ``backup.create`` (#25). The backup writes
 # its archive off the event loop, so frames are still read while it runs; every
@@ -219,7 +221,7 @@ async def serve_rpc(
     # once (#25): the backup writes off the event loop, so frames keep being
     # read, and ``_BESIDE_BACKUP`` lists what may run beside it.
     stops_run = frozenset({"interaction.cancel", "session.releaseInteractive"})
-    waits_for_submit = frozenset({"workspace.probe", "workspace.remove"})
+    waits_for_submit = _BESIDE_SUBMIT - _OF_THE_RUN
     backup_running = False
     read_submits: deque[_ReadSubmit] = deque()
     running_submit: _ReadSubmit | None = None

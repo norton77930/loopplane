@@ -662,6 +662,16 @@ def gated_checks(
         made.append(checks)
         monkeypatch.setattr(workspace, "_is_directory", checks)
         monkeypatch.setattr(workspace, "_PRESENCE_DEADLINE_SECONDS", deadline)
+        start = workspace._PresenceCheck.__init__
+
+        def start_and_wait(check: Any, path: str) -> None:
+            # A check that is not held is waited for here, so the deadline only
+            # ever catches a held one, however slow the machine is.
+            start(check, path)
+            if path not in checks.gated or checks.release.is_set():
+                assert check.done.wait(timeout=30)
+
+        monkeypatch.setattr(workspace._PresenceCheck, "__init__", start_and_wait)
         return checks
 
     yield install
@@ -702,14 +712,11 @@ def test_a_check_past_its_deadline_is_absent_and_is_not_started_again(
     assert checks.count(folders[0]) == 1
     assert checks.count(folders[1]) == 3
     checks.release.set()
-    assert _until_present(store, 0)[0] == {"id": slow, "present": True}
-    # That answer is the first test's when it returns while the probe is still
-    # waiting for the other folder, and a second test's otherwise. Either way
-    # the test that gave it has returned, so the next answer needs a new one.
-    answered_after = checks.count(folders[0])
-    assert answered_after in (1, 2)
-    assert _until_present(store, 0)[0] == {"id": slow, "present": True}
-    assert checks.count(folders[0]) > answered_after
+    held = store._presence._running[str(folders[0].resolve())]
+    assert held.done.wait(timeout=30)
+    # The test that was held has returned, so it is not reused.
+    assert _probe(store)[0] == {"id": slow, "present": True}
+    assert checks.count(folders[0]) == 2
 
 
 def test_no_new_check_starts_while_too_many_are_past_their_deadline(
@@ -739,6 +746,43 @@ def test_no_new_check_starts_while_too_many_are_past_their_deadline(
     assert [checks.count(folder) for folder in (*folders, third)] == [1, 1, 1]
     checks.release.set()
     assert _until_present(store, 3)[3]["present"] is True
+
+
+def test_probe_reads_both_files_before_its_first_await(
+    tmp_path: Path, gated_checks: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#24: the written condition for answering ``workspace.probe`` beside a
+    submit without a lease (``_BESIDE_SUBMIT``, ``WorkspaceStore.probe``)."""
+
+    import asyncio
+
+    import anyio
+
+    state, store, folders = _two_folders(tmp_path)
+    store.bind(folders[0])
+    checks = gated_checks([folders[0]], deadline=10)
+    names = {state.portable_path(): "profile", _bindings_path(state): "bindings"}
+    real_read_bytes = Path.read_bytes
+    order: list[str] = []
+
+    def read_bytes(self: Path) -> bytes:
+        if self in names:
+            order.append(names[self])
+        return real_read_bytes(self)
+
+    def loop_ran() -> None:
+        order.append("await")
+        checks.release.set()
+
+    async def probe() -> None:
+        # ``loop_ran`` runs only once the probe gives the event loop back.
+        asyncio.get_running_loop().call_soon(loop_ran)
+        await store.probe()
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    anyio.run(probe)
+
+    assert order == ["profile", "bindings", "await"]
 
 
 @pytest.mark.anyio
