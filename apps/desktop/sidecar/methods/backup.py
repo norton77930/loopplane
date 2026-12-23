@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -13,7 +14,7 @@ import anyio
 from loopplane.host import LoopPlaneHost
 
 try:
-    from ..archive import ArchiveValidationError
+    from ..archive import ArchiveValidationError, validate_archive
     from ..backup import create_backup_archive, describe_backup
     from ..durability import (
         DurabilityUnsupported,
@@ -23,16 +24,20 @@ try:
         RestoreRecoveryLocked,
         RestoreRolledBack,
         commit_restore,
+        restore_paths_fit,
     )
     from ..interaction import InteractionLease
     from ..mutation_lease import MutationLeaseBusy, ProfileMutationLease
     from ..profile import ProfileState
     from ..protocol import RpcError
-    from ..restore import RestoreManager
+    from ..restore import RestoreManager, RestoreReservation
 except ImportError:  # pragma: no cover
     from profile import ProfileState  # type: ignore[no-redef]
 
-    from archive import ArchiveValidationError  # type: ignore[no-redef]
+    from archive import (  # type: ignore[no-redef]
+        ArchiveValidationError,
+        validate_archive,
+    )
     from backup import create_backup_archive, describe_backup  # type: ignore[no-redef]
     from durability import (  # type: ignore[no-redef]
         DurabilityUnsupported,
@@ -42,6 +47,7 @@ except ImportError:  # pragma: no cover
         RestoreRecoveryLocked,
         RestoreRolledBack,
         commit_restore,
+        restore_paths_fit,
     )
     from interaction import InteractionLease  # type: ignore[no-redef]
     from mutation_lease import (  # type: ignore[no-redef]
@@ -49,7 +55,10 @@ except ImportError:  # pragma: no cover
         ProfileMutationLease,
     )
     from protocol import RpcError  # type: ignore[no-redef]
-    from restore import RestoreManager  # type: ignore[no-redef]
+    from restore import (  # type: ignore[no-redef]
+        RestoreManager,
+        RestoreReservation,
+    )
 
 MethodHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -143,6 +152,13 @@ _ROLLED_BACK = RpcError(
     retryable=True,
     message_key="restore.error.rolled_back",
     recovery="retry",
+)
+_PATH_TOO_LONG = RpcError(
+    code=-32008,
+    message="Unavailable",
+    category="unavailable",
+    retryable=False,
+    message_key="restore.error.path_too_long",
 )
 _ARCHIVE_INCOMPATIBLE_REASONS = frozenset({"manifest_incompatible"})
 _ARCHIVE_INTEGRITY_REASONS = frozenset(
@@ -384,7 +400,9 @@ class BackupMethods:
         # fail-closed: no token survives an unavailable or invalid snapshot.
         reservation: Any | None = None
         try:
-            reservation = self._restore.validate_archive(Path(path))
+            reservation = self._reserve_archive(Path(path))
+            if not self._paths_fit(reservation.manifest):
+                raise _PATH_TOO_LONG
             validation = self._host.validate_portable_snapshot(
                 reservation.host_snapshot_dir
             )
@@ -421,6 +439,25 @@ class BackupMethods:
             if _is_insufficient_space(exc):
                 raise _INSUFFICIENT_SPACE from exc
             raise
+
+    def _reserve_archive(self, path: Path) -> RestoreReservation:
+        try:
+            return self._restore.validate_archive(path)
+        except (OSError, ValueError) as exc:
+            # The import staging has paths only a little shorter than the final
+            # ones. Where it does not fit either, a good archive looks unsafe.
+            if not isinstance(exc.__cause__, ArchiveValidationError):
+                manifest = None
+                with suppress(ArchiveValidationError, OSError):
+                    manifest = validate_archive(path)
+                if manifest is not None and not self._paths_fit(manifest):
+                    raise _PATH_TOO_LONG from exc
+            raise
+
+    def _paths_fit(self, manifest: dict[str, Any]) -> bool:
+        return restore_paths_fit(
+            self._state.root, (entry["path"] for entry in manifest["entries"])
+        )
 
     async def restore_commit(self, params: dict[str, Any]) -> dict[str, Any]:
         mid = params.get("mutation_id")

@@ -1,7 +1,8 @@
 """Shared contract suite over both checkpoint backends (contracts/checkpoint-store.md).
 
 One parametrized suite drives ``FileCheckpointStore`` and ``SqliteCheckpointStore``
-through the ``CheckpointStore`` Protocol, asserting that append/load ordering, value
+(also with one kept connection, as the desktop uses it) through the
+``CheckpointStore`` Protocol, asserting that append/load ordering, value
 round-trip, corrupt-record skipping, missing-store empty listing, recency-ordered
 listing, and per-session append serialization are equivalent across both backends
 (FR-006, FR-007). Backend-specific mechanics (how a corrupt record is injected) live in
@@ -11,7 +12,7 @@ the parametrized fixture; every test body is backend-agnostic.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -124,12 +125,12 @@ class _Backend:
     corrupt: Callable[[str], None]
 
 
-@pytest.fixture(params=["file", "sqlite", "postgres"])
+@pytest.fixture(params=["file", "sqlite", "sqlite-kept-open", "postgres"])
 def backend(
     request: pytest.FixtureRequest,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> _Backend:
+) -> Iterator[_Backend]:
     if request.param == "file":
 
         def corrupt_file(session_id: str) -> None:
@@ -137,18 +138,18 @@ def backend(
             with record_file.open("a", encoding="utf-8") as handle:
                 handle.write("{this is not valid json\n")
 
-        return _Backend(
-            open=lambda: FileCheckpointStore(tmp_path), corrupt=corrupt_file
-        )
+        yield _Backend(open=lambda: FileCheckpointStore(tmp_path), corrupt=corrupt_file)
+        return
 
     if request.param == "postgres":
         pytest.importorskip("psycopg")
         pg_stub.patch_psycopg(monkeypatch)
         conninfo = f"postgresql://stub/{tmp_path.name}"
-        return _Backend(
+        yield _Backend(
             open=lambda: PostgresCheckpointStore(conninfo),
             corrupt=lambda session_id: pg_stub.corrupt(conninfo, session_id),
         )
+        return
 
     db_path = tmp_path / "checkpoints.sqlite3"
 
@@ -164,7 +165,16 @@ def backend(
         finally:
             connection.close()
 
-    return _Backend(open=lambda: SqliteCheckpointStore(db_path), corrupt=corrupt_sqlite)
+    opened: list[SqliteCheckpointStore] = []
+
+    def open_sqlite() -> SqliteCheckpointStore:
+        keep_open = request.param == "sqlite-kept-open"
+        opened.append(SqliteCheckpointStore(db_path, keep_open=keep_open))
+        return opened[-1]
+
+    yield _Backend(open=open_sqlite, corrupt=corrupt_sqlite)
+    for store in opened:
+        store.close()
 
 
 async def test_append_then_load_returns_records_in_order(backend: _Backend) -> None:

@@ -12,6 +12,7 @@ from pathlib import Path
 import anyio
 import pytest
 
+from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.host import (
     DesktopStorageAuthorityFactory,
     LoopPlaneHost,
@@ -19,6 +20,7 @@ from loopplane.host import (
     StorageConfig,
 )
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
+from tests.sqlite_recording import journal_mode_bytes, leave_a_journal, log_of
 
 from .conftest import (
     BIG_TOOL,
@@ -81,6 +83,15 @@ _INTERNAL_FALLBACK_ERROR = {
         "recovery": "restart_runtime",
     },
 }
+_PATH_TOO_LONG_ERROR = {
+    "code": -32008,
+    "message": "Unavailable",
+    "data": {
+        "category": "unavailable",
+        "retryable": False,
+        "messageKey": "restore.error.path_too_long",
+    },
+}
 _INTEGRITY_FAILED_ERROR = {
     "code": -32007,
     "message": "Unsafe input",
@@ -104,17 +115,10 @@ _DEEPEST_ARTIFACT_PATH = (
     f"{_HEX}.meta.json",
 )
 _PROBE_DIRECTORY = "p" * len(_DEEPEST_ARTIFACT_PATH[0])
-# A restore that brings result files writes them one level deeper still, in the
-# temporary folder of the working copy. The profile directory is short for that.
 _SHORT_PROFILE = "d"
-_DEEPEST_RESTORED_PATH = (
-    _SHORT_PROFILE,
-    "generation-storage",
-    f".restore-{_HEX}.{_HEX}.tmp",
-    _HEX,
-    "artifacts",
-    f"{_HEX}.meta.json",
-)
+_DEEPEST_RESTORED_PATH = (_SHORT_PROFILE, *_DEEPEST_ARTIFACT_PATH[1:])
+# The longest path Windows opens without long-path support.
+_LONGEST_WINDOWS_PATH = 259
 
 
 def artifact_path_room_problem(
@@ -1657,11 +1661,11 @@ async def test_post_effect_session_delete_error_keeps_authority_consistent(
 
 
 @pytest.mark.usefixtures("artifact_path_room")
-async def test_artifact_rollback_failure_does_not_restore_project_membership(
+async def test_artifact_rollback_failure_keeps_the_project_of_a_listed_session(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed artifact rollback never recreates a dangling Project reference."""
+    """Neither the records nor the project are gone when the files cannot return."""
 
     from bridge import bootstrap_desktop_owner, build_rpc_dispatcher
 
@@ -1794,8 +1798,14 @@ async def test_artifact_rollback_failure_does_not_restore_project_membership(
                 "confirmation": True,
             },
         )
-        assert failed["error"]["data"]["category"] == "not_found"
-        assert ProjectStore(restored).session_project(session_id) is None
+        assert failed["error"]["data"] == {
+            "category": "unavailable",
+            "retryable": False,
+            "messageKey": "desktop.error.unavailable",
+        }
+        # Its records were not deleted, so the conversation keeps its project.
+        assert session_id in {item.session_id for item in active.list_sessions()}
+        assert ProjectStore(restored).session_project(session_id) == project_id
         artifact_session.rmdir()
     finally:
         if active is not None:
@@ -3438,3 +3448,276 @@ async def test_second_restore_over_a_generation_with_an_extra_result_file(
     assert await _started_sessions(state.root) == {
         session_id: ["X" * 200_000] * results
     }
+
+
+def _profile_with_deepest_path(root: Path, length: int) -> str:
+    """A profile name for which the deepest restored file has that path length."""
+
+    rest = len(str(Path(*_DEEPEST_ARTIFACT_PATH[1:]))) + 1
+    return "p" * (length - rest - len(str(root)) - 1)
+
+
+async def test_restore_works_as_long_as_the_final_path_fits(
+    restore_root: Path,
+) -> None:
+    """No step of a restore may need a longer path than the restored files."""
+
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _old,
+    ) = await _initialized_dispatcher(
+        restore_root,
+        source_config=_large_result_config,
+        destination_profile=_profile_with_deepest_path(
+            restore_root, _LONGEST_WINDOWS_PATH
+        ),
+    )
+
+    committed = await _restore(dispatcher, archive, "restore")
+
+    assert committed.get("result", committed) == {
+        "ok": True,
+        "committed": True,
+        "relink_required": True,
+    }
+    restored = state.root.glob("generation-storage/restore-*/*/artifacts/*")
+    assert max(len(str(path)) for path in restored) == _LONGEST_WINDOWS_PATH
+    await _rpc(dispatcher, 6, "system.shutdown", {})
+    assert await _started_sessions(state.root) == {session_id: ["X" * 200_000]}
+
+
+# With 1 character too many only the final path is refused, with 20 the import
+# staging is refused too.
+@pytest.mark.parametrize("excess", [1, 20])
+async def test_restore_says_that_the_profile_path_is_too_long(
+    restore_root: Path, excess: int
+) -> None:
+    if (
+        artifact_path_room_problem(
+            restore_root,
+            (
+                _profile_with_deepest_path(
+                    restore_root, _LONGEST_WINDOWS_PATH + excess
+                ),
+                *_DEEPEST_ARTIFACT_PATH[1:],
+            ),
+        )
+        is None
+    ):
+        pytest.skip("this system has no such path limit")
+    (
+        dispatcher,
+        _host_,
+        state,
+        lease,
+        archive,
+        _new,
+        old_session_id,
+    ) = await _initialized_dispatcher(
+        restore_root,
+        source_config=_large_result_config,
+        destination_profile=_profile_with_deepest_path(
+            restore_root, _LONGEST_WINDOWS_PATH + excess
+        ),
+    )
+
+    staging = state.root / "staging" / "restore"
+    staging.mkdir(parents=True)
+    before = sorted(state.root.rglob("*"))
+    refused = await _rpc(
+        dispatcher,
+        2,
+        "restore.validate",
+        {"mutation_id": "restore", "source_path": str(archive)},
+    )
+
+    assert refused.get("error") == _PATH_TOO_LONG_ERROR
+    assert sorted(state.root.rglob("*")) == before
+    assert not lease.held()
+    listed = await _rpc(dispatcher, 3, "session.list", {})
+    assert [s["session_id"] for s in listed["result"]["sessions"]] == [old_session_id]
+    await _rpc(dispatcher, 4, "system.shutdown", {})
+
+
+async def test_restore_stages_its_working_copy_under_a_short_unique_name(
+    restore_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also beside a staging folder an earlier version left behind."""
+
+    import runtime
+
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _old,
+    ) = await _initialized_dispatcher(restore_root, destination_profile=_SHORT_PROFILE)
+    leftover = state.root / "generation-storage" / f".restore-{_HEX}.{_HEX}.tmp"
+    leftover.mkdir(parents=True)
+    (leftover / "checkpoints.sqlite3").write_bytes(b"unfinished")
+    publish = runtime.publish_runtime_storage
+    names: list[tuple[str, str]] = []
+
+    def record(staging: Path, destination: Path) -> None:
+        names.append((staging.name, destination.name))
+        publish(staging, destination)
+
+    monkeypatch.setattr(runtime, "publish_runtime_storage", record)
+    for number, name in enumerate(("first", "second")):
+        committed = await _restore(dispatcher, archive, name, request_id=2 + 2 * number)
+        assert committed["result"]["committed"] is True
+
+    assert len({staging for staging, _final in names}) == 2
+    for staging, final in names:
+        assert len(staging) <= len(final)
+        # The start takes a "restore-" name for a restored generation.
+        assert not staging.startswith("restore-")
+    await _rpc(dispatcher, 6, "system.shutdown", {})
+    assert list(await _started_sessions(state.root)) == [session_id]
+    assert leftover.is_dir()
+
+
+def _labels(database: Path) -> dict[str, str | None]:
+    store = SqliteCheckpointStore(database)
+    return {item.session_id: item.label for item in store.list_sessions()}
+
+
+@pytest.mark.parametrize("outcome", ["committed", "rolled_back"])
+async def test_backup_and_restore_while_the_database_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """The newest records are only in the log beside the file (ADR 0027)."""
+
+    import durability
+
+    (
+        dispatcher,
+        host,
+        state,
+        _lease,
+        _archive,
+        _source,
+        session_id,
+    ) = await _initialized_dispatcher(tmp_path)
+    database = state.root / "generation-storage" / "g0" / "checkpoints.sqlite3"
+    await host.set_session_title(session_id, "backed up")
+    assert b"backed up" in log_of(database).read_bytes()
+    assert b"backed up" not in database.read_bytes()
+    archive = tmp_path / "own.zip"
+    created = await _rpc(
+        dispatcher,
+        2,
+        "backup.create",
+        {
+            "mutation_id": "backup",
+            "acknowledgement": True,
+            "destination_path": str(archive),
+        },
+    )
+    assert "result" in created, created
+    # The store goes on with the same open file.
+    await host.set_session_title(session_id, "after the backup")
+    assert log_of(database).is_file()
+
+    original_replace = durability._durable_replace
+
+    def fail_proof(path: Path, payload: bytes) -> None:
+        if path.name == "active-generation-proof.json":
+            raise OSError("proof write failed")
+        original_replace(path, payload)
+
+    with monkeypatch.context() as patch:
+        if outcome == "rolled_back":
+            patch.setattr(durability, "_durable_replace", fail_proof)
+        response = await _restore(dispatcher, archive, "restore", request_id=3)
+
+    generations = {path.name for path in database.parents[1].iterdir()}
+    if outcome == "committed":
+        assert response["result"]["committed"] is True
+        assert generations == {"g0", state.generation_id}
+        # The replaced database is closed: one ordinary file, with every record.
+        assert [path.name for path in database.parent.glob("checkpoints*")] == [
+            database.name
+        ]
+        assert journal_mode_bytes(database) == b"\x01\x01"
+        assert b"after the backup" in database.read_bytes()
+    else:
+        assert response["error"] == _ROLLED_BACK_ERROR
+        assert generations == {"g0"}  # so nothing held the candidate's file open
+    listed = await _rpc(dispatcher, 5, "session.list", {})
+    assert [item["session_id"] for item in listed["result"]["sessions"]] == [session_id]
+    shutdown = await _rpc(dispatcher, 6, "system.shutdown", {})
+    assert shutdown["result"] == {"ok": True}
+    active = "g0" if outcome == "rolled_back" else state.generation_id
+    label = "backed up" if outcome == "committed" else "after the backup"
+    in_use = database.parents[1] / active / database.name
+    assert _labels(in_use) == {session_id: label}
+
+
+@pytest.mark.parametrize("left", ["log", "journal"])
+async def test_a_restored_profile_starts_after_a_hard_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """The restore decision reads the database too, so the repair comes first.
+
+    The log is left by an end in the middle of a second restore, the journal by one
+    of a release before this one.
+    """
+
+    from runtime import RuntimeHostHandover
+
+    after = tmp_path / "after"
+    copies: list[Callable[[], object]] = []
+    close = RuntimeHostHandover.close_previous
+
+    async def end_before_close(self: RuntimeHostHandover) -> None:
+        for copy in copies:
+            copy()
+        await close(self)
+
+    monkeypatch.setattr(RuntimeHostHandover, "close_previous", end_before_close)
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _old,
+    ) = await _initialized_dispatcher(tmp_path)
+    first = await _restore(dispatcher, archive, "restore-first")
+    assert first["result"]["committed"] is True
+    name = f"generation-storage/{state.generation_id}/checkpoints.sqlite3"
+
+    def copy_profile() -> None:
+        ignored = shutil.ignore_patterns("profile-owner.lock", "*-shm")
+        shutil.copytree(state.root, after, ignore=ignored)
+
+    if left == "log":
+        copies.append(copy_profile)
+        renamed = {"mutation_id": "m", "session_id": session_id, "title": "newest"}
+        frame = await _rpc(dispatcher, 4, "session.rename", renamed)
+        assert "result" in frame, frame
+        await _restore(dispatcher, archive, "restore-second", request_id=5)
+        await _rpc(dispatcher, 7, "system.shutdown", {})
+        assert b"newest" in (after / f"{name}-wal").read_bytes()
+    else:
+        await _rpc(dispatcher, 7, "system.shutdown", {})
+        leave_a_journal(state.root / name, copy_profile)
+        assert (after / f"{name}-journal").is_file()
+
+    assert await _started_sessions(after) == {session_id: []}
+
+    assert list(after.glob("generation-storage/*/checkpoints.sqlite3-*")) == []
+    # The second restore was not decided, so the first one holds, with its newest
+    # record.
+    label = "newest" if left == "log" else None
+    assert _labels(after / name) == {session_id: label}

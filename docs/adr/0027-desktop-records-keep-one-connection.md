@@ -54,6 +54,8 @@ often, so for them the chance is much smaller, but nothing in the app repairs it
   the app gives what D3 needs: one process (the profile lock) and a host that is
   closed at the end. Every other host, with the file, SQLite or Postgres backend,
   stays as it is. An embedder that supplies its own storage authority accepts D2 to D5.
+  A child host (a spawned agent) opens the file for each operation, because nobody
+  closes it.
 - **D2 — What "survives a crash" means here.** When `append` returns, the record
   survives the end of the app or the sidecar at any moment, for any reason. After
   a power failure or a crash of the operating system, the last messages of a

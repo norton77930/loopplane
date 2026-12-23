@@ -42,6 +42,14 @@ Semantic Versioning.
 
 ### Changed
 
+- Desktop: conversations are written through one open database connection, and an
+  ordinary message no longer waits for the disk, so the next answer after Stop starts
+  sooner. What was written survives any end of the app itself. After a power failure
+  the last messages of a conversation may be missing (ADR 0027, #134).
+- `SqliteCheckpointStore` has a `close()`, and `LoopPlaneHost.aclose()` calls it. A host
+  without a storage authority writes as before. A host that supplies its own storage
+  authority gets the new mode: one process, one thread, and always `aclose()`. Its
+  child hosts (spawned agents) still open the file for each operation.
 - Web: a title in the conversation list takes up to two lines, and its buttons no longer
   cover it. A new conversation is named after the first 80 characters of its first message;
   it was 40 (issue #50).
@@ -66,6 +74,15 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: deleting a conversation waits up to 3 seconds when another program, such as a
+  virus or content scanner, has just opened its files. It failed at once before. When the
+  files stay in use, the dialog says so and the conversation keeps its project. Any other
+  failed delete is shown there too; before, nothing was shown (#148).
+- Desktop: a backup with large tool results can be restored into a profile folder with a
+  longer path: every path that the restored files fit in works. When it does not fit, the
+  app says so before anything is changed (#149).
+- Desktop: the app starts again after it was ended in the middle of a write. Start-up
+  first finishes or undoes that write, then checks the profile (#134).
 - Web and desktop: the transcript keeps following a reply while it streams. It stops only
   when you scroll up yourself, and follows again when you return to the end. A table in a
   reply is drawn row by row, no longer half built (issue #50).

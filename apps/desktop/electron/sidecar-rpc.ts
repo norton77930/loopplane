@@ -627,6 +627,14 @@ const WIRE_ERROR_ROWS: readonly PublicRpcError[] = [
     recovery: "wait",
     messageKey: "backup.error.profile_busy",
   },
+  {
+    code: -32004,
+    message: "Busy",
+    category: "busy",
+    retryable: true,
+    recovery: "wait",
+    messageKey: "desktop.error.files_in_use",
+  },
   STATE_PUBLIC,
   {
     code: -32005,
@@ -678,6 +686,13 @@ const WIRE_ERROR_ROWS: readonly PublicRpcError[] = [
     retryable: true,
     recovery: "retry",
     messageKey: "backup.error.insufficient_space",
+  },
+  {
+    code: -32008,
+    message: "Unavailable",
+    category: "unavailable",
+    retryable: false,
+    messageKey: "restore.error.path_too_long",
   },
   {
     code: -32009,

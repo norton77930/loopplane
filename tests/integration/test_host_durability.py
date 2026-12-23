@@ -5,15 +5,18 @@ runner (spec US4; SC-002/004, FR-024/030–033/042).
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
+import anyio
 import pytest
 
 from loopplane.artifacts.store import ArtifactSessionDeletion
 from loopplane.checkpoint import FileCheckpointStore, SqliteCheckpointStore
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig, assemble
 from loopplane.model import TextBlock
+from tests.sqlite_recording import journal_mode_bytes, log_of, record_sqlite
 
 from .conftest import (
     BIG_TOOL,
@@ -336,6 +339,132 @@ async def test_storage_authority_close_failure_remains_retryable(
 
     await host.aclose()
     assert lease.closed is True
+
+
+def _authority_host(root: Path) -> tuple[LoopPlaneHost, _RevocableStorageLease]:
+    authority = _RevocableStorageAuthority()
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=text_model("done"),
+            storage=StorageConfig(
+                root=root, checkpoint_backend="sqlite", authority=authority
+            ),
+        )
+    )
+    return host, authority.leases[-1]
+
+
+async def test_only_a_storage_authority_keeps_the_connection_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recording = record_sqlite(monkeypatch)
+    with_authority, _lease = _authority_host(tmp_path / "with")
+    await with_authority.run("go", EventCollector())
+    assert recording.opened == 1
+    assert log_of(tmp_path / "with" / "checkpoints.sqlite3").is_file()
+    await with_authority.aclose()
+
+    recording.opened = 0
+    recording.statements.clear()
+    without = LoopPlaneHost(
+        RuntimeConfig(
+            model=text_model("done"),
+            storage=StorageConfig(
+                root=tmp_path / "without", checkpoint_backend="sqlite"
+            ),
+        )
+    )
+    await without.run("go", EventCollector())
+    # One connection per operation, and none of the statements of the new mode.
+    assert recording.opened == sum(
+        statement.startswith(("INSERT", "SELECT data", "SELECT session_id"))
+        for statement in recording.statements
+    )
+    assert not [
+        statement
+        for statement in recording.statements
+        if "journal_mode" in statement or "synchronous" in statement
+    ]
+
+
+async def test_a_child_host_does_not_keep_the_connection_open(tmp_path: Path) -> None:
+    # A spawned child shares the parent's storage, and nobody closes it.
+    config = RuntimeConfig(
+        model=text_model("done"),
+        storage=StorageConfig(
+            root=tmp_path / "data",
+            checkpoint_backend="sqlite",
+            authority=_RevocableStorageAuthority(),
+        ),
+    )
+    parent = LoopPlaneHost(config)
+    child = LoopPlaneHost(config, subagent_depth=1)
+    await parent.run("go", EventCollector())
+    await child.run("go", EventCollector())
+
+    await parent.aclose()
+
+    database = tmp_path / "data" / "checkpoints.sqlite3"
+    assert journal_mode_bytes(database) == b"\x01\x01"
+    assert not log_of(database).exists()
+
+    # A child that outlives its parent goes on in the ordinary file.
+    await child.run("go", EventCollector())
+    assert len(child.list_sessions()) == 3
+    assert journal_mode_bytes(database) == b"\x01\x01"
+    assert not log_of(database).exists()
+
+
+async def test_closing_the_host_leaves_one_ordinary_database_file(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "data"
+    host, lease = _authority_host(root)
+    await host.run("go", EventCollector())
+    database = root / "checkpoints.sqlite3"
+    assert log_of(database).is_file()
+
+    await host.aclose()
+
+    assert lease.closed is True
+    assert journal_mode_bytes(database) == b"\x01\x01"
+    assert [path.name for path in root.glob("checkpoints*")] == [database.name]
+
+
+@pytest.mark.parametrize("step", ["artifacts", "capabilities", "cancelled", "store"])
+async def test_host_close_releases_the_database_when_another_step_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    root = tmp_path / "data"
+    host, lease = _authority_host(root)
+    await host.run("go", EventCollector())
+    assembled = host._assembled
+    error: type[BaseException] = OSError
+    if step == "artifacts":
+        target: object = assembled.controller
+        name = "retry_pending_artifact_deletions"
+    elif step == "store":
+        target, name = assembled.checkpoint_store, "close"
+    else:
+        target, name = assembled.capability_manager, "aclose"
+        if step == "cancelled":
+            error = anyio.get_cancelled_exc_class()
+
+    def fail() -> None:
+        raise error("injected close failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(target, name, fail)
+        with pytest.raises(error):
+            await host.aclose()
+    # The authority stays until every step worked; the open file does not.
+    assert lease.closed is False
+    assert log_of(root / "checkpoints.sqlite3").exists() is (step == "store")
+
+    await host.aclose()
+    assert lease.closed is True
+    assert not log_of(root / "checkpoints.sqlite3").exists()
+    os.rename(root, tmp_path / "moved")
 
 
 async def test_sqlite_backend_records_are_durable_and_resumable(

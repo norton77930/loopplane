@@ -334,7 +334,8 @@ class RuntimeHostHandover:
             generation_dir.name,
             allow_missing=True,
         )
-        temporary = parent / f".{generation_dir.name}.{uuid.uuid4().hex}.tmp"
+        # Not longer than the final name, or a path that fits there fails here.
+        temporary = parent / f".{uuid.uuid4().hex}.tmp"
         temporary.mkdir(exist_ok=False)
         try:
             checkpoint = generation_dir / "sessions" / "checkpoints.sqlite3"
@@ -570,6 +571,8 @@ class DesktopRuntimeOwner:
 
         if self._lock is None:
             raise RuntimeError("profile ownership lock required before bootstrap")
+        # The checks below only read, so they refuse what a hard end left.
+        DesktopRuntimeStorageInitializer().repair_after_hard_end(self.profile_root)
         try:
             recovered_generation = adjudicate_restore_recovery(self.profile_root)
         except RestoreRecoveryLocked as exc:

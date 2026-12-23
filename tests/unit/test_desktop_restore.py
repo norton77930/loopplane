@@ -888,6 +888,79 @@ def test_restore_candidate_staging_is_same_volume_and_outside_active_generation(
     assert not reservation.staging_dir.is_relative_to(active)
 
 
+@pytest.mark.parametrize("length", [200, 259, 260, 5000])
+def test_restore_paths_fit_answers_what_the_file_system_then_does(
+    tmp_path: Path, length: int
+) -> None:
+    """Windows without long paths ends at 259 characters, other systems later."""
+
+    import durability
+
+    working_copy = tmp_path / "generation-storage" / f"restore-{'0' * 32}"
+    name = f"{'0' * 32}.txt"
+    rest = length - len(str(working_copy)) - len(f"/artifacts//{name}")
+    folders = (("d" * 50 + "/") * 100)[: rest - 1] + "d"
+    deepest = f"artifacts/{folders}/{name}"
+    assert len(str(working_copy / deepest)) == length
+
+    answer = durability.restore_paths_fit(tmp_path, ["profile/profile.json", deepest])
+
+    assert list(tmp_path.iterdir()) == []
+    try:
+        (working_copy / deepest).parent.mkdir(parents=True)
+        (working_copy / deepest).write_bytes(b"")
+    except OSError:
+        opened = False
+    else:
+        opened = True
+    assert answer is opened
+
+
+@pytest.mark.parametrize("staged", [True, False])
+async def test_restore_validation_says_that_the_profile_path_is_too_long(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, staged: bool
+) -> None:
+    """Whether or not the import staging, which is a little shorter, still fitted."""
+
+    import methods.backup as backup_methods_module
+
+    methods, manager, lease, _, archive = _methods_with_pending_restore(tmp_path)
+    asked: list[tuple[Path, list[str]]] = []
+
+    def too_long(root: Path, archive_paths: Any) -> bool:
+        asked.append((root, list(archive_paths)))
+        return False
+
+    def staging_fails(*_args: object) -> None:
+        raise ValueError("archive_stream_failed")
+
+    monkeypatch.setattr(
+        backup_methods_module, "restore_paths_fit", too_long, raising=False
+    )
+    if not staged:
+        monkeypatch.setattr(manager, "_stage_declared_members", staging_fails)
+
+    with pytest.raises(RpcError) as caught:
+        await methods.restore_validate(
+            {"mutation_id": "restore", "source_path": str(archive)}
+        )
+
+    assert caught.value.to_jsonrpc() == {
+        "code": -32008,
+        "message": "Unavailable",
+        "data": {
+            "category": "unavailable",
+            "retryable": False,
+            "messageKey": "restore.error.path_too_long",
+        },
+    }
+    assert asked[0][0] == tmp_path / "profile"
+    assert "profile/profile.json" in asked[0][1]
+    assert not lease.held()
+    assert not manager.has_active_reservation()
+    assert list((tmp_path / "profile" / "staging" / "restore").iterdir()) == []
+
+
 async def test_restore_reservation_blocks_every_competing_writer_before_dispatch(
     tmp_path: Path,
 ) -> None:
