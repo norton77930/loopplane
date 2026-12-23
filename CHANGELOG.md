@@ -8,6 +8,11 @@ Semantic Versioning.
 
 ### Added
 
+- You are told when earlier messages were shortened. The terminal prints a line with
+  the number of messages before and after (and the estimated size when it is known);
+  the web and desktop apps show the notice "Earlier messages were shortened" once per
+  run. `/compact` says how much it did, for example "compacted: 23 messages became 6"
+  (issue #40).
 - The web and desktop activity column shows the runtime's warnings: a spending or
   monthly limit that is not applied, a message that was not sent, an answer that was
   not used, a damaged or repaired conversation record, each once per run. A message a
@@ -40,9 +45,27 @@ Semantic Versioning.
   `Session.answer_approval` alike. `allow` must be `True` or `False`: any value Python
   counts as true ran the tool before, the text `"no"` and a coroutine that was not
   awaited included (issue #117).
+- The size estimate that starts automatic compaction counts tool results, tool inputs
+  and earlier summaries, not only plain text, so a conversation made mostly of tool
+  results is shortened before it reaches the model's limit. With very large tool
+  results this can happen on almost every turn, and a configured summary model is
+  called each time. The spending check before a turn uses the same estimate, so a run
+  with large tool results can stop at its cost limit earlier than before (issue #40).
+- A summary model's text is kept together with the short excerpts of the earliest
+  messages instead of replacing them; a later summary replaces the earlier one.
 
 ### Fixed
 
+- A conversation is not compacted again when that would free nothing, and if the
+  provider still says it is too long the run ends at once with that reason. Skill
+  descriptions are no longer missing from the request right after a summary model
+  shortened the conversation (issue #40).
+- A run no longer loses the message that started it when earlier messages are
+  shortened: the newest message a person wrote stays word for word. It used to be cut
+  to 80 characters or, after three older messages, to nothing. A task given in an
+  older message is still shortened like the rest (issue #40).
+- Stopping a run after its messages were shortened no longer leaves a tool call
+  without its result, which made the provider refuse the next message (issue #40).
 - Deleting a session while a message is running stops that run and leaves nothing
   behind. The run used to write its last records after the delete, and through the
   desktop or the host API it went on working with no way to stop it. The running
@@ -90,6 +113,17 @@ Semantic Versioning.
   forever. A `reason` that is not text no longer ends the run (issue #117).
 - An approval request or a question that fails or is cancelled no longer stays pending
   (issue #117).
+- Desktop: a new conversation is in the list as soon as you send its first message.
+  The list used to say "No conversations yet" for several seconds while the first
+  one was already running (#109).
+- Desktop, Settings > Capabilities (#59): the list is there without a conversation
+  open, says when it is still loading, and stays while it is refreshed. An item that
+  is not available reads "Unavailable", not "Runtime unavailable".
+- Desktop (#108): a message that cannot be sent at that moment stays in the message
+  box instead of disappearing, and opening a conversation with the keyboard no
+  longer loses your place in the list.
+- Desktop, in English: a step cancelled while it waited for you says "Cancelled
+  while waiting for your answer." instead of "reviewer disconnected" (#33).
 
 ## [0.6.0] - 2026-12-22
 

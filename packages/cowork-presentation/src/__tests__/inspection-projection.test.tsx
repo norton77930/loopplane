@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { CapabilitySettingsView } from "../components/CapabilitySettingsView";
 import { InspectionPanel } from "../components/InspectionPanel";
+import type { PresentationCapability } from "../models";
 
 describe("Inspection host projections", () => {
   it("uses the same honest labels for priced and available host inspection status", () => {
@@ -35,5 +36,25 @@ describe("Inspection host projections", () => {
     );
 
     expect(screen.getByRole("status")).toHaveTextContent("Capability status unavailable.");
+  });
+
+  it("says what the host is waiting for instead of unavailable, until the projection arrives (#59)", () => {
+    const view = (capabilities: PresentationCapability[] | null) => (
+      <CapabilitySettingsView
+        title="Capability settings"
+        categoriesLabel="Settings categories"
+        backLabel="Back"
+        tabs={[{ id: "capabilities", label: "Capabilities" }]}
+        capabilities={capabilities}
+        capabilitiesPendingText="Asking the runtime…"
+        renderTab={() => <p>Host-owned settings only.</p>}
+      />
+    );
+    const { rerender } = render(view(null));
+    expect(screen.getByRole("status").textContent).toBe("Asking the runtime…");
+
+    rerender(view([{ id: "mcp", label: "MCP", available: true, actions: [], status: "available" }]));
+    expect(screen.queryByText("Asking the runtime…")).toBeNull();
+    expect(screen.getByLabelText("Capability status")).toHaveTextContent("MCP");
   });
 });

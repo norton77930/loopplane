@@ -16,6 +16,7 @@ import loopplane.loop.assembly as assembly
 import loopplane.loop.loop as loop_module
 from loopplane.budget import BudgetChecker, UsdBudgetCaps
 from loopplane.context import RunContext
+from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events import SCHEMA_VERSION, EventSequencer, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
 from loopplane.gateway import ToolGateway
@@ -33,7 +34,14 @@ from loopplane.model import (
     ToolDescriptor,
     TurnEnd,
 )
-from loopplane.model.content import ToolCallBlock
+from loopplane.model.content import (
+    ContentBlock,
+    ImageBlock,
+    SummaryDigest,
+    SummaryMarkerBlock,
+    ToolCallBlock,
+    ToolResultBlock,
+)
 from loopplane.pricing import PricingRate, PricingTable
 
 pytestmark = pytest.mark.anyio
@@ -181,11 +189,56 @@ async def test_estimate_request_tokens_reuses_assembly_text_heuristic() -> None:
     assert hasattr(assembly, "estimate_request_tokens")
     estimate = assembly.estimate_request_tokens(_request_with_context())
 
-    # Existing assembly sizing counts text length and a fixed cost for non-text
-    # blocks. The helper must match that heuristic exactly so default compaction
-    # behavior does not drift.
-    assert estimate == (len("abcd") + len("efgh") + 50) // 4
+    # The guard and compaction share one sizing: text length, plus a fixed cost
+    # and the content of each non-text block (here a call with the input `{}`).
+    assert estimate == (len("abcd") + len("efgh") + 50 + len("{}")) // 4
     assert estimate > 0
+
+
+def _chars(*blocks: ContentBlock) -> int:
+    request = ModelRequest(
+        context=[Message(role="user", blocks=list(blocks))], tools=[]
+    )
+    return assembly.estimate_request_tokens(request, chars_per_token=1)
+
+
+async def test_estimate_counts_what_a_non_text_block_sends() -> None:
+    image = ImageBlock(media="A" * 4000, format="image/png")
+    failed = NormalizedError(category=ErrorCategory.EXECUTION, reason="r" * 300)
+
+    def result(**fields: object) -> ToolResultBlock:
+        return ToolResultBlock(call_id="c1", **{"outcome": "success", **fields})
+
+    assert _chars(result()) == 50
+    assert _chars(result(outputs=[TextBlock(text="x" * 900)])) == 950
+    assert _chars(result(outputs=[TextBlock(text="xy"), image])) == 102
+    assert _chars(result(outcome="failure", error=failed)) == 350
+    # The reason is sent only when the result has no output of its own.
+    both = result(outcome="failure", outputs=[TextBlock(text="xy")], error=failed)
+    assert _chars(both) == 52
+
+    call = ToolCallBlock(call_id="c1", tool_name="tool", input={"text": "長" * 100})
+    assert _chars(call) == 50 + len('{"text": ""}') + 100
+    digest = SummaryDigest(turn_count=2, tool_names=["read"], excerpts=["abc", "de"])
+    assert _chars(SummaryMarkerBlock(digest=digest)) == 50 + len("read" + "abc" + "de")
+    assert _chars(image) == 50
+
+
+async def test_estimate_does_not_raise_on_an_odd_tool_input() -> None:
+    class Unprintable:
+        def __str__(self) -> str:
+            raise RuntimeError("no text")
+
+    loop: list[object] = []
+    loop.append(loop)
+
+    for odd in (Unprintable(), loop, {("a", "b"): 1}):
+        call = ToolCallBlock.model_construct(
+            call_id="c1", tool_name="tool", input={"value": odd}
+        )
+        assert _chars(call) == 50
+    path = ToolCallBlock(call_id="c1", tool_name="tool", input={"path": Path("a.txt")})
+    assert _chars(path) == 50 + len('{"path": "a.txt"}')
 
 
 def test_pre_turn_max_output_tokens_mapping_defaults_none() -> None:

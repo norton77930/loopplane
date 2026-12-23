@@ -4,32 +4,42 @@ The prompt assembler already runs a proactive pre-send compaction check at the
 model's full capacity; this unit makes its threshold configurable via an
 additive, default-``None`` ``RuntimeConfig.auto_compact_threshold``. ``None`` ==
 today's full-capacity behavior (byte-identical); a fraction ``f`` in ``(0, 1]``
-compacts proactively at ``f * capacity``. ``compact_history`` and the size
-heuristic are reused unchanged; the reactive overflow backstop is untouched;
-compaction emits no event. All offline.
+compacts proactively at ``f * capacity``. The size estimate counts tool results,
+and a run announces each compaction with an info diagnostic (issue #40). All
+offline.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 
+from loopplane.context import RunContext
 from loopplane.controller.controller import RuntimeController
 from loopplane.gateway import ToolGateway
 from loopplane.host import ConfigError, LoopPlaneHost, RuntimeConfig
-from loopplane.loop.assembly import PromptAssembler
+from loopplane.loop.assembly import PromptAssembler, estimate_request_tokens
+from loopplane.loop.compaction import MODEL_SUMMARY_PREFIX
+from loopplane.loop.history import HistoryEntry
 from loopplane.model import (
     ModelIncrement,
     ModelRequest,
+    OutputBlock,
+    ScriptedFailure,
     ScriptedModel,
     ScriptedOverflow,
     ScriptedTurn,
     SummaryMarkerBlock,
     TextBlock,
     TextIncrement,
+    ToolCallBlock,
+    ToolCallRequest,
+    ToolDescriptor,
+    ToolResultBlock,
 )
 
 pytestmark = pytest.mark.anyio
@@ -38,8 +48,15 @@ pytestmark = pytest.mark.anyio
 class _Collector:
     def __init__(self) -> None:
         self.reasons: list[str] = []
+        self.types: list[str] = []
+        self.compactions: list[str] = []
 
     async def __call__(self, event: object) -> None:
+        self.types.append(event.type)  # type: ignore[attr-defined]
+        payload = event.payload  # type: ignore[attr-defined]
+        if getattr(payload, "category", None) == "compaction":
+            assert payload.severity == "info"
+            self.compactions.append(payload.message)
         if getattr(event, "type", None) == "run-terminated":
             self.reasons.append(event.payload.reason)  # type: ignore[attr-defined]
 
@@ -145,6 +162,7 @@ async def test_threshold_changes_outcome_for_same_history_and_capacity() -> None
         # ~600 chars of text → ~150 estimated tokens (chars/4).
         await history.append("user", [TextBlock(text="x" * 300)])
         await history.append("assistant", [TextBlock(text="y" * 300)])
+        await history.append("user", [TextBlock(text="go")])
 
     capacity = 500  # estimate (~150) < 500, so None never triggers...
 
@@ -268,6 +286,349 @@ async def test_second_overflow_surfaces_failure_with_threshold(
     await controller.drive(session_id, [TextBlock(text="warm up two")])
     await controller.drive(session_id, [TextBlock(text="overflow twice")])
     assert sink.reasons[-1] == "unrecoverable-error"
+
+
+# --- tool results count, and each compaction is announced (issue #40) ---------
+
+_DUMP = ToolDescriptor(
+    name="dump",
+    description="Return a long text.",
+    input_schema={"type": "object", "properties": {}},
+    read_only=True,
+)
+
+
+class _Loud:
+    """Skills stand-in: says it once, and again when it has to be repeated."""
+
+    def __init__(self) -> None:
+        self._said = False
+
+    def augment_for(self, prompt: str) -> str | None:
+        said, self._said = self._said, True
+        return None if said else "SKILLS"
+
+    def re_establish(self) -> str | None:
+        return "SKILLS" if self._said else None
+
+
+async def _run_tools(
+    tmp_path: Path,
+    *,
+    calls: int,
+    result_chars: int,
+    capacity: int,
+    overflow_after: int | None = None,
+    summarizer: ScriptedModel | None = None,
+) -> tuple[_Collector, RecordingModel]:
+    """One run of `calls` tool turns and a final answer, keeping 4 messages."""
+
+    async def dump(
+        _input: dict[str, object], _context: RunContext
+    ) -> list[OutputBlock]:
+        return [TextBlock(text="r" * result_chars)]
+
+    script: list[ScriptedTurn | ScriptedOverflow] = [
+        ScriptedTurn(
+            increments=[ToolCallRequest(call_id=f"c{n}", tool_name="dump", input={})]
+        )
+        for n in range(calls)
+    ]
+    script.append(ScriptedTurn(increments=[TextIncrement(text="done")]))
+    if overflow_after is not None:
+        script.insert(overflow_after, ScriptedOverflow())
+    model = RecordingModel(ScriptedModel(script=script, context_capacity=capacity))
+    gateway = ToolGateway()
+    gateway.register(_DUMP, dump)
+    sink = _Collector()
+    controller = RuntimeController(
+        model=model,
+        gateway=gateway,
+        event_sink=sink,
+        enable_assembly=True,
+        compaction_summarizer=summarizer,
+    )
+    session_id = controller.create_session(working_scope=tmp_path)
+    session = controller._require(session_id)
+    assembler = session.loop._assembler
+    assert assembler is not None
+    assembler._providers.append(_Loud())
+    await controller.drive(session_id, [TextBlock(text="read everything")])
+    return sink, model
+
+
+def _summarizer(turns: int) -> ScriptedModel:
+    return ScriptedModel(
+        script=[
+            ScriptedTurn(increments=[TextIncrement(text=f"summary {n}")])
+            for n in range(turns)
+        ],
+        context_capacity=100_000,
+    )
+
+
+async def test_a_tool_heavy_run_compacts_now_and_then(tmp_path: Path) -> None:
+    # About 1,000 tokens a result against 10,000: compaction frees most of it, so
+    # the run goes on for several turns before the next one.
+    summarizer = _summarizer(5)
+    sink, model = await _run_tools(
+        tmp_path, calls=24, result_chars=4_000, capacity=10_000, summarizer=summarizer
+    )
+
+    assert sink.reasons == ["natural-completion"]
+    assert len(sink.compactions) == 2
+    assert summarizer._cursor == 2
+    # What was sent never went over the limit again.
+    sizes = [estimate_request_tokens(r) for r in model.requests]
+    assert max(sizes) <= 10_000
+    first = sink.compactions[0]
+    assert first.startswith("compacted earlier messages: 21 messages became 6")
+    assert "estimated tokens" in first
+    assert first.endswith("the summary model wrote a summary")
+    # The recomposed request still carries what compaction dropped (FR-053).
+    request = next(r for r in model.requests if _has_summary(r, "summary 0"))
+    text = request.context[0].blocks[0]
+    assert isinstance(text, TextBlock) and text.text == "SKILLS"
+
+
+def _has_summary(request: ModelRequest, summary: str) -> bool:
+    return any(
+        MODEL_SUMMARY_PREFIX + summary in block.digest.excerpts
+        for message in request.context
+        for block in message.blocks
+        if isinstance(block, SummaryMarkerBlock)
+    )
+
+
+async def test_kept_messages_over_the_limit_do_not_compact_without_progress(
+    tmp_path: Path,
+) -> None:
+    # The two kept results alone are over the limit, so every turn drops the one
+    # result that is no longer among them. It never replaces a marker by itself.
+    summarizer = _summarizer(20)
+    sink, _ = await _run_tools(
+        tmp_path, calls=10, result_chars=16_000, capacity=5_000, summarizer=summarizer
+    )
+
+    assert sink.reasons == ["natural-completion"]
+    assert len(sink.compactions) == 8
+    assert summarizer._cursor == 8
+    counts = [text.split(",")[0].split(": ")[1] for text in sink.compactions]
+    assert counts[0] == "7 messages became 6"
+    assert set(counts[1:]) == {"8 messages became 6"}
+    for text in sink.compactions:
+        before, after = re.findall(r"(\d+)(?= estimated|;)", text)
+        assert int(before) > int(after)
+
+
+async def test_a_summarizer_that_fails_is_named_as_such(tmp_path: Path) -> None:
+    summarizer = ScriptedModel(
+        script=[ScriptedFailure(error=RuntimeError("boom"))], context_capacity=100_000
+    )
+    sink, _ = await _run_tools(
+        tmp_path, calls=12, result_chars=4_000, capacity=10_000, summarizer=summarizer
+    )
+
+    [message] = sink.compactions
+    assert message.endswith("the summary model gave no summary")
+    assert "boom" not in message
+
+
+async def test_an_overflow_compaction_is_announced_once(tmp_path: Path) -> None:
+    sink, model = await _run_tools(
+        tmp_path, calls=5, result_chars=40, capacity=100_000, overflow_after=4
+    )
+
+    assert sink.reasons == ["natural-completion"]
+    assert sink.compactions == ["compacted earlier messages: 9 messages became 6"]
+
+
+async def test_an_overflow_with_nothing_to_free_is_not_retried(tmp_path: Path) -> None:
+    # The first result is compacted, then the provider still refuses: only the
+    # marker is left to replace, which frees nothing.
+    sink, model = await _run_tools(
+        tmp_path, calls=4, result_chars=16_000, capacity=5_000, overflow_after=3
+    )
+
+    assert sink.reasons == ["unrecoverable-error"]
+    assert len(sink.compactions) == 1
+    assert len(model.requests) == 4
+
+
+async def test_a_run_that_never_compacts_emits_no_diagnostic(tmp_path: Path) -> None:
+    sink, _ = await _run_tools(
+        tmp_path,
+        calls=1,
+        result_chars=40,
+        capacity=100_000,
+        summarizer=_summarizer(1),
+    )
+
+    assert sink.types == [
+        "user-input",
+        "turn-completed",
+        "tool-call-started",
+        "tool-call-completed",
+        "assistant-output-increment",
+        "turn-completed",
+        "run-terminated",
+    ]
+
+
+# --- compaction in the middle of a run ---------------------------------------
+
+
+class _Run:
+    """Three finished text runs, then runs of tool turns with long results."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        tool_runs: int = 1,
+        tool_turns: int = 6,
+        stop_at_call: int | None = None,
+        stop_at_compaction: bool = False,
+        old_chars: int = 5,
+        summarizer: ScriptedModel | None = None,
+    ) -> None:
+        self._calls = 0
+        self._tool_runs = tool_runs
+        self._stop_at_call = stop_at_call
+        self._stop_at_compaction = stop_at_compaction
+        self._old_chars = old_chars
+        self.reasons: list[str] = []
+        script = [
+            ScriptedTurn(increments=[TextIncrement(text="a" * old_chars)])
+            for _ in range(3)
+        ]
+        for first in range(0, tool_runs * tool_turns, tool_turns):
+            script += [
+                ScriptedTurn(
+                    increments=[
+                        ToolCallRequest(call_id=f"c{n}", tool_name="dump", input={})
+                    ]
+                )
+                for n in range(first, first + tool_turns)
+            ]
+            script.append(ScriptedTurn(increments=[TextIncrement(text="done")]))
+        gateway = ToolGateway()
+        gateway.register(_DUMP, self._dump)
+        self.controller = RuntimeController(
+            model=ScriptedModel(script=script, context_capacity=3_000),
+            gateway=gateway,
+            event_sink=self._sink,
+            enable_assembly=True,
+            compaction_summarizer=summarizer,
+        )
+        self.session_id = self.controller.create_session(working_scope=tmp_path)
+
+    async def _dump(
+        self, _input: dict[str, object], _context: RunContext
+    ) -> list[OutputBlock]:
+        self._calls += 1
+        if self._calls == self._stop_at_call:
+            self.controller.cancel(self.session_id)
+        return [TextBlock(text="r" * 4_000)]
+
+    async def _sink(self, event: object) -> None:
+        payload = event.payload  # type: ignore[attr-defined]
+        if getattr(payload, "category", None) == "compaction":
+            if self._stop_at_compaction:
+                self.controller.cancel(self.session_id)
+        if event.type == "run-terminated":  # type: ignore[attr-defined]
+            self.reasons.append(payload.reason)
+
+    async def drive(self) -> tuple[HistoryEntry, ...]:
+        for n in range(3):
+            old = f"old {n} ".ljust(self._old_chars, "u")
+            await self.controller.drive(self.session_id, [TextBlock(text=old)])
+        for n in reversed(range(self._tool_runs)):
+            task = _TASK if n == 0 else f"earlier task {n}"
+            await self.controller.drive(self.session_id, [TextBlock(text=task)])
+        return self.controller.history_snapshot(self.session_id)
+
+
+_TASK = "rename the parser " * 8
+
+
+def _texts(history: tuple[HistoryEntry, ...]) -> list[str]:
+    return [
+        block.text
+        for entry in history
+        for block in entry.blocks
+        if isinstance(block, TextBlock)
+    ]
+
+
+async def test_a_run_keeps_its_own_task_through_every_compaction(
+    tmp_path: Path,
+) -> None:
+    # Three older messages fill the excerpts, so the task would leave no trace.
+    summarizer = _summarizer(8)
+    run = _Run(tmp_path, summarizer=summarizer)
+    history = await run.drive()
+
+    assert run.reasons[-1] == "natural-completion"
+    assert summarizer._cursor > 1
+    assert _texts(history).count(_TASK) == 1
+    [marker] = history[0].blocks
+    assert isinstance(marker, SummaryMarkerBlock)
+    assert marker.digest.excerpts[1:] == ["old 0 ", "old 1 ", "old 2 "]
+    assert _texts(history[1:2]) == [_TASK]
+
+
+async def test_the_summary_model_reads_exactly_what_was_dropped(
+    tmp_path: Path,
+) -> None:
+    summarizer = RecordingModel(_summarizer(8))
+    run = _Run(tmp_path, tool_turns=4, summarizer=summarizer)  # type: ignore[arg-type]
+    await run.drive()
+
+    read = [
+        block.call_id
+        for request in summarizer.requests
+        for message in request.context
+        for block in message.blocks
+        if isinstance(block, ToolResultBlock)
+    ]
+    # Each dropped result once, in order, and not the task, which still stands.
+    assert read == ["c0", "c1"]
+    assert not any(
+        isinstance(block, TextBlock) and block.text == _TASK
+        for request in summarizer.requests
+        for message in request.context
+        for block in message.blocks
+    )
+
+
+@pytest.mark.parametrize("stop_at_call", range(7, 13))
+async def test_a_stop_after_a_compaction_leaves_every_call_its_result(
+    tmp_path: Path, stop_at_call: int
+) -> None:
+    # A provider refuses a call without a result, so the next message would fail.
+    # The earlier run was compacted too, which leaves an odd number of messages.
+    run = _Run(tmp_path, tool_runs=2, stop_at_call=stop_at_call)
+    history = await run.drive()
+
+    assert run.reasons[-1] == "cancelled"
+    blocks = [block for entry in history for block in entry.blocks]
+    calls = [b.call_id for b in blocks if isinstance(b, ToolCallBlock)]
+    results = [b.call_id for b in blocks if isinstance(b, ToolResultBlock)]
+    assert calls and calls == results
+    assert _TASK in _texts(history)
+
+
+async def test_a_stop_before_any_answer_drops_the_message_after_a_compaction(
+    tmp_path: Path,
+) -> None:
+    run = _Run(tmp_path, old_chars=3_000, stop_at_compaction=True)
+    history = await run.drive()
+
+    assert run.reasons[-1] == "cancelled"
+    assert isinstance(history[0].blocks[0], SummaryMarkerBlock)
+    assert _TASK not in _texts(history)
+    assert history[-1].role == "assistant"
 
 
 # --- config wiring: round-trip, validation, no-secret (Contracts C7, C8) -----

@@ -153,10 +153,26 @@ def test_memory_none() -> None:
     assert "no memory entries" in result.text
 
 
-def test_compact_compacts() -> None:
-    host = _FakeHost(sessions=(_Summary("s1"),), compacted=True)
+def test_compact_says_how_many_messages_became_how_many() -> None:
+    class _Compacting(_FakeHost):
+        def compact_session(self, session_id: str) -> bool:
+            self._history = self._history[-5:]
+            return super().compact_session(session_id)
+
+    host = _Compacting(sessions=(_Summary("s1"),), history=range(23))
+    result = default_registry().dispatch("/compact", _ctx(host))
+    assert result == CommandResult(kind="ok", text="compacted: 23 messages became 5")
+
+
+def test_compact_without_a_readable_history_still_answers() -> None:
+    class _NoSnapshot(_FakeHost):
+        def history_snapshot(self, session_id: str) -> tuple[object, ...]:
+            raise RuntimeError("unreadable")
+
+    host = _NoSnapshot(sessions=(_Summary("s1"),), compacted=True)
     result = default_registry().dispatch("/compact", _ctx(host))
     assert result == CommandResult(kind="ok", text="compacted")
+    assert "compact_session" in host.calls
 
 
 def test_compact_nothing_to_compact() -> None:

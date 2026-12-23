@@ -311,6 +311,60 @@ describe("SidecarTransport (typed Desktop API)", () => {
     expect(submits).toEqual([{ subscriptionId: "sub-1", prompt: "first" }]);
   });
 
+  // #108: an accepted run is what stores a conversation. The first submit is
+  // refused each time, so only what the runtime pushed before that can say so.
+  it.each([
+    {
+      name: "resumes it after a runtime.event",
+      pushed: {
+        method: "runtime.event",
+        params: {
+          event: { type: "assistant-output-increment", payload: { text: "hi" } },
+        },
+      },
+      reopen: { resume: { sessionId: "sess-1", workspaceId: "w1" } },
+    },
+    {
+      name: "resumes it after a runtime.outcome",
+      pushed: { method: "runtime.outcome", params: {} },
+      reopen: { resume: { sessionId: "sess-1", workspaceId: "w1" } },
+    },
+    {
+      name: "opens a new one when nothing was pushed",
+      pushed: null,
+      reopen: { create: { workspaceId: "w1" } },
+    },
+  ])("after a refused first submit, $name", async ({ pushed, reopen }) => {
+    const { api, push } = fakeApi();
+    const submit = api.interaction.submit;
+    api.interaction.submit = async () => {
+      if (pushed) push(pushed);
+      throw new Error("Busy");
+    };
+    const opened: unknown[] = [];
+    api.sessions.createInteractive = async (params) => {
+      opened.push({ create: params });
+      return { session_id: "sess-1", subscription_id: "sub-1" };
+    };
+    api.sessions.resumeInteractive = async (params) => {
+      opened.push({ resume: params });
+      return { session_id: "sess-1", subscription_id: "sub-2" };
+    };
+    const transport = new SidecarTransport(api);
+    await expect(async () => {
+      for await (const _ of transport.run("first")) {
+        /* drain */
+      }
+    }).rejects.toThrow("Busy");
+
+    api.interaction.submit = submit;
+    for await (const _ of transport.run("second", { workspaceId: "w1" })) {
+      /* drain */
+    }
+
+    expect(opened).toEqual([{ create: { workspaceId: undefined } }, reopen]);
+  });
+
   it("reports a failed reopen without keeping the released subscription", async () => {
     const { api, submits } = fakeApi();
     api.sessions.resumeInteractive = async () => {

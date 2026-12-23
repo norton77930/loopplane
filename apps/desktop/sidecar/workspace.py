@@ -265,7 +265,12 @@ class WorkspaceStore:
 # Windows can deny a reader for a moment while ``os.replace`` puts a new file
 # over the one it opens (winerror 5 or 32). The rename itself is atomic, so a
 # retry reads the old or the new whole file. Waits before each retry; their sum
-# (0.31 s) caps the delay this adds.
+# (0.31 s) caps the delay this adds to one read.
+#
+# The wait is a ``time.sleep`` on the event loop: nothing else there runs
+# meanwhile, a run included, for up to 0.62 s over a probe's two reads. It stays
+# on the loop because a probe reads both files before its first await, which is
+# what lets it answer beside a submit without a lease.
 _SHARING_DENIALS = frozenset({5, 32})
 _READ_BACKOFF_SECONDS = (0.01, 0.02, 0.04, 0.08, 0.16)
 
@@ -292,9 +297,16 @@ def _read_object(path: Path) -> dict[str, Any]:
 # folder on an offline network share can take many seconds to answer, and the
 # probe is answered beside a running submit on the sidecar's only event loop.
 #
+# The threads are started by hand, not through ``anyio.to_thread``. A call there
+# can be left at a deadline only by abandoning it, and its worker threads are not
+# daemons, so one stuck on a dead network path would keep the process from
+# exiting. While a call is waited for it also holds one of the places in the
+# limiter that ``to_thread`` calls share by default; an abandoned one gives its
+# place back, so the limiter would not bound the stuck threads either.
+#
 # Deadline: a test that has not returned within 1 s counts as absent. The window
 # must show the result within 2 s of coming to the front (096 FR-019); 1 s
-# leaves room for the two file reads (up to 0.31 s of retries) and the round
+# leaves room for the two file reads (up to 0.62 s of retries) and the round
 # trip through Electron. A local folder answers in well under a millisecond.
 _PRESENCE_DEADLINE_SECONDS = 1.0
 # How often a waiting probe looks at its tests. Polling, rather than having the
@@ -304,7 +316,9 @@ _PRESENCE_POLL_SECONDS = 0.01
 # most one test per path at a time, and once this many are past the deadline and
 # still running, no new test starts: a path with none running is reported absent
 # until one of them returns. So stuck threads number at most this many plus one
-# per path the probes test (in practice, one per bound folder).
+# per path the probes test (in practice, one per bound folder). The count is one
+# store's own. It bounds the process only because one store probes, the one
+# ``WorkspaceMethods`` holds; the store the interaction methods use never does.
 _MAX_OVERDUE_CHECKS = 16
 
 

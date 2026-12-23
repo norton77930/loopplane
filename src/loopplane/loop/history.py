@@ -61,13 +61,13 @@ class SessionHistory:
         """Adopt rebuilt entries on resume without re-recording them."""
         self._entries = list(entries)
 
-    def replace_prefix(self, count: int, entry: HistoryEntry) -> None:
+    def replace_prefix(self, count: int, *entries: HistoryEntry) -> None:
         """Compaction support (FR-008): replace the first `count` in-memory
-        entries with one summary entry. The durable stream is append-only
-        and keeps the originals; the recording hook is deliberately not
-        invoked.
+        entries with a summary entry and what stays beside it. The durable
+        stream is append-only and keeps the originals; the recording hook is
+        deliberately not invoked.
         """
-        self._entries[:count] = [entry]
+        self._entries[:count] = entries
 
     def replace_entry(self, index: int, entry: HistoryEntry) -> None:
         """Compaction-summarizer support (spec 042): swap one in-memory entry

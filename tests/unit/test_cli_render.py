@@ -14,6 +14,8 @@ from loopplane.events import RunEndCause
 from loopplane.events.envelope import (
     AssistantOutputIncrementEvent,
     AssistantOutputIncrementPayload,
+    DiagnosticEvent,
+    DiagnosticPayload,
     RunTerminatedEvent,
     RunTerminatedPayload,
     ToolCallCompletedEvent,
@@ -49,6 +51,22 @@ async def test_renders_assistant_output_and_termination() -> None:
     text = out.getvalue()
     assert "hello" in text
     assert "[run natural-completion, 1 turn(s)]" in text
+
+
+async def test_a_compaction_is_a_line_of_its_own() -> None:
+    out = io.StringIO()
+    message = "compacted earlier messages: 23 messages became 5"
+    await EventRenderer(out)(
+        DiagnosticEvent(
+            session_id="s",
+            sequence=1,
+            occurred_at=_T,
+            payload=DiagnosticPayload(
+                severity="info", category="compaction", message=message
+            ),
+        )
+    )
+    assert out.getvalue() == f"\n[info] {message}\n"
 
 
 async def test_renders_tool_metadata_not_raw_input() -> None:

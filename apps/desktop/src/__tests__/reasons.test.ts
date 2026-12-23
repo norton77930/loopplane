@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { REASON_MATCHERS, translateReason } from "../reasons";
+import { REASON_MATCHERS, reasonId, translateReason } from "../reasons";
 
 interface Sample {
   id: string;
@@ -131,5 +131,11 @@ describe("reason translation (096 T011, research R2)", () => {
       "path resolves outside the working scope",
     );
     expect(translateReason("anything else", "en")).toBe("anything else");
+  });
+
+  it("does not tell the person that a reviewer disconnected when a wait for their answer was cancelled (#33)", () => {
+    expect(translateReason("reviewer disconnected", "en")).toBe("Cancelled while waiting for your answer.");
+    // The runtime's own sentence is what the matcher, and so the "Cancelled" state, goes by.
+    expect(reasonId("reviewer disconnected")).toBe("cancelled-waiting");
   });
 });
