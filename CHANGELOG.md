@@ -44,7 +44,8 @@ Semantic Versioning.
   the last messages of a conversation may be missing (ADR 0027, #134).
 - `SqliteCheckpointStore` has a `close()`, and `LoopPlaneHost.aclose()` calls it. A host
   without a storage authority writes as before. A host that supplies its own storage
-  authority gets the new mode: one process, one thread, and always `aclose()`.
+  authority gets the new mode: one process, one thread, and always `aclose()`. Its
+  child hosts (spawned agents) still open the file for each operation.
 - **Behavior change for scripts:** `loopplane run` now exits 1 when the run did not
   end with `natural-completion`, or ended with a cause (a cut off or declined
   reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.

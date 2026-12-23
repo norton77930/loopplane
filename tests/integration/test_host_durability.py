@@ -407,7 +407,12 @@ async def test_a_child_host_does_not_keep_the_connection_open(tmp_path: Path) ->
     database = tmp_path / "data" / "checkpoints.sqlite3"
     assert journal_mode_bytes(database) == b"\x01\x01"
     assert not log_of(database).exists()
-    assert len(child.list_sessions()) == 2
+
+    # A child that outlives its parent goes on in the ordinary file.
+    await child.run("go", EventCollector())
+    assert len(child.list_sessions()) == 3
+    assert journal_mode_bytes(database) == b"\x01\x01"
+    assert not log_of(database).exists()
 
 
 async def test_closing_the_host_leaves_one_ordinary_database_file(

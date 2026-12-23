@@ -14,10 +14,10 @@ represents most-recent activity (contracts/checkpoint-store.md). Implements the
 ``CheckpointStore`` Protocol (``base.py``).
 
 Every operation opens and closes its own connection. ``keep_open=True`` (ADR 0027,
-for a host with a storage authority) keeps one connection in write-ahead mode
-instead, until ``close``. A commit then waits for the disk only when another file
-depends on it, so a power failure can lose the newest records of a session. This mode
-needs one process, and one thread for all operations.
+for a host with a storage authority, but not its child hosts) keeps one connection in
+write-ahead mode instead, until ``close``. A commit then waits for the disk only when
+another file depends on it, so a power failure can lose the newest records of a
+session. This mode needs one process, and one thread for all operations.
 """
 
 from __future__ import annotations

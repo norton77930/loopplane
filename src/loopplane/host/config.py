@@ -81,7 +81,8 @@ class StorageConfig:
 
     With an ``authority`` the SQLite backend keeps one connection open (ADR 0027):
     use the storage from one process and the host from one thread, and always call
-    ``aclose()``. After a power failure the newest messages can be missing."""
+    ``aclose()``. After a power failure the newest messages can be missing. Child
+    hosts (spawned agents) open the file for each operation."""
 
     root: Path
     artifact_threshold_bytes: int | None = None
