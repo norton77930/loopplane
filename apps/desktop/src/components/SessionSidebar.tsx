@@ -43,6 +43,11 @@ export type SessionSidebarProps = {
   activeSessionId?: string | null;
   /** The open conversation's state while it runs; the others show the state last noted. */
   activeRunState?: RunState;
+  /**
+   * The state of a conversation whose first message is on its way and that the runtime has not
+   * named yet (#109). It is drawn as a row with nothing to press: there is no id to act on.
+   */
+  startingRunState?: RunState;
   selectedWorkspaceId?: string | null;
   busy?: boolean;
   onSelectSession: (sessionId: string) => void;
@@ -71,6 +76,7 @@ export function SessionSidebar({
   notes = {},
   activeSessionId,
   activeRunState,
+  startingRunState,
   selectedWorkspaceId,
   busy = false,
   onSelectSession,
@@ -94,20 +100,37 @@ export function SessionSidebar({
   const sessionTitle = (session: SessionSummaryView): string =>
     sessionDisplayTitle(session.title, t);
 
+  const starting = startingRunState !== undefined;
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const matching = needle
       ? sessions.filter((session) => sessionTitle(session).toLowerCase().includes(needle))
       : sessions;
-    return groupConversations(
-      matching.map((session) => {
-        const at = notes[session.session_id]?.at;
-        return { session, at: at === undefined ? null : new Date(at) };
-      }),
-    );
+    const listed: Array<{ session: SessionSummaryView | null; at: Date | null }> = matching.map((session) => {
+      const at = notes[session.session_id]?.at;
+      return { session, at: at === undefined ? null : new Date(at) };
+    });
+    if (starting && sessionDisplayTitle(null, t).toLowerCase().includes(needle)) {
+      listed.unshift({ session: null, at: new Date() });
+    }
+    return groupConversations(listed);
     // The titles depend on the language too.
-  }, [sessions, notes, query, locale]);
+  }, [sessions, notes, starting, query, locale]);
   const none = groups.length === 0;
+
+  function renderStarting(state: RunState) {
+    return (
+      <li key="starting" className="conversation-row session-row">
+        <div className="conversation-open" aria-current="true">
+          <StateMark state={state} size="sm" />
+          <span className="conversation-title">{sessionDisplayTitle(null, t)}</span>
+          <span className="conversation-meta">
+            <span className="conversation-state">{t(runStateKey(state))}</span>
+          </span>
+        </div>
+      </li>
+    );
+  }
 
   function renderSession(session: SessionSummaryView, at: Date | null) {
     const title = sessionTitle(session);
@@ -129,8 +152,11 @@ export function SessionSidebar({
           type="button"
           className="conversation-open"
           aria-current={active ? "true" : undefined}
-          disabled={busy}
-          onClick={() => onSelectSession(session.session_id)}
+          // Not `disabled`: the row just clicked is busy at once, and would lose the focus (#108).
+          aria-disabled={busy ? "true" : undefined}
+          onClick={() => {
+            if (!busy) onSelectSession(session.session_id);
+          }}
         >
           {state ? (
             <StateMark state={state} size="sm" />
@@ -214,7 +240,11 @@ export function SessionSidebar({
           <li key={`${group.key}-title`} className="conversation-group-title" role="presentation">
             {t(CONVERSATION_GROUP_KEY[group.key])}
           </li>,
-          ...group.items.map((item) => renderSession(item.session, item.at)),
+          ...group.items.map((item) =>
+            item.session
+              ? renderSession(item.session, item.at)
+              : startingRunState && renderStarting(startingRunState),
+          ),
         ])}
         {none && (
           <li className="conversation-empty">

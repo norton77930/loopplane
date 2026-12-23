@@ -220,9 +220,20 @@ describe("a reopened conversation shows its transcript (#20)", () => {
     renderApp(runtime.transport);
 
     await select(/Errands/);
-    expect(screen.getByRole("button", { name: /Other talk/ })).toBeDisabled();
+    // Not `disabled`: that would drop the keyboard focus from the row just clicked (#108).
+    const errands = screen.getByRole("button", { name: /Errands/ });
+    const other = screen.getByRole("button", { name: /Other talk/ });
+    for (const row of [errands, other]) {
+      expect(row).toHaveAttribute("aria-disabled", "true");
+      expect(row).toBeEnabled();
+    }
+    errands.focus();
+    fireEvent.click(other);
     await act(async () => letGo());
     await screen.findByText("The notes list three errands.");
+    expect(runtime.opened.map((open) => open.sessionId)).toEqual(["s-old"]);
+    expect(errands).toHaveFocus();
+    expect(errands).not.toHaveAttribute("aria-disabled");
 
     await select(/Other talk/);
     expect(await screen.findByText("Another answer")).toBeInTheDocument();
@@ -230,6 +241,71 @@ describe("a reopened conversation shows its transcript (#20)", () => {
     submit("next");
     await waitFor(() => expect(runtime.submitted).toHaveLength(1));
     expect(runtime.sessionOf(runtime.submitted[0]!.subscriptionId)).toBe("s-other");
+  });
+
+  it("opens two conversations clicked in one tick one after the other, and shows the last (#108)", async () => {
+    const { held, letGo } = heldOpen();
+    const runtime = fakeRuntime({
+      holdResume: (sessionId) => (sessionId === "s-old" ? held : Promise.resolve()),
+    });
+    renderApp(runtime.transport);
+    const errands = await screen.findByRole("button", { name: /Errands/ });
+    const other = screen.getByRole("button", { name: /Other talk/ });
+
+    // One act, so the rows are not drawn as busy between the two clicks.
+    await act(async () => {
+      errands.click();
+      other.click();
+    });
+    expect(runtime.opened.map((open) => open.sessionId)).toEqual(["s-old"]);
+
+    await act(async () => letGo());
+    expect(await screen.findByText("Another answer")).toBeInTheDocument();
+    expect(runtime.opened.map((open) => open.sessionId)).toEqual(["s-old", "s-other"]);
+    expect(runtime.released).toEqual(["sub-1", "sub-2"]);
+    expect(screen.queryByText("The notes list three errands.")).toBeNull();
+    expect(other).toHaveAttribute("aria-current", "true");
+  });
+
+  it("keeps the text when a conversation starts to open in the tick it is sent in (#108)", async () => {
+    const runtime = fakeRuntime();
+    renderApp(runtime.transport);
+    const errands = await screen.findByRole("button", { name: /Errands/ });
+    const prompt = screen.getByLabelText("LoopPlane smoke prompt");
+    fireEvent.change(prompt, { target: { value: "keep me" } });
+
+    await act(async () => {
+      errands.click();
+      screen.getByRole("button", { name: "LoopPlane smoke submit" }).click();
+    });
+    await screen.findByText("The notes list three errands.");
+
+    expect(runtime.submitted).toEqual([]);
+    expect(prompt).toHaveValue("keep me");
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+    expect(prompt).toHaveValue("");
+    await screen.findByText("Sure.");
+    expect(runtime.submitted.map((sent) => sent.prompt)).toEqual(["keep me"]);
+  });
+
+  it("keeps the text when another run starts in the tick it is sent in (#108)", async () => {
+    const runtime = fakeRuntime();
+    renderApp(runtime.transport);
+    await screen.findByRole("button", { name: /Errands/ });
+    submit("first");
+    await screen.findByText("Sure.");
+    const regenerate = await screen.findByRole("button", { name: "Regenerate" });
+    const prompt = screen.getByLabelText("LoopPlane smoke prompt");
+    fireEvent.change(prompt, { target: { value: "keep me" } });
+
+    await act(async () => {
+      regenerate.click();
+      screen.getByRole("button", { name: "LoopPlane smoke submit" }).click();
+    });
+    await waitFor(() => expect(runtime.submitted).toHaveLength(2));
+
+    expect(runtime.submitted.map((sent) => sent.prompt)).toEqual(["first", "first"]);
+    expect(prompt).toHaveValue("keep me");
   });
 
   it("lets go of a past conversation once it is shown, so the profile is not busy (#20)", async () => {

@@ -1148,7 +1148,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
     }
   });
 
-  it("shows the reasons as the runtime wrote them in English", async () => {
+  it("shows the reasons in English as the runtime wrote them, but words the one that names a reviewer (#33)", async () => {
     const [, outside, missing, write, stopped] = await runFiveOutcomes();
 
     const reasons = [outside!, missing!, write!, stopped!].map((card) => {
@@ -1159,7 +1159,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       "path resolves outside the working scope",
       "cannot read missing.txt: no such file or directory",
       DENIED_WRITE,
-      "reviewer disconnected",
+      "Cancelled while waiting for your answer.",
     ]);
   });
 

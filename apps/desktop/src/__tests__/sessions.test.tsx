@@ -146,6 +146,47 @@ describe("SessionSidebar conversation list (T038/T045, redesign #73)", () => {
     });
   });
 
+  describe("a conversation sent but not opened yet (#109)", () => {
+    const row = () => screen.getByText("New conversation", { selector: ".conversation-title" }).closest("li")!;
+
+    it("leads the newest group with its state, marked current, with nothing to press", () => {
+      sidebar({ notes: { s2: { at: Date.now(), state: "completed" } }, startingRunState: "streaming" });
+
+      const list = screen.getByTestId("session-list");
+      const [heading, first, second] = [...list.children];
+      expect(heading).toHaveTextContent("Today");
+      expect(first).toBe(row());
+      expect(second).toHaveTextContent("Explain the gateway");
+      expect(within(row()).getByText("Replying…")).toBeInTheDocument();
+      expect(row().querySelector('[aria-current="true"]')).not.toBeNull();
+      expect(within(row()).queryAllByRole("button")).toEqual([]);
+    });
+
+    it("is found by a search as any other row is", () => {
+      sidebar({ startingRunState: "streaming" });
+      const search = screen.getByLabelText("Search conversations");
+
+      fireEvent.change(search, { target: { value: "new conv" } });
+      expect(row()).toBeInTheDocument();
+      fireEvent.change(search, { target: { value: "audit" } });
+      expect(screen.queryByText("New conversation", { selector: ".conversation-title" })).toBeNull();
+    });
+  });
+
+  it("keeps a busy row focusable and does nothing when it is clicked (#108)", () => {
+    const onSelectSession = vi.fn();
+    sidebar({ busy: true, onSelectSession });
+
+    const row = screen.getByRole("button", { name: /Explain the gateway/ });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    row.focus();
+    expect(row).toHaveFocus();
+    fireEvent.click(row);
+    expect(onSelectSession).not.toHaveBeenCalled();
+    // What acts on a row is still off.
+    expect(screen.getAllByLabelText("Fork conversation")[0]).toBeDisabled();
+  });
+
   it("puts a conversation this device has not seen under Earlier, without a time", () => {
     sidebar();
 

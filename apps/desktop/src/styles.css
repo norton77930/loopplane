@@ -276,18 +276,6 @@
   box-shadow: var(--focus-ring);
 }
 
-/* Stop run inside the approval and question dialogs (095 US5): at the far end
-   of the button row and quiet, so it is not mistaken for an answer. */
-.cowork-dialog-actions > .cowork-dialog-stop-run {
-  margin-inline-start: auto;
-  background: transparent;
-  color: var(--text-muted);
-}
-
-.cowork-dialog-actions > .cowork-dialog-stop-run:hover {
-  color: var(--text);
-}
-
 /* ---- Conversation panel -------------------------------------------------- */
 
 /* The panel, its rows and its folder block are the shared stylesheet's. What is left here is

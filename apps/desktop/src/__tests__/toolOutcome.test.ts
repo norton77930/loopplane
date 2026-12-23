@@ -126,10 +126,18 @@ describe("the tool row description (096 FR-005, FR-006)", () => {
   it.each([
     ["refused by you", { outcome: "failure", result: QUOTED_DENIED }, "tool.outcome.refusedByYou"],
     ["refused outside the folder", { outcome: "failure", result: OUTSIDE, outOfScope: true }, "tool.outcome.refusedOutside"],
-    ["cancelled", { outcome: "failure", result: DISCONNECTED }, "tool.outcome.cancelled"],
+    ["cancelled", { outcome: "failure", result: STOPPED }, "tool.outcome.cancelled"],
     ["failed", { outcome: "failure", result: "cannot read a.txt: no such file or directory" }, "tool.outcome.failed"],
   ] as const)("shows the reason of a step that is %s once, as written, and hides its result in English", (_name, entry, label) => {
     expect(describe_("en", { ...entry })).toEqual({ label, reason: entry.result, result: null });
+  });
+
+  it("words a step cancelled while it waited for the person in English too (#33)", () => {
+    expect(describe_("en", { outcome: "failure", result: DISCONNECTED })).toEqual({
+      label: "tool.outcome.cancelled",
+      reason: "Cancelled while waiting for your answer.",
+      result: null,
+    });
   });
 
   it("shows a failure reason no matcher knows as written, once, in both languages", () => {
