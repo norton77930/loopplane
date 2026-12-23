@@ -12,9 +12,10 @@ import pytest
 pytest.importorskip("fastapi")
 
 from loopplane.context import RunContext  # noqa: E402
-from loopplane.host import ToolSpec  # noqa: E402
+from loopplane.host import LoopPlaneHost, ToolSpec  # noqa: E402
 from loopplane.model import OutputBlock, TextBlock  # noqa: E402
 from loopplane.webapi import create_app, token_authenticator  # noqa: E402
+from loopplane.webapi.pool import TenantHostPool  # noqa: E402
 from loopplane.webapi.replay import (  # noqa: E402
     EventReplayRecord,
     FileEventReplayStore,
@@ -29,9 +30,10 @@ from tests.webapi_helpers import (  # noqa: E402
 ALICE = bearer("tok-alice")
 
 
+@pytest.mark.parametrize("pooled", [False, True])
 @pytest.mark.parametrize("way", ["single", "bulk", "stop-then-single"])
 def test_the_running_message_ends_normally_and_nothing_is_kept(
-    tmp_path: Path, way: str
+    tmp_path: Path, way: str, pooled: bool
 ) -> None:
     started = threading.Event()
 
@@ -42,14 +44,18 @@ def test_the_running_message_ends_normally_and_nothing_is_kept(
         await anyio.sleep(30)
         return [TextBlock(text="too late")]
 
-    host = build_test_host(
-        tmp_path,
-        tools=(ToolSpec(descriptor=ECHO_DESCRIPTOR, handler=slow),),
-        storage=True,
-    )
+    def build() -> LoopPlaneHost:
+        return build_test_host(
+            tmp_path,
+            tools=(ToolSpec(descriptor=ECHO_DESCRIPTOR, handler=slow),),
+            storage=True,
+        )
+
     replay = tmp_path / "replay"
     app = create_app(
-        host,
+        build(),
+        # With a pool the run is on another host than the one that lists it.
+        host_pool=TenantHostPool(build) if pooled else None,
         authenticator=token_authenticator({"tok-alice": "alice"}),
         event_replay_store=FileEventReplayStore(replay, max_events_per_session=100),
     )

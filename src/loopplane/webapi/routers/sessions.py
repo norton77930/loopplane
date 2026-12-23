@@ -56,6 +56,7 @@ def build_router(state: RouterState) -> APIRouter:
     sessions = state.sessions
     session_hosts = state.session_hosts
     event_replay_store = state.event_replay_store
+    host_pool = state.host_pool
     _owned_or_404 = state.owned_or_404
     # The host that holds the session (live entry, then routed run, else the
     # host whose durable store lists it). Metadata writes go through it so they
@@ -107,6 +108,21 @@ def build_router(state: RouterState) -> APIRouter:
             with suppress(KeyError):
                 entry.session.cancel()
             entry.close.set()
+
+    def _delete_on_pool(session_id: str, principal: Principal) -> None:
+        # With a host pool the session runs on one of the caller's own hosts, not
+        # on the one that lists it. Only that host can keep a run that is still
+        # ending from writing the deleted session again.
+        if host_pool is None:
+            return
+        for pooled in host_pool.hosts_of(principal.id):
+            try:
+                pooled.delete_session(session_id)
+            except Exception as exc:
+                _log.warning(
+                    "a pooled host could not delete a session (%s)",
+                    type(exc).__name__,
+                )
 
     # --- US4: inspection (read-only, metadata-only) -------------------------
 
@@ -165,6 +181,7 @@ def build_router(state: RouterState) -> APIRouter:
                         )
             deleted = [sid for sid in dict.fromkeys(body.session_ids) if sid in removed]
         for session_id in deleted:
+            _delete_on_pool(session_id, principal)
             if len(store_hosts) > 1:
                 _forget_route(session_id, principal)
             if event_replay_store is not None:
@@ -248,6 +265,7 @@ def build_router(state: RouterState) -> APIRouter:
         owning_host = _session_host_or_404(session_id, principal)
         _stop_live(session_id, principal)
         owning_host.delete_session(session_id)
+        _delete_on_pool(session_id, principal)
         if len(store_hosts) > 1:
             _forget_route(session_id, principal)
         if event_replay_store is not None:
