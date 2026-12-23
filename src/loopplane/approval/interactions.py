@@ -108,15 +108,17 @@ class InteractionBroker:
         request_id = uuid.uuid4().hex
         pending = _PendingApproval()
         self._approvals[request_id] = pending
-        await self._emitter.approval_requested(
-            request_id=request_id,
-            call_id=call_id,
-            tool_name=tool_name,
-            input_summary=input_summary,
-            effective_input=effective_input,
-        )
-        await pending.event.wait()
-        del self._approvals[request_id]
+        try:
+            await self._emitter.approval_requested(
+                request_id=request_id,
+                call_id=call_id,
+                tool_name=tool_name,
+                input_summary=input_summary,
+                effective_input=effective_input,
+            )
+            await pending.event.wait()
+        finally:
+            del self._approvals[request_id]
         resolution = pending.resolution
         assert resolution is not None
         await self._emitter.approval_resolved(
@@ -156,9 +158,11 @@ class InteractionBroker:
         request_id = uuid.uuid4().hex
         pending = _PendingQuestion()
         self._questions[request_id] = pending
-        await self._emitter.question_asked(request_id, questions)
-        await pending.event.wait()
-        del self._questions[request_id]
+        try:
+            await self._emitter.question_asked(request_id, questions)
+            await pending.event.wait()
+        finally:
+            del self._questions[request_id]
         if pending.answers is not None:
             await self._emitter.question_answered(request_id, pending.answers)
         return pending.answers

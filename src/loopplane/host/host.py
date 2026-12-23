@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal
 
 import anyio
 
+from loopplane.approval.escalation import APPROVAL_RAISED_REASON
 from loopplane.checkpoint.base import SessionSummary
 from loopplane.context import SubagentFanout
 from loopplane.controller.controller import RuntimeController
@@ -1030,17 +1031,13 @@ class LoopPlaneHost:
         async def relay(payload: ApprovalRequestedPayload) -> None:
             # A failing approval handler must neither crash nor hang the run:
             # deny the call and let the run continue (FR-014 / FR-007 posture).
+            # A handler that returns nothing counts as failing too: the call would
+            # wait for good.
             try:
-                decision = await on_approval(payload)
+                answer = await on_approval(payload)
+                decision = _as_answer(answer.allow, answer.scope, answer.reason)
             except Exception:
-                controller.resolve_approval(
-                    session_id,
-                    payload.request_id,
-                    decision="deny",
-                    scope="once",
-                    reason="approval handler raised",
-                )
-                return
+                decision = _REFUSED
             controller.resolve_approval(
                 session_id,
                 payload.request_id,
@@ -1050,6 +1047,23 @@ class LoopPlaneHost:
             )
 
         return sink.bind(session_id, on_event, approval_relay=relay)
+
+
+_REFUSED = ApprovalDecision(allow=False, reason=APPROVAL_RAISED_REASON)
+
+
+def _as_answer(allow: object, scope: object, reason: object) -> ApprovalDecision:
+    """What a host answered, or a refusal when a value is of another type. Nothing
+    holds a host to the declared types, and any text in ``allow`` ("no" as well)
+    would count as a yes. Refused rather than raised: an error raised to an event
+    sink is isolated there, and the request would wait for good."""
+    if not isinstance(allow, bool) or not isinstance(reason, str | None):
+        return _REFUSED
+    if scope == "once":
+        return ApprovalDecision(allow, "once", reason)
+    if scope == "session":
+        return ApprovalDecision(allow, "session", reason)
+    return _REFUSED
 
 
 def _require_bound_scope(workspace_bound: bool, working_scope: Path | None) -> None:
@@ -1129,12 +1143,15 @@ class Session:
         scope: Literal["once", "session"] = "once",
         reason: str | None = None,
     ) -> bool:
+        """Answer a pending request; ``False`` when the id is unknown or already
+        answered. A value of another type than declared refuses the call."""
+        answer = _as_answer(allow, scope, reason)
         return self._controller.resolve_approval(
             self._session_id,
             request_id,
-            decision="allow" if allow else "deny",
-            scope=scope,
-            reason=reason,
+            decision="allow" if answer.allow else "deny",
+            scope=answer.scope,
+            reason=answer.reason,
         )
 
     def answer_question(self, request_id: str, answers: Sequence[str]) -> bool:

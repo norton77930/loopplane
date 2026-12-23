@@ -35,6 +35,11 @@ Semantic Versioning.
   reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.
 - **Behavior change for scripts:** `loopplane run` stopped by `Ctrl-C` exits 130 and
   prints `[interrupted]`; it exited 0 before (#88).
+- **Behavior change for embedding hosts:** an approval answer with a value of another
+  type than declared refuses the call, from an `on_approval` handler and from
+  `Session.answer_approval` alike. `allow` must be `True` or `False`: any value Python
+  counts as true ran the tool before, the text `"no"` and a coroutine that was not
+  awaited included (issue #117).
 
 ### Fixed
 
@@ -73,6 +78,18 @@ Semantic Versioning.
   validation error before any hook, approval or execution, so the model can send
   it again. The Anthropic adapter now yields a turn's tool calls together, just
   before the turn ends.
+- What a person approves is what runs, nested values included: host code that edits an
+  approval request or a `tool-call-started` event in place no longer changes the input
+  of the waiting call. Both events carry their own copy (issue #117).
+- An error while asking for an approval (an event sink that raises, a replacement
+  broker with an older signature) refuses that one call with "approval handler
+  raised" instead of ending the run, and a warning diagnostic names the tool. The
+  other calls of the same batch go on. A yes given before the error does not count
+  (issue #117).
+- An `on_approval` handler that returns nothing refuses the call; the run used to wait
+  forever. A `reason` that is not text no longer ends the run (issue #117).
+- An approval request or a question that fails or is cancelled no longer stays pending
+  (issue #117).
 
 ## [0.6.0] - 2026-12-22
 

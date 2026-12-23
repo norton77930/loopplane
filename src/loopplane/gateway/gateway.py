@@ -13,7 +13,7 @@ the run.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from typing import Any
 
@@ -26,7 +26,7 @@ from loopplane.approval.decisions import (
     PolicyDeny,
     PolicyVerdict,
 )
-from loopplane.approval.escalation import resolve_ask
+from loopplane.approval.escalation import APPROVAL_RAISED_REASON, resolve_ask
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events.emitter import EventEmitter
@@ -83,8 +83,9 @@ _CANCELLED = NormalizedError(
 def _copy_input(value: Any) -> Any:
     """A copy of a tool input that shares no dict or list with the original.
 
-    The input crosses to host code (hooks) and then waits for a person, so what
-    was shown must not change under the call that runs (ADR 0024 D1, D7).
+    The input crosses to host code (hooks, event sinks, approval handlers) and
+    then waits for a person, so what was shown must not change under the call that
+    runs (ADR 0024 D1, D7).
     """
     if isinstance(value, dict):
         return {key: _copy_input(item) for key, item in value.items()}
@@ -422,7 +423,7 @@ class ToolGateway:
     ) -> list[ToolResultBlock]:
         results: list[ToolResultBlock] = []
         for call in calls:
-            await emitter.tool_call_started(call.call_id, call.tool_name, call.input)
+            await self._emit_started(emitter, call)
             result, duration = await self._run_one(call, context, emitter)
             await self._emit_completed(emitter, result, duration)
             results.append(result)
@@ -435,7 +436,7 @@ class ToolGateway:
         emitter: EventEmitter,
     ) -> list[ToolResultBlock]:
         for call in calls:
-            await emitter.tool_call_started(call.call_id, call.tool_name, call.input)
+            await self._emit_started(emitter, call)
 
         outcomes: dict[str, tuple[ToolResultBlock, float]] = {}
 
@@ -553,12 +554,8 @@ class ToolGateway:
         # request follow here, in that order (ADR 0024 D1, D2).
         verdict = await self._decide(call, tool.descriptor, context, emitter)
         if isinstance(verdict, PolicyAsk):
-            answer = await resolve_ask(
-                verdict,
-                call,
-                context,
-                before_request=partial(self._precheck, tool, call, context, emitter),
-                input_changed=input_changed,
+            answer = await self._ask(
+                verdict, tool, call, context, emitter, input_changed=input_changed
             )
             if isinstance(answer, NormalizedError):
                 return await self._tool_failure(call, context, answer), elapsed()
@@ -633,6 +630,37 @@ class ToolGateway:
                         ),
                     )
         return result, elapsed()
+
+    async def _ask(
+        self,
+        ask: PolicyAsk,
+        tool: _RegisteredTool,
+        call: ToolCallRequest,
+        context: RunContext,
+        emitter: EventEmitter,
+        *,
+        input_changed: bool,
+    ) -> PolicyAllow | PolicyDeny | NormalizedError:
+        """The approval round-trip for ``call``. It crosses host code (the broker,
+        the event sink), so it gets a copy of the input, and an exception in it
+        refuses this one call (#117)."""
+        try:
+            return await resolve_ask(
+                ask,
+                call.model_copy(update={"input": _copy_input(call.input)}),
+                context,
+                before_request=partial(self._precheck, tool, call, context, emitter),
+                input_changed=input_changed,
+            )
+        except Exception:
+            # The event sink may be what raised, so telling must not raise again.
+            with suppress(Exception):
+                await emitter.diagnostic(
+                    "warning",
+                    "gateway",
+                    f"the approval request for {call.tool_name} raised an error",
+                )
+            return PolicyDeny(reason=APPROVAL_RAISED_REASON)
 
     async def _precheck(
         self,
@@ -733,6 +761,12 @@ class ToolGateway:
     ) -> ToolResultBlock:
         return ToolResultBlock(
             call_id=call.call_id, outcome="failure", outputs=list(outputs), error=error
+        )
+
+    @staticmethod
+    async def _emit_started(emitter: EventEmitter, call: ToolCallRequest) -> None:
+        await emitter.tool_call_started(
+            call.call_id, call.tool_name, _copy_input(call.input)
         )
 
     @staticmethod

@@ -14,6 +14,10 @@ from loopplane.approval.decisions import PolicyAllow, PolicyAsk, PolicyDeny
 from loopplane.context import RunContext
 from loopplane.model.boundary import ToolCallRequest
 
+# The refusal of a call whose approval round-trip raised. The desktop translates
+# it by its exact text.
+APPROVAL_RAISED_REASON = "approval handler raised"
+
 _SUMMARY_LIMIT = 200
 
 
@@ -32,7 +36,8 @@ async def resolve_ask[Refusal](
 ) -> PolicyAllow | PolicyDeny | Refusal:
     """Put ``call`` to the reviewer and map the answer to allow or deny.
 
-    ``call`` carries the input that will run. With no reviewer attached the call
+    ``call`` carries a copy of the input that will run, because its nested values
+    reach host code in the request (#117). With no reviewer attached the call
     is denied with the verdict's reason and ``before_request`` does not run.
     Otherwise ``before_request`` runs first; what it returns, when not ``None``,
     is returned unchanged and nobody is asked. ``input_changed`` marks an input

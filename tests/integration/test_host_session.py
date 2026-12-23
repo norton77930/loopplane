@@ -5,6 +5,8 @@ approval round-trip, and consumer-failure isolation (spec US3; FR-004/007/014).
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import anyio
 import pytest
@@ -153,7 +155,40 @@ async def test_consumer_failure_is_isolated(tmp_path: Path) -> None:
     assert outcome.consumer_failures  # isolated and recorded, run not corrupted
 
 
-async def test_failing_approval_handler_denies_without_crashing(tmp_path: Path) -> None:
+async def _raises(payload: ApprovalRequestedPayload) -> ApprovalDecision:
+    raise RuntimeError("handler bug")
+
+
+def _answers(answer: Any) -> Any:
+    async def handler(payload: ApprovalRequestedPayload) -> Any:
+        return answer
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        pytest.param(_raises, id="raises"),
+        pytest.param(_answers(None), id="returns nothing"),
+        # Python does not hold a host to the declared types: any text is true.
+        pytest.param(
+            _answers(ApprovalDecision(allow="no")),  # type: ignore[arg-type]
+            id="allow is text",
+        ),
+        pytest.param(
+            _answers(ApprovalDecision(allow=False, reason=404)),  # type: ignore[arg-type]
+            id="reason is a number",
+        ),
+        pytest.param(
+            _answers(ApprovalDecision(allow=True, scope="always")),  # type: ignore[arg-type]
+            id="unknown scope",
+        ),
+    ],
+)
+async def test_failing_approval_handler_denies_without_crashing(
+    tmp_path: Path, handler: Any
+) -> None:
     host = LoopPlaneHost(
         RuntimeConfig(
             model=tool_then_text_model(),
@@ -163,15 +198,76 @@ async def test_failing_approval_handler_denies_without_crashing(tmp_path: Path) 
         working_scope=tmp_path,
     )
 
-    async def boom(payload: ApprovalRequestedPayload) -> ApprovalDecision:
-        raise RuntimeError("handler bug")
-
     sink = EventCollector()
-    outcome = await host.run("echo please", sink, on_approval=boom)
+    with anyio.fail_after(10):  # a request nobody settles would wait for good
+        outcome = await host.run("echo please", sink, on_approval=handler)
 
     completed = next(e for e in sink.events if e.type == "tool-call-completed")
     assert completed.payload.outcome == "failure"  # denied, not executed
+    assert completed.payload.error.reason == "approval handler raised"
+    assert "approval-resolved" in sink.types  # nothing is left open on a screen
     assert outcome.termination_reason == "natural-completion"  # run survived
+
+
+async def test_an_answer_of_the_hosts_own_type_still_counts(tmp_path: Path) -> None:
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=tool_then_text_model(),
+            tools=(ECHO_TOOL,),
+            approval=ApprovalPolicy(ask=frozenset({"echo"})),
+        ),
+        working_scope=tmp_path,
+    )
+    sink = EventCollector()
+    answer = SimpleNamespace(allow=True, scope="once", reason=None)
+
+    await host.run("echo please", sink, on_approval=_answers(answer))
+
+    completed = next(e for e in sink.events if e.type == "tool-call-completed")
+    assert completed.payload.outcome == "success"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"allow": "no"},
+        {"allow": True, "scope": "always"},
+        {"allow": False, "reason": 404},
+    ],
+    ids=["allow is text", "unknown scope", "reason is a number"],
+)
+async def test_answer_approval_refuses_what_is_not_an_answer(
+    tmp_path: Path, answer: dict[str, Any]
+) -> None:
+    """Refused, not raised: an error raised to an event sink is isolated, and the
+    request would wait for good."""
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=tool_then_text_model(),
+            tools=(ECHO_TOOL,),
+            approval=ApprovalPolicy(ask=frozenset({"echo"})),
+        ),
+        working_scope=tmp_path,
+    )
+    seen = EventCollector()
+    accepted: list[bool] = []
+
+    async def sink(event: Any) -> None:
+        await seen(event)
+        if event.type == "approval-requested":
+            accepted.append(session.answer_approval(event.payload.request_id, **answer))
+
+    async with host.session(sink) as session:
+        with anyio.fail_after(5):
+            await session.submit("echo please")
+        outcome = session.outcome()
+
+    assert accepted == [True]
+    completed = next(e for e in seen.events if e.type == "tool-call-completed")
+    assert completed.payload.outcome == "failure"
+    assert completed.payload.error.reason == "approval handler raised"
+    assert "approval-resolved" in seen.types  # nothing is left open on a screen
+    assert outcome.termination_reason == "natural-completion"
 
 
 async def test_concurrent_runs_on_one_host_are_rejected(tmp_path: Path) -> None:
