@@ -10,6 +10,7 @@ no infinite SSE stream is read.
 from __future__ import annotations
 
 import asyncio
+import time
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,7 +30,11 @@ from loopplane.model import (  # noqa: E402
 from loopplane.pricing import PricingRate, PricingTable  # noqa: E402
 from loopplane.webapi import create_app, token_authenticator  # noqa: E402
 from loopplane.webapi.app import ModelHost  # noqa: E402
-from tests.webapi_helpers import make_client, multi_text_model  # noqa: E402
+from tests.webapi_helpers import (  # noqa: E402
+    build_test_host,
+    make_client,
+    multi_text_model,
+)
 
 ALICE = {"Authorization": "Bearer tok-alice"}
 BOB = {"Authorization": "Bearer tok-bob"}
@@ -436,3 +441,109 @@ def test_search_never_returns_another_principals_sessions(tmp_path: Path) -> Non
         assert (
             _ids(client.get("/v1/sessions/search", params={"q": ""}, headers=BOB)) == []
         )
+
+
+def _bulk_delete(client, ids: list[str], headers: dict[str, str]) -> list[str]:  # type: ignore[no-untyped-def]
+    response = client.post(
+        "/v1/sessions/bulk-delete",
+        json={"session_ids": ids, "confirm": True},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    return list(response.json()["deleted"])
+
+
+def _wait_for_free_host(client, model: str | None = None) -> str:  # type: ignore[no-untyped-def]
+    # The live session closes in a background task, so the host is free a moment
+    # after the answer. A host that stays occupied answers 409 until the deadline.
+    params = {"model": model} if model else {}
+    deadline = time.monotonic() + 10
+    while True:
+        opened = client.post("/v1/sessions", params=params, headers=ALICE)
+        if opened.status_code == 200:
+            return str(opened.json()["session_id"])
+        assert opened.status_code == 409
+        assert time.monotonic() < deadline, f"{model or 'the host'} stayed occupied"
+        time.sleep(0.02)
+
+
+def test_bulk_delete_stops_live_sessions_and_frees_their_hosts(
+    tmp_path: Path,
+) -> None:
+    # Issue #136: the live entry was stopped after the delete, so the stop raised
+    # and neither host could open another session.
+    with make_client(_app(tmp_path)) as client:
+        live = [_open(client, ALICE), _open(client, ALICE, "beta")]
+
+        assert _bulk_delete(client, live, ALICE) == live
+
+        listed = client.get("/v1/sessions", headers=ALICE).json()
+        assert not {item["session_id"] for item in listed} & set(live)
+        for model in ("alpha", "beta"):
+            _wait_for_free_host(client, model)
+
+
+@pytest.mark.parametrize("storage", [False, True])
+def test_bulk_delete_frees_a_single_host(tmp_path: Path, storage: bool) -> None:
+    host = build_test_host(
+        tmp_path, model=multi_text_model("a"), tools=(), storage=storage
+    )
+    with make_client(create_app(host, authenticator=_tokens())) as client:
+        live = _open(client, ALICE)
+
+        assert _bulk_delete(client, [live], ALICE) == [live]
+
+        assert client.get("/v1/sessions", headers=ALICE).json() == []
+        _wait_for_free_host(client)
+
+
+def test_bulk_delete_leaves_another_owners_live_session_running(
+    tmp_path: Path,
+) -> None:
+    with make_client(_app(tmp_path)) as client:
+        live = _open(client, ALICE)
+
+        assert _bulk_delete(client, [live], BOB) == []
+
+        again = client.post(
+            f"/v1/sessions/{live}/submit", json={"prompt": "go"}, headers=ALICE
+        )
+        assert again.status_code == 200
+        assert again.json()["session_id"] == live
+        assert again.json()["termination_reason"] == "natural-completion"
+
+
+def test_bulk_delete_leaves_a_live_session_it_does_not_delete(
+    tmp_path: Path,
+) -> None:
+    # With durable storage a session has no record before its first message, so
+    # the bulk delete does not cover it and must not stop it either.
+    host = build_test_host(
+        tmp_path, model=multi_text_model("a"), tools=(), storage=True
+    )
+    with make_client(create_app(host, authenticator=_tokens())) as client:
+        opened = client.post("/v1/sessions", headers=ALICE)
+        live = opened.json()["session_id"]
+
+        assert _bulk_delete(client, [live], ALICE) == []
+
+        turn = client.post(
+            f"/v1/sessions/{live}/submit", json={"prompt": "go"}, headers=ALICE
+        )
+        assert turn.status_code == 200
+
+
+def test_deleting_a_session_its_host_already_dropped_still_frees_the_host(
+    tmp_path: Path,
+) -> None:
+    # A second delete can arrive while the first one's live entry is closing.
+    host = _plain_host(tmp_path)
+    with make_client(create_app(host, authenticator=_tokens())) as client:
+        live = _open(client, ALICE)
+        host.delete_session(live)
+
+        assert _bulk_delete(client, [live], ALICE) == []
+        again = client.delete(f"/v1/sessions/{live}", headers=ALICE)
+        assert again.status_code == 200
+
+        _wait_for_free_host(client)
