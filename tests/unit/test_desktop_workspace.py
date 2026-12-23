@@ -734,7 +734,14 @@ def test_no_new_check_starts_while_too_many_are_past_their_deadline(
     third.mkdir()
     for folder in (*folders, third):
         store.bind(folder)
-    checks = gated_checks([*folders, third], deadline=0.05)
+    checks = gated_checks([*folders, third], deadline=10)
+    # Past the deadline from the moment all three have started, so that starting
+    # them slowly cannot make the third one too many.
+    monkeypatch.setattr(
+        workspace._PresenceCheck,
+        "overdue",
+        lambda check, now: len(store._presence._running) >= 3,
+    )
     assert [entry["present"] for entry in _probe(store)] == [False] * 3
     late = tmp_path / "late"
     late.mkdir()
