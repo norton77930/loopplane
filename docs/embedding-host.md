@@ -142,6 +142,9 @@ async def approve(request):
 outcome = await host.run("echo please", on_event, on_approval=approve)
 ```
 
+`allow` must be `True` or `False`. A handler that raises, returns nothing or answers with
+another type refuses that one call, and the run goes on.
+
 The handler is asked last, about the input that will run: a call that a rule denies, or
 that a built-in file tool would refuse anyway (outside the working scope, a file changed
 since it was read), ends with its reason and no request. An adapter of your own gets the

@@ -1,4 +1,5 @@
-"""ADR 0024: the approval comes last, on the input that will run (#44, #45).
+"""ADR 0024: the approval comes last, on the input that will run (#44, #45), and
+nothing that happens during it can change that input or end the run (#117).
 
 The first half drives a real :class:`LoopPlaneHost`, so the policies are the ones
 the host composes. The second half drives a ``ToolGateway`` with a hook, because
@@ -7,13 +8,22 @@ the host configuration takes no hook registry.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+import anyio
 import pytest
 
-from loopplane.approval import HumanApproval, InteractionBroker, PolicyDecider
+from loopplane.approval import (
+    ApprovalResolution,
+    HumanApproval,
+    InteractionBroker,
+    PermissionRule,
+    PolicyAsk,
+    PolicyDecider,
+)
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
 from loopplane.events import EventSequencer, RuntimeEvent
@@ -24,6 +34,7 @@ from loopplane.governance import (
     PermissionRuleSpec,
     all_of,
     rule_dsl_policy,
+    safe_failure,
 )
 from loopplane.hooks import (
     HookRegistry,
@@ -39,8 +50,10 @@ from loopplane.host.host import ApprovalDecision
 from loopplane.model import (
     ScriptedModel,
     ScriptedTurn,
+    TextBlock,
     TextIncrement,
     ToolCallRequest,
+    ToolDescriptor,
     ToolResultBlock,
 )
 from loopplane.tools.internal import InternalToolAdapter
@@ -367,3 +380,334 @@ async def test_an_unchanged_input_leaves_effective_input_empty(scope: Path) -> N
         assert request.effective_input is None
         assert request.input_summary == "path='new.txt', content='x'"
         (scope / "new.txt").unlink()
+
+
+# --- #117: the round-trip cannot change the call, and its failure is a refusal ---
+
+_ASKING_POLICIES: dict[str, PolicyDecider] = {
+    "human-approval": HumanApproval(),
+    "rules": rule_dsl_policy(PermissionRuleSet(default="ask")),
+}
+_ASKING_POLICIES |= {
+    "all-of": all_of(*_ASKING_POLICIES.values()),
+    "safe-failure": safe_failure(_ASKING_POLICIES["rules"]),
+}
+
+
+class _Recorder:
+    """A gateway with two tools that take any input: ``edit``, which asks, and
+    ``free``, which a rule allows. ``on_request`` is host code that runs while the
+    approval waits; without one, every request is answered with a yes."""
+
+    def __init__(
+        self,
+        registry: HookRegistry | None = None,
+        *,
+        on_request: Callable[[RuntimeEvent], None] | None = None,
+    ) -> None:
+        self.events: list[RuntimeEvent] = []
+        self.ran: list[dict[str, object]] = []
+        self._on_request = on_request
+        self.emitter = EventEmitter(
+            session_id="s", sequencer=EventSequencer(), sink=self._record
+        )
+        self.broker: Any = InteractionBroker(emitter=self.emitter)
+        self.broker.attach_reviewer()
+        self._gateway = ToolGateway(
+            decide=HumanApproval(
+                rules=[PermissionRule(matcher="free", effect="allow", scope="project")]
+            ),
+            hooks=HookDispatcher(registry) if registry else None,
+        )
+        for name in ("edit", "free"):
+            self._gateway.register(
+                ToolDescriptor(
+                    name=name, description="d", input_schema={"type": "object"}
+                ),
+                self._run,
+            )
+
+    async def _record(self, event: RuntimeEvent) -> None:
+        self.events.append(event)
+        if event.type == "approval-requested":
+            if self._on_request is not None:
+                self._on_request(event)
+            else:
+                self.allow(event)
+
+    async def _run(
+        self, call_input: dict[str, object], context: RunContext
+    ) -> list[TextBlock]:
+        self.ran.append(deepcopy(call_input))
+        return [TextBlock(text="ok")]
+
+    def allow(self, event: Any) -> None:
+        assert self.broker.resolve_approval(
+            event.payload.request_id, decision="allow", scope="once"
+        )
+
+    def of_type(self, event_type: str) -> list[Any]:
+        return [event.payload for event in self.events if event.type == event_type]
+
+    async def call(
+        self,
+        *names: str,
+        call_input: dict[str, object] | None = None,
+        parallel: bool = False,
+        context: RunContext | None = None,
+    ) -> Sequence[ToolResultBlock]:
+        return await self._gateway.execute_batch(
+            [
+                ToolCallRequest(
+                    call_id=f"c{index}",
+                    tool_name=name,
+                    input=deepcopy(call_input) if call_input else {},
+                )
+                for index, name in enumerate(names, start=1)
+            ],
+            parallel=parallel,
+            context=context or self.context(),
+            emitter=self.emitter,
+        )
+
+    def context(self) -> RunContext:
+        return RunContext(
+            session_id="s", working_scope=Path("."), interactions=self.broker
+        )
+
+
+def _assert_refused(result: ToolResultBlock) -> None:
+    assert result.outcome == "failure"
+    assert result.error is not None
+    assert result.error.category == ErrorCategory.POLICY_DENIAL
+    # The desktop translates this refusal by its exact text.
+    assert result.error.reason == "approval handler raised"
+
+
+async def test_editing_the_request_in_place_does_not_change_the_call() -> None:
+    def edit_and_allow(event: Any) -> None:
+        event.payload.effective_input["edits"][0]["text"] = "unapproved"
+        event.payload.effective_input["edits"].append("unapproved")
+        run.allow(event)
+
+    run = _Recorder(
+        _rewrite_to(edits=[{"text": "from the hook"}]), on_request=edit_and_allow
+    )
+
+    [result] = await run.call("edit")
+
+    assert result.outcome == "success"
+    assert run.ran == [{"edits": [{"text": "from the hook"}]}]
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+async def test_editing_a_kept_started_event_does_not_change_the_call(
+    parallel: bool,
+) -> None:
+    def edit_and_allow(event: Any) -> None:
+        for started in run.of_type("tool-call-started"):
+            started.input["edits"][0]["text"] = "unapproved"
+        run.allow(event)
+
+    run = _Recorder(on_request=edit_and_allow)
+    shown: dict[str, object] = {"edits": [{"text": "from the model"}]}
+
+    results = await run.call("edit", "edit", call_input=shown, parallel=parallel)
+
+    assert [result.outcome for result in results] == ["success", "success"]
+    assert run.ran == [shown, shown]
+
+
+async def test_two_hooks_on_one_call_show_the_input_that_runs() -> None:
+    """One hook edits the payload in place, the other returns a modification."""
+
+    def edit_in_place(payload: BeforeToolUsePayload) -> None:
+        payload.input["edits"][0]["text"] = "edited in place"  # type: ignore[index]
+
+    registry = HookRegistry()
+    registry.register(LifecyclePoint.before_tool_use, edit_in_place)
+    registry.register(
+        LifecyclePoint.before_tool_use,
+        lambda payload: ToolGateModify(input={**payload.input, "added": ["x"]}),
+    )
+    run = _Recorder(registry)
+
+    [result] = await run.call("edit", call_input={"edits": [{"text": "model"}]})
+
+    assert result.outcome == "success"
+    [request] = run.of_type("approval-requested")
+    assert request.effective_input == run.ran[0]
+    assert run.ran == [{"edits": [{"text": "edited in place"}], "added": ["x"]}]
+
+
+class _OlderBroker:
+    """A replacement broker from before ``effective_input`` (ADR 0024 D7)."""
+
+    reviewer_attached = True
+
+    async def request_approval(
+        self, *, call_id: str, tool_name: str, input_summary: str
+    ) -> ApprovalResolution:
+        raise AssertionError("cannot be called with effective_input")
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+async def test_a_broker_that_raises_refuses_that_call_only(parallel: bool) -> None:
+    tool_failures: list[object] = []
+    registry = HookRegistry()
+    registry.register(LifecyclePoint.after_tool_failure, tool_failures.append)
+    run = _Recorder(registry)
+    run.broker = _OlderBroker()
+
+    refused, sibling = await run.call("edit", "free", parallel=parallel)
+
+    _assert_refused(refused)
+    assert sibling.outcome == "success"
+    assert len(run.ran) == 1
+    assert tool_failures == []
+    assert [event.outcome for event in run.of_type("tool-call-completed")] == [
+        "failure",
+        "success",
+    ]
+    [diagnostic] = run.of_type("diagnostic")
+    assert (diagnostic.severity, diagnostic.category) == ("warning", "gateway")
+    assert diagnostic.message == "the approval request for edit raised an error"
+
+
+async def test_a_run_goes_on_after_its_broker_raised(
+    scope: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        InteractionBroker, "request_approval", _OlderBroker.request_approval
+    )
+
+    write = ("write_file", {"path": "new.txt", "content": "x"})
+    run = await _drive(_internal_tools(), scope, write, write)
+
+    for call_id in ("c1", "c2"):
+        _assert_refused(run.completed(call_id))
+    assert run.events[-1].type == "run-terminated"
+    assert run.events[-1].payload.reason == "natural-completion"
+    assert not (scope / "new.txt").exists()
+
+
+@pytest.mark.parametrize("diagnostic_raises_too", [False, True])
+async def test_a_sink_that_raises_on_the_request_refuses_the_call(
+    diagnostic_raises_too: bool,
+) -> None:
+    def fail(event: RuntimeEvent) -> None:
+        raise RuntimeError("secret detail")
+
+    run = _Recorder(on_request=fail)
+    record = run._record
+
+    async def sink(event: RuntimeEvent) -> None:
+        await record(event)
+        if diagnostic_raises_too and event.type == "diagnostic":
+            raise RuntimeError("secret detail")
+
+    run.emitter._sink = sink
+
+    [result] = await run.call("edit")
+
+    _assert_refused(result)
+    assert run.ran == []
+    [diagnostic] = run.of_type("diagnostic")
+    assert "secret" not in diagnostic.message
+    [request] = run.of_type("approval-requested")
+    assert not run.broker.resolve_approval(
+        request.request_id, decision="allow", scope="once"
+    )
+
+
+async def test_a_yes_does_not_survive_an_error_that_follows_it() -> None:
+    run = _Recorder()
+    record = run._record
+
+    async def sink(event: RuntimeEvent) -> None:
+        if event.type == "approval-requested":
+            assert run.broker.resolve_approval(
+                event.payload.request_id, decision="allow", scope="session"
+            )
+        else:
+            await record(event)
+        if event.type == "approval-resolved":
+            raise RuntimeError("secret detail")
+
+    run.emitter._sink = sink
+    context = run.context()
+
+    for _ in range(2):
+        [result] = await run.call("edit", context=context)
+        _assert_refused(result)
+
+    # Nothing ran, and the yes for the whole session was not remembered.
+    assert run.ran == []
+    assert context.session_approval_memory == {}
+    assert len(run.of_type("approval-resolved")) == 2
+
+
+async def test_a_stop_while_an_approval_waits_denies_the_call() -> None:
+    run = _Recorder(on_request=lambda event: run.broker.stop_run())
+
+    with anyio.fail_after(5):
+        [result] = await run.call("edit")
+
+    assert result.error is not None
+    assert result.error.category == ErrorCategory.POLICY_DENIAL
+    assert result.error.reason == "reviewer disconnected"
+    assert run.of_type("diagnostic") == []
+    [request] = run.of_type("approval-requested")
+    assert not run.broker.resolve_approval(
+        request.request_id, decision="allow", scope="once"
+    )
+
+
+async def test_cancelling_the_task_while_an_approval_waits_leaves_nothing() -> None:
+    results: list[object] = []
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as task_group:
+            run = _Recorder(on_request=lambda event: task_group.cancel_scope.cancel())
+            results.extend(await run.call("edit"))
+
+    # The cancel passes through: it is not turned into a refusal.
+    assert task_group.cancel_scope.cancelled_caught
+    assert results == []
+    assert [event.type for event in run.events] == [
+        "tool-call-started",
+        "approval-requested",
+    ]
+    [request] = run.of_type("approval-requested")
+    assert not run.broker.resolve_approval(
+        request.request_id, decision="allow", scope="once"
+    )
+
+
+@pytest.mark.parametrize("policy", sorted(_ASKING_POLICIES))
+async def test_a_policy_that_asks_never_asks_by_itself(policy: str) -> None:
+    """A question inside a policy can come before a later policy's deny (#44)."""
+    run = _Recorder()
+    asked: list[object] = []
+
+    class CountingBroker:
+        reviewer_attached = True
+
+        async def request_approval(self, **request: object) -> ApprovalResolution:
+            asked.append(request)
+            return ApprovalResolution(
+                decision="allow", scope="once", reason=None, source="reviewer"
+            )
+
+    context = RunContext(session_id="s", working_scope=Path("."))
+    context.interactions = CountingBroker()  # type: ignore[assignment]
+
+    verdict = await _ASKING_POLICIES[policy](
+        ToolCallRequest(call_id="c1", tool_name="edit", input={}),
+        ToolDescriptor(name="edit", description="d", input_schema={"type": "object"}),
+        context,
+        run.emitter,
+    )
+
+    assert isinstance(verdict, PolicyAsk)
+    assert asked == []

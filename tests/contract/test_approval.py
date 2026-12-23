@@ -387,6 +387,36 @@ async def test_question_without_a_reviewer_returns_none(tmp_path: Path) -> None:
     assert sink.types == []
 
 
+async def test_a_question_that_raises_or_is_cancelled_leaves_nothing_pending() -> None:
+    asked: list[str] = []
+
+    async def fail(event: RuntimeEvent) -> None:
+        asked.append(event.payload.request_id)
+        raise RuntimeError("sink failed")
+
+    async def cancel(event: RuntimeEvent) -> None:
+        asked.append(event.payload.request_id)
+        scope.cancel()
+
+    failing = InteractionBroker(
+        emitter=EventEmitter(session_id="s", sequencer=EventSequencer(), sink=fail)
+    )
+    failing.attach_reviewer()
+    with pytest.raises(RuntimeError, match="sink failed"):
+        await failing.ask_question([Question(text="hello?")])
+
+    cancelled = InteractionBroker(
+        emitter=EventEmitter(session_id="s", sequencer=EventSequencer(), sink=cancel)
+    )
+    cancelled.attach_reviewer()
+    with anyio.fail_after(5):
+        with anyio.CancelScope() as scope:
+            await cancelled.ask_question([Question(text="hello?")])
+
+    assert not failing.answer_question(asked[0], ["late"])
+    assert not cancelled.answer_question(asked[1], ["late"])
+
+
 # --- a stopped run (issue #133) ---------------------------------------------------
 
 
