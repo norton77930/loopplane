@@ -43,6 +43,7 @@ const PUBLIC_ERROR_KEYS: ReadonlySet<string> = new Set([
   "backup.error.limit_exceeded",
   "backup.error.profile_busy",
   "backup.error.insufficient_space",
+  "restore.error.path_too_long",
   "restore.error.durability_unsupported",
   "restore.error.publication_failed_retryable",
   "restore.error.publication_failed_restart",

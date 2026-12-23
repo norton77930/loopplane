@@ -12,7 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from loopplane.artifacts import ArtifactStore, ReplacementLedger
+from loopplane.artifacts import (
+    ArtifactsInUseError,
+    ArtifactStore,
+    ReplacementLedger,
+)
 from loopplane.artifacts import store as artifact_store_module
 from loopplane.context import RunContext
 from loopplane.events import EventSequencer, RuntimeEvent
@@ -24,6 +28,7 @@ from loopplane.model import (
     ToolCallRequest,
     ToolDescriptor,
 )
+from tests.windows_file_helpers import held_open_for_delete
 
 pytestmark = pytest.mark.anyio
 
@@ -1344,3 +1349,114 @@ async def test_replacement_decisions_are_frozen_across_resume(tmp_path: Path) ->
     assert {d.replaced_call_id for d in resumed.decisions} == {
         d.replaced_call_id for d in ledger.decisions
     }
+
+
+async def test_windows_open_file_makes_prepare_fail_as_in_use(tmp_path: Path) -> None:
+    """A file open elsewhere blocks the move: nothing is lost, a retry works."""
+
+    if os.name != "nt":
+        pytest.skip("only Windows refuses to move a directory with an open file")
+    store = ArtifactStore(tmp_path)
+    reference, _preview = await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="owned artifact")]
+    )
+
+    with (tmp_path / "s1" / "artifacts" / f"{reference}.txt").open("rb"):
+        with pytest.raises(ArtifactsInUseError, match="prepare blocked"):
+            store.prepare_session_deletion("s1")
+        assert store.retrieve("s1", reference) == "owned artifact"
+
+    store.delete_session("s1")
+    assert not (tmp_path / "s1").exists()
+    assert not (tmp_path / ".d").exists()
+
+
+async def test_windows_open_file_makes_erase_fail_as_in_use(tmp_path: Path) -> None:
+    """A deleted file still open elsewhere keeps its directory: retry finishes."""
+
+    if os.name != "nt":
+        pytest.skip("only Windows keeps a deleted file that is still open")
+    store = ArtifactStore(tmp_path)
+    reference, _preview = await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="owned artifact")]
+    )
+    deletion = store.prepare_session_deletion("s1")
+    assert deletion is not None
+
+    with held_open_for_delete(deletion.staged / "artifacts" / f"{reference}.txt"):
+        for _attempt in range(2):
+            with pytest.raises(ArtifactsInUseError):
+                store.retry_session_deletion(deletion)
+        assert deletion.has_retained_authority is True
+
+    store.retry_session_deletion(deletion)
+    assert not deletion.staged.exists()
+    assert not (tmp_path / ".d").exists()
+
+
+@pytest.mark.parametrize(
+    ("winerror", "in_use"),
+    [(5, True), (32, True), (33, True), (145, True), (17, False), (None, False)],
+)
+async def test_only_in_use_failures_are_reported_as_in_use(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    winerror: int | None,
+    in_use: bool,
+) -> None:
+    store = ArtifactStore(tmp_path)
+    await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="owned artifact")]
+    )
+    failure = OSError("injected failure")
+    if winerror is not None:
+        failure.winerror = winerror  # type: ignore[attr-defined]
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", refuse)
+        patched.setattr(artifact_store_module, "_posix_rename_noreplace", refuse)
+        with pytest.raises(RuntimeError, match="prepare blocked") as prepared:
+            store.prepare_session_deletion("s1")
+    assert isinstance(prepared.value, ArtifactsInUseError) is in_use
+
+    deletion = store.prepare_session_deletion("s1")
+    assert deletion is not None
+    with monkeypatch.context() as patched:
+        patched.setattr(artifact_store_module, "_delete_tree_anchored_windows", refuse)
+        patched.setattr(artifact_store_module, "_erase_tree_anchored_posix", refuse)
+        with pytest.raises((ArtifactsInUseError, OSError)) as erased:
+            store.commit_session_deletion(deletion)
+    assert isinstance(erased.value, ArtifactsInUseError) is in_use
+    assert "injected failure" in str(erased.value)
+    store.commit_session_deletion(deletion)
+
+
+async def test_a_rollback_that_finds_files_in_use_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Moving the files back can meet the same open file, and then finishes later."""
+
+    store = ArtifactStore(tmp_path)
+    reference, _preview = await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="owned artifact")]
+    )
+    deletion = store.prepare_session_deletion("s1")
+    assert deletion is not None
+    object.__setattr__(deletion, "rollback_required", True)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        failure = OSError("injected failure")
+        failure.winerror = 5  # type: ignore[attr-defined]
+        raise failure
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", refuse)
+        patched.setattr(artifact_store_module, "_posix_rename_noreplace", refuse)
+        with pytest.raises(ArtifactsInUseError):
+            store.retry_session_deletion(deletion)
+
+    store.retry_session_deletion(deletion)
+    assert store.retrieve("s1", reference) == "owned artifact"

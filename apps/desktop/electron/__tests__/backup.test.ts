@@ -220,6 +220,20 @@ const ERROR_ROWS: ErrorRow[] = [
     },
   },
   {
+    name: "profile path too long",
+    wire: {
+      code: -32008,
+      category: "unavailable",
+      retryable: false,
+      messageKey: "restore.error.path_too_long",
+    },
+    desktop: {
+      category: "unavailable",
+      retryable: false,
+      messageKey: "restore.error.path_too_long",
+    },
+  },
+  {
     name: "durability unsupported",
     wire: {
       code: -32011,

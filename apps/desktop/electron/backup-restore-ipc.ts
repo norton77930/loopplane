@@ -60,6 +60,11 @@ const PUBLIC_ERROR_ROWS: readonly DesktopPublicError[] = [
     recovery: "retry",
   },
   {
+    category: "unavailable",
+    messageKey: "restore.error.path_too_long",
+    retryable: false,
+  },
+  {
     category: "durability_unsupported",
     messageKey: "restore.error.durability_unsupported",
     retryable: false,

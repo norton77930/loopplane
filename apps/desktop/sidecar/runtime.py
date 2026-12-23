@@ -334,7 +334,8 @@ class RuntimeHostHandover:
             generation_dir.name,
             allow_missing=True,
         )
-        temporary = parent / f".{generation_dir.name}.{uuid.uuid4().hex}.tmp"
+        # Not longer than the final name, or a path that fits there fails here.
+        temporary = parent / f".{uuid.uuid4().hex}.tmp"
         temporary.mkdir(exist_ok=False)
         try:
             checkpoint = generation_dir / "sessions" / "checkpoints.sqlite3"
