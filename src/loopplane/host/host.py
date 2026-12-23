@@ -136,13 +136,18 @@ def _build_outcome(controller: RuntimeController, run: DrivenRun) -> RunOutcome:
     """Snapshot the run's outcome from its own fields, whatever is bound now.
 
     ``history`` is read by session id: when the session was resumed while this
-    run still worked, it is the resumed session's history."""
+    run still worked, it is the resumed session's history. When the session was
+    deleted meanwhile there is none."""
     session_id = run.binding.session_id
+    try:
+        history = controller.history_snapshot(session_id)
+    except KeyError:
+        history = ()
     return RunOutcome(
         session_id=session_id,
         termination_reason=run.terminal_reason or "unknown",
         turns_taken=run.turns_taken,
-        history=controller.history_snapshot(session_id),
+        history=history,
         consumer_failures=tuple(run.consumer_failures),
         cause=run.terminal_cause,
     )
@@ -1076,6 +1081,11 @@ class Session:
     @property
     def session_id(self) -> str:
         return self._session_id
+
+    @property
+    def deleted(self) -> bool:
+        """Whether the session was deleted; a run may still be ending."""
+        return not self._controller.has_session(self._session_id)
 
     async def submit(
         self,

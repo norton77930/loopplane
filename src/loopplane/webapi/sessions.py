@@ -188,6 +188,8 @@ async def run_session(
         deque(maxlen=replay_buffer) if replay_buffer > 0 else None
     )
 
+    live: Session | None = None
+
     async def sink(event: RuntimeEvent) -> None:
         # A gone client must never crash or hang the session (FR-006 posture).
         if buf is not None or replay_store is not None:
@@ -203,6 +205,10 @@ async def run_session(
                             recorded_at=datetime.now(UTC),
                         )
                     )
+                    # Deleted while the frame was being written: the delete could
+                    # not see it. (Closing ends the delivery of later events.)
+                    if live is not None and live.deleted:
+                        replay_store.delete_session(box["sid"])
             if buf is not None:
                 buf.append((event.sequence, frame))
         else:
@@ -215,6 +221,7 @@ async def run_session(
         async with bound if bound is not None else nullcontext():
             async with host.session(sink, principal_id=owner, model=model) as session:
                 box["sid"] = session.session_id
+                live = session
                 sessions[session.session_id] = SessionEntry(
                     session,
                     receive,

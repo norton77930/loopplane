@@ -5,6 +5,7 @@ they occur; each append is flushed before the producing operation completes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import anyio
@@ -13,6 +14,7 @@ from loopplane.checkpoint.base import CheckpointStore
 from loopplane.checkpoint.records import (
     AssistantMessageRecord,
     AssistantMessageRecordPayload,
+    CheckpointRecord,
     ReplacementDecisionRecord,
     ReplacementDecisionRecordPayload,
     SessionMetaPayload,
@@ -48,6 +50,7 @@ class SessionRecorder:
         forked_from_sequence: int | None = None,
         next_sequence: int = 1,
         meta_recorded: bool = False,
+        is_deleted: Callable[[], bool] = lambda: False,
     ) -> None:
         self._store = store
         self._session_id = session_id
@@ -61,11 +64,17 @@ class SessionRecorder:
         )
         self._next_sequence = next_sequence
         self._meta_recorded = meta_recorded
+        self._is_deleted = is_deleted
         # Serializes session-meta writes: the initial meta (flag + append) and
         # every metadata update, so an update never reads a store that is missing
         # an in-flight meta, and never starts from another update's stale latest.
         # Turn records do not take it; they allocate sequences synchronously.
         self._meta_lock = anyio.Lock()
+
+    async def _append(self, record: CheckpointRecord) -> None:
+        # A run that is still ending must not bring a deleted session back.
+        if not self._is_deleted():
+            await self._store.append(record)
 
     def _sequence(self) -> int:
         value = self._next_sequence
@@ -101,7 +110,7 @@ class SessionRecorder:
         if self._meta_recorded:
             return
         self._meta_recorded = True
-        await self._store.append(
+        await self._append(
             SessionMetaRecord(
                 session_id=self._session_id,
                 sequence=self._sequence(),
@@ -150,7 +159,7 @@ class SessionRecorder:
                 if not self._meta_recorded:
                     self._initial_meta = self._initial_meta.model_copy(update=overrides)
                 return
-            await self._store.append(
+            await self._append(
                 SessionMetaRecord(
                     session_id=self._session_id,
                     sequence=self._sequence(),
@@ -162,7 +171,7 @@ class SessionRecorder:
     async def record_entry(self, entry: HistoryEntry) -> None:
         await self._ensure_meta()
         if entry.role == "assistant":
-            await self._store.append(
+            await self._append(
                 AssistantMessageRecord(
                     session_id=self._session_id,
                     sequence=self._sequence(),
@@ -175,7 +184,7 @@ class SessionRecorder:
             for block in entry.blocks:
                 if not isinstance(block, ToolResultBlock):
                     continue
-                await self._store.append(
+                await self._append(
                     ToolResultRecord(
                         session_id=self._session_id,
                         sequence=self._sequence(),
@@ -184,7 +193,7 @@ class SessionRecorder:
                     )
                 )
             return
-        await self._store.append(
+        await self._append(
             UserInputRecord(
                 session_id=self._session_id,
                 sequence=self._sequence(),
@@ -202,7 +211,7 @@ class SessionRecorder:
         decided_at: datetime,
     ) -> None:
         await self._ensure_meta()
-        await self._store.append(
+        await self._append(
             ReplacementDecisionRecord(
                 session_id=self._session_id,
                 sequence=self._sequence(),
@@ -220,7 +229,7 @@ class SessionRecorder:
         self, reason: TerminationReason, turns_taken: int
     ) -> None:
         await self._ensure_meta()
-        await self._store.append(
+        await self._append(
             TerminationRecord(
                 session_id=self._session_id,
                 sequence=self._sequence(),

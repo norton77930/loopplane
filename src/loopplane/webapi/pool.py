@@ -76,6 +76,15 @@ class TenantHostPool:
         self._hosts[key] = host
         return host
 
+    def hosts_of(self, principal_id: str) -> tuple[LoopPlaneHost, ...]:
+        """The hosts already built for the principal, one per model used."""
+
+        return tuple(
+            host
+            for (owner, _model), host in self._hosts.items()
+            if owner == principal_id
+        )
+
     @asynccontextmanager
     async def in_flight(self, principal_id: str) -> AsyncIterator[None]:
         """Bound a principal's concurrent in-flight runs — **reject** (not block) when
