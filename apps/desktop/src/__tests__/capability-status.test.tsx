@@ -4,7 +4,7 @@
  * told apart from one that failed, and the last list stays while one runs.
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { RawEvent } from "@web/api/types";
 
@@ -114,6 +114,21 @@ describe("the capability list in Settings (#59)", () => {
     openCapabilities();
 
     expect(screen.getByText("正在載入功能狀態…")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Capability status", "Unavailable"],
+    ["zh-TW", "功能狀態", "無法使用"],
+  ])("says of the item, not of the runtime, that it is unavailable (%s)", async (locale, list, word) => {
+    localStorage.setItem("loopplane-locale", locale);
+    installApi(async () => ({
+      capabilities: [{ id: "cost", label: "cost", available: false, actions: [], status: "unavailable" }],
+    }));
+    await mount();
+    openCapabilities();
+
+    const item = within(await screen.findByLabelText(list)).getByRole("definition");
+    expect(item.textContent).toBe(word);
   });
 
   it("says unavailable once the request has failed", async () => {

@@ -1415,7 +1415,7 @@ export function App({
     switch (phase) {
       case "unavailable":
       case "incompatible":
-        return t("status.unavailable");
+        return t("status.runtimeUnavailable");
       case "starting":
         return t("status.starting");
       case "running":
