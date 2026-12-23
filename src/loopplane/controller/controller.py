@@ -10,6 +10,7 @@ stream. Without stores, sessions are purely in-memory (the US1/US2 posture).
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -97,6 +98,9 @@ from loopplane.skills.loader import LoadedSkill
 SessionState = Literal["created", "active", "suspended", "terminated"]
 ScopedMemoryProvider = Callable[[str | None], AugmentationProvider | None]
 ScopedSkillsProvider = Callable[[str | None], Mapping[str, LoadedSkill]]
+
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -417,9 +421,10 @@ class RuntimeController:
                 forked_from_sequence=forked_from_sequence,
                 next_sequence=next_record_sequence,
                 meta_recorded=meta_recorded,
+                is_deleted=lambda: not self.has_session(session_id),
             )
             sink = RecordingSink(self._event_sink, recorder)
-            hook = self._make_history_hook(recorder, ledger)
+            hook = self._make_history_hook(session_id, recorder, ledger)
 
         assembler: PromptAssembler | None = None
         if self._assembly_enabled:
@@ -526,7 +531,10 @@ class RuntimeController:
         )
 
     def _make_history_hook(
-        self, recorder: SessionRecorder, ledger: ReplacementLedger | None
+        self,
+        session_id: str,
+        recorder: SessionRecorder,
+        ledger: ReplacementLedger | None,
     ) -> HistoryHook:
         async def hook(entry: HistoryEntry) -> None:
             await recorder.record_entry(entry)
@@ -535,6 +543,8 @@ class RuntimeController:
             for block in entry.blocks:
                 if not isinstance(block, ToolResultBlock):
                     continue
+                if not self.has_session(session_id):
+                    return  # deleted meanwhile: store no artifact for it
                 for decision in await ledger.track(block.call_id, list(block.outputs)):
                     await recorder.record_replacement(
                         artifact_reference=decision.artifact_reference,
@@ -731,6 +741,8 @@ class RuntimeController:
             # ask the reviewer again.
             session.cancellation = anyio.Event()
             session.broker.end_run()
+            if not self.has_session(session_id):
+                self._erase_late_writes(session_id)
 
     async def attach(self, session_id: str) -> None:
         """Bind the single driving consumer (research A8), replacing any
@@ -1040,8 +1052,33 @@ class RuntimeController:
             deleted.append(session_id)
         return deleted
 
+    def has_session(self, session_id: str) -> bool:
+        """Whether the session is loaded here; false once it was deleted."""
+        return session_id in self._sessions
+
+    def _drop_session(self, session_id: str) -> None:
+        """Forget a deleted session and stop its run: nobody can reach it any
+        more, neither to cancel it nor to answer it."""
+        session = self._sessions.pop(session_id, None)
+        if session is not None and session.driving:
+            session.cancellation.set()
+            session.broker.stop_run()
+
+    def _erase_late_writes(self, session_id: str) -> None:
+        """Delete again once the run of a deleted session has ended: a write
+        that had started before the delete may have finished after it."""
+        try:
+            self.delete_session(session_id)
+        except Exception as exc:
+            _log.warning(
+                "could not erase what a deleted session's run wrote (%s)",
+                type(exc).__name__,
+            )
+
     def delete_session(self, session_id: str) -> None:
-        """Delete a session (030): drop its durable records and owned artifacts."""
+        """Delete a session (030): stop its run, drop its durable records and
+        owned artifacts. Its run writes nothing more once this returns, except a
+        write already under way, which is erased when the run ends."""
         artifact_deletion = (
             self._artifacts.prepare_session_deletion(session_id)
             if self._artifacts is not None
@@ -1075,9 +1112,9 @@ class RuntimeController:
             except Exception:
                 if artifact_deletion.has_retained_authority:
                     self._pending_artifact_deletions.append(artifact_deletion)
-                self._sessions.pop(session_id, None)
+                self._drop_session(session_id)
                 raise
-        self._sessions.pop(session_id, None)
+        self._drop_session(session_id)
 
     def retry_pending_artifact_deletions(self) -> None:
         """Finish retained artifact erasure before another lifecycle boundary."""

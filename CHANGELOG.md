@@ -38,6 +38,11 @@ Semantic Versioning.
 
 ### Fixed
 
+- Deleting a session while a message is running stops that run and leaves nothing
+  behind. The run used to write its last records after the delete, and through the
+  desktop or the host API it went on working with no way to stop it. The running
+  message now ends as cancelled with an empty history; the web API answered 500
+  (#138).
 - Web: `POST /v1/sessions/bulk-delete` stops a live session before it deletes it, as
   the single delete does. It used to answer 500, and its host refused every new
   session with 409 afterwards (#136).

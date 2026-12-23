@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +22,12 @@ from loopplane.approval import HumanApproval
 from loopplane.artifacts import ArtifactStore
 from loopplane.artifacts.store import ArtifactSessionDeletion
 from loopplane.checkpoint import FileCheckpointStore
-from loopplane.checkpoint.records import SessionMetaPayload, SessionMetaRecord
+from loopplane.checkpoint.records import (
+    CheckpointRecord,
+    SessionMetaPayload,
+    SessionMetaRecord,
+)
+from loopplane.context import RunContext
 from loopplane.controller.controller import RuntimeController
 from loopplane.controller.dispatcher import (
     BatchingSink,
@@ -31,14 +37,17 @@ from loopplane.controller.dispatcher import (
     SubmitInput,
 )
 from loopplane.events import (
+    ApprovalRequestedEvent,
     AssistantOutputIncrementEvent,
     AssistantOutputIncrementPayload,
+    RunTerminatedEvent,
     RuntimeEvent,
     TurnCompletedEvent,
     TurnCompletedPayload,
 )
 from loopplane.gateway import ToolGateway
 from loopplane.model import (
+    OutputBlock,
     ScriptedModel,
     ScriptedTurn,
     ScriptEntry,
@@ -543,3 +552,81 @@ async def test_batching_never_reorders_and_flushes_on_buffer_limit(
     await sink.flush()
 
     assert [e.sequence for e in delivered] == [1, 2, 3, 4, 5, 6]
+
+
+# --- deleting a session while its run is still working (#138) -------------------
+
+
+class _LateWriteStore(FileCheckpointStore):
+    """Finishes a tool-result write after the delete, as a store that writes on
+    another thread can."""
+
+    before_write: Callable[[], None] | None = None
+
+    async def append(self, record: CheckpointRecord) -> None:
+        if self.before_write is not None and record.record_kind == "tool-result":
+            self.before_write()
+        await super().append(record)
+
+
+@pytest.mark.parametrize("moment", ["tool", "write"])
+async def test_a_deleted_session_leaves_nothing_on_disk_and_its_run_stops(
+    tmp_path: Path, moment: str
+) -> None:
+    sink = EventCollector()
+    root = tmp_path / "sessions"
+    store = _LateWriteStore(root)
+    big = "x" * 4096
+
+    def delete() -> None:
+        controller.delete_session(session_id)
+
+    async def handler(
+        call_input: dict[str, object], context: RunContext
+    ) -> list[OutputBlock]:
+        if moment == "tool":
+            delete()
+        return [TextBlock(text=big)]
+
+    gateway = ToolGateway()
+    gateway.register(ECHO_DESCRIPTOR, handler)
+    controller = RuntimeController(
+        model=ScriptedModel(script=_tool_script(), context_capacity=100_000),
+        gateway=gateway,
+        event_sink=sink,
+        checkpoint_store=store,
+        artifact_store=ArtifactStore(root),
+        replacement_budget_bytes=64,
+    )
+    session_id = controller.create_session(working_scope=tmp_path)
+    if moment == "write":
+        store.before_write = delete
+
+    with anyio.fail_after(10):
+        await controller.drive(session_id, [TextBlock(text="go")])
+
+    ended = [e for e in sink.events if isinstance(e, RunTerminatedEvent)]
+    assert [e.payload.reason for e in ended] == ["cancelled"]
+    assert controller.list_sessions() == []
+    left = [path for path in root.rglob("*") if session_id in str(path)]
+    assert left == []
+    assert not [
+        path for path in root.rglob("*") if path.is_file() and big in path.read_text()
+    ]
+
+
+async def test_deleting_a_session_denies_its_open_approval(tmp_path: Path) -> None:
+    sink = EventCollector()
+    controller = _controller(_tool_script(), sink, tmp_path, decide=HumanApproval())
+    session_id = controller.create_session(working_scope=tmp_path)
+    controller.attach_reviewer(session_id)
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            group.start_soon(controller.drive, session_id, [TextBlock(text="go")])
+            while not any(isinstance(e, ApprovalRequestedEvent) for e in sink.events):
+                await anyio.sleep(0.01)
+            controller.delete_session(session_id)
+
+    ended = [e for e in sink.events if isinstance(e, RunTerminatedEvent)]
+    assert [e.payload.reason for e in ended] == ["cancelled"]
