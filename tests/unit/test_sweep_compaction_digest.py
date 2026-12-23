@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from loopplane.loop.compaction import compact_history
-from loopplane.loop.history import SessionHistory
+from loopplane.loop.compaction import MODEL_SUMMARY_PREFIX, compact_history
+from loopplane.loop.history import HistoryEntry, SessionHistory
 from loopplane.model.content import (
     SummaryDigest,
     SummaryMarkerBlock,
@@ -63,3 +63,54 @@ async def test_second_compaction_folds_the_first_marker() -> None:
         tool_names=["edit", "grep", "read"],
         excerpts=["alpha", "beta", "gamma"],
     )
+
+
+def _with_excerpts(history: SessionHistory, excerpts: list[str]) -> None:
+    [entry, *_] = history.snapshot()
+    digest = SummaryDigest(turn_count=2, tool_names=["read"], excerpts=excerpts)
+    history.replace_entry(
+        0,
+        HistoryEntry(
+            role="user",
+            blocks=(SummaryMarkerBlock(digest=digest),),
+            recorded_at=entry.recorded_at,
+        ),
+    )
+
+
+async def _second_compaction(earlier: list[str]) -> list[str]:
+    history = await _first_compaction()
+    _with_excerpts(history, earlier)
+    await history.append("user", [TextBlock(text="delta")])
+    await history.append("assistant", [TextBlock(text="y")])
+    assert compact_history(history, keep_last=2)
+    return _marker(history).digest.excerpts
+
+
+async def test_an_earlier_model_summary_takes_no_excerpt_slot() -> None:
+    summary = MODEL_SUMMARY_PREFIX + "what happened"
+
+    # The summary stays first, and all three excerpts still fit beside it.
+    assert await _second_compaction([summary, "alpha", "beta"]) == [
+        summary,
+        "alpha",
+        "beta",
+        "gamma",
+    ]
+
+
+async def test_a_summary_saved_without_the_prefix_is_kept_as_an_excerpt() -> None:
+    assert await _second_compaction(["an old model summary"]) == [
+        "an old model summary",
+        "gamma",
+    ]
+
+
+async def test_an_earlier_marker_alone_is_not_compacted_again() -> None:
+    history = await _first_compaction()
+    before = history.snapshot()
+    assert len(before) == 3
+
+    assert not compact_history(history, keep_last=2)
+    assert not compact_history(history, keep_last=4)
+    assert history.snapshot() == before

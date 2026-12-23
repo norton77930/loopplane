@@ -33,12 +33,21 @@ stream.
 The context assembler already compacted history when it had to. Unit 041 made that
 proactive and configurable through `RuntimeConfig.auto_compact_threshold`: a fraction of
 the context window at which history is compacted before the model complains. `None` (the
-default) keeps the original behavior byte-identical.
+default) compacts at the full window. The size is an estimate of what is sent: text, tool
+calls and tool results count, an image or a document counts as a small fixed cost.
+
+The newest four messages are always kept as they are. When large tool results in them fill
+most of the limit, every further tool turn can compact again to drop one older result.
 
 Unit 042 adds an optional `RuntimeConfig.compaction_summarizer` — a second, cheaper
 `ModelBoundary` used only to summarize during compaction. It is a **fail-safe overlay**:
-if the summarizer errors, compaction falls back to the deterministic path. Unset means no
-behavior change at all.
+if the summarizer errors, compaction falls back to the deterministic path. Its summary is
+kept beside the short excerpts of the earliest messages, and a later summary replaces it.
+Unset means no extra model call.
+
+Each compaction is announced with an `info` diagnostic, category `compaction`, whose text
+starts with `compacted earlier messages` and gives sizes only. The terminal prints it, and
+the web and desktop apps show it as a notice, once per run.
 
 ## Know what it costs
 

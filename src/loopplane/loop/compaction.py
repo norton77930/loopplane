@@ -19,11 +19,21 @@ from loopplane.model.content import (
 _EXCERPT_CHARS = 80
 _EXCERPT_COUNT = 3
 DEFAULT_KEEP_LAST = 4
+# Marks the excerpt a summary model wrote, always the first one. A digest saved
+# before issue #40 has no mark, and its summary counts as an ordinary excerpt.
+MODEL_SUMMARY_PREFIX = "[model summary] "
+
+
+def split_model_summary(excerpts: list[str]) -> tuple[list[str], list[str]]:
+    """A digest's excerpts as (the model's summary, if any; the mechanical ones)."""
+    count = int(bool(excerpts) and excerpts[0].startswith(MODEL_SUMMARY_PREFIX))
+    return excerpts[:count], excerpts[count:]
 
 
 def _digest(entries: tuple[HistoryEntry, ...]) -> SummaryDigest:
     # A prior summary marker inside the span (a second compaction) is folded in:
     # its turns and tool names add up, and its excerpts come first (earliest).
+    # A model's summary in it is carried beside them, so it takes no excerpt slot.
     prior = [
         block.digest
         for entry in entries
@@ -39,13 +49,16 @@ def _digest(entries: tuple[HistoryEntry, ...]) -> SummaryDigest:
         }
         | {name for digest in prior for name in digest.tool_names}
     )
+    summary: list[str] = []
     excerpts: list[str] = []
     for entry in entries:
         if len(excerpts) >= _EXCERPT_COUNT:
             break
         for block in entry.blocks:
             if isinstance(block, SummaryMarkerBlock):
-                excerpts.extend(block.digest.excerpts)
+                earlier, mechanical = split_model_summary(block.digest.excerpts)
+                summary = earlier or summary
+                excerpts.extend(mechanical)
         del excerpts[_EXCERPT_COUNT:]
         if len(excerpts) >= _EXCERPT_COUNT:
             break
@@ -60,8 +73,12 @@ def _digest(entries: tuple[HistoryEntry, ...]) -> SummaryDigest:
         turn_count=sum(1 for entry in entries if entry.role == "assistant")
         + sum(digest.turn_count for digest in prior),
         tool_names=tool_names,
-        excerpts=excerpts,
+        excerpts=[*summary, *excerpts],
     )
+
+
+def _is_marker_entry(entry: HistoryEntry) -> bool:
+    return all(isinstance(block, SummaryMarkerBlock) for block in entry.blocks)
 
 
 def compact_history(
@@ -70,7 +87,8 @@ def compact_history(
     """Compact everything but the most recent entries into one summary
     marker. The cut point moves earlier as needed so a tool call and its
     result always stay on the same side. Returns False when there is nothing
-    worth compacting.
+    worth compacting, which includes an earlier marker standing alone before the
+    kept entries: replacing it by itself would free nothing.
     """
     entries = history.snapshot()
     if len(entries) < 2:
@@ -83,6 +101,8 @@ def compact_history(
     while keep_from > 0 and is_tool_results_entry(entries[keep_from]):
         keep_from -= 1
     if keep_from <= 0:
+        return False
+    if keep_from == 1 and _is_marker_entry(entries[0]):
         return False
     marker = HistoryEntry(
         role="user",

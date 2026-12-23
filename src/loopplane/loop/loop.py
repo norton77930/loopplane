@@ -197,16 +197,27 @@ class AgentLoop:
                 # occurred, augment the fresh marker with a model summary and
                 # recompose so the model sees it (spec 042; FAIL-SAFE overlay).
                 if (
-                    self._summarizer is not None
-                    and self._assembler is not None
-                    and self._assembler.take_compacted()
+                    self._assembler is not None
+                    and (tokens_before := self._assembler.take_compacted()) is not None
                 ):
-                    await self._summarize_compaction(before)
-                    request = self._assemble(
-                        prompt,
-                        context.output_schema,
-                        context.principal_id,
-                        context.workspace_bound,
+                    summarized = await self._summarize_compaction(before)
+                    if self._summarizer is not None:
+                        # The first assembly repeated what the model still needs;
+                        # this one replaces it, so it has to repeat it again.
+                        self._assembler.mark_compacted()
+                        request = self._assemble(
+                            prompt,
+                            context.output_schema,
+                            context.principal_id,
+                            context.workspace_bound,
+                        )
+                    await self._announce_compaction(
+                        len(before),
+                        summarized,
+                        tokens=(
+                            tokens_before,
+                            self._assembler.estimate_tokens(request),
+                        ),
                     )
                 if (
                     self._budget_checker is not None
@@ -244,8 +255,8 @@ class AgentLoop:
                     self._assembler.mark_compacted()
                     # Augment the fresh marker with a model summary before the
                     # retry recomposes (spec 042; FAIL-SAFE overlay).
-                    if self._summarizer is not None:
-                        await self._summarize_compaction(before_overflow)
+                    summarized = await self._summarize_compaction(before_overflow)
+                    await self._announce_compaction(len(before_overflow), summarized)
                 except Exception as exc:
                     await self._emitter.run_terminated(
                         "unrecoverable-error",
@@ -335,23 +346,44 @@ class AgentLoop:
             output_schema=output_schema,
         )
 
-    async def _summarize_compaction(self, before: tuple[HistoryEntry, ...]) -> None:
+    async def _announce_compaction(
+        self,
+        entries_before: int,
+        summarized: bool,
+        *,
+        tokens: tuple[int, int] | None = None,
+    ) -> None:
+        """Say that older messages were shortened (issue #40): sizes only, never
+        what they said. Clients recognise the message by its first three words.
+        """
+        text = (
+            f"compacted earlier messages: {entries_before} messages became "
+            f"{len(self._history)}"
+        )
+        if tokens is not None:
+            text += f", about {tokens[0]} estimated tokens became {tokens[1]}"
+        if self._summarizer is not None:
+            outcome = "wrote a summary" if summarized else "gave no summary"
+            text += f"; the summary model {outcome}"
+        await self._emitter.diagnostic("info", "compaction", text)
+
+    async def _summarize_compaction(self, before: tuple[HistoryEntry, ...]) -> bool:
         """FAIL-SAFE overlay (spec 042): augment the just-produced mechanical
         summary marker with a model-written summary of the dropped span. The
         marker is the first in-memory entry's first block (compaction placed it
         there via `replace_prefix`); the dropped span is the prefix of `before`
         that the marker replaced. Any summarizer failure is swallowed by
         `summarize_compaction`, so the mechanical marker stands and the run is
-        never affected.
+        never affected. Returns whether a model summary landed.
         """
         if self._summarizer is None:
-            return
+            return False
         after = self._history.snapshot()
         if not after:
-            return
+            return False
         marker_block = after[0].blocks[0] if after[0].blocks else None
         if not isinstance(marker_block, SummaryMarkerBlock):
-            return
+            return False
         # `replace_prefix(keep_from, marker)` collapsed `before[:keep_from]` into
         # the single marker, so keep_from = len(before) - (len(after) - 1).
         keep_from = len(before) - (len(after) - 1)
@@ -360,7 +392,7 @@ class AgentLoop:
             summarizer=self._summarizer, dropped=dropped, marker=marker_block
         )
         if augmented is marker_block:
-            return  # the summarizer failed; the mechanical marker stands
+            return False  # the summarizer failed; the mechanical marker stands
         self._history.replace_entry(
             0,
             HistoryEntry(
@@ -369,6 +401,7 @@ class AgentLoop:
                 recorded_at=after[0].recorded_at,
             ),
         )
+        return True
 
     async def _stream_model_turn(
         self, request: ModelRequest, turn_index: int, context: RunContext

@@ -3,8 +3,8 @@ overlay on the mechanical digest.
 
 Compaction (``compact_history``) always runs first and produces a complete,
 valid ``SummaryMarkerBlock``. When a host supplies a summarizer ``ModelBoundary``,
-this overlay *tries* to replace the mechanical excerpts with a model-written
-summary of the dropped conversation span. The single non-negotiable property is
+this overlay *tries* to put a model-written summary of the dropped conversation
+span before the mechanical excerpts. The single non-negotiable property is
 **FAIL-SAFE**: ANY failure — an exception (including ``ContextOverflowError``), a
 timeout, or empty output — falls back to the unchanged mechanical marker. The
 overlay never raises, so a summarizer can never break a run.
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import anyio
 
+from loopplane.loop.compaction import MODEL_SUMMARY_PREFIX, split_model_summary
 from loopplane.loop.history import HistoryEntry
 from loopplane.model.boundary import (
     Message,
@@ -66,8 +67,9 @@ async def summarize_compaction(
     """Return a marker carrying the MODEL's summary in its digest, or the
     unchanged mechanical ``marker`` on ANY failure (FAIL-SAFE).
 
-    The model summary replaces the digest's ``excerpts``; ``turn_count`` and
-    ``tool_names`` stay mechanical. The summarizer turn advertises no tools and
+    The model summary comes first in the digest's ``excerpts``, in place of an
+    earlier one; the excerpts themselves, ``turn_count`` and ``tool_names`` stay
+    mechanical. The summarizer turn advertises no tools and
     uses no assembler, so it cannot recurse into compaction. ``timeout_seconds``
     defaults to :data:`DEFAULT_SUMMARIZER_TIMEOUT_SECONDS` (resolved at call time).
     """
@@ -84,10 +86,12 @@ async def summarize_compaction(
     if not summary.strip():
         # Empty / whitespace-only output is not a valid summary.
         return marker
+    # The dropped span held the earlier summary, so the new one covers it too.
+    _, mechanical = split_model_summary(marker.digest.excerpts)
     return SummaryMarkerBlock(
         digest=SummaryDigest(
             turn_count=marker.digest.turn_count,
             tool_names=marker.digest.tool_names,
-            excerpts=[summary],
+            excerpts=[MODEL_SUMMARY_PREFIX + summary, *mechanical],
         )
     )

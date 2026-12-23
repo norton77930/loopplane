@@ -15,6 +15,7 @@ const ended = (reason: string, cause?: string) =>
 
 const PRICE = warn("budget", "model has no configured price; the USD budget cap is not enforced for this turn");
 const LEDGER = warn("budget", "the usage ledger is unavailable; the per-user monthly cap is not enforced for this turn");
+const COMPACTED = (counts: string) => warn("compaction", `compacted earlier messages: ${counts}`, "info");
 const TIMEOUT = warn("gateway", "run_command exceeded its time limit");
 const RULE = "Remove the customer number, then send it again.";
 const HOOK = warn("hooks", RULE);
@@ -75,6 +76,12 @@ describe("what the reducer keeps of the runtime's warnings", () => {
     expect(chatOf([warn(category, first), warn(category, second)]).notices?.map((notice) => notice.kind)).toEqual([kind]);
   });
 
+  it("keeps one notice for a run that shortened its earlier messages more than once", () => {
+    const chat = chatOf([COMPACTED("21 messages became 5"), COMPACTED("23 messages became 5")]);
+
+    expect(chat.notices?.map((notice) => notice.kind)).toEqual(["compacted"]);
+  });
+
   it("keeps a warning it does not recognise once per message", () => {
     const chat = chatOf([warn("other", "first thing"), warn("other", "first thing"), warn("other", "second thing", "error")]);
 
@@ -86,6 +93,8 @@ describe("what the reducer keeps of the runtime's warnings", () => {
 
   it.each([
     ["an info diagnostic", warn("budget", "model has no configured price", "info")],
+    ["another info diagnostic about compaction", warn("compaction", "nothing to compact", "info")],
+    ["an info diagnostic it does not know", warn("other", "compacted earlier messages", "info")],
     ["a tool warning, which the tool's card already says", TIMEOUT],
     ["a rule with no reason", warn("hooks", "  ")],
   ])("leaves the state as it was for %s", (_name, event) => {
@@ -157,6 +166,15 @@ const KNOWN: Array<[name: string, event: RawEvent, en: [string, string], zh: [st
     warn("hooks", "a hook for before-tool failed and was skipped"),
     ["A rule was skipped", "A rule set up for this app failed, so it was not applied."],
     ["有規則被略過", "應用程式設定的規則執行失敗,所以沒有套用。"],
+  ],
+  [
+    "earlier messages that were shortened",
+    COMPACTED("21 messages became 5"),
+    [
+      "Earlier messages were shortened",
+      "The conversation was getting long, so its oldest part is now kept as a summary. This does not stop the run.",
+    ],
+    ["較早的訊息已精簡", "對話變得很長,最早的部分已改為保留摘要。這不會中斷執行。"],
   ],
   [
     "a warning it does not know",

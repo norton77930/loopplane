@@ -5,7 +5,7 @@ The deferred half of spec 041. Compaction produces a mechanical
 supply an optional summarizer ``ModelBoundary`` via the additive, default-``None``
 ``RuntimeConfig.compaction_summarizer``: when set, compaction summarizes the
 dropped span and stores the model summary in the existing marker's
-``SummaryDigest.excerpts`` (keeping ``turn_count`` / ``tool_names`` mechanical);
+``SummaryDigest.excerpts``, before the mechanical ones;
 when ``None`` (default), the mechanical digest is byte-identical to today.
 
 The non-negotiable property is FAIL-SAFE: a summarizer error / timeout / empty
@@ -25,7 +25,7 @@ import pytest
 from loopplane.controller.controller import RuntimeController
 from loopplane.gateway import ToolGateway
 from loopplane.host import RuntimeConfig
-from loopplane.loop.compaction import compact_history
+from loopplane.loop.compaction import MODEL_SUMMARY_PREFIX, compact_history
 from loopplane.loop.history import HistoryEntry, SessionHistory
 from loopplane.loop.summarizer import summarize_compaction
 from loopplane.model import (
@@ -44,6 +44,7 @@ from loopplane.model import (
 pytestmark = pytest.mark.anyio
 
 _SUMMARY = "MODEL SUMMARY: the user set up task one and the tool ran successfully."
+_MARKED = MODEL_SUMMARY_PREFIX + _SUMMARY
 
 
 class _Collector:
@@ -129,10 +130,21 @@ async def test_overlay_success_puts_model_summary_into_excerpts() -> None:
         dropped=_dropped_span(),
         marker=marker,
     )
-    # The model summary replaces the excerpts; turn_count / tool_names mechanical.
-    assert out.digest.excerpts == [_SUMMARY]
+    # The summary comes first and the excerpts stay; the rest is mechanical.
+    assert out.digest.excerpts == [_MARKED, "set up task one"]
     assert out.digest.turn_count == marker.digest.turn_count
     assert out.digest.tool_names == marker.digest.tool_names
+
+
+async def test_a_new_model_summary_replaces_the_earlier_one() -> None:
+    earlier = MODEL_SUMMARY_PREFIX + "the first summary"
+    marker = SummaryMarkerBlock(
+        digest=SummaryDigest(turn_count=4, excerpts=[earlier, "one", "two", "three"])
+    )
+    out = await summarize_compaction(
+        summarizer=_summary_model(), dropped=_dropped_span(), marker=marker
+    )
+    assert out.digest.excerpts == [_MARKED, "one", "two", "three"]
 
 
 async def test_overlay_passes_dropped_span_and_no_tools() -> None:
@@ -243,7 +255,8 @@ async def test_reactive_compaction_uses_model_summary(tmp_path: Path) -> None:
         summarizer=summarizer, tmp_path=tmp_path
     )
     assert sink.reasons[-1] == "natural-completion"  # the run completed
-    assert _marker_excerpts(history) == [_SUMMARY]  # the model summary landed
+    # The model summary landed, beside the mechanical excerpts.
+    assert _marker_excerpts(history) == [_MARKED, "warm up one", "warm up two"]
     assert summarizer.requests  # the summarizer was consulted
 
 
@@ -253,7 +266,7 @@ async def test_default_none_is_mechanical_and_no_model_call(tmp_path: Path) -> N
     )
     assert sink.reasons[-1] == "natural-completion"
     excerpts = _marker_excerpts(history)
-    assert excerpts and excerpts != [_SUMMARY]  # the mechanical excerpts, not a summary
+    assert excerpts == ["warm up one", "warm up two"]  # mechanical, no summary
 
 
 async def test_default_none_marker_is_byte_identical_to_pre_042(tmp_path: Path) -> None:
@@ -331,8 +344,7 @@ async def test_failing_summarizer_falls_back_and_run_continues(
     # The run completed normally (no summarizer-caused unrecoverable-error)...
     assert sink.reasons[-1] == "natural-completion"
     # ...and the mechanical digest stands (excerpts present, not a model summary).
-    excerpts = _marker_excerpts(history)
-    assert excerpts and excerpts != [_SUMMARY]
+    assert _marker_excerpts(history) == ["warm up one", "warm up two"]
 
 
 async def test_timeout_summarizer_falls_back_and_run_continues(
@@ -350,8 +362,7 @@ async def test_timeout_summarizer_falls_back_and_run_continues(
     )
     assert slow.called  # the summarizer was consulted and then guarded out
     assert sink.reasons[-1] == "natural-completion"
-    excerpts = _marker_excerpts(history)
-    assert excerpts and excerpts != [_SUMMARY]
+    assert _marker_excerpts(history) == ["warm up one", "warm up two"]
 
 
 # --- config wiring: round-trip + no-secret (Contract C9) ---------------------
@@ -415,5 +426,10 @@ async def test_proactive_compaction_uses_model_summary(tmp_path: Path) -> None:
     for i in range(5):
         await controller.drive(session_id, [TextBlock(text=f"prompt number {i} " * 4)])
     history = controller._require(session_id).history
-    assert _marker_excerpts(history) == [_SUMMARY]
+    # One summary, however often it was written again, and three excerpts.
+    excerpts = _marker_excerpts(history)
+    assert excerpts[0] == _MARKED
+    assert [text[:15] for text in excerpts[1:]] == [
+        f"prompt number {n}" for n in range(3)
+    ]
     assert summarizer.requests
