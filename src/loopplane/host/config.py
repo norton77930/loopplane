@@ -204,7 +204,7 @@ class RuntimeConfig:
     # Opt-in cheap-model compaction summarizer (spec 042): None by default. When a
     # host supplies a (typically cheap) summarizer ModelBoundary, compaction asks it
     # to summarize the dropped conversation span and stores the model summary in the
-    # existing SummaryMarkerBlock (replacing the mechanical excerpts; keeping
+    # existing SummaryMarkerBlock (before the mechanical excerpts, which stay with
     # turn_count / tool_names). It is a FAIL-SAFE overlay: any summarizer failure
     # (exception, timeout, empty output) falls back to the mechanical digest and
     # never breaks a run. None → the mechanical digest, byte-identical to today.

@@ -32,7 +32,7 @@ POISON_TEXT = " | ".join(all_prohibited_secondary_markers())
 
 
 class _FakeHost:
-    """Exactly the registry's four seams plus session ownership — nothing else."""
+    """Exactly the registry's seams plus session ownership — nothing else."""
 
     def __init__(self) -> None:
         self.compacted: list[str] = []
@@ -55,6 +55,9 @@ class _FakeHost:
     def compact_session(self, session_id: str) -> bool:
         self.compacted.append(session_id)
         return True
+
+    def history_snapshot(self, session_id: str) -> tuple[Any, ...]:
+        return ("entry",) * (6 if self.compacted else 23)
 
 
 def _methods(
@@ -97,7 +100,7 @@ async def test_memory_and_compact_commands() -> None:
     compacted = await _methods(host).execute(
         {"mutation_id": "m-5", "text": "/compact", "session_id": "s-1"}
     )
-    assert compacted == {"kind": "ok", "text": "compacted"}
+    assert compacted == {"kind": "ok", "text": "compacted: 23 messages became 6"}
     assert host.compacted == ["s-1"]
 
     no_session = await _methods(host).execute(

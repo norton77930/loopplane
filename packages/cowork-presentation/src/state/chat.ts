@@ -54,7 +54,7 @@ function knownCause(value: unknown): RunEndCause | undefined {
 }
 
 /**
- * The runtime's warnings this client has its own words for, each recognised by its category
+ * The runtime's messages this client has its own words for, each recognised by its category
  * and the start of its message: the rest of the message is an id or a line number.
  */
 const NOTICE_KINDS = [
@@ -65,6 +65,8 @@ const NOTICE_KINDS = [
   { kind: "reply-ignored", category: "dispatcher", start: "question answer ignored" },
   { kind: "record-lost", category: "checkpoint", start: "skipped a corrupt checkpoint record" },
   { kind: "call-repaired", category: "checkpoint", start: "repaired dangling tool call" },
+  // The one info message shown: the model no longer sees the earlier messages in full.
+  { kind: "compacted", category: "compaction", start: "compacted earlier messages" },
   // What a host's hook dispatcher reports for a hook that raised or timed out.
   { kind: "rule-skipped", category: "hooks", start: "a hook for " },
   // Any other message: a rule's reason for blocking is in the host's own words.
@@ -73,7 +75,7 @@ const NOTICE_KINDS = [
 
 export type NoticeKind = (typeof NOTICE_KINDS)[number]["kind"] | "unknown";
 
-/** A warning of the current run. */
+/** A warning of the current run, or word that its earlier messages were shortened. */
 export interface RunNotice {
   kind: NoticeKind;
   /** The runtime's text; only an unknown warning and a blocking rule's reason are shown. */
@@ -425,9 +427,10 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
 /** `state` with this warning added, unless it is not one for the person or is already there. */
 function withNotice(state: ChatState, { severity, category, message }: DiagnosticPayload): ChatState {
   // A gateway warning names no call, and the tool's own card already says it.
-  if (severity === "info" || category === "gateway") return state;
+  if (category === "gateway") return state;
   const known = NOTICE_KINDS.find((each) => each.category === category && message.startsWith(each.start));
   const kind: NoticeKind = known?.kind ?? "unknown";
+  if (severity === "info" && kind !== "compacted") return state;
   if (kind === "blocked" && !message.trim()) return state;
   // A kind with fixed words is one notice; one shown in the runtime's words, one per message.
   const byMessage = kind === "blocked" || kind === "unknown";

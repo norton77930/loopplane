@@ -8,6 +8,11 @@ Semantic Versioning.
 
 ### Added
 
+- You are told when earlier messages were shortened. The terminal prints a line with
+  the number of messages before and after (and the estimated size when it is known);
+  the web and desktop apps show the notice "Earlier messages were shortened" once per
+  run. `/compact` says how much it did, for example "compacted: 23 messages became 6"
+  (issue #40).
 - The web and desktop activity column shows the runtime's warnings: a spending or
   monthly limit that is not applied, a message that was not sent, an answer that was
   not used, a damaged or repaired conversation record, each once per run. A message a
@@ -35,9 +40,27 @@ Semantic Versioning.
   reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.
 - **Behavior change for scripts:** `loopplane run` stopped by `Ctrl-C` exits 130 and
   prints `[interrupted]`; it exited 0 before (#88).
+- The size estimate that starts automatic compaction counts tool results, tool inputs
+  and earlier summaries, not only plain text, so a conversation made mostly of tool
+  results is shortened before it reaches the model's limit. With very large tool
+  results this can happen on almost every turn, and a configured summary model is
+  called each time. The spending check before a turn uses the same estimate, so a run
+  with large tool results can stop at its cost limit earlier than before (issue #40).
+- A summary model's text is kept together with the short excerpts of the earliest
+  messages instead of replacing them; a later summary replaces the earlier one.
 
 ### Fixed
 
+- A conversation is not compacted again when that would free nothing, and if the
+  provider still says it is too long the run ends at once with that reason. Skill
+  descriptions are no longer missing from the request right after a summary model
+  shortened the conversation (issue #40).
+- A run no longer loses the message that started it when earlier messages are
+  shortened: the newest message a person wrote stays word for word. It used to be cut
+  to 80 characters or, after three older messages, to nothing. A task given in an
+  older message is still shortened like the rest (issue #40).
+- Stopping a run after its messages were shortened no longer leaves a tool call
+  without its result, which made the provider refuse the next message (issue #40).
 - Deleting a session while a message is running stops that run and leaves nothing
   behind. The run used to write its last records after the delete, and through the
   desktop or the host API it went on working with no way to stop it. The running

@@ -9,13 +9,20 @@ post-compaction re-establishment of needed augmentations (FR-053).
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from loopplane.loop.compaction import DEFAULT_KEEP_LAST, compact_history
 from loopplane.loop.history import SessionHistory
 from loopplane.model.boundary import Message, ModelRequest, ToolDescriptor
-from loopplane.model.content import ContentBlock, TextBlock, ToolResultBlock
+from loopplane.model.content import (
+    ContentBlock,
+    SummaryMarkerBlock,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultBlock,
+)
 
 _NON_TEXT_BLOCK_COST = 50
 
@@ -28,15 +35,39 @@ class AugmentationProvider(Protocol):
     def re_establish(self) -> str | None: ...
 
 
+def _input_chars(call_input: dict[str, object]) -> int:
+    try:
+        return len(json.dumps(call_input, ensure_ascii=False, default=str))
+    except Exception:
+        # A value may refuse even `str`; sizing a request must never end a run.
+        return 0
+
+
+def _block_chars(block: ContentBlock) -> int:
+    if isinstance(block, TextBlock):
+        return len(block.text)
+    chars = _NON_TEXT_BLOCK_COST
+    if isinstance(block, ToolResultBlock):
+        chars += sum(_block_chars(output) for output in block.outputs)
+        # The adapters send the reason only when the call returned nothing.
+        if not block.outputs and block.error is not None:
+            chars += len(block.error.reason)
+    elif isinstance(block, ToolCallBlock):
+        chars += _input_chars(block.input)
+    elif isinstance(block, SummaryMarkerBlock):
+        digest = block.digest
+        chars += sum(map(len, [*digest.tool_names, *digest.excerpts]))
+    return chars
+
+
 def estimate_request_tokens(request: ModelRequest, *, chars_per_token: int = 4) -> int:
-    """Estimate request tokens with the assembler's local sizing heuristic."""
-    chars = 0
-    for message in request.context:
-        for block in message.blocks:
-            if isinstance(block, TextBlock):
-                chars += len(block.text)
-            else:
-                chars += _NON_TEXT_BLOCK_COST
+    """Estimate request tokens with the assembler's local sizing heuristic: the
+    text that is sent, plus a fixed cost per non-text block. Images and documents
+    count at that fixed cost only.
+    """
+    chars = sum(
+        _block_chars(block) for message in request.context for block in message.blocks
+    )
     return chars // chars_per_token
 
 
@@ -61,8 +92,9 @@ class PromptAssembler:
         self._needs_reestablish = False
         # One-shot signal (spec 042): set when the proactive path compacts inside
         # `assemble`, read-and-cleared by the loop so it can run the optional
-        # compaction summarizer over the just-dropped span.
-        self._just_compacted = False
+        # compaction summarizer over the just-dropped span and announce the
+        # compaction with the size that caused it.
+        self._compacted_from: int | None = None
 
     def mark_compacted(self) -> None:
         """Called after compaction so the next assembly re-establishes the
@@ -70,15 +102,15 @@ class PromptAssembler:
         """
         self._needs_reestablish = True
 
-    def take_compacted(self) -> bool:
-        """Read-and-clear the one-shot proactive-compaction signal (spec 042):
-        ``True`` exactly once after the proactive path ran ``compact_history`` in
-        ``assemble``, so the loop knows to run the summarizer overlay. ``False``
-        when no proactive compaction occurred.
+    def take_compacted(self) -> int | None:
+        """Read-and-clear the one-shot proactive-compaction signal (spec 042): the
+        estimated tokens before it, exactly once after the proactive path ran
+        ``compact_history`` in ``assemble``. ``None`` when no proactive compaction
+        occurred.
         """
-        compacted = self._just_compacted
-        self._just_compacted = False
-        return compacted
+        compacted_from = self._compacted_from
+        self._compacted_from = None
+        return compacted_from
 
     def assemble(
         self,
@@ -104,13 +136,14 @@ class PromptAssembler:
         # model's (effective) capacity, compact and rebuild once (FR-008). The
         # effective capacity is the full capacity by default, or a configured
         # fraction of it (spec 041) so compaction runs earlier, on a safety margin.
-        if self._estimate_tokens(request) > self._effective_capacity(
-            capacity
-        ) and compact_history(history, keep_last=self.keep_last):
+        estimated = self.estimate_tokens(request)
+        if estimated > self._effective_capacity(capacity) and compact_history(
+            history, keep_last=self.keep_last
+        ):
             # Signal the loop so it can run the optional compaction summarizer
             # over the just-dropped span (spec 042); the mechanical marker is
             # already in history and stands if no summarizer is configured.
-            self._just_compacted = True
+            self._compacted_from = estimated
             re_established = self._collect_reestablished()
             request = self._compose(
                 history, tools, re_established + fresh, output_schema
@@ -169,5 +202,5 @@ class PromptAssembler:
             return capacity
         return int(capacity * self._compact_threshold)
 
-    def _estimate_tokens(self, request: ModelRequest) -> int:
+    def estimate_tokens(self, request: ModelRequest) -> int:
         return estimate_request_tokens(request, chars_per_token=self._chars_per_token)

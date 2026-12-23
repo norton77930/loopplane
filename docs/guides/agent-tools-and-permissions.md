@@ -112,7 +112,8 @@ boundary rather than adding a second control path.
 `/cost`, `/model`, `/memory`, and `/compact` are answered by the **host** — the CLI REPL
 intercepts them, and the web host exposes `POST /v1/commands` — without a model round-trip.
 They are host UX, deliberately outside the Tool Gateway and the Event Bus: a slash command
-is not a tool call and never appears as one.
+is not a tool call and never appears as one. `/compact` answers with how many messages
+became how many.
 
 ## Putting it together
 

@@ -149,6 +149,11 @@ const warning = (category: string, message: string): RawEvent => ({
 /** Both are sent on every turn they apply to, so the runs below repeat them. */
 const NO_PRICE = warning("budget", "model has no configured price; the USD budget cap is not enforced for this turn");
 const NO_LEDGER = warning("budget", "the usage ledger is unavailable; the per-user monthly cap is not enforced for this turn");
+/** The runtime sends one per compaction; the counts differ and are not shown. */
+const COMPACTED: RawEvent = {
+  type: "diagnostic",
+  payload: { severity: "info", category: "compaction", message: "compacted earlier messages: 21 messages became 5" },
+};
 
 /** Finished reads of further files, enough to make the timeline scroll. */
 const moreReads = (count: number): RawEvent[] =>
@@ -433,6 +438,13 @@ export const CAPTURE_STATES: CaptureState[] = [
         ],
         { reason: "natural-completion", turns: 3 },
       ),
+    then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    view: "notice-compacted",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), COMPACTED, ...runningTest(fix)]),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
   },
   {

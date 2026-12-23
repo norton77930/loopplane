@@ -194,19 +194,31 @@ def _cmd_memory(ctx: CommandContext) -> CommandResult:
     return CommandResult(kind="ok", text=rendered)
 
 
+def _message_count(ctx: CommandContext, session_id: str) -> int | None:
+    try:
+        return len(ctx.host.history_snapshot(session_id))
+    except Exception:
+        # The counts only describe the answer; they must not decide it.
+        return None
+
+
 def _cmd_compact(ctx: CommandContext) -> CommandResult:
     if ctx.session_id is None:
         return CommandResult(kind="error", text="no active session to compact")
     # The one irreversible command is the last one that should be missing this.
     if not _readable_session(ctx):
         return CommandResult(kind="error", text="session not found")
+    before = _message_count(ctx, ctx.session_id)
     try:
         compacted = ctx.host.compact_session(ctx.session_id)
     except KeyError:
         return CommandResult(kind="error", text="session not found")
-    return CommandResult(
-        kind="ok", text="compacted" if compacted else "nothing to compact"
-    )
+    if not compacted:
+        return CommandResult(kind="ok", text="nothing to compact")
+    after = _message_count(ctx, ctx.session_id)
+    if before is None or after is None:
+        return CommandResult(kind="ok", text="compacted")
+    return CommandResult(kind="ok", text=f"compacted: {before} messages became {after}")
 
 
 def _cmd_sessions(ctx: CommandContext) -> CommandResult:
