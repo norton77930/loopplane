@@ -9,7 +9,8 @@ import json
 import os
 import stat
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,10 @@ _ARTIFACT_DIR = "artifacts"
 _DELETION_DIR = ".d"
 _REFERENCE_LENGTH = 32
 _REFERENCE_CHARS = frozenset("0123456789abcdef")
+# How Windows says that another program has a file open: access denied (moving a
+# directory with an open file in it), sharing and lock violation, and directory
+# not empty (a deleted file keeps its name until its last handle is closed).
+_IN_USE_WINERRORS = frozenset({5, 32, 33, 145})
 
 
 def _is_artifact_reference(reference: str) -> bool:
@@ -36,6 +41,22 @@ def _is_artifact_reference(reference: str) -> bool:
     return len(reference) == _REFERENCE_LENGTH and _REFERENCE_CHARS.issuperset(
         reference
     )
+
+
+class ArtifactsInUseError(RuntimeError):
+    """Another program has a session's artifact files open; trying again can work."""
+
+
+@contextmanager
+def _in_use_reported() -> Iterator[None]:
+    """Give a move or a removal that met an open file its own error type."""
+
+    try:
+        yield
+    except OSError as exc:
+        if getattr(exc, "winerror", None) in _IN_USE_WINERRORS:
+            raise ArtifactsInUseError(str(exc)) from exc
+        raise
 
 
 def _windows_ctypes() -> Any:
@@ -429,11 +450,17 @@ class ArtifactStore:
                 except OSError:
                     pass
             self._remove_empty_deletion_root()
+            blocked = rollback_error or exc
+            error_type = (
+                ArtifactsInUseError
+                if isinstance(blocked, ArtifactsInUseError)
+                else RuntimeError
+            )
             if rollback_error is not None:
-                raise RuntimeError(
+                raise error_type(
                     "artifact deletion rollback blocked"
                 ) from rollback_error
-            raise RuntimeError("artifact deletion prepare blocked") from exc
+            raise error_type("artifact deletion prepare blocked") from exc
 
         assert original_parent_anchor is not None
         assert quarantine_root_anchor is not None
@@ -577,7 +604,8 @@ class ArtifactStore:
             self._close_deletion_anchors(deletion)
             raise
         if not deletion.erased:
-            self._delete_anchored_tree(deletion)
+            with _in_use_reported():
+                self._delete_anchored_tree(deletion)
             object.__setattr__(deletion, "erased", True)
         if os.name != "nt":
             self._remove_erased_posix_tree(deletion)
@@ -717,10 +745,11 @@ class ArtifactStore:
                 != moved_directory.identity
             ):
                 raise RuntimeError("artifact deletion authority changed")
-            os.replace(
-                source_parent.path / source_name,
-                destination_parent.path / destination_name,
-            )
+            with _in_use_reported():
+                os.replace(
+                    source_parent.path / source_name,
+                    destination_parent.path / destination_name,
+                )
             if (
                 _directory_identity(source_parent.path) != source_parent.identity
                 or _directory_identity(destination_parent.path)
@@ -740,12 +769,13 @@ class ArtifactStore:
         )
         if (info.st_dev, info.st_ino) != moved_directory.identity:
             raise RuntimeError("artifact deletion authority changed")
-        _posix_rename_noreplace(
-            source_name=source_name,
-            destination_name=destination_name,
-            source_parent_descriptor=source_parent._descriptor,
-            destination_parent_descriptor=destination_parent._descriptor,
-        )
+        with _in_use_reported():
+            _posix_rename_noreplace(
+                source_name=source_name,
+                destination_name=destination_name,
+                source_parent_descriptor=source_parent._descriptor,
+                destination_parent_descriptor=destination_parent._descriptor,
+            )
         # renameat2 resolves the source name in the kernel, so a replacement
         # installed after the check above would be moved instead of the validated
         # directory. Re-prove the identity at the destination, as the Windows

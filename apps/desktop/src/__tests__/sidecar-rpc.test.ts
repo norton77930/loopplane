@@ -422,6 +422,39 @@ describe("SidecarRpcClient", () => {
     expect((error as Error).message).not.toContain("private");
   });
 
+  it("passes on that a conversation's files are in use", async () => {
+    const child = createChildProcessDouble();
+    const client = new SidecarRpcClient({ child });
+    const startP = client.start();
+    await Promise.resolve();
+    respondInitialize(child);
+    await startP;
+
+    const requestP = client.request("session.delete", {
+      session_id: "s1",
+      confirmation: true,
+    });
+    await Promise.resolve();
+    const request = JSON.parse(child.written.at(-1)!.trim()) as { id: string };
+    const data = {
+      category: "busy",
+      retryable: true,
+      recovery: "wait",
+      messageKey: "desktop.error.files_in_use",
+    };
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32004, message: "Busy", data },
+      }),
+    );
+
+    await expect(requestP).rejects.toMatchObject({
+      public: { code: -32004, message: "Busy", ...data },
+    });
+  });
+
   it("accepts valid non-BMP UTF-8 content in runtime events", async () => {
     const child = createChildProcessDouble();
     const notes: Array<{ method: string; params: Record<string, unknown> }> = [];

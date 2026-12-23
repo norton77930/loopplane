@@ -152,6 +152,17 @@ const BACKUP_RESTORE_ERROR_ROWS: readonly BackupRestoreErrorRow[] = [
     },
   },
   {
+    code: -32008,
+    category: "unavailable",
+    retryable: false,
+    messageKey: "restore.error.path_too_long",
+    desktop: {
+      category: "unavailable",
+      messageKey: "restore.error.path_too_long",
+      retryable: false,
+    },
+  },
+  {
     code: -32011,
     category: "durability_unsupported",
     retryable: false,

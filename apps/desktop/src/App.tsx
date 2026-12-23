@@ -240,6 +240,15 @@ function outcomeEnding(reason: string | null, cause?: WordedCause): RunState {
  */
 const WORKSPACE_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file"]);
 
+const FILES_IN_USE_KEY = "desktop.error.files_in_use";
+
+/** What to say about a failed delete; only the end of the bridge's message names the reason. */
+function deleteProblemKey(error: unknown): string {
+  return error instanceof Error && error.message.endsWith(FILES_IN_USE_KEY)
+    ? FILES_IN_USE_KEY
+    : "session.deleteFailed";
+}
+
 /**
  * What was said in a past conversation, from `session.history` (#20): the person's and the
  * assistant's text. Entries with no text (a tool call, the results sent back) are left out.
@@ -308,6 +317,13 @@ export function App({
     folder: workspaces.find((workspace) => workspace.id === selectedWorkspaceId)?.label ?? null,
   });
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  /** The conversation being deleted; the runtime may wait a few seconds for its files. */
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  /** Why the last delete failed; the confirm dialog says it in place of its question. */
+  const [deleteProblem, setDeleteProblem] = useState<{ id: string; key: string } | null>(null);
+  /** The open conversation by the time a delete is done. */
+  const openSessionId = useRef(activeSessionId);
+  openSessionId.current = activeSessionId;
   const [paneWorkspace, setPaneWorkspace] = useState<PaneWorkspaceState>(() =>
     createEmptyWorkspace(),
   );
@@ -1204,6 +1220,31 @@ export function App({
     });
   }
 
+  /** Open the confirm dialog for a conversation, or close it; an earlier reason goes with it. */
+  function askToDelete(sessionId: string | null) {
+    setDeleteProblem(null);
+    setConfirmDeleteId(sessionId);
+  }
+
+  async function deleteSession(sessionId: string) {
+    if (!transport || deletingId !== null) return;
+    setDeleteProblem(null);
+    setDeletingId(sessionId);
+    try {
+      await transport.deleteSession(sessionId, true);
+    } catch (error) {
+      setDeleteProblem({ id: sessionId, key: deleteProblemKey(error) });
+      return;
+    } finally {
+      setDeletingId(null);
+    }
+    // Another conversation may have been picked while this one was deleted.
+    setConfirmDeleteId((current) => (current === sessionId ? null : current));
+    conversationNotes.forget(sessionId);
+    if (openSessionId.current === sessionId) await newSession();
+    await refreshLists();
+  }
+
   const blocked =
     phase === "unavailable" ||
     phase === "incompatible" ||
@@ -1346,7 +1387,7 @@ export function App({
       onToggleStar={(id, starred) => {
         void transport?.setSessionStarred(id, starred).then(refreshLists);
       }}
-      onDeleteSession={(id) => setConfirmDeleteId(id)}
+      onDeleteSession={askToDelete}
       onForkSession={(id) => {
         void transport?.forkSession(id, true, 0).then(refreshLists);
       }}
@@ -1632,26 +1673,22 @@ export function App({
               role="dialog"
               aria-label={t("session.deleteConfirm")}
             >
-              <p>{t("session.deleteBody")}</p>
+              <p aria-live="polite">
+                {t(
+                  deleteProblem?.id === confirmDeleteId
+                    ? deleteProblem.key
+                    : "session.deleteBody",
+                )}
+              </p>
               <div className="confirm-dialog-actions">
-                <button type="button" onClick={() => setConfirmDeleteId(null)}>
+                <button type="button" onClick={() => askToDelete(null)}>
                   {t("dialog.cancel")}
                 </button>
                 <button
                   type="button"
                   className="danger"
-                  onClick={() => {
-                    void transport
-                      ?.deleteSession(confirmDeleteId, true)
-                      .then(async () => {
-                        conversationNotes.forget(confirmDeleteId);
-                        if (activeSessionId === confirmDeleteId) {
-                          await newSession();
-                        }
-                        setConfirmDeleteId(null);
-                        await refreshLists();
-                      });
-                  }}
+                  disabled={deletingId !== null}
+                  onClick={() => void deleteSession(confirmDeleteId)}
                 >
                   {t("session.deleteConfirm")}
                 </button>

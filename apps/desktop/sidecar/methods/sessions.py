@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 
+import anyio
+
 from loopplane.host import LoopPlaneHost
+from loopplane.host.host import ArtifactsInUseError
 from loopplane.model import TextBlock
 
 try:
@@ -21,6 +25,12 @@ except ImportError:  # pragma: no cover
     from protocol import RpcError  # type: ignore[no-redef]
 
 MethodHandler = Callable[[dict[str, Any]], Awaitable[Any]]
+
+# How long a delete waits for another program (such as a virus or content
+# scanner) to close the conversation's result files, and how often it looks. The
+# app ends a sidecar that has not shut down within 5 s; this wait fits in that.
+_IN_USE_WAIT_SECONDS = 3.0
+_IN_USE_RETRY_SECONDS = 0.1
 
 
 def _entry_text(entry: object) -> str:
@@ -58,6 +68,21 @@ _INVALID = RpcError(
     retryable=False,
     message_key="desktop.error.invalid_params",
 )
+_FILES_IN_USE = RpcError(
+    code=-32004,
+    message="Busy",
+    category="busy",
+    retryable=True,
+    message_key="desktop.error.files_in_use",
+    recovery="wait",
+)
+_DELETE_FAILED = RpcError(
+    code=-32008,
+    message="Unavailable",
+    category="unavailable",
+    retryable=False,
+    message_key="desktop.error.unavailable",
+)
 
 
 class SessionMethods:
@@ -89,6 +114,9 @@ class SessionMethods:
             ):
                 return True, summary.principal_id
         return False, None
+
+    def _is_listed(self, session_id: str) -> bool:
+        return any(s.session_id == session_id for s in self._host.list_sessions())
 
     def _is_owned_session(self, session_id: str) -> bool:
         return self._owned_session_principal(session_id)[0]
@@ -218,19 +246,56 @@ class SessionMethods:
             if self._project_store is not None and project_id is not None:
                 self._project_store.assign_session(None, session_id)
             try:
-                deleted = self._host.bulk_delete_sessions(
-                    [session_id], principal_id=session_principal
-                )
-                if session_id not in deleted:
-                    raise LookupError("session deletion was not applied")
-            except Exception as exc:
-                # Unassignment is fail-safe even when session deletion is not.
-                # Re-adding membership after an ambiguous artifact rollback can
-                # recreate a dangling Project authority.
-                raise _NOT_FOUND from exc
+                await self._delete_from_host(session_id, session_principal)
+            except BaseException:
+                # Taken out first because a project must never name a deleted
+                # conversation. For the same reason it goes back only when the
+                # list proves that the conversation still exists.
+                if self._project_store is not None and project_id is not None:
+                    with suppress(Exception):
+                        if self._is_listed(session_id):
+                            self._project_store.assign_session(project_id, session_id)
+                raise
         finally:
             self._lease.release("session", mutation_id)
         return {"deleted": True, "session_id": session_id}
+
+    async def _delete_from_host(
+        self, session_id: str, principal_id: str | None
+    ) -> None:
+        """Delete the conversation, waiting a limited time for files in use.
+
+        After every failed attempt the list says what is true. Once the records
+        are gone the conversation is deleted: the time that remains goes into
+        erasing its files, and what is still left the Host keeps and finishes
+        before the next delete or when it closes.
+        """
+
+        deadline = anyio.current_time() + _IN_USE_WAIT_SECONDS
+        to_delete = [session_id]
+        while True:
+            failure: Exception | None = None
+            try:
+                # With nothing to delete this only finishes an earlier erasure.
+                deleted = self._host.bulk_delete_sessions(
+                    to_delete, principal_id=principal_id
+                )
+                if not to_delete or session_id in deleted:
+                    return
+            except Exception as exc:
+                failure = exc
+            try:
+                if to_delete and not self._is_listed(session_id):
+                    to_delete = []
+            except Exception as exc:
+                raise _DELETE_FAILED from exc
+            in_use = isinstance(failure, ArtifactsInUseError)
+            if in_use and anyio.current_time() + _IN_USE_RETRY_SECONDS <= deadline:
+                await anyio.sleep(_IN_USE_RETRY_SECONDS)
+                continue
+            if not to_delete:
+                return
+            raise (_FILES_IN_USE if in_use else _DELETE_FAILED) from failure
 
     async def fork(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation(params)

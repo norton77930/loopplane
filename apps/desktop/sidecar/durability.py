@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import inspect
 import json
@@ -10,7 +11,7 @@ import os
 import stat
 import sys
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
 _GenerationState = Literal["absent_uninitialized", "initialized"]
 _ACTIVE_GENERATION_PROVIDER = DesktopActiveGenerationProvider()
 _MAX_GENERATION_CONTROL_BYTES = 8 * 1024 * 1024
+# ERROR_PATH_NOT_FOUND and ERROR_FILENAME_EXCED_RANGE
+_PATH_TOO_LONG_WINERRORS = frozenset({3, 206})
 _PROOF_KEYS = frozenset(
     {
         "active_generation",
@@ -265,6 +268,40 @@ def has_restore_journals(root: Path) -> bool:
         )
         or (root / "journals").exists()
     )
+
+
+def restore_paths_fit(root: Path, archive_paths: Iterable[str]) -> bool:
+    """Whether the deepest file of a restored generation has a path that opens.
+
+    The file system is asked, so its own limit counts: Windows has none of 260
+    characters when long paths are enabled. Nothing is written.
+    """
+
+    # The working copy has the longest paths: "generation-storage" is longer than
+    # "generations", and it only swaps two folder names inside an archive path.
+    parent = Path("generation-storage", f"restore-{uuid.uuid4().hex}")
+    paths = [str(parent / path) for path in archive_paths]
+    if not paths:
+        return True
+    deepest = max(paths, key=_utf16_length)
+    if os.name == "nt":
+        # A missing folder and a path that is too long give the same error here,
+        # so the name asked for has the same length and no folder of its own.
+        deepest = "x" * _utf16_length(deepest)
+    try:
+        os.lstat(Path(root) / deepest)
+    except OSError as exc:
+        return not (
+            exc.errno == errno.ENAMETOOLONG
+            or getattr(exc, "winerror", None) in _PATH_TOO_LONG_WINERRORS
+        )
+    return True
+
+
+def _utf16_length(text: str) -> int:
+    """Length as Windows counts it."""
+
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def platform_claim() -> str:

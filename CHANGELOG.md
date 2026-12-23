@@ -67,6 +67,13 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: deleting a conversation waits up to 3 seconds when another program, such as a
+  virus or content scanner, has just opened its files. It failed at once before. When the
+  files stay in use, the dialog says so and the conversation keeps its project. Any other
+  failed delete is shown there too; before, nothing was shown (#148).
+- Desktop: a backup with large tool results can be restored into a profile folder with a
+  longer path: every path that the restored files fit in works. When it does not fit, the
+  app says so before anything is changed (#149).
 - Desktop: the app starts again after it was ended in the middle of a write. Start-up
   first finishes or undoes that write, then checks the profile (#134).
 - MCP: a connection that breaks, a server that cannot be reached or answers with an
