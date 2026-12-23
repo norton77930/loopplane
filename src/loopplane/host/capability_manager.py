@@ -47,7 +47,7 @@ class CapabilityManager(
         self._shared_memory = shared_memory
         self._shared_skills = dict(shared_skills or {})
         self._shared_mcp = self._discover_shared_mcp()
-        self._active_mcp_ids: dict[str, set[str]] = {}
+        self._active_mcp = {}
 
     def settings_status(
         self, principal_id: str | None = None
@@ -90,4 +90,5 @@ class CapabilityManager(
         await self._activate_mcp(principal_id)
 
     async def aclose(self) -> None:
+        self._active_mcp.clear()
         await self._gateway.shutdown_scoped_adapters()

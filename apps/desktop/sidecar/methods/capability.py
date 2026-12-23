@@ -206,9 +206,11 @@ def _mcp_view(record: Any) -> dict[str, Any]:
     status, reason = _status_and_reason(record)
     transport = getattr(record, "transport", None)
     interactive = getattr(record, "authorization", None) == "interactive"
+    # The host shows an interactive server as "disconnected" only when its live
+    # connection was lost. The sign-in is still valid then.
     authorization_state = (
         "authorized"
-        if not interactive or status == "connected"
+        if not interactive or status in {"connected", "disconnected"}
         else "needs_authorization"
         if status == "needs_authorization"
         else "failed"

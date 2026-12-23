@@ -1,7 +1,7 @@
 # ADR 0028: The desktop starts when result files and records differ
 
-- **Status**: **Proposed** (2026-12-23) — the pull request that carries it also carries
-  the code. Merging that pull request accepts it.
+- **Status**: **Accepted** (2026-12-23) — the maintainer accepted it by merging pull
+  request #146, which also carries the code.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: none. It narrows one check in **ADR 0015** (D5 and
   D13) and in these texts of unit 078: `backup-and-restore.md` §10 and §12,

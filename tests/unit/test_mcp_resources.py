@@ -90,6 +90,13 @@ class _FakeSession:
         return _Obj(content=[_Obj(text="tool-ok")], isError=False)
 
 
+class _OpenStream:
+    """One end of a transport stream; the adapter asks whether it is closed."""
+
+    def statistics(self) -> Any:
+        return _Obj(open_send_streams=1)
+
+
 def _patch(monkeypatch: pytest.MonkeyPatch, session: _FakeSession) -> dict[str, Any]:
     """Patch ClientSession + the stdio/http/sse transports; capture transport kwargs."""
 
@@ -101,16 +108,16 @@ def _patch(monkeypatch: pytest.MonkeyPatch, session: _FakeSession) -> dict[str, 
     captured: dict[str, Any] = {}
     monkeypatch.setattr(mcp, "ClientSession", lambda read, write: session)
     monkeypatch.setattr(
-        stdio_mod, "stdio_client", lambda params: _CM((object(), object()))
+        stdio_mod, "stdio_client", lambda params: _CM((_OpenStream(), _OpenStream()))
     )
 
     def fake_http(url: str, **kw: Any) -> Any:
         captured["http"] = kw
-        return _CM((object(), object(), None))
+        return _CM((_OpenStream(), _OpenStream(), None))
 
     def fake_sse(url: str, **kw: Any) -> Any:
         captured["sse"] = kw
-        return _CM((object(), object()))
+        return _CM((_OpenStream(), _OpenStream()))
 
     monkeypatch.setattr(http_mod, "streamablehttp_client", fake_http)
     monkeypatch.setattr(sse_mod, "sse_client", fake_sse)

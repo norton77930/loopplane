@@ -188,6 +188,10 @@ class _FakeMcpAdapter:
     def connection_failures(self) -> dict[str, str]:
         return dict(self._failures)
 
+    @property
+    def lost_connections(self) -> list[str]:
+        return []
+
     async def connect(self) -> None:
         if self.fail_connect:
             self._failures[self.config.name] = (

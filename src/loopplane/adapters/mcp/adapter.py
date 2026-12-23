@@ -11,11 +11,18 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack
+from functools import partial
 from types import TracebackType
 from typing import Any
 
 import anyio
 
+from loopplane.adapters.mcp._connection import (
+    ConnectedServer,
+    ConnectionLostError,
+    ServerConnection,
+    close_connections,
+)
 from loopplane.adapters.mcp.config import MCPServerConfig
 from loopplane.adapters.mcp.oauth import (
     AUTHORIZATION_FAILED_MESSAGE,
@@ -76,9 +83,18 @@ def _is_interactive(config: MCPServerConfig) -> bool:
     return config.authorization == "interactive"
 
 
+_CONNECTION_LOST = ErrorOutput(
+    category=ErrorCategory.ADAPTER_FAULT,
+    message="external server connection lost",
+)
+
+
 class MCPToolAdapter:
-    """Use as an async context manager: connection lifetimes are owned by
-    the entering task (FR-041).
+    """Use as an async context manager, or call ``connect()`` and ``shutdown()``.
+
+    Each server's connection is owned by a task of its own (FR-041), so any task
+    may connect, call and shut down, and a connection that breaks ends nothing
+    but its own calls.
     """
 
     def __init__(
@@ -97,13 +113,14 @@ class MCPToolAdapter:
         self._authorization_handler = authorization_handler
         self._token_store = token_store
         self._principal_id = principal_id
-        self._stack = AsyncExitStack()
+        self._connections: list[ServerConnection] = []
+        self._shut_down = False
         self._descriptors: list[ToolDescriptor] = []
         self._tools: dict[
-            str, tuple[Any, str]
-        ] = {}  # qualified -> (session, remote name)
-        # 059 — synthetic resource tools: qualified -> (session, "list" | "read")
-        self._resource_tools: dict[str, tuple[Any, str]] = {}
+            str, tuple[ServerConnection, str]
+        ] = {}  # qualified -> (connection, remote name)
+        # 059 — synthetic resource tools: qualified -> (connection, "list" | "read")
+        self._resource_tools: dict[str, tuple[ServerConnection, str]] = {}
         self._failures: dict[str, str] = {}
         self._fallback_schemas: list[str] = []
         self._fallback_store: McpTokenStore | None = None
@@ -114,12 +131,23 @@ class MCPToolAdapter:
         return dict(self._failures)
 
     @property
+    def lost_connections(self) -> list[str]:
+        """Servers that were connected and whose connection has ended since,
+        other than by ``shutdown()``. Their tools fail at once when called."""
+        return [connection.name for connection in self._connections if connection.lost]
+
+    @property
     def fallback_schemas(self) -> list[str]:
         """Qualified names whose schemas degraded to the permissive fallback."""
         return list(self._fallback_schemas)
 
     async def __aenter__(self) -> MCPToolAdapter:
-        await self.connect()
+        try:
+            await self.connect()
+        except BaseException:
+            # __aexit__ will not run: close the servers that did connect.
+            await self.shutdown()
+            raise
         return self
 
     async def __aexit__(
@@ -131,18 +159,25 @@ class MCPToolAdapter:
         await self.shutdown()
 
     async def connect(self) -> None:
+        self._shut_down = False
         for config in self._configs:
-            # Each server owns its own exit stack so a failed connect releases
-            # that server's transport/session immediately, rather than leaving
-            # half-open resources on the shared stack until shutdown (FR-043).
-            server_stack = AsyncExitStack()
+            if self._shut_down:  # shutdown() ran while a server connected
+                return
+            connection = ServerConnection(config.name)
+            self._connections.append(connection)
             try:
-                await self._connect_one(config, server_stack)
+                server = await connection.open(partial(self._connect_one, config))
             except Exception as exc:  # isolation per server (FR-043)
-                await self._safe_aclose(server_stack)
+                self._connections.remove(connection)
                 self._failures[config.name] = self._failure_text(config, exc)
-            else:
-                await self._stack.enter_async_context(server_stack)
+                continue
+            # Registered only now, so a server that failed leaves nothing behind.
+            self._descriptors.extend(server.descriptors)
+            self._fallback_schemas.extend(server.fallback_schemas)
+            for qualified, remote_name in server.tools.items():
+                self._tools[qualified] = (connection, remote_name)
+            for qualified, kind in server.resource_tools.items():
+                self._resource_tools[qualified] = (connection, kind)
 
     @staticmethod
     def _failure_text(config: MCPServerConfig, exc: BaseException) -> str:
@@ -159,15 +194,6 @@ class MCPToolAdapter:
         if _is_interactive(config) or isinstance(exc, McpAuthorizationError):
             return AUTHORIZATION_FAILED_MESSAGE
         return f"{type(exc).__name__}: {exc}"
-
-    @staticmethod
-    async def _safe_aclose(stack: AsyncExitStack) -> None:
-        try:
-            await stack.aclose()
-        except Exception:
-            # Cleanup of a failed server must not mask the original failure
-            # or abort connecting the remaining servers.
-            pass
 
     async def _transport_auth_kwargs(self, config: MCPServerConfig) -> dict[str, Any]:
         """The auth keyword arguments for the http/sse transport clients.
@@ -214,7 +240,9 @@ class MCPToolAdapter:
 
     async def _connect_one(
         self, config: MCPServerConfig, server_stack: AsyncExitStack
-    ) -> None:
+    ) -> ConnectedServer:
+        """Connect one server, in the task that owns its connection."""
+
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
 
@@ -268,12 +296,13 @@ class MCPToolAdapter:
         with anyio.fail_after(connect_timeout):
             await session.initialize()
             listed = await session.list_tools()
+        server = ConnectedServer(session=session, streams=(read, write))
         for tool in listed.tools:
             qualified = f"{config.name}:{tool.name}"
             schema, fell_back = translate_schema(tool.inputSchema)
             if fell_back:
-                self._fallback_schemas.append(qualified)
-            self._descriptors.append(
+                server.fallback_schemas.append(qualified)
+            server.descriptors.append(
                 ToolDescriptor(
                     name=qualified,
                     description=tool.description or "",
@@ -281,7 +310,7 @@ class MCPToolAdapter:
                     source=f"external-server:{config.name}",
                 )
             )
-            self._tools[qualified] = (session, tool.name)
+            server.tools[qualified] = tool.name
         # 059 — resources: when the server supports them, surface list/read as
         # Gateway-routed synthetic tools. A server without resource support (the
         # probe raises) registers none and is unaffected (per-server isolation).
@@ -289,18 +318,21 @@ class MCPToolAdapter:
             with anyio.fail_after(_CONNECT_TIMEOUT_SECONDS):
                 await session.list_resources()
         except Exception:
-            return
+            if server.streams_closed:
+                # Not an answer: the connection ended while the probe waited.
+                raise
+            return server
         for kind, schema in (
             ("list", _LIST_RESOURCES_SCHEMA),
             ("read", _READ_RESOURCE_SCHEMA),
         ):
             qualified = f"{config.name}:{kind}_resource{'s' if kind == 'list' else ''}"
-            if qualified in self._tools:
+            if qualified in server.tools:
                 # A real server tool already owns this name: do NOT double-register
                 # (a duplicate descriptor would crash the whole gateway build,
                 # defeating per-server isolation, FR-043). The real tool wins.
                 continue
-            self._descriptors.append(
+            server.descriptors.append(
                 ToolDescriptor(
                     name=qualified,
                     description=(
@@ -312,7 +344,8 @@ class MCPToolAdapter:
                     source=f"external-server:{config.name}",
                 )
             )
-            self._resource_tools[qualified] = (session, kind)
+            server.resource_tools[qualified] = kind
+        return server
 
     def describe(self) -> Sequence[ToolDescriptor]:
         return list(self._descriptors)
@@ -324,9 +357,14 @@ class MCPToolAdapter:
             async for output in self._invoke_resource(name, call_input):
                 yield output
             return
-        session, remote_name = self._tools[name]
+        connection, remote_name = self._tools[name]
         try:
-            result = await session.call_tool(remote_name, dict(call_input))
+            result = await connection.call(
+                lambda session: session.call_tool(remote_name, dict(call_input))
+            )
+        except ConnectionLostError:
+            yield _CONNECTION_LOST
+            return
         except Exception:
             yield ErrorOutput(
                 category=ErrorCategory.ADAPTER_FAULT,
@@ -367,10 +405,10 @@ class MCPToolAdapter:
 
         from pydantic import AnyUrl
 
-        session, kind = self._resource_tools[name]
+        connection, kind = self._resource_tools[name]
         try:
             if kind == "list":
-                listed = await session.list_resources()
+                listed = await connection.call(lambda session: session.list_resources())
                 lines = [
                     f"- {res.uri} — {res.name or ''} — {res.description or ''}".rstrip(
                         " —"
@@ -386,7 +424,12 @@ class MCPToolAdapter:
                     message="read_resource requires a string 'uri'",
                 )
                 return
-            result = await session.read_resource(AnyUrl(uri))
+            result = await connection.call(
+                lambda session: session.read_resource(AnyUrl(uri))
+            )
+        except ConnectionLostError:
+            yield _CONNECTION_LOST
+            return
         except Exception:
             yield ErrorOutput(
                 category=ErrorCategory.ADAPTER_FAULT,
@@ -415,4 +458,10 @@ class MCPToolAdapter:
                 yield TextBlock(text=f"[resource {uri_ref} ({mt})]")
 
     async def shutdown(self) -> None:
-        await self._stack.aclose()
+        """Close every connection, from any task and any number of times.
+
+        Returns once the connections' tasks have ended. A server that does not
+        react delays that by a few seconds at most.
+        """
+        self._shut_down = True
+        await close_connections(self._connections)

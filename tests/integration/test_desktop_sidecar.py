@@ -1155,10 +1155,12 @@ def _desktop_rig(  # type: ignore[no-untyped-def]
     wrap_writer: Callable[[Callable[[dict], None]], Callable[[dict], None]]
     | None = None,
     model: object | None = None,
+    managed_mcp: bool = False,
 ):
     """Compose the sidecar as ``bridge.main`` does, with a recording scripted model.
     ``wrap_writer`` replaces the frame writer (given the recording one); ``model``
-    replaces the scripted model (it is still recorded)."""
+    replaces the scripted model (it is still recorded); ``managed_mcp`` lets the
+    conversations use the MCP servers added with ``mcp.upsert``."""
 
     from loopplane.model import ScriptedModel
 
@@ -1169,10 +1171,16 @@ def _desktop_rig(  # type: ignore[no-untyped-def]
         if model is not None
         else ScriptedModel(script=_script(*turns), context_capacity=100_000)
     )
+    mcp_oauth = None
+    if managed_mcp:
+        from methods.capability import DesktopMcpOAuth
+
+        mcp_oauth = DesktopMcpOAuth()
     config = bridge.desktop_runtime_config(
         model=model,
         profile_root=owner.profile_root,
         generation_id=owner.generation_id,
+        mcp_oauth=mcp_oauth,
     )
     host = owner.attach_host(config)
     state = owner.ensure_profile_state()
@@ -1187,6 +1195,7 @@ def _desktop_rig(  # type: ignore[no-untyped-def]
         principal_id=state.principal_id,
         runtime_config=config,
         runtime_owner=owner,
+        mcp_oauth=mcp_oauth,
     )
     return SimpleNamespace(
         owner=owner,
@@ -4183,3 +4192,63 @@ async def test_a_workspace_remove_that_meets_a_running_submit_is_refused_busy(
     assert retried["result"] == {"removed": True, "workspace_id": workspace_id}
     assert after["result"] == {"workspaces": []}
     assert list(folder.iterdir()) == []
+
+
+# --- #147: MCP connections and the request loop ---
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+async def test_the_request_loop_outlives_its_mcp_connections(
+    tmp_path: Path, breaks: bool
+) -> None:
+    """Opening a conversation connects the server again and closes the
+    connection before it, and the server may break the new one in a call:
+    neither ends the request loop."""
+
+    from tests.mcp_server_helpers import mcp_server
+
+    rig = _desktop_rig(
+        tmp_path, ("c1", "srv:echo", {"text": "hi"}), "done", managed_mcp=True
+    )
+    frames = rig.frames
+
+    def submit() -> dict:
+        return {
+            "mutation_id": "m4",
+            "subscription_id": _result(frames, "open")["subscription_id"],
+            "prompt": "Use the tool",
+        }
+
+    on = {"tools_call": "drop"} if breaks else {}
+    with mcp_server("http", **on) as server:
+        await _drive(
+            rig,
+            [
+                ("init", "initialize", _initialize_params()),
+                (
+                    "add",
+                    "mcp.upsert",
+                    {
+                        "mutation_id": "m1",
+                        "name": "srv",
+                        "transport": "http",
+                        "url": server.url,
+                    },
+                ),
+                ("connect", "mcp.reconnect", {"mutation_id": "m2", "mcp_id": "srv"}),
+                ("open", "session.createInteractive", {"mutation_id": "m3"}),
+                ("run", "interaction.submit", submit),
+                ("servers", "mcp.list", {}),
+                ("sessions", "session.list", {}),
+            ],
+        )
+
+    assert _result(frames, "connect")["ok"] is True
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    [completed] = _events(frames, "tool-call-completed")
+    assert completed["payload"]["outcome"] == ("failure" if breaks else "success")
+    [shown] = _result(frames, "servers")["items"]
+    assert (shown["status"], shown["tool_count"]) == (
+        ("disconnected", 0) if breaks else ("connected", 3)
+    )
+    _result(frames, "sessions")
