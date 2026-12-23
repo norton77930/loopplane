@@ -12,12 +12,19 @@ Unlike the filesystem backend, ``SessionSummary.last_active_at`` derives from th
 session's latest ``recorded_at`` (SQLite has no per-session file mtime); it still
 represents most-recent activity (contracts/checkpoint-store.md). Implements the
 ``CheckpointStore`` Protocol (``base.py``).
+
+Every operation opens and closes its own connection. ``keep_open=True`` (ADR 0027,
+for a host with a storage authority, but not its child hosts) keeps one connection in
+write-ahead mode instead, until ``close``. A commit then waits for the disk only when
+another file depends on it, so a power failure can lose the newest records of a
+session. This mode needs one process, and one thread for all operations.
 """
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from itertools import groupby
 from operator import itemgetter
@@ -28,8 +35,10 @@ import anyio
 from loopplane.checkpoint.base import SessionSummary
 from loopplane.checkpoint.records import (
     CheckpointRecord,
+    ReplacementDecisionRecord,
     SessionMetaPayload,
     SessionMetaRecord,
+    ToolResultRecord,
     deserialize_record,
     serialize_record,
 )
@@ -76,15 +85,40 @@ def validate_sqlite_checkpoint_schema(connection: sqlite3.Connection) -> None:
         raise sqlite3.DatabaseError("incompatible checkpoint schema")
 
 
+def _switch_to_wal(connection: sqlite3.Connection) -> bool:
+    """Whether the file is in write-ahead mode now; not every file system can."""
+
+    try:
+        return connection.execute("PRAGMA journal_mode=WAL").fetchall() == [("wal",)]
+    except sqlite3.Error:
+        return False
+
+
+def _another_file_depends_on(record: CheckpointRecord) -> bool:
+    """A project list names sessions, and a stored result belongs to its record.
+
+    Start-up refuses a profile whose project list names a session that is gone.
+    """
+
+    return isinstance(record, (SessionMetaRecord, ReplacementDecisionRecord)) or (
+        isinstance(record, ToolResultRecord)
+        and record.payload.block.artifact_reference is not None
+    )
+
+
 class SqliteCheckpointStore:
     def __init__(
         self,
         db_path: Path,
         *,
         validate_root: Callable[[], None] | None = None,
+        keep_open: bool = False,
     ) -> None:
         self._db_path = db_path
         self._validate_root = validate_root
+        self._keep_open = keep_open
+        self._kept: sqlite3.Connection | None = None
+        self._kept_is_wal = False
         self._locks: dict[str, anyio.Lock] = {}
 
     def _lock(self, session_id: str) -> anyio.Lock:
@@ -108,21 +142,87 @@ class SqliteCheckpointStore:
             connection.close()
             raise
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """The connection for one operation, which ends with it unless it is kept.
+
+        After a failure a kept connection is rolled back and closed too, so that it
+        holds no lock; the next operation opens a new one.
+        """
+
+        if not self._keep_open:
+            connection = self._connect()
+            try:
+                yield connection
+            finally:
+                connection.close()
+            return
+        if self._kept is None:
+            connection = self._connect()
+            try:
+                self._kept_is_wal = _switch_to_wal(connection)
+            except BaseException:
+                connection.close()
+                raise
+            self._kept = connection
+        else:
+            self._require_root()
+        try:
+            yield self._kept
+        except BaseException:
+            self._drop_kept()
+            raise
+
+    def _drop_kept(self) -> None:
+        if self._kept is not None:
+            with suppress(sqlite3.Error):
+                self._kept.rollback()
+            self._kept.close()
+            self._kept = None
+
+    def _commit_waits(self, connection: sqlite3.Connection, wait: bool) -> None:
+        """Say before a write whether its commit waits for the disk.
+
+        SQLite refuses this inside a transaction. Without WAL every commit waits.
+        """
+
+        if self._keep_open:
+            level = "FULL" if wait or not self._kept_is_wal else "NORMAL"
+            connection.execute(f"PRAGMA synchronous={level}")
+
+    def _has_database(self) -> bool:
+        self._require_root()
+        return self._kept is not None or self._db_path.is_file()
+
+    def close(self) -> None:
+        """Release a kept connection and leave one ordinary database file.
+
+        Can be repeated, and a later operation opens the file again. When only the
+        switch back to the old mode fails, the file is closed all the same: the next
+        start of the app finishes it.
+        """
+
+        if self._kept is None:
+            return
+        with suppress(Exception):
+            self._require_root()
+            self._kept.execute("PRAGMA synchronous=FULL")
+            self._kept.execute("PRAGMA journal_mode=DELETE").fetchall()
+        self._kept.close()
+        self._kept = None
+
     def initialize(self) -> None:
         """Create and validate the empty SQLite schema without appending a record."""
 
-        connection = self._connect()
-        try:
+        with self._connection() as connection:
             connection.commit()
-        finally:
-            connection.close()
 
     async def append(self, record: CheckpointRecord) -> None:
         """Insert one record and commit before returning (FR-080, FR-084)."""
         line = serialize_record(record)
         async with self._lock(record.session_id):
-            connection = self._connect()
-            try:
+            with self._connection() as connection:
+                self._commit_waits(connection, _another_file_depends_on(record))
                 connection.execute(
                     "INSERT INTO records(session_id, sequence, recorded_at, data) "
                     "VALUES (?, ?, ?, ?)",
@@ -134,24 +234,18 @@ class SqliteCheckpointStore:
                     ),
                 )
                 connection.commit()
-            finally:
-                connection.close()
 
     def load(self, session_id: str) -> tuple[list[CheckpointRecord], list[str]]:
         """The session's records ordered by sequence; corrupt rows are skipped
         and reported, mirroring the filesystem backend (FR-083).
         """
-        self._require_root()
-        if not self._db_path.is_file():
+        if not self._has_database():
             return [], []
-        connection = self._connect()
-        try:
+        with self._connection() as connection:
             rows = connection.execute(
                 "SELECT data FROM records WHERE session_id = ? ORDER BY sequence",
                 (session_id,),
             ).fetchall()
-        finally:
-            connection.close()
         records: list[CheckpointRecord] = []
         problems: list[str] = []
         for (data,) in rows:
@@ -169,17 +263,13 @@ class SqliteCheckpointStore:
         empty listing, not an error. ``last_active_at`` is the session's latest
         ``recorded_at``.
         """
-        self._require_root()
-        if not self._db_path.is_file():
+        if not self._has_database():
             return []
-        connection = self._connect()
-        try:
+        with self._connection() as connection:
             rows = connection.execute(
                 "SELECT session_id, recorded_at, data FROM records "
                 "ORDER BY session_id, sequence"
             ).fetchall()
-        finally:
-            connection.close()
         summaries: list[SessionSummary] = []
         for session_id, group in groupby(rows, key=itemgetter(0)):
             meta: SessionMetaRecord | None = None
@@ -310,17 +400,14 @@ class SqliteCheckpointStore:
 
     def delete_session(self, session_id: str) -> None:
         """Remove all rows for the session; idempotent if absent (030)."""
-        self._require_root()
-        if not self._db_path.is_file():
+        if not self._has_database():
             return
-        connection = self._connect()
-        try:
+        with self._connection() as connection:
+            self._commit_waits(connection, True)
             connection.execute(
                 "DELETE FROM records WHERE session_id = ?", (session_id,)
             )
             connection.commit()
-        finally:
-            connection.close()
 
     @staticmethod
     def _latest_meta(records: list[CheckpointRecord]) -> SessionMetaRecord | None:

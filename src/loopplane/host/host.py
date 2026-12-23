@@ -21,6 +21,7 @@ from loopplane.approval.escalation import APPROVAL_RAISED_REASON
 
 # Re-exported: a host application may not import the artifact layer itself.
 from loopplane.artifacts import ArtifactsInUseError as ArtifactsInUseError
+from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.checkpoint.base import SessionSummary
 from loopplane.context import SubagentFanout
 from loopplane.controller.controller import RuntimeController
@@ -482,7 +483,8 @@ class LoopPlaneHost:
                 self._active = False
 
     async def aclose(self) -> None:
-        """Release managed adapters and retained storage authority."""
+        """Release managed adapters, the checkpoint database and the retained
+        storage authority. Can be repeated after a failure."""
 
         first_error: Exception | None = None
         try:
@@ -494,6 +496,14 @@ class LoopPlaneHost:
         except Exception as exc:
             if first_error is None:
                 first_error = exc
+        finally:
+            # Whatever failed before: Windows cannot move or delete a folder that
+            # holds an open file, and a restore does both.
+            try:
+                self._close_checkpoint_store()
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
         lease = self._assembled.storage_lease
         if lease is not None and first_error is None:
             try:
@@ -503,6 +513,12 @@ class LoopPlaneHost:
                 first_error = exc
         if first_error is not None:
             raise first_error
+
+    def _close_checkpoint_store(self) -> None:
+        # The ``CheckpointStore`` Protocol has no ``close`` (ADR 0008).
+        store = self._assembled.checkpoint_store
+        if isinstance(store, SqliteCheckpointStore):
+            store.close()
 
     async def set_session_title(self, session_id: str, title: str) -> None:
         """Persist a new title for a session (030)."""

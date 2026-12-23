@@ -72,6 +72,12 @@ missing, damaged or left-over result file does not stop the start; a damaged dat
 profile does, and so does a link in place of that folder or in it (ADR 0028). The published
 copy of a restored profile, under `generations/<id>/`, must stay complete.
 
+While the app runs, `checkpoints.sqlite3-wal` and `checkpoints.sqlite3-shm` lie beside the
+database and hold the newest messages, so do not copy the main file alone; use a backup. They
+go away when the app closes. After a hard end the next start finishes or undoes the interrupted
+write before it checks the profile. What was written survives any end of the app; after a power
+failure the last messages of a conversation may be missing (ADR 0027).
+
 ## Model provider
 
 Settings → **Model provider** is how the app reaches a real model: choose a provider

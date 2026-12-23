@@ -571,6 +571,8 @@ class DesktopRuntimeOwner:
 
         if self._lock is None:
             raise RuntimeError("profile ownership lock required before bootstrap")
+        # The checks below only read, so they refuse what a hard end left.
+        DesktopRuntimeStorageInitializer().repair_after_hard_end(self.profile_root)
         try:
             recovered_generation = adjudicate_restore_recovery(self.profile_root)
         except RestoreRecoveryLocked as exc:
