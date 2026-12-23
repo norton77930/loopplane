@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -96,7 +99,7 @@ def harness(tmp_path: Path) -> HarnessFactory:
 
 # --- Host integration helpers (feature 002-loopplane-host-interface) ---
 
-from loopplane.host import RuntimeConfig, ToolSpec  # noqa: E402
+from loopplane.host import RuntimeConfig, StorageConfig, ToolSpec  # noqa: E402
 from loopplane.model import (  # noqa: E402
     ScriptedTurn,
     TextIncrement,
@@ -107,13 +110,17 @@ __all__ = [
     "BIG_TOOL",
     "ECHO_DESCRIPTOR",
     "ECHO_TOOL",
+    "RESULT_FILE_DIFFERENCES",
+    "RESULT_RECORDS",
     "EventCollector",
     "RuntimeConfig",
     "big_tool_model",
     "echo_handler",
     "multi_text_model",
     "text_model",
+    "make_result_files_differ",
     "tool_then_text_model",
+    "with_big_result",
 ]
 
 ECHO_TOOL = ToolSpec(descriptor=ECHO_DESCRIPTOR, handler=echo_handler)
@@ -185,3 +192,68 @@ def big_tool_model() -> ScriptedModel:
         ],
         context_capacity=100_000,
     )
+
+
+# The two kinds of record that name a stored result file (#144): the result record
+# itself, when one output is over the 64 KiB limit, and a replacement decision, when
+# the retained results are over their budget.
+RESULT_RECORDS = ("tool-result", "replacement-decision")
+
+
+def with_big_result(config: RuntimeConfig, record: str) -> RuntimeConfig:
+    """``config`` for a run whose one result is stored in a file named by ``record``."""
+
+    storage = config.storage or StorageConfig()
+    if record == "replacement-decision":
+        # A higher size limit leaves the output to the budget of the retained results.
+        storage = replace(
+            storage, artifact_threshold_bytes=1_000_000, replacement_budget_bytes=1
+        )
+    return replace(
+        config,
+        model=big_tool_model(),
+        tools=(*config.tools, BIG_TOOL),
+        storage=storage,
+    )
+
+
+# Ways the result files of a session can stop matching its records (#144).
+RESULT_FILE_DIFFERENCES = (
+    "missing",
+    "missing_payload",
+    "missing_metadata",
+    "extra",
+    "extra_payload",
+    "extra_metadata",
+    "empty_payload",
+    "short_payload",
+    "empty_metadata",
+    "wrong_metadata",
+)
+
+
+def make_result_files_differ(artifacts: Path, difference: str) -> None:
+    """Change the one result file pair in ``artifacts`` as ``difference`` names."""
+
+    payload = next(artifacts.glob("*.txt"))
+    metadata = payload.with_name(f"{payload.stem}.meta.json")
+    extra = "0" * 32
+    if difference in {"missing", "missing_payload"}:
+        payload.unlink()
+    if difference in {"missing", "missing_metadata"}:
+        metadata.unlink()
+    if difference in {"extra", "extra_payload"}:
+        shutil.copyfile(payload, artifacts / f"{extra}.txt")
+    if difference in {"extra", "extra_metadata"}:
+        (artifacts / f"{extra}.meta.json").write_text(
+            metadata.read_text("utf-8").replace(payload.stem, extra), encoding="utf-8"
+        )
+    if difference == "empty_payload":
+        payload.write_bytes(b"")
+    elif difference == "short_payload":
+        payload.write_bytes(payload.read_bytes()[:1000])
+    elif difference == "empty_metadata":
+        metadata.write_bytes(b"")
+    elif difference == "wrong_metadata":
+        data = json.loads(metadata.read_text("utf-8"))
+        metadata.write_text(json.dumps({**data, "call_id": "other"}), encoding="utf-8")

@@ -1,6 +1,8 @@
 # ADR 0015: Desktop cowork process, profile, and presentation boundary
 
 - **Status**: Accepted (2026-08-05) — Stage A complete; T002 bootstrap and T005 final Stage-B submitted reviews verified; T006+ product implementation is authorized. Freeze/package/artifact smoke remains blocked until the distinct post-implementation Stage-C delivery review (T090).
+- **Amended by**: ADR **0028**, for D5 and D13 here: start-up no longer compares the stored tool results
+  of the storage in use with the records.
 - **Deciders**: LoopPlane maintainer; spec 078 (`desktop-cowork-parity`).
 - **Supersedes / superseded by**: Does not supersede an existing ADR. It upgrades the unit-019
   Electron demo shell while preserving the runtime architecture established by prior ADRs.

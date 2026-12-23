@@ -10,7 +10,7 @@ import os
 import stat
 import sys
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -918,7 +918,7 @@ def publish_runtime_storage(staging: Path, destination: Path) -> None:
 
 
 def _validate_desktop_source(
-    source: dict[str, str],
+    source: Mapping[str, str | bool],
     *,
     artifact_state: _GenerationState | None = None,
 ) -> tuple[_GenerationState, _GenerationState]:
@@ -1779,6 +1779,8 @@ def _proof_is_authoritative(root: Path, proof: bytes, pointer: bytes) -> bool:
             {
                 "generation_root": str(candidate),
                 "runtime_storage_root": str(runtime_storage),
+                # The published tree stays exact; the app writes to this one.
+                "runtime_storage_in_use": True,
             },
             artifact_state=artifact_state,
         ) == (checkpoint_state, artifact_state)

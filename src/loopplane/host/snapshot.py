@@ -22,6 +22,7 @@ from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.checkpoint.records import (
     ReplacementDecisionRecord,
     SessionMetaRecord,
+    ToolResultRecord,
     deserialize_record,
 )
 from loopplane.checkpoint.sqlite import validate_sqlite_checkpoint_schema
@@ -118,7 +119,7 @@ class DesktopPortableSnapshotProvider:
             inventory = _copy_referenced_artifacts(
                 self._storage_root,
                 destination,
-                references,
+                references.call_ids,
                 retained_root=self._validate_root is not None,
             )
             if inventory is None:
@@ -214,8 +215,10 @@ class DesktopRuntimeStorageInitializer:
             return _failed("runtime_storage_initialization_failed")
 
     def validate(self, source: Path) -> PortableSnapshotResult:
+        """Check storage the Desktop serves from, before a Host opens it."""
+
         try:
-            _validate_runtime_storage(Path(source))
+            _validate_runtime_storage(Path(source), in_use=True)
             return PortableSnapshotResult(ok=True)
         except (OSError, sqlite3.Error, ValueError):
             return _failed("runtime_storage_invalid")
@@ -227,6 +230,10 @@ class DesktopActiveGenerationProvider:
     The provider owns SQLite/checkpoint/artifact interpretation. The sidecar passes
     only inactive generation/runtime roots through the public Host facade and never
     opens serving storage or deserializes checkpoint records itself.
+
+    ``runtime_storage_in_use: True`` says that ``runtime_storage_root`` is the
+    storage the app works in, whose result files may differ from its records
+    (ADR 0028). Without it that folder is checked as an exact copy.
     """
 
     def probe(self, source: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -243,19 +250,20 @@ class DesktopActiveGenerationProvider:
 
         portable_states: tuple[str, str] | None = None
         if generation is not None:
-            _validate_snapshot_tree(generation)
-            checkpoint = generation / "sessions" / "checkpoints.sqlite3"
-            references = _checkpoint_references(checkpoint)
-            if references is None:
-                raise ValueError("checkpoint_invalid")
+            entries = _validate_snapshot_tree(generation)
+            # The files decide, not the records: 0.6.0 stored "absent" in the
+            # restore receipt of a copy without the files of a large result, and
+            # every start compares that value again (#144).
             portable_states = (
                 "initialized",
-                "initialized" if references else "absent_uninitialized",
+                "initialized"
+                if any(entry["content_class"] == "artifact" for entry in entries)
+                else "absent_uninitialized",
             )
             if runtime is None:
                 _validate_profile_against_checkpoint(
                     generation / "profile" / "profile.json",
-                    checkpoint,
+                    generation / "sessions" / "checkpoints.sqlite3",
                     allow_active_workspace_state=False,
                 )
 
@@ -276,7 +284,9 @@ class DesktopActiveGenerationProvider:
                     "absent_uninitialized",
                 )
             else:
-                runtime_states = _validate_runtime_storage(runtime)
+                runtime_states = _validate_runtime_storage(
+                    runtime, in_use=source.get("runtime_storage_in_use") is True
+                )
                 profile_to_validate = (
                     profile
                     if profile is not None
@@ -601,12 +611,42 @@ def _checkpoint_session_count(checkpoint_path: Path) -> int:
     return row[0]
 
 
-def _checkpoint_references(
-    checkpoint_path: Path,
-) -> dict[tuple[str, str], str] | None:
-    """Return ``(session, reference) -> call_id`` from a read-only snapshot."""
+@dataclass(frozen=True, slots=True)
+class _CheckpointReferences:
+    """The result files that the records of a checkpoint name."""
 
-    references: dict[tuple[str, str], str] = {}
+    # ``(session, reference) -> call_id`` for both kinds of record.
+    call_ids: dict[tuple[str, str], str]
+    # The references that a replacement decision names. The others come only from a
+    # tool result whose single output was over the size limit (#144).
+    replacements: frozenset[tuple[str, str]]
+
+    def required_in_copy(
+        self, artifacts_of: Callable[[str], Path]
+    ) -> dict[tuple[str, str], str]:
+        """The references whose files an exact copy must hold.
+
+        0.5.0 and 0.6.0 did not count large tool results, so they could back up and
+        restore a profile whose files of that kind were gone. Such a copy is valid
+        as long as both files are absent (ADR 0028 D5).
+        """
+
+        return {
+            (session_id, reference): call_id
+            for (session_id, reference), call_id in self.call_ids.items()
+            if (session_id, reference) in self.replacements
+            or not all(
+                _entry_is_missing(artifacts_of(session_id) / f"{reference}{suffix}")
+                for suffix in (".txt", ".meta.json")
+            )
+        }
+
+
+def _checkpoint_references(checkpoint_path: Path) -> _CheckpointReferences | None:
+    """Read the named result files from a read-only snapshot; ``None`` if invalid."""
+
+    replacements: dict[tuple[str, str], str] = {}
+    large_results: dict[tuple[str, str], str] = {}
     # ``mode=ro`` is the dedicated no-write URI seam.  Do not mark a freshly
     # staged SQLite image immutable: some supported SQLite journal layouts need
     # ordinary read-only recovery before integrity queries.
@@ -631,19 +671,30 @@ def _checkpoint_references(
             return None
         if record is None or record.session_id != session_id:
             return None
-        if not isinstance(record, ReplacementDecisionRecord):
+        if isinstance(record, ReplacementDecisionRecord):
+            named = replacements
+            reference = record.payload.artifact_reference
+            call_id = record.payload.replaced_call_id
+        elif (
+            isinstance(record, ToolResultRecord)
+            and record.payload.block.artifact_reference is not None
+        ):
+            named = large_results
+            reference = record.payload.block.artifact_reference
+            call_id = record.payload.block.call_id
+        else:
             continue
-        payload = record.payload
-        reference = payload.artifact_reference
-        call_id = payload.replaced_call_id
         if not (_safe_path_component(session_id) and _safe_path_component(reference)):
             return None
         key = (session_id, reference)
-        known = references.get(key)
+        known = named.get(key)
         if known is not None and known != call_id:
             return None
-        references[key] = call_id
-    return references
+        named[key] = call_id
+    return _CheckpointReferences(
+        call_ids={**large_results, **replacements},
+        replacements=frozenset(replacements),
+    )
 
 
 def _copy_referenced_artifacts(
@@ -954,13 +1005,16 @@ def _validate_snapshot_tree(source: Path) -> list[dict[str, Any]]:
         if not _regular_file(manifest_path):
             raise ValueError("manifest_entry_invalid")
         expected_paths.add("manifest.json")
-    for session_id, reference in sorted(references):
+    required = references.required_in_copy(
+        lambda session_id: source / "artifacts" / session_id
+    )
+    for session_id, reference in sorted(required):
         payload_path = source / "artifacts" / session_id / f"{reference}.txt"
         metadata_path = source / "artifacts" / session_id / f"{reference}.meta.json"
         payload_size, payload_sha256 = _stream_stable(payload_path)
         metadata = json.loads(_read_stable(metadata_path).decode("utf-8"))
         expected_metadata = {
-            "call_id": references[(session_id, reference)],
+            "call_id": required[(session_id, reference)],
             "content_origin": "gateway_tool_output",
             "media_kind": metadata.get("media_kind")
             if isinstance(metadata, dict)
@@ -1001,7 +1055,18 @@ def _validate_snapshot_tree(source: Path) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda entry: str(entry["path"]))
 
 
-def _validate_runtime_storage(storage: Path) -> tuple[str, str]:
+def _validate_runtime_storage(
+    storage: Path, *, in_use: bool = False
+) -> tuple[str, str]:
+    """Check a storage folder; ``in_use`` is the one the app works in.
+
+    A killed app or a power failure can leave files and records of the storage in
+    use apart, and the app works with that: only the text of that result is lost. So
+    a difference must not refuse the start (#144, ADR 0028). Entries that are not
+    plain result files still do, because they can lead reads and deletes elsewhere.
+    Every other folder is an exact copy and must match its records.
+    """
+
     if not _regular_directory(storage):
         raise ValueError("runtime_storage_missing")
     checkpoint = storage / "checkpoints.sqlite3"
@@ -1013,7 +1078,8 @@ def _validate_runtime_storage(storage: Path) -> tuple[str, str]:
     found: set[tuple[str, str]] = set()
     for session_dir in storage.iterdir():
         artifacts = session_dir / "artifacts"
-        if session_dir.name == "checkpoints.sqlite3" or not artifacts.exists():
+        # ``lexists``: a link whose target is gone is refused, not skipped.
+        if session_dir.name == "checkpoints.sqlite3" or not os.path.lexists(artifacts):
             continue
         if not _regular_directory(session_dir) or not _regular_directory(artifacts):
             raise ValueError("runtime_artifact_layout_invalid")
@@ -1024,9 +1090,15 @@ def _validate_runtime_storage(storage: Path) -> tuple[str, str]:
                 raise ValueError("runtime_artifact_layout_invalid")
             reference = member.name.removesuffix(".meta.json").removesuffix(".txt")
             found.add((session_dir.name, reference))
-    if found != set(references):
+    states = ("initialized", "initialized" if found else "absent_uninitialized")
+    if in_use:
+        return states
+    required = references.required_in_copy(
+        lambda session_id: storage / session_id / "artifacts"
+    )
+    if found != set(required):
         raise ValueError("runtime_artifact_inventory_mismatch")
-    for (session_id, reference), call_id in references.items():
+    for (session_id, reference), call_id in required.items():
         artifacts = storage / session_id / "artifacts"
         payload = artifacts / f"{reference}.txt"
         metadata_path = artifacts / f"{reference}.meta.json"
@@ -1041,7 +1113,7 @@ def _validate_runtime_storage(storage: Path) -> tuple[str, str]:
             payload_digest=payload_digest,
         ):
             raise ValueError("runtime_artifact_metadata_invalid")
-    return "initialized", "initialized" if references else "absent_uninitialized"
+    return states
 
 
 def _runtime_artifact_metadata_is_valid(

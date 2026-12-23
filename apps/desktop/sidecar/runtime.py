@@ -522,6 +522,7 @@ def _current_generation_filesystem_is_valid(
     source = {
         "profile_path": str(profile_path),
         "runtime_storage_root": str(runtime_storage),
+        "runtime_storage_in_use": True,
     }
     for checkpoint_state, artifact_state in (
         ("absent_uninitialized", "absent_uninitialized"),

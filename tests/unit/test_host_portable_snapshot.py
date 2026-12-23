@@ -18,6 +18,7 @@ from loopplane.checkpoint.records import (
     serialize_record,
 )
 from loopplane.host import (
+    DesktopActiveGenerationProvider,
     DesktopStorageAuthorityFactory,
     LoopPlaneHost,
     RuntimeConfig,
@@ -30,7 +31,14 @@ from loopplane.host.snapshot import (
     _checkpoint_references,
 )
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
-from tests.integration.conftest import BIG_TOOL, EventCollector, big_tool_model
+from tests.integration.conftest import (
+    RESULT_FILE_DIFFERENCES,
+    RESULT_RECORDS,
+    EventCollector,
+    big_tool_model,
+    make_result_files_differ,
+    with_big_result,
+)
 
 
 def _host(tmp_path: Path) -> LoopPlaneHost:
@@ -172,7 +180,10 @@ async def _artifact_backed_host(
     tmp_path: Path,
     *,
     retained: bool = False,
+    record: str = "replacement-decision",
 ) -> tuple[LoopPlaneHost, Path, Path, Path]:
+    """A host after one run whose one result file is named by ``record`` (#144)."""
+
     if retained:
         profile = tmp_path / "profile"
         storage = profile / "generation-storage" / "g0"
@@ -182,20 +193,20 @@ async def _artifact_backed_host(
         storage = tmp_path / "artifact-storage"
         authority = None
     host = LoopPlaneHost(
-        RuntimeConfig(
-            model=big_tool_model(),
-            tools=(BIG_TOOL,),
-            storage=StorageConfig(
-                root=storage,
-                authority=authority,
-                checkpoint_backend="sqlite",
-                artifact_threshold_bytes=1_000_000,
-                replacement_budget_bytes=1,
+        with_big_result(
+            RuntimeConfig(
+                model=big_tool_model(),
+                storage=StorageConfig(
+                    root=storage,
+                    authority=authority,
+                    checkpoint_backend="sqlite",
+                ),
             ),
+            record,
         ),
         working_scope=tmp_path,
     )
-    outcome = await host.run("archive", EventCollector())
+    outcome = await host.run("archive", EventCollector(), principal_id="owner")
     host.enable_desktop_portable_snapshot()
     artifacts = storage / outcome.session_id / "artifacts"
     payload = next(artifacts.glob("*.txt"))
@@ -204,24 +215,156 @@ async def _artifact_backed_host(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("retained", [False, True])
+@pytest.mark.parametrize("record", RESULT_RECORDS)
+async def test_host_export_holds_the_result_file_of_either_record(
+    tmp_path: Path, record: str, retained: bool
+) -> None:
+    """A result over 64 KiB is named by its own record, not by a decision (#144)."""
+
+    host, _artifacts, payload, _metadata = await _artifact_backed_host(
+        tmp_path, retained=retained, record=record
+    )
+    destination = tmp_path / "snapshot"
+    destination.mkdir()
+
+    exported = host.export_portable_snapshot(destination)
+    await host.aclose()
+
+    assert exported.ok, exported.reason
+    copies = list(destination.glob("artifacts/*/*.txt"))
+    assert [copy.name for copy in copies] == [payload.name]
+    assert copies[0].read_bytes() == payload.read_bytes()
+    assert host.validate_portable_snapshot(destination).ok
+
+
+def _published_tree(host: LoopPlaneHost, tree: Path) -> None:
+    """Export ``host`` and add the profile a restore publishes beside it."""
+
+    tree.mkdir()
+    exported = host.export_portable_snapshot(tree)
+    assert exported.ok, exported.reason
+    profile = {
+        "preferences": {},
+        "principal_id": "owner",
+        "profile_id": "profile",
+        "projects": [],
+        "schema_version": 1,
+        "workspace_references": [],
+    }
+    (tree / "profile").mkdir()
+    (tree / "profile" / "profile.json").write_text(
+        json.dumps(profile, separators=(",", ":")), encoding="utf-8"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("record", RESULT_RECORDS)
+async def test_published_tree_must_match_its_records(
+    tmp_path: Path, record: str
+) -> None:
+    """An exact copy stays exact; only old versions left out large results (#144)."""
+
+    host, _artifacts, _payload, _metadata = await _artifact_backed_host(
+        tmp_path, record=record
+    )
+    tree = tmp_path / "tree"
+    _published_tree(host, tree)
+    await host.aclose()
+    provider = DesktopActiveGenerationProvider()
+    assert provider.probe({"generation_root": str(tree)}) == {
+        "checkpoint_state": "initialized",
+        "artifact_state": "initialized",
+        "schema_version": 1,
+    }
+
+    accepted: list[str] = []
+    for difference in RESULT_FILE_DIFFERENCES:
+        copy = tmp_path / difference
+        shutil.copytree(tree, copy)
+        make_result_files_differ(next(copy.glob("artifacts/*")), difference)
+        validated = host.validate_portable_snapshot(copy).ok
+        try:
+            state = provider.probe({"generation_root": str(copy)})["artifact_state"]
+        except (OSError, ValueError):
+            assert validated is False
+            continue
+        # The state tells whether files are there: a receipt from 0.6.0 says
+        # "absent" for this tree and is compared again at every start.
+        assert (validated, state) == (True, "absent_uninitialized")
+        accepted.append(difference)
+    assert accepted == (["missing"] if record == "tool-result" else [])
+
+
+@pytest.mark.anyio
+async def test_result_file_named_by_both_records_is_required(tmp_path: Path) -> None:
+    host, _artifacts, payload, _metadata = await _artifact_backed_host(
+        tmp_path, record="tool-result"
+    )
+    tree = tmp_path / "tree"
+    _published_tree(host, tree)
+    await host.aclose()
+    make_result_files_differ(next(tree.glob("artifacts/*")), "missing")
+    assert host.validate_portable_snapshot(tree).ok
+    now = datetime.now(UTC)
+    decision = ReplacementDecisionRecord(
+        session_id=payload.parents[1].name,
+        sequence=1_000,
+        recorded_at=now,
+        payload=ReplacementDecisionRecordPayload(
+            artifact_reference=payload.stem,
+            replaced_call_id="c1",
+            preview="preview",
+            decided_at=now,
+        ),
+    )
+    connection = sqlite3.connect(tree / "sessions" / "checkpoints.sqlite3")
+    try:
+        connection.execute(
+            "INSERT INTO records(session_id, sequence, recorded_at, data) "
+            "VALUES (?, ?, ?, ?)",
+            (
+                decision.session_id,
+                decision.sequence,
+                now.isoformat(),
+                serialize_record(decision),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert host.validate_portable_snapshot(tree).ok is False
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("record", RESULT_RECORDS)
 @pytest.mark.parametrize(
     "failure",
     [
         "missing",
+        "missing_pair",
         "unreferenced",
+        "cut_short",
         "metadata_mismatch",
         "replaced_call",
         "identity_change",
     ],
 )
 async def test_host_export_rejects_artifact_provenance_failures_via_public_seam(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, record: str
 ) -> None:
     """All source failures become a failed public Host export, never omission."""
 
-    host, artifacts, payload, metadata = await _artifact_backed_host(tmp_path)
+    host, artifacts, payload, metadata = await _artifact_backed_host(
+        tmp_path, record=record
+    )
     if failure == "missing":
         payload.unlink()
+    elif failure == "missing_pair":
+        make_result_files_differ(artifacts, "missing")
+    elif failure == "cut_short":
+        make_result_files_differ(artifacts, "short_payload")
     elif failure == "unreferenced":
         (artifacts / "orphan.txt").write_text("orphan", encoding="utf-8")
     elif failure in {"metadata_mismatch", "replaced_call"}:
@@ -278,10 +421,13 @@ async def test_host_export_rejects_artifact_provenance_failures_via_public_seam(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("record", RESULT_RECORDS)
 async def test_host_export_rejects_symlink_artifact_via_public_seam(
-    tmp_path: Path,
+    tmp_path: Path, record: str
 ) -> None:
-    host, _artifacts, payload, _metadata = await _artifact_backed_host(tmp_path)
+    host, _artifacts, payload, _metadata = await _artifact_backed_host(
+        tmp_path, record=record
+    )
     target = tmp_path / "outside-artifact"
     target.write_text("not an artifact", encoding="utf-8")
     payload.unlink()
