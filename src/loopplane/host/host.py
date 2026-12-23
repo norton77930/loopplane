@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Literal
 import anyio
 
 from loopplane.approval.escalation import APPROVAL_RAISED_REASON
+
+# Re-exported: a host application may not import the artifact layer itself.
+from loopplane.artifacts import ArtifactsInUseError as ArtifactsInUseError
 from loopplane.checkpoint.base import SessionSummary
 from loopplane.context import SubagentFanout
 from loopplane.controller.controller import RuntimeController

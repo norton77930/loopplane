@@ -156,6 +156,8 @@ const en: Record<string, string> = {
     "There is insufficient space. Free space and retry.",
   "restore.error.durability_unsupported":
     "Restore is not supported on this storage. Contact support.",
+  "restore.error.path_too_long":
+    "The profile folder's path is too long for this backup. Nothing was changed.",
   "restore.error.publication_failed_retryable":
     "Restore could not be published. Retry.",
   "restore.error.publication_failed_restart":
@@ -280,6 +282,9 @@ const en: Record<string, string> = {
   "settings.capabilityHost": "Capability availability is provided by the local host.",
   "session.deleteBody": "Delete this conversation? Its history will be removed.",
   "session.deleteConfirm": "Confirm delete",
+  "session.deleteFailed": "The conversation could not be deleted.",
+  "desktop.error.files_in_use":
+    "The conversation's files are still in use by another program. Try again in a moment.",
   "session.openFailed": "This conversation could not be opened.",
   "session.readFailed": "Earlier messages in this conversation could not be shown.",
   "pane.sessionTitle": "Conversation",
@@ -485,6 +490,7 @@ const zhTW: Record<string, string> = {
   "backup.error.profile_busy": "設定檔正在使用中。請稍候再試一次。",
   "backup.error.insufficient_space": "空間不足。請先釋出空間再試一次。",
   "restore.error.durability_unsupported": "這個儲存位置不支援還原。請聯絡支援。",
+  "restore.error.path_too_long": "設定檔資料夾的路徑太長，無法還原這份備份。沒有任何變更。",
   "restore.error.publication_failed_retryable": "還原沒有完成。請再試一次。",
   "restore.error.publication_failed_restart":
     "還原後的狀態無法確定。請重新啟動執行環境。",
@@ -657,6 +663,8 @@ const zhTW: Record<string, string> = {
   "settings.capabilityHost": "功能是否可用由本機主機決定。",
   "session.deleteBody": "要刪除這個對話嗎？它的歷史紀錄將會被移除。",
   "session.deleteConfirm": "確認刪除",
+  "session.deleteFailed": "無法刪除這個對話。",
+  "desktop.error.files_in_use": "這個對話的檔案還在被其他程式使用。請稍後再試一次。",
   "session.openFailed": "無法開啟這個對話。",
   "session.readFailed": "無法顯示這個對話先前的訊息。",
   "pane.sessionTitle": "對話",

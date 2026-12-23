@@ -863,6 +863,127 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     );
   });
 
+  describe("a delete that fails", () => {
+    const BODY = "要刪除這個對話嗎？它的歷史紀錄將會被移除。";
+    const IN_USE = "這個對話的檔案還在被其他程式使用。請稍後再試一次。";
+    const FAILED = "無法刪除這個對話。";
+    // How the app shell's error looks once it has crossed into this window.
+    const refused = (reason: string) =>
+      new Error(`Error invoking remote method 'lp:session:delete': Error: ${reason}`);
+
+    async function openDialog(deleteSession: () => Promise<unknown>) {
+      const listSessions = vi.fn(async () => [
+        { session_id: "s1", title: "Fix the CI failure" },
+        { session_id: "s2", title: "Other" },
+      ]);
+      renderZh(stubTransport([], { listSessions, deleteSession } as never));
+      await pick(0);
+      return { listSessions };
+    }
+    const pick = async (index: number) =>
+      fireEvent.click((await screen.findAllByRole("button", { name: "刪除這個對話" }))[index]!);
+    const dialog = () => screen.getByRole("dialog", { name: "確認刪除" });
+    const confirm = () => within(dialog()).getByRole("button", { name: "確認刪除" });
+
+    it.each([
+      ["desktop.error.files_in_use", IN_USE],
+      ["desktop.error.unavailable", FAILED],
+      ["C:\\private\\result.txt", FAILED],
+    ])("says why in place of the question (%s)", async (reason, text) => {
+      await openDialog(vi.fn().mockRejectedValue(refused(reason)));
+      const sentence = within(dialog()).getByText(BODY);
+      expect(sentence).toHaveAttribute("aria-live", "polite");
+
+      fireEvent.click(confirm());
+
+      // The same paragraph, or a screen reader would not announce it.
+      await waitFor(() => expect(sentence).toHaveTextContent(text));
+      expect(dialog().querySelectorAll("p")).toHaveLength(1);
+      expect(dialog()).not.toHaveTextContent(reason);
+      expect(within(dialog()).getByRole("button", { name: "取消" })).toBeEnabled();
+      expect(confirm()).toBeEnabled();
+    });
+
+    it("tries again, once at a time, and closes when it worked", async () => {
+      let finish: (value?: unknown) => void = () => undefined;
+      const deleteSession = vi
+        .fn()
+        .mockRejectedValueOnce(refused("desktop.error.files_in_use"))
+        .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      const { listSessions } = await openDialog(deleteSession);
+      fireEvent.click(confirm());
+      await within(dialog()).findByText(IN_USE);
+      const listed = listSessions.mock.calls.length;
+
+      fireEvent.click(confirm());
+      expect(confirm()).toBeDisabled();
+      expect(within(dialog()).getByText(BODY)).toBeInTheDocument();
+      fireEvent.click(confirm());
+      expect(deleteSession).toHaveBeenCalledTimes(2);
+
+      await act(async () => finish());
+      expect(screen.queryByRole("dialog", { name: "確認刪除" })).toBeNull();
+      expect(listSessions.mock.calls.length).toBeGreaterThan(listed);
+    });
+
+    it("forgets the reason when the dialog closes or another conversation is picked", async () => {
+      await openDialog(vi.fn().mockRejectedValue(refused("desktop.error.files_in_use")));
+      fireEvent.click(confirm());
+      await within(dialog()).findByText(IN_USE);
+
+      await pick(1);
+      expect(dialog()).toHaveTextContent(BODY);
+
+      fireEvent.click(confirm());
+      await within(dialog()).findByText(IN_USE);
+      fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
+      await pick(1);
+      expect(dialog()).toHaveTextContent(BODY);
+    });
+
+    it("does not show a late reason for the conversation picked meanwhile", async () => {
+      let fail: (reason: Error) => void = () => undefined;
+      await openDialog(vi.fn(() => new Promise((_resolve, reject) => (fail = reject))));
+      fireEvent.click(confirm());
+      await pick(1);
+      // The app sends one delete at a time.
+      expect(confirm()).toBeDisabled();
+
+      await act(async () => fail(refused("desktop.error.files_in_use")));
+
+      expect(dialog()).toHaveTextContent(BODY);
+      expect(confirm()).toBeEnabled();
+    });
+
+    it("keeps the conversation open that was picked while another one was deleted", async () => {
+      let finish: () => void = () => undefined;
+      const transport = stubTransport([], {
+        listSessions: async () => [
+          { session_id: "s1", title: "Fix the CI failure" },
+          { session_id: "s2", title: "Other" },
+        ],
+        deleteSession: () => new Promise<void>((resolve) => (finish = resolve)),
+        resume: async () => undefined,
+        sessionHistory: async () => ({ entries: [] }),
+      } as never);
+      render(
+        <DesktopI18nProvider>
+          <App transport={transport} resumeSessionId="s1" />
+        </DesktopI18nProvider>,
+      );
+      await pick(0);
+      fireEvent.click(confirm());
+      fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
+      const other = screen.getByRole("button", { name: /^Other/ });
+      fireEvent.click(other);
+      await waitFor(() => expect(other).toHaveAttribute("aria-current", "true"));
+
+      await act(async () => finish());
+
+      expect(other).toHaveAttribute("aria-current", "true");
+    });
+  });
+
   it("words a failed run in plain language and never shows an unknown reason raw", async () => {
     const stopped = (reason: string) =>
       stubTransport([

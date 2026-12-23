@@ -191,6 +191,33 @@ describe("Desktop backup and restore view", () => {
     expect(alert).not.toHaveTextContent("X:\\private\\restore.zip");
   });
 
+  it("says that the profile path is too long for the chosen backup", async () => {
+    const backup = installDesktopApi({
+      chooseAndValidateRestore: vi.fn().mockRejectedValue(
+        Object.assign(new Error("raw private failure"), {
+          desktop: {
+            category: "unavailable",
+            messageKey: "restore.error.path_too_long",
+            retryable: false,
+          },
+        }),
+      ),
+    });
+    render(<App transport={stubTransport()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Backup and restore" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Choose backup to restore" }),
+    );
+    await waitFor(() =>
+      expect(backup.chooseAndValidateRestore).toHaveBeenCalledOnce(),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The profile folder's path is too long for this backup. Nothing was changed.",
+    );
+  });
+
   it("falls back rather than printing an unrecognized message key", async () => {
     // These strings are now translation keys. A key the sidecar introduces later
     // must not reach the lookup, which would render the identifier itself —
