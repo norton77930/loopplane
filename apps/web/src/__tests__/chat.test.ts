@@ -139,3 +139,13 @@ describe("reduce (ordered entries)", () => {
     expect(state.entries).toEqual(base.entries);
   });
 });
+
+describe("userPrompt files", () => {
+  it("names the files that went with the message, only when there are some", () => {
+    expect(userPrompt(initialState, "look", 1, ["a.png", "b.pdf"]).entries).toEqual([
+      { kind: "user", text: "look", files: ["a.png", "b.pdf"] },
+    ]);
+    for (const none of [undefined, []])
+      expect(userPrompt(initialState, "look", 1, none).entries[0]).not.toHaveProperty("files");
+  });
+});

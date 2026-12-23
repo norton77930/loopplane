@@ -221,8 +221,24 @@ describe("Sidebar", () => {
       const row = input.closest("li") as HTMLElement;
       const actions = row.querySelector(".conversation-actions") as HTMLElement;
       expect(Array.from(row.children)).toEqual([input, actions]);
-      expect(Array.from(actions.children)).toEqual([within(row).getByRole("checkbox")]);
+      expect(Array.from(actions.children)).toEqual([within(row).getByRole("checkbox").closest("label")]);
       expect(within(row).queryByRole("button")).toBeNull();
+    });
+
+    it("keeps the row as tall as it was, so the rows below do not move", () => {
+      render(
+        <Sidebar sessions={[session({ label: "A long title" })]} activeId={null} onOpen={() => undefined} onNew={() => undefined} onRename={() => undefined} />,
+      );
+      const row = screen.getByRole("button", { name: "A long title" }).closest("li") as HTMLElement;
+      // jsdom has no layout: a title on two lines makes a row this tall.
+      row.getBoundingClientRect = () => ({ height: 70.45 }) as DOMRect;
+      fireEvent.click(screen.getByLabelText("Conversation menu"));
+      fireEvent.click(screen.getByText("Rename"));
+      // To the fraction: a height rounded to whole pixels still moves the rows below.
+      expect(row.style.minHeight).toBe("70.45px");
+
+      fireEvent.keyDown(screen.getByLabelText("Rename conversation"), { key: "Escape" });
+      expect(row.style.minHeight).toBe("");
     });
 
     it("selects the whole title but leaves the caret at its start, so the start stays in view", () => {

@@ -100,7 +100,7 @@ describe("App chat surface", () => {
     fireEvent.click(await screen.findByText("Alpha"));
     expect(await screen.findByText("already said")).toBeInTheDocument();
     expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "thread");
-    const model = screen.getByText("Active model: claude-opus");
+    const model = screen.getByText("Active model: Claude Opus");
     insideCard(model);
     expect(document.querySelector(".chat-header")?.contains(model)).toBe(false);
     insideCard(await screen.findByLabelText("Next chat model"));

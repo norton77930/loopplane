@@ -215,6 +215,42 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
     expect(screen.getByRole("button", { name: "Start a new chat" })).toBeInTheDocument();
   });
 
+  it("puts an ended conversation with no messages under the header, with no greeting", async () => {
+    const client = makeClient({
+      listSessions: async () => [summary()],
+      // eslint-disable-next-line require-yield
+      streamSession: async function* (): AsyncGenerator<RawEvent> {
+        throw new ApiError(404);
+      },
+    });
+    render(<App client={client} />);
+    fireEvent.click(await screen.findByText("Alpha"));
+    await screen.findByText("This conversation has ended and cannot take new messages.");
+
+    expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "thread");
+    expect(screen.queryByRole("heading", { name: "Start a conversation" })).toBeNull();
+    expect(screen.queryByText("Ask a question, or tell me what you want done.")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Start a new chat" }));
+    expect(screen.getByRole("heading", { name: "Start a conversation" })).toBeInTheDocument();
+    expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "empty");
+  });
+
+  it("draws everything received when the conversation ends under a streaming reply", async () => {
+    const client = makeClient({
+      submit: () => new Promise(() => undefined),
+      streamSession: async function* (): AsyncGenerator<RawEvent> {
+        yield { type: "assistant-output-increment", payload: { text: "| half a row" } } as RawEvent;
+        throw new ApiError(404);
+      },
+    });
+    render(<App client={client} />);
+    sendPrompt("list them");
+    await screen.findByText("This conversation has ended and cannot take new messages.");
+
+    expect(screen.getByTestId("messages")).toHaveTextContent("| half a row");
+  });
+
   it("moves text sent into an ended conversation to a new chat once", async () => {
     const client = makeClient({
       listSessions: async () => [summary()],
@@ -417,11 +453,11 @@ describe("App automatic session title", () => {
   it("names a new conversation from its first message on one capped line", async () => {
     const client = makeClient(endsEachRun);
     render(<App client={client} />);
-    sendPrompt("  Summarize what this workspace\ncan do, in three bullet points.  ");
+    sendPrompt("  Summarize what this workspace\ncan do, in three bullet points, and name the two commands a new person runs first.  ");
     await waitFor(() =>
       expect(client.renameSession).toHaveBeenCalledWith(
         "s1",
-        "Summarize what this workspace can do, in…",
+        "Summarize what this workspace can do, in three bullet points, and name the two c…",
       ),
     );
 

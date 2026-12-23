@@ -358,11 +358,20 @@ button.danger { color: var(--danger); border-color: var(--danger); }
    `overflow: hidden` (the tool row) has a flex minimum of 0 and is squashed once the
    transcript is taller than this box. */
 .messages > * { flex-shrink: 0; }
+/* While following, the transcript places itself: the browser's anchoring would lower the position
+   when something above gets shorter, which reads as the reader scrolling up. */
+.messages[data-following="true"] { overflow-anchor: none; }
 .message { max-width: var(--conversation-max-width); width: 100%; min-width: 0; margin: 0 auto; overflow-wrap: anywhere; }
 .message-role { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 5px; }
 /* The person's own message is a block with an accent edge, the reply is plain prose. */
 .message-user { display: block; }
 .message-user .bubble { background: var(--bg2); border-left: 3px solid var(--accent); border-radius: 8px; padding: 11px 14px; font-size: 15px; line-height: 1.65; white-space: pre-wrap; }
+/* The files that went with it, under the text: one pill each. A long name goes on over more lines:
+   its end is what tells two versions of a file apart, and a touch screen has no tooltip. */
+.sent-files { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; white-space: normal; }
+.sent-files li { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 1px 9px; border: 1px solid var(--edge); border-radius: 13px; background: var(--bg); color: var(--ink); font-size: 12.5px; }
+.sent-files svg { flex: none; }
+.sent-files span { min-width: 0; overflow-wrap: anywhere; }
 .message-assistant { font-size: 15.5px; line-height: 1.75; }
 :lang(zh-TW) .message-assistant { line-height: 1.9; }
 .message-assistant .markdown { background: transparent; border: 0; padding: 0; }
@@ -502,6 +511,8 @@ button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
 .follow-up-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; border: 0; border-radius: 0; background: none; }
 .follow-up-select { min-width: 0; max-width: 100%; border: 0; background: none; color: var(--text-muted); padding: 2px 0; overflow-wrap: anywhere; text-align: left; }
 .follow-up-dismiss { flex: none; border: 0; border-radius: 0; background: none; color: var(--text-muted); }
+/* The proposal still has to be read where it cannot be taken. */
+.follow-up-select:disabled { opacity: 1; }
 .composer-surface { width: min(var(--conversation-max-width), 100%); margin: 0 auto; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-elev); box-shadow: var(--shadow); }
 .composer-extras { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 10px 9px; }
 .composer { display: flex; gap: 8px; align-items: flex-end; padding: 8px; }
@@ -509,7 +520,6 @@ button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
    not mistaken for an empty box that is only waiting for text. */
 .composer-surface[data-unavailable="true"] { background: var(--bg-sidebar); border-style: dashed; box-shadow: none; }
 .composer-surface[data-unavailable="true"] textarea { cursor: not-allowed; }
-.composer-surface[data-unavailable="true"] textarea::placeholder { opacity: 0.55; }
 .model-selector { padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); font-size: 13px; }
 .attachments { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .attach-button { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 8px; border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer; }

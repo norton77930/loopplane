@@ -27,6 +27,7 @@ export function RailPrefs() {
           </option>
         ))}
       </select>
+      {/* The glyph is the theme in use; the name says what a press does. */}
       <button
         type="button"
         className="sidebar-theme-toggle"
@@ -34,7 +35,7 @@ export function RailPrefs() {
         title={themeLabel}
         onClick={toggle}
       >
-        {theme === "dark" ? "☀" : "☾"}
+        {theme === "dark" ? "☾" : "☀"}
       </button>
     </>
   );

@@ -54,3 +54,12 @@ describe("rename input in a conversation row", () => {
     expect(rule).toMatch(/height:\s*calc\(1\.55em \+ 14px\)/);
   });
 });
+
+describe("the files on a sent message", () => {
+  it("wraps the names inside the bubble and shows a long one whole", () => {
+    expect(styles).toMatch(/\.sent-files\s*{[^}]*flex-wrap:\s*wrap/);
+    expect(styles).toMatch(/\.sent-files li\s*{[^}]*max-width:\s*100%/);
+    expect(styles).toMatch(/\.sent-files span\s*{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
+    expect(styles).not.toMatch(/\.sent-files span\s*{[^}]*(ellipsis|nowrap)/);
+  });
+});

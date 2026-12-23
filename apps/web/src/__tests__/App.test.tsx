@@ -258,6 +258,8 @@ describe("App", () => {
         uploads: [{ reference: "upload://notes" }],
       }),
     );
-    await waitFor(() => expect(screen.queryByText("notes.txt")).not.toBeInTheDocument());
+    // Gone from the composer; the message that took it names it.
+    await waitFor(() => expect(document.querySelector(".attachment-list")).toBeNull());
+    expect(within(screen.getByRole("list", { name: "Attached files" })).getByText("notes.txt")).toBeInTheDocument();
   });
 });

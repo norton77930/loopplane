@@ -30,10 +30,23 @@ describe("ThemeToggle", () => {
     document.documentElement.removeAttribute("data-theme");
   });
 
+  it("shows the theme in use and says what a press does", () => {
+    osScheme(false);
+    render(<ThemeToggle />);
+    const button = screen.getByRole("button", { name: "toggle theme: Light" });
+    expect(button).toHaveTextContent(/^Light$/);
+    expect(button).toHaveAttribute("title", "Switch to dark");
+
+    fireEvent.click(button);
+
+    expect(screen.getByRole("button", { name: "toggle theme: Dark" })).toHaveTextContent(/^Dark$/);
+    expect(button).toHaveAttribute("title", "Switch to light");
+  });
+
   it("toggles the theme and persists the choice", () => {
     osScheme(false);
     render(<ThemeToggle />);
-    const button = screen.getByLabelText("toggle theme");
+    const button = screen.getByLabelText(/^toggle theme/);
     expect(shown()).toBe("light");
     fireEvent.click(button);
     expect(shown()).toBe("dark");
@@ -54,7 +67,7 @@ describe("ThemeToggle", () => {
   it("keeps an explicit choice when the OS changes", () => {
     const setOs = osScheme(false);
     render(<ThemeToggle />);
-    fireEvent.click(screen.getByLabelText("toggle theme"));
+    fireEvent.click(screen.getByLabelText(/^toggle theme/));
     expect(shown()).toBe("dark");
     setOs(false);
     setOs(true);

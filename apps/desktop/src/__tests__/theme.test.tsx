@@ -45,6 +45,18 @@ describe("desktop theme", () => {
     expect(localStorage.getItem("loopplane-theme")).toBeNull();
   });
 
+  it("draws the theme in use and says what a press does", () => {
+    osScheme(false);
+    sidebar();
+    const button = screen.getByRole("button", { name: "Switch to dark theme" });
+    expect(button).toHaveTextContent("☀");
+    expect(button).toHaveAttribute("title", "Switch to dark theme");
+
+    fireEvent.click(button);
+
+    expect(screen.getByRole("button", { name: "Switch to light theme" })).toHaveTextContent("☾");
+  });
+
   it("remembers an explicit choice and ignores later OS changes", () => {
     const setOs = osScheme(false);
     const { unmount } = sidebar();
