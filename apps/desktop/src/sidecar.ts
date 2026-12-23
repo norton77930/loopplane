@@ -206,8 +206,8 @@ export class SidecarTransport {
     return Array.isArray(workspaces) ? (workspaces as WorkspaceView[]) : [];
   }
 
-  async chooseAndBindWorkspace(label?: string): Promise<unknown> {
-    return this.api.workspaces.chooseAndBind(label ? { label } : undefined);
+  async chooseAndBindWorkspace(): Promise<unknown> {
+    return this.api.workspaces.chooseAndBind();
   }
 
   async chooseAndRelinkWorkspace(workspaceId: string): Promise<unknown> {

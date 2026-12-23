@@ -95,8 +95,8 @@ const loopplaneDesktop = Object.freeze({
   }),
   workspaces: Object.freeze({
     list: (): Promise<unknown> => ipcRenderer.invoke(IPC.workspaceList),
-    chooseAndBind: (input?: unknown): Promise<unknown> =>
-      ipcRenderer.invoke(IPC.workspaceChooseAndBind, input ?? {}),
+    chooseAndBind: (): Promise<unknown> =>
+      ipcRenderer.invoke(IPC.workspaceChooseAndBind),
     chooseAndRelink: (workspaceId: string): Promise<unknown> =>
       ipcRenderer.invoke(IPC.workspaceChooseAndRelink, { workspaceId }),
     remove: (workspaceId: string): Promise<unknown> =>

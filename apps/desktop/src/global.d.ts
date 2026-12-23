@@ -123,7 +123,7 @@ export type LoopPlaneDesktopApi = {
   };
   workspaces: {
     list(): Promise<{ workspaces: unknown[] }>;
-    chooseAndBind(input?: { label?: string }): Promise<unknown>;
+    chooseAndBind(): Promise<unknown>;
     chooseAndRelink(workspaceId: string): Promise<unknown>;
     remove(workspaceId: string): Promise<unknown>;
     revalidate(workspaceId: string): Promise<unknown>;
