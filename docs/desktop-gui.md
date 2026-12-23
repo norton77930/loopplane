@@ -66,7 +66,11 @@ generation-storage/<id>/checkpoints.sqlite3
 ```
 
 A second launch against the same root fails closed on the lock rather than sharing state.
-The active generation is validated against its proof before the Host starts.
+The active generation is validated against its proof before the Host starts. A tool result
+over 64 KiB is kept as a file under `generation-storage/<id>/<session>/artifacts/`. A
+missing, damaged or left-over result file does not stop the start; a damaged database or
+profile does, and so does a link in place of that folder or in it (ADR 0028). The published
+copy of a restored profile, under `generations/<id>/`, must stay complete.
 
 ## Model provider
 
@@ -204,6 +208,12 @@ drafts and credentials — an exclusion asserted from the product path, not only
 atomically. Restore is a three-step lease: `restore.validate` checks the archive without
 staging into the live profile, `restore.commit` publishes a new generation, and
 `restore.cancel` releases without mutating the active profile.
+
+A backup fails when a stored tool result is missing, damaged, or not named by any record,
+instead of leaving it out silently. The message does not name the conversation. Deleting the
+conversation it belongs to makes the backup work again. When that conversation is already
+gone, the file has to be deleted by hand. Versions 0.6.0 and older cannot
+restore a backup that holds a tool result over 64 KiB; they refuse it and change nothing.
 
 ## Delivery (unit 078)
 

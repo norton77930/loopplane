@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -18,13 +19,22 @@ import pytest
 from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.host import (
     DesktopActiveGenerationProvider,
+    DesktopRuntimeStorageInitializer,
     DesktopStorageAuthorityFactory,
     GenerationExpectation,
+    LoopPlaneHost,
     PortableSnapshotResult,
     RuntimeConfig,
     validate_active_generation,
 )
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
+from tests.integration.conftest import (
+    RESULT_FILE_DIFFERENCES,
+    RESULT_RECORDS,
+    EventCollector,
+    make_result_files_differ,
+    with_big_result,
+)
 
 SIDECAR = Path(__file__).resolve().parents[2] / "apps" / "desktop" / "sidecar"
 sys.path.insert(0, str(SIDECAR))
@@ -35,6 +45,7 @@ from atomic_replace import replace_file  # noqa: E402
 from durability import (  # noqa: E402
     has_restore_journals,
     publish_pristine_generation,
+    publish_runtime_storage,
     read_current_generation,
 )
 from runtime import DesktopRuntimeOwner, RestoreJournalsPresent  # noqa: E402
@@ -1118,3 +1129,165 @@ def test_production_runtime_config_uses_active_generation_local_sqlite(
     finally:
         anyio.run(owner.close_host)
         owner.release()
+
+
+def _start(root: Path, record: str | None = None) -> DesktopRuntimeOwner:
+    """Start as ``bridge.main`` does; the caller stops the returned owner."""
+
+    from bridge import bootstrap_desktop_owner, desktop_runtime_config
+
+    owner = bootstrap_desktop_owner(root)
+    try:
+        config = desktop_runtime_config(
+            model=ScriptedModel(script=[], context_capacity=100_000),
+            profile_root=owner.profile_root,
+            generation_id=owner.generation_id,
+        )
+        owner.attach_host(with_big_result(config, record) if record else config)
+    except BaseException:
+        owner.release()
+        raise
+    return owner
+
+
+def _stop(owner: DesktopRuntimeOwner) -> None:
+    anyio.run(owner.close_host)
+    owner.release()
+
+
+@pytest.fixture(scope="module")
+def big_result_profiles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """One closed profile per kind of record, each with one stored result file."""
+
+    profiles: dict[str, Path] = {}
+    for record in RESULT_RECORDS:
+        root = tmp_path_factory.mktemp("big") / "profile"
+        owner = _start(root, record)
+        try:
+            host = owner.host
+            assert host is not None
+            principal_id = owner.ensure_profile_state().principal_id
+
+            async def run(
+                host: LoopPlaneHost = host, principal_id: str = principal_id
+            ) -> None:
+                await host.run("big", EventCollector(), principal_id=principal_id)
+
+            anyio.run(run)
+        finally:
+            _stop(owner)
+        profiles[record] = root
+    return profiles
+
+
+def _copy_profile(source: Path, destination: Path) -> tuple[Path, Path]:
+    """Copy a closed profile; return it and the folder of its result files."""
+
+    shutil.copytree(
+        source, destination, ignore=shutil.ignore_patterns("profile-owner.lock")
+    )
+    return destination, next(destination.glob("generation-storage/g0/*/artifacts"))
+
+
+@pytest.mark.parametrize("record", RESULT_RECORDS)
+def test_start_after_a_stored_result_reopens_the_profile(
+    tmp_path: Path, big_result_profiles: dict[str, Path], record: str
+) -> None:
+    """A tool result over 64 KiB must not lock the profile (#144)."""
+
+    root, artifacts = _copy_profile(big_result_profiles[record], tmp_path / "profile")
+    owner = _start(root)
+    try:
+        assert owner.host is not None
+        text = owner.host.retrieve_artifact(
+            artifacts.parent.name, next(artifacts.glob("*.txt")).stem
+        )
+        assert text == "X" * 200_000
+    finally:
+        _stop(owner)
+
+
+@pytest.mark.parametrize("record", RESULT_RECORDS)
+@pytest.mark.parametrize("difference", RESULT_FILE_DIFFERENCES)
+def test_start_accepts_result_files_that_differ_from_the_records(
+    tmp_path: Path, big_result_profiles: dict[str, Path], record: str, difference: str
+) -> None:
+    """A kill or a power failure can cause each of these; the app still works (#144)."""
+
+    root, artifacts = _copy_profile(big_result_profiles[record], tmp_path / "profile")
+    make_result_files_differ(artifacts, difference)
+    before = {path.name: path.read_bytes() for path in artifacts.iterdir()}
+
+    owner = _start(root)
+    try:
+        assert owner.host is not None
+        assert [item.session_id for item in owner.host.list_sessions()] == [
+            artifacts.parent.name
+        ]
+    finally:
+        _stop(owner)
+
+    # Nothing is deleted or repaired on the way.
+    assert {path.name: path.read_bytes() for path in artifacts.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    "entry", ["link", "folder", "other_name", "linked_folder", "dangling_folder"]
+)
+def test_start_refuses_entries_that_are_not_result_files(
+    tmp_path: Path, big_result_profiles: dict[str, Path], entry: str
+) -> None:
+    root, artifacts = _copy_profile(
+        big_result_profiles["tool-result"], tmp_path / "profile"
+    )
+    payload = next(artifacts.glob("*.txt"))
+    added = artifacts / f"{'0' * 32}.txt"
+    if entry == "link":
+        try:
+            added.symlink_to(payload)
+        except OSError as exc:  # pragma: no cover - platform privilege configuration
+            pytest.skip(f"symlink creation unavailable: {exc.__class__.__name__}")
+    elif entry == "folder":
+        added.mkdir()
+    elif entry == "other_name":
+        (artifacts / "notes.tmp").write_text("x", encoding="utf-8")
+    else:
+        added = artifacts.parents[1] / ("0" * 32) / "artifacts"
+        added.parent.mkdir()
+        _create_directory_alias(
+            added, artifacts if entry == "linked_folder" else tmp_path / "gone"
+        )
+
+    try:
+        with pytest.raises(RuntimeError, match="filesystem validation failed"):
+            _start(root)
+        storage = root / "generation-storage" / "g0"
+        assert DesktopRuntimeStorageInitializer().validate(storage).ok is False
+    finally:
+        if entry in ("linked_folder", "dangling_folder"):
+            _remove_directory_alias(added)
+
+
+@pytest.mark.parametrize("record", RESULT_RECORDS)
+def test_runtime_copy_is_published_only_when_it_matches_its_records(
+    tmp_path: Path, big_result_profiles: dict[str, Path], record: str
+) -> None:
+    """The start-up exception does not reach a copy that is still to be published."""
+
+    published: list[str] = []
+    for difference in ("none", *RESULT_FILE_DIFFERENCES):
+        staging = tmp_path / f".{difference}.tmp"
+        shutil.copytree(
+            big_result_profiles[record] / "generation-storage" / "g0", staging
+        )
+        make_result_files_differ(next(staging.glob("*/artifacts")), difference)
+        destination = tmp_path / difference
+        try:
+            publish_runtime_storage(staging, destination)
+        except RuntimeError as exc:
+            assert "active-generation validation failed" in str(exc)
+            assert not destination.exists()
+            continue
+        published.append(difference)
+    # 0.5.0 and 0.6.0 made archives without the files of large results.
+    assert published == (["none", "missing"] if record == "tool-result" else ["none"])

@@ -124,6 +124,13 @@ Semantic Versioning.
   longer loses your place in the list.
 - Desktop, in English: a step cancelled while it waited for you says "Cancelled
   while waiting for your answer." instead of "reviewer disconnected" (#33).
+- Desktop: the app starts again after a tool result over 64 KiB (a large file, command
+  output or web page), and such a conversation can be backed up and restored. The app
+  also starts when a stored result is missing, damaged or left over, for example after
+  it was ended while a tool ran; it used to refuse for good (ADR 0028, #144). A backup
+  that holds a result over 64 KiB, and a profile restored from it, cannot be used by
+  0.6.0 or older. A backup still fails when a stored result is missing, damaged or left
+  over; deleting the conversation it belongs to makes it work again.
 
 ## [0.6.0] - 2026-12-22
 

@@ -26,7 +26,14 @@ from loopplane.host import (
     StorageConfig,
 )
 
-from .conftest import BIG_TOOL, EventCollector, big_tool_model
+from .conftest import (
+    BIG_TOOL,
+    EventCollector,
+    big_tool_model,
+    make_result_files_differ,
+    text_model,
+    with_big_result,
+)
 
 SIDECAR = Path(__file__).resolve().parents[2] / "apps" / "desktop" / "sidecar"
 sys.path.insert(0, str(SIDECAR))
@@ -88,9 +95,9 @@ async def test_backup_round_trip_preserves_projects_star_preferences_and_artifac
                 authority=DesktopStorageAuthorityFactory(state.root),
                 root=storage,
                 checkpoint_backend="sqlite",
-                # Let the checkpoint replacement ledger create the one
-                # checkpoint-referenced artifact; a pre-ledger Gateway offload
-                # would intentionally be rejected as unreferenced.
+                # Let a replacement decision create the one result file: the
+                # assertion below looks for that record. The other kind, a single
+                # output over 64 KiB, has its own test (#144).
                 artifact_threshold_bytes=1_000_000,
                 replacement_budget_bytes=1,
             ),
@@ -205,6 +212,73 @@ async def test_backup_round_trip_preserves_projects_star_preferences_and_artifac
         "drafts_excluded": True,
         "relink_required": True,
     }
+
+
+@pytest.mark.parametrize("difference", [None, "missing", "extra", "short_payload"])
+async def test_backup_after_a_restart_with_a_large_tool_result(
+    tmp_path: Path, difference: str | None
+) -> None:
+    """The start accepts a difference, the backup still refuses it (#144)."""
+
+    from bridge import bootstrap_desktop_owner, desktop_runtime_config
+
+    def config() -> RuntimeConfig:
+        return desktop_runtime_config(
+            model=text_model(),
+            profile_root=owner.profile_root,
+            generation_id=owner.generation_id,
+        )
+
+    owner = bootstrap_desktop_owner(tmp_path / "profile")
+    try:
+        host = owner.attach_host(with_big_result(config(), "tool-result"))
+        principal_id = owner.ensure_profile_state().principal_id
+        outcome = await host.run(
+            "read a large file", EventCollector(), principal_id=principal_id
+        )
+        await owner.close_host()
+    finally:
+        owner.release()
+    artifacts = (
+        tmp_path / "profile/generation-storage/g0" / outcome.session_id / "artifacts"
+    )
+    payload = next(artifacts.glob("*.txt"))
+    if difference is not None:
+        make_result_files_differ(artifacts, difference)
+
+    owner = bootstrap_desktop_owner(tmp_path / "profile")
+    try:
+        host = owner.attach_host(config())
+        methods = BackupMethods(
+            host, owner.ensure_profile_state(), owner.mutation_lease
+        )
+
+        async def backup(name: str) -> list[str]:
+            await methods.create(
+                {
+                    "mutation_id": name,
+                    "acknowledgement": True,
+                    "destination_path": str(tmp_path / f"{name}.zip"),
+                }
+            )
+            entries = validate_archive(tmp_path / f"{name}.zip")["entries"]
+            return [e["path"] for e in entries if e["content_class"] == "artifact"]
+
+        if difference is None:
+            assert await backup("whole") == [
+                f"artifacts/{outcome.session_id}/{payload.name}"
+            ]
+            return
+        with pytest.raises(RuntimeError, match="portable snapshot unavailable"):
+            await backup("refused")
+        assert not (tmp_path / "refused.zip").exists()
+        if difference == "missing":
+            # The way out for the user is to delete the conversation.
+            host.bulk_delete_sessions([outcome.session_id], principal_id=principal_id)
+            assert await backup("after-delete") == []
+    finally:
+        await owner.close_host()
+        owner.release()
 
 
 async def test_backup_public_seam_never_materializes_checkpoint_or_artifact_bytes(

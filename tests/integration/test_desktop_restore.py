@@ -6,8 +6,10 @@ import json
 import shutil
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
+import anyio
 import pytest
 
 from loopplane.host import (
@@ -18,7 +20,14 @@ from loopplane.host import (
 )
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
 
-from .conftest import BIG_TOOL, big_tool_model
+from .conftest import (
+    BIG_TOOL,
+    RESULT_FILE_DIFFERENCES,
+    RESULT_RECORDS,
+    big_tool_model,
+    make_result_files_differ,
+    with_big_result,
+)
 
 SIDECAR = Path(__file__).resolve().parents[2] / "apps" / "desktop" / "sidecar"
 if str(SIDECAR) not in sys.path:
@@ -95,9 +104,22 @@ _DEEPEST_ARTIFACT_PATH = (
     f"{_HEX}.meta.json",
 )
 _PROBE_DIRECTORY = "p" * len(_DEEPEST_ARTIFACT_PATH[0])
+# A restore that brings result files writes them one level deeper still, in the
+# temporary folder of the working copy. The profile directory is short for that.
+_SHORT_PROFILE = "d"
+_DEEPEST_RESTORED_PATH = (
+    _SHORT_PROFILE,
+    "generation-storage",
+    f".restore-{_HEX}.{_HEX}.tmp",
+    _HEX,
+    "artifacts",
+    f"{_HEX}.meta.json",
+)
 
 
-def artifact_path_room_problem(root: Path) -> str | None:
+def artifact_path_room_problem(
+    root: Path, deepest: tuple[str, ...] = _DEEPEST_ARTIFACT_PATH
+) -> str | None:
     """Why the deepest artifact path cannot be created below root, or None.
 
     Windows without long-path support refuses a path of 260 characters or more
@@ -105,8 +127,8 @@ def artifact_path_room_problem(root: Path) -> str | None:
     """
 
     # The probe directory stands in for the profile directory, at the same length.
-    probe_root = root / _PROBE_DIRECTORY
-    probe = probe_root.joinpath(*_DEEPEST_ARTIFACT_PATH[1:])
+    probe_root = root / ("p" * len(deepest[0]))
+    probe = probe_root.joinpath(*deepest[1:])
     try:
         probe.parent.mkdir(parents=True)
         probe.write_text("", encoding="utf-8")
@@ -126,6 +148,27 @@ def artifact_path_room(tmp_path: Path) -> None:
     problem = artifact_path_room_problem(tmp_path)
     if problem:
         pytest.fail(problem)
+
+
+@pytest.fixture(scope="session")
+def new_restore_root(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[], Path]:
+    """Short directories, each with room for a restore that brings result files."""
+
+    def new() -> Path:
+        root = tmp_path_factory.mktemp("r")
+        problem = artifact_path_room_problem(root, _DEEPEST_RESTORED_PATH)
+        if problem:
+            pytest.fail(problem)
+        return root
+
+    return new
+
+
+@pytest.fixture
+def restore_root(new_restore_root: Callable[[], Path]) -> Path:
+    return new_restore_root()
 
 
 def test_a_root_too_deep_for_artifact_paths_is_reported(tmp_path: Path) -> None:
@@ -236,6 +279,10 @@ async def _source_archive(
 
 async def _initialized_dispatcher(
     root: Path,
+    *,
+    source_config: Callable[[Path], RuntimeConfig] = _config,
+    destination_config: Callable[[Path], RuntimeConfig] = _config,
+    destination_profile: str = "destination-profile",
 ) -> tuple[
     object,
     LoopPlaneHost,
@@ -248,12 +295,14 @@ async def _initialized_dispatcher(
     from bridge import build_rpc_dispatcher
 
     source_state = ProfileState.open(root / "source-profile")
-    source_host = _host(source_state.root)
+    source_host = LoopPlaneHost(
+        source_config(source_state.root), working_scope=source_state.root
+    )
     archive, source_session_id = await _source_archive(root, source_host, source_state)
 
     destination_root = root / "destination"
-    state = ProfileState.open(root / "destination-profile")
-    config = _config(state.root)
+    state = ProfileState.open(root / destination_profile)
+    config = destination_config(state.root)
     host = LoopPlaneHost(config, working_scope=destination_root)
 
     async def sink(_event: object) -> None:
@@ -3138,3 +3187,254 @@ async def test_candidate_read_and_close_failure_locks_runtime_until_teardown(
     await dispatcher.aclose()  # type: ignore[attr-defined]
     assert close_attempts["count"] == 4
     assert {entry.name for entry in storage_parent.iterdir()} == {"g0"}
+
+
+async def _restore(
+    dispatcher: object, archive: Path, name: str, *, request_id: int = 2
+) -> dict:
+    """Validate and commit one archive; return the frame of the commit."""
+
+    validated = await _rpc(
+        dispatcher,
+        request_id,
+        "restore.validate",
+        {"mutation_id": name, "source_path": str(archive)},
+    )
+    assert "result" in validated, validated
+    return await _rpc(
+        dispatcher,
+        request_id + 1,
+        "restore.commit",
+        {
+            "mutation_id": name,
+            "restore_token": validated["result"]["restore_token"],
+            "confirmation": True,
+        },
+    )
+
+
+async def _started_sessions(root: Path) -> dict[str, list[str | None]]:
+    """Start the profile as the sidecar does; its sessions and their large results."""
+
+    from bridge import bootstrap_desktop_owner, desktop_runtime_config
+
+    owner = bootstrap_desktop_owner(root)
+    try:
+        host = owner.attach_host(
+            desktop_runtime_config(
+                model=ScriptedModel(script=[], context_capacity=100_000),
+                profile_root=owner.profile_root,
+                generation_id=owner.generation_id,
+            )
+        )
+        storage = root / "generation-storage" / owner.generation_id
+        return {
+            item.session_id: [
+                host.retrieve_artifact(item.session_id, path.stem)
+                for path in (storage / item.session_id).glob("artifacts/*.txt")
+            ]
+            for item in host.list_sessions()
+        }
+    finally:
+        await owner.close_host()
+        owner.release()
+
+
+def _large_result_config(root: Path) -> RuntimeConfig:
+    return with_big_result(_config(root), "tool-result")
+
+
+def _leave_out_result_files(archive: Path) -> None:
+    """Make ``archive`` what 0.6.0 wrote after the user had deleted those files."""
+
+    with zipfile.ZipFile(archive, "r") as source:
+        members = [(info, source.read(info)) for info in source.infolist()]
+    kept = [item for item in members if not item[0].filename.startswith("artifacts/")]
+    assert len(kept) == len(members) - 2
+    manifest = json.loads(kept[0][1])
+    manifest["entries"] = [
+        entry
+        for entry in manifest["entries"]
+        if not entry["path"].startswith("artifacts/")
+    ]
+    size = sum(entry["size"] for entry in manifest["entries"])
+    manifest["totals"] = {
+        "entries": len(manifest["entries"]),
+        "compressed_bytes": size,
+        "uncompressed_bytes": size,
+    }
+    kept[0] = (kept[0][0], canonical_json(manifest))
+    with zipfile.ZipFile(archive, "w") as target:
+        for info, data in kept:
+            target.writestr(info, data)
+
+
+@pytest.mark.parametrize("files", ["in_archive", "left_out"])
+async def test_restored_large_tool_result_starts_twice(
+    restore_root: Path, files: str
+) -> None:
+    """Both today's archive and one from 0.6.0 without the files work (#144)."""
+
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _,
+    ) = await _initialized_dispatcher(
+        restore_root,
+        source_config=_large_result_config,
+        destination_profile=_SHORT_PROFILE,
+    )
+    if files == "left_out":
+        _leave_out_result_files(archive)
+
+    committed = await _restore(dispatcher, archive, "restore")
+
+    assert committed["result"]["committed"] is True
+    await _rpc(dispatcher, 6, "system.shutdown", {})
+    proof = json.loads((state.root / "active-generation-proof.json").read_text("utf-8"))
+    # 0.6.0 wrote the same receipt for the archive without files, and the start
+    # compares it: a state taken from the records would lock those profiles.
+    assert proof["generation_publication_receipt"]["artifact_state"] == (
+        "initialized" if files == "in_archive" else "absent_uninitialized"
+    )
+    results = ["X" * 200_000] if files == "in_archive" else []
+    for _start in range(2):
+        assert await _started_sessions(state.root) == {session_id: results}
+
+
+@pytest.fixture(scope="module")
+def restored_profiles(new_restore_root: Callable[[], Path]) -> dict[str, Path]:
+    """One closed restored profile per kind of record that names its result file."""
+
+    async def build(root: Path, record: str) -> Path:
+        (
+            dispatcher,
+            _host_,
+            state,
+            _lease,
+            archive,
+            _new,
+            _old,
+        ) = await _initialized_dispatcher(
+            root,
+            source_config=lambda base: with_big_result(_config(base), record),
+            destination_profile=_SHORT_PROFILE,
+        )
+        committed = await _restore(dispatcher, archive, "restore")
+        assert committed["result"]["committed"] is True
+        await _rpc(dispatcher, 6, "system.shutdown", {})
+        return state.root
+
+    return {
+        record: anyio.run(build, new_restore_root(), record)
+        for record in RESULT_RECORDS
+    }
+
+
+@pytest.mark.parametrize("record", RESULT_RECORDS)
+@pytest.mark.parametrize("difference", RESULT_FILE_DIFFERENCES)
+def test_restored_profile_starts_when_result_files_differ(
+    restore_root: Path,
+    restored_profiles: dict[str, Path],
+    record: str,
+    difference: str,
+) -> None:
+    """The working copy may differ from its records, the published one may not."""
+
+    root = restore_root / _SHORT_PROFILE
+    shutil.copytree(
+        restored_profiles[record],
+        root,
+        ignore=shutil.ignore_patterns("profile-owner.lock"),
+    )
+    artifacts = next(root.glob("generation-storage/restore-*/*/artifacts"))
+    make_result_files_differ(artifacts, difference)
+
+    assert list(anyio.run(_started_sessions, root)) == [artifacts.parent.name]
+
+    make_result_files_differ(
+        next(root.glob("generations/restore-*/artifacts/*")), "extra"
+    )
+    with pytest.raises(RuntimeError, match="restore recovery locked"):
+        anyio.run(_started_sessions, root)
+
+
+async def test_restore_over_a_generation_with_a_large_tool_result(
+    restore_root: Path,
+) -> None:
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _old,
+    ) = await _initialized_dispatcher(
+        restore_root,
+        destination_config=_large_result_config,
+        destination_profile=_SHORT_PROFILE,
+    )
+    assert list(state.root.glob("generation-storage/g0/*/artifacts/*.txt"))
+
+    committed = await _restore(dispatcher, archive, "restore")
+
+    assert committed["result"]["committed"] is True
+    await _rpc(dispatcher, 6, "system.shutdown", {})
+    assert await _started_sessions(state.root) == {session_id: []}
+
+
+@pytest.mark.parametrize("second", ["committed", "rolled_back"])
+async def test_second_restore_over_a_generation_with_an_extra_result_file(
+    restore_root: Path, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """The difference must not turn the second restore into a locked profile (#144)."""
+
+    import durability
+
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _old,
+    ) = await _initialized_dispatcher(
+        restore_root,
+        source_config=_large_result_config,
+        destination_profile=_SHORT_PROFILE,
+    )
+    first = await _restore(dispatcher, archive, "restore-first")
+    assert first["result"]["committed"] is True
+    first_generation = state.generation_id
+    artifacts = next(state.root.glob("generation-storage/restore-*/*/artifacts"))
+    make_result_files_differ(artifacts, "extra")
+
+    if second == "rolled_back":
+        original_replace = durability._durable_replace
+        failed: list[Path] = []
+
+        def fail_second_proof(path: Path, payload: bytes) -> None:
+            if path.name == "active-generation-proof.json" and not failed:
+                failed.append(path)
+                raise OSError("second proof write failed")
+            original_replace(path, payload)
+
+        monkeypatch.setattr(durability, "_durable_replace", fail_second_proof)
+    again = await _restore(dispatcher, archive, "restore-second", request_id=4)
+
+    if second == "rolled_back":
+        assert again["error"] == _ROLLED_BACK_ERROR
+    else:
+        assert again["result"]["committed"] is True
+    assert (state.generation_id == first_generation) is (second == "rolled_back")
+    await _rpc(dispatcher, 6, "system.shutdown", {})
+    results = 2 if second == "rolled_back" else 1
+    assert await _started_sessions(state.root) == {
+        session_id: ["X" * 200_000] * results
+    }
