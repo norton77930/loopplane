@@ -55,9 +55,10 @@ Semantic Versioning.
   provider still says it is too long the run ends at once with that reason. Skill
   descriptions are no longer missing from the request right after a summary model
   shortened the conversation (issue #40).
-- A run no longer loses its own task when its earlier messages are shortened: the
-  newest message a person wrote stays word for word. It used to be cut to 80
-  characters or, after three older messages, to nothing (issue #40).
+- A run no longer loses the message that started it when earlier messages are
+  shortened: the newest message a person wrote stays word for word. It used to be cut
+  to 80 characters or, after three older messages, to nothing. A task given in an
+  older message is still shortened like the rest (issue #40).
 - Stopping a run after its messages were shortened no longer leaves a tool call
   without its result, which made the provider refuse the next message (issue #40).
 - Deleting a session while a message is running stops that run and leaves nothing

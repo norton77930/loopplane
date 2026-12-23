@@ -37,8 +37,11 @@ default) compacts at the full window. The size is an estimate of what is sent: t
 calls and tool results count, an image or a document counts as a small fixed cost.
 
 The newest four messages are always kept as they are, and so is the newest message a person
-wrote, so a long run does not lose its own task. When large tool results in them fill most
-of the limit, every further tool turn can compact again to drop one older result.
+wrote, so a long run does not lose the message that started it. A task given in an older
+message is shortened like the rest: say it again when an answer such as "yes" starts a long
+run. When large tool results in the kept messages fill most of the limit, every further
+tool turn can compact again to drop one older result. When the kept messages alone are over
+the model's window, the run ends with `context-too-long`.
 
 Unit 042 adds an optional `RuntimeConfig.compaction_summarizer` — a second, cheaper
 `ModelBoundary` used only to summarize during compaction. It is a **fail-safe overlay**:

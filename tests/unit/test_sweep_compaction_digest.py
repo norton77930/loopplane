@@ -114,3 +114,28 @@ async def test_an_earlier_marker_alone_is_not_compacted_again() -> None:
     assert not compact_history(history, keep_last=2)
     assert not compact_history(history, keep_last=4)
     assert history.snapshot() == before
+
+
+async def test_a_marker_and_the_newest_message_are_not_compacted_again() -> None:
+    history = SessionHistory()
+    await history.append("user", [TextBlock(text="alpha")])
+    await history.append("user", [TextBlock(text="the task")])
+    for name in ("read", "grep"):
+        await history.append("assistant", [_call(name)])
+    assert compact_history(history, keep_last=2)
+    before = history.snapshot()
+    assert len(before) == 4  # marker, the task, two calls
+
+    assert not compact_history(history, keep_last=2)
+    assert history.snapshot() == before
+
+
+async def test_a_history_without_a_persons_message_is_compacted_as_before() -> None:
+    history = SessionHistory()
+    for name in ("read", "grep", "edit"):
+        await history.append("assistant", [_call(name)])
+
+    assert compact_history(history, keep_last=1)
+
+    assert _marker(history).digest.tool_names == ["grep", "read"]
+    assert len(history.snapshot()) == 2
