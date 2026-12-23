@@ -1,14 +1,18 @@
-import { isValidElement, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
 import { useTranslation } from "../i18n/i18n";
 import { remarkCjkEmphasis } from "../markdown/cjkEmphasis";
+import { settledMarkdown } from "../markdown/streamingTable";
 import type { ConversationEntry } from "../state/chat";
 import { useShowActivity } from "./ShellFrame";
 
 const BOTTOM_THRESHOLD = 40;
+
+/** How far the view is from the end of the transcript. */
+const gapBelow = (element: HTMLElement) => element.scrollHeight - element.scrollTop - element.clientHeight;
 
 export interface MessageListProps {
   entries: ConversationEntry[];
@@ -16,6 +20,8 @@ export interface MessageListProps {
   canRegenerate?: boolean;
   onFork?: (sequence: number) => void;
   loading?: boolean;
+  /** The conversation takes no more messages: an empty one is not greeted. */
+  ended?: boolean;
   /** The one line of what to do next in a new conversation. Absent, the shared line is used. */
   emptyHint?: string;
   /** What else a new conversation needs said, drawn under that line (the desktop's no-folder notice). */
@@ -32,6 +38,7 @@ export function MessageList({
   canRegenerate,
   onFork,
   loading,
+  ended,
   emptyHint,
   emptyNotice,
   streaming,
@@ -42,21 +49,47 @@ export function MessageList({
   const [pinned, setPinned] = useState(true);
   const pinnedRef = useRef(true);
   pinnedRef.current = pinned;
+  // Where the view was last seen. Only a position above it can be the reader's doing.
+  const seenTop = useRef(0);
+  // Read before this render changes anything: shorter content may have pulled the position up
+  // since it was seen, and a position at the very end is nobody's scrolling.
+  if (ref.current && gapBelow(ref.current) <= 1) seenTop.current = ref.current.scrollTop;
   const showActivity = useShowActivity();
   let lastAssistant = -1;
   entries.forEach((entry, index) => {
     if (entry.kind === "assistant") lastAssistant = index;
   });
 
+  // A position that went up, short of the very end, is the reader leaving, by however little;
+  // coming back near the end follows again. New content alone moves neither, however late the
+  // scroll event that sees it comes.
   function onScroll() {
     const element = ref.current;
     if (!element) return;
-    setPinned(element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_THRESHOLD);
+    const up = element.scrollTop < seenTop.current - 1;
+    seenTop.current = element.scrollTop;
+    const gap = gapBelow(element);
+    if (gap <= 1) setPinned(true);
+    else if (up) setPinned(false);
+    else if (gap <= BOTTOM_THRESHOLD) setPinned(true);
   }
 
-  useEffect(() => {
-    if (pinned && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [entries, pinned]);
+  function toEnd(element: HTMLElement) {
+    element.scrollTop = element.scrollHeight;
+    seenTop.current = element.scrollTop;
+  }
+
+  function follow(element: HTMLElement) {
+    // The reader may have moved up with their scroll event still on the way: do not pull them back.
+    if (element.scrollTop < seenTop.current - 1 && gapBelow(element) > 1) onScroll();
+    else toEnd(element);
+  }
+
+  // Before the paint and before any scroll event: nothing new is ever on screen unfollowed. The
+  // end of a reply draws what was held back of it, so that is followed too.
+  useLayoutEffect(() => {
+    if (pinned && ref.current) follow(ref.current);
+  }, [entries, pinned, streaming]);
 
   // The room can change under a transcript that is following the newest line (the activity column
   // folds open below it): follow it down again, or its last lines end up behind the edge.
@@ -64,7 +97,7 @@ export function MessageList({
     const element = ref.current;
     if (!element || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(() => {
-      if (pinnedRef.current) element.scrollTop = element.scrollHeight;
+      if (pinnedRef.current) follow(element);
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -91,6 +124,7 @@ export function MessageList({
       <div
         className="messages"
         data-testid="messages"
+        data-following={pinned || undefined}
         role="log"
         aria-label={t("conversation.label")}
         aria-live="polite"
@@ -100,7 +134,7 @@ export function MessageList({
         onScroll={onScroll}
       >
         {loading && entries.length === 0 ? <Skeleton /> : entries.length === 0 ? (
-          <EmptyState hint={emptyHint} notice={emptyNotice} />
+          ended ? null : <EmptyState hint={emptyHint} notice={emptyNotice} />
         ) : (
           blocks.map((block) =>
             "tools" in block ? (
@@ -128,7 +162,7 @@ export function MessageList({
               className="jump-latest"
               onClick={() => {
                 if (!ref.current) return;
-                ref.current.scrollTop = ref.current.scrollHeight;
+                toEnd(ref.current);
                 setPinned(true);
               }}
             >
@@ -196,11 +230,11 @@ function Entry({
   const { t } = useTranslation();
   switch (entry.kind) {
     case "user":
-      return <article className="message message-user" data-kind="user" aria-label={t("message.you")}><div className="bubble">{entry.text}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
+      return <article className="message message-user" data-kind="user" aria-label={t("message.you")}><div className="bubble">{entry.text}{entry.files ? <SentFiles names={entry.files} /> : null}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
     case "reasoning":
       return <ReasoningBlock text={entry.text} />;
     case "assistant":
-      return <article className="message message-assistant" data-kind="assistant" data-streaming={streaming ? "true" : undefined} aria-label={t("message.assistant")}><Markdown>{entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
+      return <article className="message message-assistant" data-kind="assistant" data-streaming={streaming ? "true" : undefined} aria-label={t("message.assistant")}><Markdown>{streaming ? settledMarkdown(entry.text) : entry.text}</Markdown><MessageActions text={entry.text} onRegenerate={onRegenerate} canRegenerate={canRegenerate} onFork={onFork} /></article>;
     case "tool":
       // Drawn by the activity column; the transcript groups these before it gets here.
       return null;
@@ -208,6 +242,21 @@ function Entry({
       // The run's ending is written once, in the activity column; repeating it here would say it twice.
       return null;
   }
+}
+
+/** The files that went with a message, named under its text. */
+function SentFiles({ names }: { names: readonly string[] }) {
+  const { t } = useTranslation();
+  return (
+    <ul className="sent-files" aria-label={t("message.files")}>
+      {names.map((name, index) => (
+        <li key={index}>
+          <svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m20.5 11.5-8.9 8.9a6 6 0 0 1-8.5-8.5l9.6-9.6a4 4 0 0 1 5.7 5.7l-9.6 9.6a2 2 0 1 1-2.8-2.8l8.9-8.9" /></svg>
+          <span>{name}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** Copy text and say so for a moment: the button reads "Copied" before it goes back to "Copy". */

@@ -79,14 +79,14 @@ describe("App session parity wiring", () => {
     render(<App client={client} />);
     fireEvent.click(await screen.findByText("Alpha"));
 
-    expect(await screen.findByText("Active model: claude-opus")).toBeInTheDocument();
+    expect(await screen.findByText("Active model: Claude Opus")).toBeInTheDocument();
     expect(await screen.findByLabelText("Next chat model")).toHaveValue("gpt-4o-mini");
     expect(await screen.findByTestId("usage")).not.toHaveTextContent("$");
 
     fireEvent.change(screen.getByLabelText("Next chat model"), {
       target: { value: "gpt-4o" },
     });
-    expect(screen.getByText("Active model: claude-opus")).toBeInTheDocument();
+    expect(screen.getByText("Active model: Claude Opus")).toBeInTheDocument();
     expect(screen.getByTestId("usage")).not.toHaveTextContent("$");
 
     fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]);

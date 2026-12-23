@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -18,8 +18,8 @@ import { Skeleton } from "./Skeleton";
 import { MoreHorizontalIcon, PlusIcon, StarIcon } from "./icons/Icons";
 
 // The conversation panel (FR-008; 030; #73): new conversation and search on top, then the
-// conversations by a human title (label, with a short-id fallback), grouped Today / Yesterday /
-// Earlier, each with its state mark, state word and time, and a rename + delete affordance.
+// conversations by a human title (label, with a short-id fallback): the starred ones first, then
+// Today / Yesterday / Earlier, each with its state mark, state word and time, and its actions.
 interface Props {
   sessions: SessionSummary[];
   activeId: string | null;
@@ -58,9 +58,15 @@ export function Sidebar({
 }: Props) {
   const { t } = useTranslation();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const groups = groupConversations(
-    sessions.map((session) => ({ session, at: new Date(session.last_active_at) })),
-  );
+  // Starred conversations are found without knowing their day, so they are listed once, on top.
+  // Each group keeps the order the host lists them in: newest first.
+  const starred = sessions.filter((session) => session.starred);
+  const groups = [
+    ...(starred.length > 0 ? [{ key: "starred", title: "sidebar.starred", sessions: starred }] : []),
+    ...groupConversations(
+      sessions.filter((session) => !session.starred).map((session) => ({ session, at: new Date(session.last_active_at) })),
+    ).map((group) => ({ key: group.key, title: CONVERSATION_GROUP_KEY[group.key], sessions: group.items.map((item) => item.session) })),
+  ];
   const navRef = useRef<HTMLElement>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [query, setQuery] = useState("");
@@ -78,6 +84,14 @@ export function Sidebar({
       ? lastCurrent.current
       : null;
   const currentLabelId = useId();
+  // The conversation whose star had the focus when its row was taken down. Starring moves a row
+  // to another group, which builds it anew: the new star takes the focus back.
+  const starFocus = useRef<string | null>(null);
+  // Runs after the rows' own effects: what none of them claimed is forgotten, so a row that
+  // comes back later takes no focus.
+  useLayoutEffect(() => {
+    starFocus.current = null;
+  });
 
   useEffect(() => {
     if (pendingDelete !== null || !returnFocusRef.current) return;
@@ -141,6 +155,7 @@ export function Sidebar({
         canDelete={Boolean(onDelete)}
         onAskDelete={askToDelete}
         onToggleStar={onToggleStar}
+        starFocus={starFocus}
         selectable={Boolean(onBulkDelete)}
         selected={selectedIds.has(session.session_id)}
         onSelect={toggleSelected}
@@ -212,8 +227,8 @@ export function Sidebar({
         ) : (
           groups.map((group) => (
             <div key={group.key} className="conversation-group">
-              <h3 className="conversation-group-title">{t(CONVERSATION_GROUP_KEY[group.key])}</h3>
-              <ul>{group.items.map((item) => renderRow(item.session))}</ul>
+              <h3 className="conversation-group-title">{t(group.title)}</h3>
+              <ul>{group.sessions.map(renderRow)}</ul>
             </div>
           ))
         )}
@@ -295,6 +310,7 @@ interface RowProps {
   canDelete?: boolean;
   onAskDelete?: (request: PendingDelete, opener: HTMLElement | null) => void;
   onToggleStar?: (id: string, next: boolean) => void;
+  starFocus: MutableRefObject<string | null>;
   selectable?: boolean;
   selected?: boolean;
   onSelect?: (id: string, selected: boolean) => void;
@@ -309,6 +325,7 @@ function SessionRow({
   canDelete,
   onAskDelete,
   onToggleStar,
+  starFocus,
   selectable,
   selected,
   onSelect,
@@ -319,6 +336,17 @@ function SessionRow({
   const [draft, setDraft] = useState("");
   const title = titleOf(session);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const starRef = useRef<HTMLButtonElement>(null);
+  // How tall the row was when renaming began: the one-line input keeps the rows below in place.
+  const [heightBeforeRename, setHeightBeforeRename] = useState(0);
+
+  useLayoutEffect(() => {
+    if (starFocus.current === session.session_id) starRef.current?.focus();
+    // Runs while a row that is going away is still in the document, with its focus.
+    return () => {
+      if (starRef.current && document.activeElement === starRef.current) starFocus.current = session.session_id;
+    };
+  }, []);
 
   // Enter saves; Escape or blur (click away) cancels.
   function save() {
@@ -331,7 +359,12 @@ function SessionRow({
   const time = formatConversationTime(new Date(session.last_active_at), locale);
 
   return (
-    <li className="conversation-row session-item" data-keep-actions={selected || session.starred ? "true" : undefined}>
+    <li
+      className="conversation-row session-item"
+      data-keep-actions={selected || session.starred ? "true" : undefined}
+      data-renaming={renaming || undefined}
+      style={renaming && heightBeforeRename ? { minHeight: heightBeforeRename } : undefined}
+    >
       {/* While renaming, the actions step aside so the input has the row's whole width.
           The input takes the title button's place in the row. It must be a new element there, so
           that autoFocus (applied only on mount) puts the focus — and Escape — on it. */}
@@ -369,16 +402,20 @@ function SessionRow({
       {(selectable || (!renaming && (onToggleStar || onRename || canDelete))) && (
         <div className="conversation-actions">
           {selectable && (
-            <input
-              type="checkbox"
-              aria-label={t("sidebar.selectLabel").replace("{title}", title)}
-              checked={Boolean(selected)}
-              onChange={(event) => onSelect?.(session.session_id, event.target.checked)}
-            />
+            // The label is the box's hit area, larger than the box itself.
+            <label className="session-select">
+              <input
+                type="checkbox"
+                aria-label={t("sidebar.selectLabel").replace("{title}", title)}
+                checked={Boolean(selected)}
+                onChange={(event) => onSelect?.(session.session_id, event.target.checked)}
+              />
+            </label>
           )}
           {!renaming && onToggleStar && (
             <button
               type="button"
+              ref={starRef}
               className="session-star"
               data-starred={session.starred ? "true" : "false"}
               aria-label={t(session.starred ? "sidebar.unstarLabel" : "sidebar.starLabel").replace("{title}", title)}
@@ -404,6 +441,7 @@ function SessionRow({
                   <button
                     type="button"
                     onClick={() => {
+                      setHeightBeforeRename(menuButtonRef.current?.closest("li")?.getBoundingClientRect().height ?? 0);
                       setDraft(session.label ?? "");
                       setRenaming(true);
                       setMenuOpen(false);

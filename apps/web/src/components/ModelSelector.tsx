@@ -11,21 +11,27 @@ interface Props {
   value: string | null;
   onChange: (model: string | null) => void;
   scope?: "current" | "next";
+  /** Told what was loaded, so the models can be named elsewhere without asking again. */
+  onCatalog?: (models: ModelInfo[]) => void;
 }
 
-export function ModelSelector({ client, value, onChange, scope = "current" }: Props) {
+export function ModelSelector({ client, value, onChange, scope = "current", onCatalog }: Props) {
   const { t } = useTranslation();
   const [models, setModels] = useState<ModelInfo[]>([]);
   useEffect(() => {
     let live = true;
     void client
       .listModels()
-      .then((result) => live && setModels(result))
+      .then((result) => {
+        if (!live) return;
+        setModels(result);
+        onCatalog?.(result);
+      })
       .catch(() => live && setModels([]));
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, onCatalog]);
 
   if (models.length === 0) return null;
   return (

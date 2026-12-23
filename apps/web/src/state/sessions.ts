@@ -25,12 +25,14 @@ export function savePreferredModel(
   else storage.removeItem(PREFERRED_MODEL_KEY);
 }
 
-const TITLE_LIMIT = 40;
+const TITLE_LIMIT = 80;
 
 /** A sidebar title from a first message: one trimmed line, capped with an ellipsis. */
 export function titleFromPrompt(prompt: string): string {
   const line = prompt.replace(/\s+/g, " ").trim();
-  return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT).trimEnd()}…` : line;
+  // Counted and cut by code point, so a character of two units is never halved.
+  const characters = Array.from(line);
+  return characters.length > TITLE_LIMIT ? `${characters.slice(0, TITLE_LIMIT).join("").trimEnd()}…` : line;
 }
 
 /** Most recently active first: the order in which a busy session is looked for. */

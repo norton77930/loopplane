@@ -52,7 +52,7 @@ describe("App column calm", () => {
 
     const settings = screen.getByRole("button", { name: "Settings" });
     const language = screen.getByLabelText("language");
-    const theme = screen.getByRole("button", { name: "toggle theme" });
+    const theme = screen.getByRole("button", { name: /^toggle theme/ });
     const inspect = screen.getByRole("button", { name: "Inspect" });
     expect(rail.contains(settings)).toBe(true);
     expect(rail.contains(language)).toBe(true);

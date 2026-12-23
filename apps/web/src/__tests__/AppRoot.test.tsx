@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClient, ApiError } from "../api/client";
 import type { RawEvent } from "../api/types";
@@ -206,6 +206,110 @@ describe("AppRoot", () => {
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
     expect(await screen.findByLabelText("prompt")).toHaveValue("half typed");
+  });
+
+  const upload = async (file: File) => {
+    if (file.name === "slow.png") return new Promise<never>(() => undefined);
+    return { reference: `ref-${file.name}`, name: file.name };
+  };
+  const inComposer = () => [...document.querySelectorAll(".attachment-name")].map((name) => name.textContent);
+  /** Attach images (they need no leave from the host) and wait until those that end have ended. */
+  async function attach(...names: string[]) {
+    fireEvent.change(screen.getByLabelText("attach files"), {
+      target: { files: names.map((name) => new File(["x"], name, { type: "image/png" })) },
+    });
+    await waitFor(() => expect(inComposer()).toEqual(expect.arrayContaining(names)));
+    const ended = names.filter((name) => name !== "slow.png").length;
+    await waitFor(() => expect(document.querySelectorAll(".attachment-done").length).toBeGreaterThanOrEqual(ended));
+  }
+  async function logInAgain() {
+    fireEvent.change(await screen.findByLabelText("access token"), { target: { value: "tok-right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    await screen.findByLabelText("prompt");
+  }
+
+  // #50: a file is never lost when sending fails, also when it fails on a refused token.
+  it.each(["opening the conversation", "the send itself"])(
+    "keeps the files of a message through a token refused on %s, and they can be sent again",
+    async (where) => {
+      sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+      const refuse = async () => {
+        throw new ApiError(401);
+      };
+      const submit = vi.fn(async () => ({}));
+      render(
+        <AppRoot
+          makeClient={(token) =>
+            token === "tok-right"
+              ? stubClient({ uploadFile: upload, submit } as unknown as Partial<ApiClient>)
+              : stubClient({
+                  uploadFile: upload,
+                  ...(where === "the send itself" ? { submit: refuse } : { openSession: refuse }),
+                } as unknown as Partial<ApiClient>)
+          }
+        />,
+      );
+      await screen.findByLabelText("prompt");
+      await attach("a.png", "b.png");
+      fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "look at these" } });
+      fireEvent.click(screen.getByText("Send"));
+
+      await logInAgain();
+      expect(screen.getByLabelText("prompt")).toHaveValue("look at these");
+      expect(inComposer()).toEqual(["a.png", "b.png"]);
+
+      fireEvent.click(screen.getByText("Send"));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+      expect(submit.mock.calls[0]).toEqual([
+        "s1",
+        "look at these",
+        { uploads: [{ reference: "ref-a.png" }, { reference: "ref-b.png" }] },
+      ]);
+      expect(inComposer()).toEqual([]);
+    },
+  );
+
+  it("keeps the files in the composer when a request other than a send is refused, without one still uploading", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    const now = new Date().toISOString();
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          stubClient({
+            uploadFile: upload,
+            ...(token === "tok-wrong"
+              ? {
+                  listSessions: async () => [
+                    { session_id: "old", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
+                  ],
+                  history: async () => [],
+                  // eslint-disable-next-line require-yield
+                  streamSession: async function* (): AsyncGenerator<RawEvent> {
+                    throw new ApiError(401);
+                  },
+                }
+              : {}),
+          } as unknown as Partial<ApiClient>)
+        }
+      />,
+    );
+    await screen.findByLabelText("prompt");
+    await attach("a.png", "slow.png");
+    fireEvent.click(await screen.findByText("Alpha"));
+
+    await logInAgain();
+    expect(inComposer()).toEqual(["a.png"]);
+  });
+
+  it("does not carry files past a voluntary log out", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    render(<AppRoot makeClient={() => stubClient({ uploadFile: upload } as unknown as Partial<ApiClient>)} />);
+    await screen.findByLabelText("prompt");
+    await attach("a.png");
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+    await logInAgain();
+    expect(inComposer()).toEqual([]);
   });
 
   it("does not carry a typed message past a voluntary log out", async () => {

@@ -107,3 +107,87 @@
   font-size: 13px;
   color: var(--text-muted);
 }
+
+/* ---- Conversation rows ----
+   Only in the web's stylesheet: the desktop's sidebar has the same class names and keeps its rows. */
+
+/* A title takes up to two lines, so two that begin alike can be told apart. */
+.conversation-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.conversation-open {
+  align-items: start;
+  padding-block: 5px 3px;
+}
+
+/* The last line: state word and time at the left, the actions' room always free at the right.
+   It is as tall as the actions that stand beside it, so none of them reaches up to the title. */
+.conversation-meta {
+  box-sizing: border-box;
+  align-content: center;
+  justify-content: flex-start;
+  min-height: 23px;
+  padding: 2px 72px 2px 0;
+}
+
+.conversation-time {
+  margin-left: 0;
+}
+
+/* No box behind the actions: they stand in their own room. */
+.conversation-actions {
+  top: auto;
+  right: 6px;
+  bottom: 3px;
+  gap: 0;
+  padding: 0;
+  background: none;
+}
+
+/* Over the rows below while its menu is open, whose own actions would otherwise show through. */
+.conversation-actions:has(.menu-popup) {
+  z-index: 3;
+}
+
+/* Small glyphs, each in a 24px square of its own. */
+.conversation-actions > button,
+.conversation-actions .session-menu > button,
+.conversation-actions .session-select {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.conversation-actions input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+
+.conversation-actions svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The pointer on an action is still on the row. */
+.conversation-row:hover .conversation-open:not([aria-current="true"]) {
+  background: var(--bg2);
+}
+
+/* While renaming, what is left of the actions stands beside the input, not over it. */
+.conversation-row[data-renaming] {
+  align-items: center;
+  gap: 4px;
+}
+
+.conversation-row[data-renaming] .conversation-actions {
+  position: static;
+}

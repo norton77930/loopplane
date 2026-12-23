@@ -44,6 +44,14 @@ describe("a control that is off while a run goes", () => {
   });
 });
 
+describe("an ended conversation", () => {
+  it("keeps the text that informs at full strength, and the dashed border", () => {
+    expect(rule('.composer-surface[data-unavailable="true"] textarea::placeholder')).not.toMatch(/opacity:\s*0?\./);
+    expect(rule(".follow-up-select:disabled")).toMatch(/opacity:\s*1\b/);
+    expect(rule('.composer-surface[data-unavailable="true"]')).toMatch(/border-style:\s*dashed/);
+  });
+});
+
 describe("the folded activity column", () => {
   it("leaves the conversation more than half of a short window", () => {
     const height = /\.activity-column \{[^}]*max-height:\s*min\((\d+)dvh,/.exec(narrow)?.[1];

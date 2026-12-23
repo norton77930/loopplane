@@ -129,6 +129,23 @@ describe("App chat stage", () => {
     expect(document.querySelector(".conversation-group-title")).toHaveTextContent("Today");
   });
 
+  it("names the model as the catalog does, wherever the screen says which model it is", async () => {
+    render(
+      <App
+        client={makeClient({
+          listSessions: async () => [session()],
+          listModels: async () => [{ id: "claude-opus", label: "Claude Opus" }],
+        })}
+      />,
+    );
+    fireEvent.click(await screen.findByText("Alpha"));
+
+    expect(await screen.findByText("Active model: Claude Opus")).toBeInTheDocument();
+    expect(document.querySelector(".run-state-model")).toHaveTextContent("Claude Opus");
+    expect(document.querySelector(".inspection-foot-model")).toHaveTextContent("Claude Opus");
+    expect(document.body.textContent).not.toContain("claude-opus");
+  });
+
   it("keeps run controls reachable while the standing header text is reduced", async () => {
     expect(webStyles).toContain('.chat-header .status[data-status="idle"]');
     expect(webStyles).toContain('.chat-header .status[data-status="terminated"]');

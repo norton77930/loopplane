@@ -83,7 +83,8 @@ export interface RunNotice {
 }
 
 export type ConversationEntry =
-  | { kind: "user"; text: string }
+  /** `files`: the names of the files that went with the message, when any did. */
+  | { kind: "user"; text: string; files?: readonly string[] }
   | { kind: "reasoning"; text: string }
   | { kind: "assistant"; text: string }
   | {
@@ -197,12 +198,12 @@ function withTiming(state: ChatState, change: (timing: RunTiming) => RunTiming):
 }
 
 /** `now` is the time the message was sent; tests pass their own. */
-export function userPrompt(state: ChatState, text: string, now: number = Date.now()): ChatState {
+export function userPrompt(state: ChatState, text: string, now: number = Date.now(), files?: readonly string[]): ChatState {
   const { runEndedAt: _ended, ...earlier } = state.timing ?? NO_TIMING;
   const { notices: _notices, ...kept } = state;
   return {
     ...kept,
-    entries: [...state.entries, { kind: "user", text }],
+    entries: [...state.entries, { kind: "user", text, ...(files?.length ? { files } : {}) }],
     status: "running",
     timing: { ...earlier, runStartedAt: now },
   };

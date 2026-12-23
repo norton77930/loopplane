@@ -175,7 +175,9 @@ describe("a transcript that is resized", () => {
       const region = screen.getByTestId("messages");
       Object.defineProperty(region, "scrollHeight", { value: 800, configurable: true });
       Object.defineProperty(region, "clientHeight", { value: 150, configurable: true });
-      Object.defineProperty(region, "scrollTop", { value: 100, writable: true, configurable: true });
+      Object.defineProperty(region, "scrollTop", { value: 650, writable: true, configurable: true });
+      fireEvent.scroll(region);
+      region.scrollTop = 100;
       fireEvent.scroll(region);
 
       observers.forEach((callback) => callback());
@@ -187,13 +189,34 @@ describe("a transcript that is resized", () => {
   });
 });
 
+describe("a transcript that is following", () => {
+  it("switches the browser's scroll anchoring off, so only the reader and the following move it", () => {
+    // Anchoring lowers the position when something above the view gets shorter, as a reader would.
+    render(<MessageList entries={[{ kind: "assistant", text: "hi" }]} />);
+    const region = screen.getByTestId("messages");
+    Object.defineProperty(region, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(region, "clientHeight", { value: 300, configurable: true });
+    Object.defineProperty(region, "scrollTop", { value: 700, writable: true, configurable: true });
+    fireEvent.scroll(region);
+    expect(region).toHaveAttribute("data-following", "true");
+
+    region.scrollTop = 100;
+    fireEvent.scroll(region);
+
+    expect(region).not.toHaveAttribute("data-following");
+    expect(styles).toMatch(/\.messages\[data-following="true"\]\s*\{[^}]*overflow-anchor:\s*none/);
+  });
+});
+
 describe("jump to latest", () => {
   function scrolledUp() {
     render(<MessageList entries={[{ kind: "assistant", text: "hi" }]} />);
     const region = screen.getByTestId("messages");
     Object.defineProperty(region, "scrollHeight", { value: 1000, configurable: true });
     Object.defineProperty(region, "clientHeight", { value: 300, configurable: true });
-    Object.defineProperty(region, "scrollTop", { value: 0, writable: true, configurable: true });
+    Object.defineProperty(region, "scrollTop", { value: 700, writable: true, configurable: true });
+    fireEvent.scroll(region);
+    region.scrollTop = 0;
     fireEvent.scroll(region);
     return region;
   }

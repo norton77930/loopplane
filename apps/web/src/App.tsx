@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalDecision } from "./api/client";
 import type {
   AgentControlProjection,
+  ModelInfo,
   MonthlyCostView,
   RawEvent,
   SessionCostView,
@@ -71,6 +72,11 @@ import {
 // while the original page is still alive, so it never finds — and never ends — that run.
 const LIVE_SESSION_KEY = "loopplane.liveSession";
 
+/** The composer's files with those of a message that did not go, once and ahead of the rest. */
+function withReturned(sent: Attachment[], current: Attachment[]): Attachment[] {
+  return [...sent, ...current.filter((item) => !sent.includes(item))];
+}
+
 export function App({
   host: injectedHost,
   client,
@@ -78,12 +84,16 @@ export function App({
   onUnauthorized,
   onLogout,
   initialDraft = "",
+  initialAttachments = [],
 }: WebPresentationHostOptions & {
   host?: WebPresentationHost;
-  /** The token was refused; `draft` is the message the person had typed, kept for the next login. */
-  onUnauthorized?: (draft: string) => void;
+  /** The token was refused; `draft` is the message the person had typed and `files` what was
+   *  attached, kept for the next login. */
+  onUnauthorized?: (draft: string, files: Attachment[]) => void;
   /** A message kept from before a refused token, put back in the composer. */
   initialDraft?: string;
+  /** Its files, and any others that were in the composer. */
+  initialAttachments?: Attachment[];
   /** When wired, the sidebar footer offers Log out inside the shell. */
   onLogout?: () => void;
 }) {
@@ -101,7 +111,13 @@ export function App({
     loadPreferredModel(),
   );
   const [sessionModel, setSessionModel] = useState<string | null>(null);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  // The host's models, as the model selector loaded them: what each one is called.
+  const [modelCatalog, setModelCatalog] = useState<ModelInfo[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>(initialAttachments);
+  const latestAttachments = useRef(initialAttachments);
+  useEffect(() => {
+    latestAttachments.current = attachments;
+  }, [attachments]);
   const [composerDraft, setComposerDraft] = useState(initialDraft);
   const latestDraft = useRef(initialDraft);
   useEffect(() => {
@@ -147,11 +163,18 @@ export function App({
   const [loadingSessions, setLoadingSessions] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
-  // `draft` is what the composer holds now; a send that failed passes its own message.
-  function fail(error: unknown, draft = latestDraft.current) {
+  // `draft` is what the composer holds now; a send that failed passes its own message and files.
+  function fail(error: unknown, draft = latestDraft.current, sent: Attachment[] = []) {
     // Web-only auth status remains classified by the host; the UI owns only its safe outcome.
-    if (host.isUnauthorized(error)) onUnauthorized?.(draft);
+    if (host.isUnauthorized(error)) leaveForLogin(draft, sent);
     else setState(errored);
+  }
+
+  // The composer goes away with this view. An upload that is still running cannot end in the
+  // next one, so only the finished ones are kept.
+  function leaveForLogin(draft: string, sent: Attachment[] = []) {
+    const files = withReturned(sent, latestAttachments.current);
+    onUnauthorized?.(draft, files.filter((item) => item.status === "done"));
   }
 
   function readEvents(id: string) {
@@ -234,6 +257,19 @@ export function App({
     setComposerDraft(prompt);
   }
 
+  // Goes with giving the text back: the files return to the composer, once, ahead of any added
+  // since, and the line that stays in the transcript names none.
+  function returnFiles(sent: Attachment[], names: string[] | undefined) {
+    if (!names) return;
+    setAttachments((current) => withReturned(sent, current));
+    setState((current) => ({
+      ...current,
+      entries: current.entries.map((entry) =>
+        entry.kind === "user" && entry.files === names ? { kind: "user", text: entry.text } : entry,
+      ),
+    }));
+  }
+
   async function refreshAgentControls(id = sessionId.current) {
     if (!id) {
       setAgentControls(null);
@@ -308,11 +344,16 @@ export function App({
     const uploads = completedAttachments.map((item) => ({
       reference: item.reference as string,
     }));
+    // The message names what goes with it.
+    const files = completedAttachments.length > 0 ? completedAttachments.map((item) => item.name) : undefined;
     const includesNonImage = completedAttachments.some(
       (item) => !item.mediaType?.startsWith("image/"),
     );
 
-    setState((current) => userPrompt(current, prompt));
+    // The files leave the composer as the message that shows them appears. What is still there
+    // (a failed upload, anything attached from now on) is not part of it.
+    setState((current) => userPrompt(current, prompt, undefined, files));
+    setAttachments((current) => current.filter((item) => !completedAttachments.includes(item)));
     let id: string;
     try {
       const ensured = await ensureSession();
@@ -320,13 +361,14 @@ export function App({
       if (ensured.opened) void nameSession(id, prompt);
     } catch (error) {
       // The message never reached the server: keep it once, in the composer.
+      returnFiles(completedAttachments, files);
       if (host.isConflict(error)) {
         withdrawPrompt(prompt, previousStatus);
         pendingPrompt.current = prompt;
         setNotice(afterConflict ? "busy" : "conflict");
       } else {
         setComposerDraft(prompt);
-        fail(error, prompt);
+        fail(error, prompt, completedAttachments);
       }
       return;
     }
@@ -356,12 +398,12 @@ export function App({
             })
           : await host.submit(id, prompt);
       if (submitted === submitCount.current) settleFromOutcome(id, result);
-      setAttachments([]);
       setPermissionModeDraft(null);
       void refreshAgentControls(id);
       refreshCosts(id);
       void refreshSessions();
     } catch (error) {
+      returnFiles(completedAttachments, files);
       if (host.isNotFound(error)) {
         // Submitting into a conversation that is not live: the message was not accepted.
         withdrawPrompt(prompt, previousStatus);
@@ -369,7 +411,7 @@ export function App({
         return;
       }
       setComposerDraft(prompt);
-      fail(error, prompt);
+      fail(error, prompt, completedAttachments);
     }
   }
 
@@ -399,7 +441,7 @@ export function App({
       } catch (error) {
         if (host.isUnauthorized(error)) {
           setComposerDraft(text);
-          onUnauthorized?.(text);
+          leaveForLogin(text);
           return;
         }
         // 404: that conversation was not live; try the next one.
@@ -725,11 +767,12 @@ export function App({
   ) : null;
   const activeSession = sessions.find((session) => session.session_id === activeId);
   const activeModel = sessionModel ?? activeSession?.model ?? null;
+  const activeModelName = modelCatalog.find((model) => model.id === activeModel)?.label || activeModel;
   // The web knows the model and the cost of this conversation; the rest of the section is the
   // lists the person opens (skills, tools, MCP servers, memory).
   const footItems = inspectionFootItems({
     t,
-    model: activeModel,
+    model: activeModelName,
     cost: sessionCost && !sessionCostFailed && sessionCost.usd_spent !== null ? { status: "priced", usd: sessionCost.usd_spent } : null,
   }).filter((item) => item.id === "model" || item.id === "cost");
   const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
@@ -882,14 +925,14 @@ export function App({
       panel={
         <ActivityColumn
           chat={state}
-          model={activeModel}
+          model={activeModelName}
           onAttachReference={attachArtifactReference}
           onRetry={regenerate}
           onFollowUp={() => setComposerFocusToken((current) => current + 1)}
           top={waitingBlock}
         >
           <InspectionFoot
-            model={activeModel}
+            model={activeModelName}
             cost={footCost}
             items={footItems}
             open={showInspect}
@@ -903,7 +946,8 @@ export function App({
       waiting={waitingBlock}
       composerHidden={showSettings}
       bare={showSettings}
-      chatStage={!showSettings && state.entries.length === 0 ? "empty" : "thread"}
+      // An ended conversation is never the centred start: its notice stays under the header.
+      chatStage={!showSettings && !conversationEnded && state.entries.length === 0 ? "empty" : "thread"}
       composer={
         <>
           <FollowUpSuggestions
@@ -936,13 +980,14 @@ export function App({
             extras={
               <>
                 {activeModel ? (
-                  <span className="active-model">{t("composer.activeModel")}: {activeModel}</span>
+                  <span className="active-model">{t("composer.activeModel")}: {activeModelName}</span>
                 ) : null}
                 <ModelSelector
                   client={host.webClient}
                   value={selectedModel}
                   onChange={changeModel}
                   scope={activeId ? "next" : "current"}
+                  onCatalog={setModelCatalog}
                 />
                 <Attachments
                   client={host.webClient}
@@ -959,12 +1004,14 @@ export function App({
       <div className="conversation-view" hidden={showSettings}>
         <MessageList
           entries={state.entries}
-          streaming={runState === "streaming"}
+          // Nothing more comes into an ended conversation: all of its last reply is drawn.
+          streaming={runState === "streaming" && !conversationEnded}
           waitingCall={state.pendingApproval?.callId}
           onRegenerate={regenerate}
           canRegenerate={state.status !== "running"}
           onFork={(sequence) => void forkFrom(sequence)}
           loading={loadingHistory}
+          ended={conversationEnded}
         />
       </div>
       {showSettings ? (

@@ -35,6 +35,10 @@ Semantic Versioning.
   outside the folder, a file that was not read first, a command's exit code, a
   timeout) and when an output was cut for the model. The phrases are the CLI's own;
   the tool's error text is still not shown (issue #42).
+- Web: a sent message names the files that went with it. They leave the composer when the
+  message appears and come back when sending fails, also after a login that a refused token
+  made necessary (issue #50).
+- Web: starred conversations are listed first, in a group of their own (issue #50).
 
 ### Changed
 
@@ -46,6 +50,9 @@ Semantic Versioning.
   without a storage authority writes as before. A host that supplies its own storage
   authority gets the new mode: one process, one thread, and always `aclose()`. Its
   child hosts (spawned agents) still open the file for each operation.
+- Web: a title in the conversation list takes up to two lines, and its buttons no longer
+  cover it. A new conversation is named after the first 80 characters of its first message;
+  it was 40 (issue #50).
 - **Behavior change for scripts:** `loopplane run` now exits 1 when the run did not
   end with `natural-completion`, or ended with a cause (a cut off or declined
   reply). It always exited 0 before. `chat`, `resume` and `remote` are unchanged.
@@ -76,6 +83,16 @@ Semantic Versioning.
   app says so before anything is changed (#149).
 - Desktop: the app starts again after it was ended in the middle of a write. Start-up
   first finishes or undoes that write, then checks the profile (#134).
+- Web and desktop: the transcript keeps following a reply while it streams. It stops only
+  when you scroll up yourself, and follows again when you return to the end. A table in a
+  reply is drawn row by row, no longer half built (issue #50).
+- Web: a file attached while a reply is running is no longer dropped when the reply ends
+  (issue #50).
+- Web: an ended conversation without messages shows its notice under the header, without
+  the greeting of a new conversation. In any ended conversation the message box looks
+  unavailable and its text stays readable (issues #50, #52).
+- The theme control shows the theme in use, not the other one. The web app shows a model by
+  its display name where the host gives one (issue #52).
 - MCP: a connection that breaks, a server that cannot be reached or answers with an
   error, and the closing of an old connection no longer cancel the task that opened
   it. In the desktop app that ended the sidecar, also with a healthy server: connecting
