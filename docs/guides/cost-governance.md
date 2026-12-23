@@ -36,8 +36,9 @@ the context window at which history is compacted before the model complains. `No
 default) compacts at the full window. The size is an estimate of what is sent: text, tool
 calls and tool results count, an image or a document counts as a small fixed cost.
 
-The newest four messages are always kept as they are. When large tool results in them fill
-most of the limit, every further tool turn can compact again to drop one older result.
+The newest four messages are always kept as they are, and so is the newest message a person
+wrote, so a long run does not lose its own task. When large tool results in them fill most
+of the limit, every further tool turn can compact again to drop one older result.
 
 Unit 042 adds an optional `RuntimeConfig.compaction_summarizer` — a second, cheaper
 `ModelBoundary` used only to summarize during compaction. It is a **fail-safe overlay**:
@@ -100,7 +101,8 @@ Caps above stop a run *after* an expensive turn. The pre-turn guard estimates th
 turn *before* the model call — request tokens plus a configurable output bound
 (`RuntimeConfig.pre_turn_max_output_tokens`) — and refuses a turn that would likely exceed
 a cap. Default-off and fail-open, reusing the same `budget-exceeded` reason (ADR 0014,
-extending ADR 0005).
+extending ADR 0005). It uses the same size estimate as auto-compaction, so tool results
+count.
 
 ## What the browser sees
 

@@ -81,12 +81,26 @@ def _is_marker_entry(entry: HistoryEntry) -> bool:
     return all(isinstance(block, SummaryMarkerBlock) for block in entry.blocks)
 
 
+def _current_request(entries: tuple[HistoryEntry, ...]) -> HistoryEntry | None:
+    """The newest message a person wrote: what the run is working on."""
+    for entry in reversed(entries):
+        if (
+            entry.role == "user"
+            and not is_tool_results_entry(entry)
+            and not _is_marker_entry(entry)
+        ):
+            return entry
+    return None
+
+
 def compact_history(
     history: SessionHistory, *, keep_last: int = DEFAULT_KEEP_LAST
 ) -> bool:
     """Compact everything but the most recent entries into one summary
     marker. The cut point moves earlier as needed so a tool call and its
-    result always stay on the same side. Returns False when there is nothing
+    result always stay on the same side. The newest message a person wrote stays
+    word for word, right after the marker: a long run would otherwise lose its
+    own task among its tool results. Returns False when there is nothing
     worth compacting, which includes an earlier marker standing alone before the
     kept entries: replacing it by itself would free nothing.
     """
@@ -102,12 +116,15 @@ def compact_history(
         keep_from -= 1
     if keep_from <= 0:
         return False
-    if keep_from == 1 and _is_marker_entry(entries[0]):
+    current = _current_request(entries)
+    stays = [entry for entry in entries[:keep_from] if entry is current]
+    dropped = tuple(entry for entry in entries[:keep_from] if entry is not current)
+    if all(_is_marker_entry(entry) for entry in dropped):
         return False
     marker = HistoryEntry(
         role="user",
-        blocks=(SummaryMarkerBlock(digest=_digest(entries[:keep_from])),),
+        blocks=(SummaryMarkerBlock(digest=_digest(dropped)),),
         recorded_at=datetime.now(UTC),
     )
-    history.replace_prefix(keep_from, marker)
+    history.replace_prefix(keep_from, marker, *stays)
     return True
