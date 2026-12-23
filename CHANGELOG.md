@@ -96,6 +96,17 @@ Semantic Versioning.
   validation error before any hook, approval or execution, so the model can send
   it again. The Anthropic adapter now yields a turn's tool calls together, just
   before the turn ends.
+- Desktop: a new conversation is in the list as soon as you send its first message.
+  The list used to say "No conversations yet" for several seconds while the first
+  one was already running (#109).
+- Desktop, Settings > Capabilities (#59): the list is there without a conversation
+  open, says when it is still loading, and stays while it is refreshed. An item that
+  is not available reads "Unavailable", not "Runtime unavailable".
+- Desktop (#108): a message that cannot be sent at that moment stays in the message
+  box instead of disappearing, and opening a conversation with the keyboard no
+  longer loses your place in the list.
+- Desktop, in English: a step cancelled while it waited for you says "Cancelled
+  while waiting for your answer." instead of "reviewer disconnected" (#33).
 
 ## [0.6.0] - 2026-12-22
 

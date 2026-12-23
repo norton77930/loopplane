@@ -13,6 +13,8 @@ export interface CapabilitySettingsViewProps {
   status?: ReactNode;
   /** Host-projected settings availability; absent means the adapter has no projection. */
   capabilities?: PresentationCapability[] | null;
+  /** Shown while `capabilities` is null because the host still waits for it; left out, the line says unavailable. */
+  capabilitiesPendingText?: string;
   onCapabilityAction?: (capabilityId: string, action: string) => void | Promise<void>;
   /** The one section the availability list belongs to; left out, it shows above every section. */
   capabilitiesTabId?: string;
@@ -21,7 +23,7 @@ export interface CapabilitySettingsViewProps {
 }
 
 /** Generic settings workspace. Host adapters supply data/actions and rendered tab content. */
-export function CapabilitySettingsView({ title, categoriesLabel, backLabel, tabs, initialTabId, status, capabilities, onCapabilityAction, capabilitiesTabId, onBack, renderTab }: CapabilitySettingsViewProps) {
+export function CapabilitySettingsView({ title, categoriesLabel, backLabel, tabs, initialTabId, status, capabilities, capabilitiesPendingText, onCapabilityAction, capabilitiesTabId, onBack, renderTab }: CapabilitySettingsViewProps) {
   const { t } = useTranslation();
   const [activeId, setActiveId] = useState(initialTabId ?? tabs[0]?.id ?? "");
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -75,7 +77,7 @@ export function CapabilitySettingsView({ title, categoriesLabel, backLabel, tabs
       </div>
       <div className="capability-settings-content">
         {!showCapabilities ? null : capabilities === null ? (
-          <p className="settings-state" role="status">{t("capabilities.unavailable")}</p>
+          <p className="settings-state" role="status">{capabilitiesPendingText ?? t("capabilities.unavailable")}</p>
         ) : Array.isArray(capabilities) ? (
           <dl className="capability-settings-status" aria-label={t("capabilities.label")}>
             {capabilities.map((capability) => (

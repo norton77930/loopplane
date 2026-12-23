@@ -315,6 +315,12 @@ export function App({
   const [inspection, setInspection] = useState<PresentationInspection | null>(null);
   const [agentControls, setAgentControls] = useState<PresentationAgentControls | null>(null);
   const [capabilities, setCapabilities] = useState<PresentationCapability[] | null>(null);
+  /** The last request for the capabilities failed; with no list yet, that is not "loading" (#59). */
+  const [capabilitiesFailed, setCapabilitiesFailed] = useState(false);
+  /** How often the runtime has reported ready; none yet means there is nothing to ask. */
+  const [runtimeReadies, setRuntimeReadies] = useState(0);
+  /** Requests for the capabilities, counted: the last one sent, and the last whose answer still counts. */
+  const capabilityRequests = useRef({ sent: 0, settled: 0 });
   const [sessionCost, setSessionCost] = useState<CostPart | null>(null);
   const [monthlyCost, setMonthlyCost] = useState<CostPart | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -516,6 +522,12 @@ export function App({
     );
   }, []);
 
+  /** The capabilities belong to the runtime that listed them; its late answers are dropped too (#59). */
+  const forgetCapabilities = useCallback(() => {
+    capabilityRequests.current.settled = capabilityRequests.current.sent;
+    setCapabilities(null);
+  }, []);
+
   useEffect(() => {
     const api = window.loopplaneDesktop;
     if (!api?.app?.subscribeStatus) {
@@ -535,8 +547,12 @@ export function App({
       if (value.params?.state === "ready") {
         // A runtime that comes back is a new process: the conversation handle
         // the transport held belonged to the one that stopped.
-        if (runtimeDown.current) transport?.resetConnection?.();
+        if (runtimeDown.current) {
+          transport?.resetConnection?.();
+          forgetCapabilities();
+        }
         runtimeDown.current = false;
+        setRuntimeReadies((count) => count + 1);
         setRuntimeRecovery(null);
         setRestartingRuntime(false);
         setPhase("ready");
@@ -548,6 +564,7 @@ export function App({
         return;
       }
       runtimeDown.current = true;
+      forgetCapabilities();
       endRunForLostRuntime();
       setRestartingRuntime(false);
       const recovery = (value.params as { recovery?: unknown }).recovery;
@@ -566,7 +583,7 @@ export function App({
         diagnostic ? { text: diagnostic } : { key: "runtime.unavailableRestart" },
       );
     });
-  }, [transport, refreshLists, endRunForLostRuntime]);
+  }, [transport, refreshLists, endRunForLostRuntime, forgetCapabilities]);
 
   useEffect(() => {
     if (
@@ -587,6 +604,7 @@ export function App({
         }
         setPhase((current) => (current === "starting" ? "ready" : current));
         setRuntimeDiagnostic(null);
+        setRuntimeReadies((count) => count + 1);
         await refreshLists();
       } catch {
         if (!cancelled && mounted.current) setPhase("unavailable");
@@ -656,26 +674,22 @@ export function App({
     if (!host || !activeSessionId) {
       setInspection(null);
       setAgentControls(null);
-      setCapabilities(null);
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
-        const [insp, ac, caps] = await Promise.all([
+        const [insp, ac] = await Promise.all([
           host.getInspection(activeSessionId),
           host.getAgentControls(activeSessionId),
-          host.getCapabilities(),
         ]);
         if (cancelled || !mounted.current) return;
         setInspection(insp);
         setAgentControls(ac);
-        setCapabilities(caps);
       } catch {
         if (!cancelled && mounted.current) {
           setInspection(null);
           setAgentControls(null);
-          setCapabilities(null);
         }
       }
     })();
@@ -683,6 +697,27 @@ export function App({
       cancelled = true;
     };
   }, [activeSessionId]);
+
+  // The capabilities are the runtime's, so they are asked for with no conversation open too
+  // (#59), and again when another one opens, as what they report may have changed. A request
+  // sent during a run is answered when the run ends, so the list shown stays until then.
+  useEffect(() => {
+    const host = presentationHost.current;
+    if (!host || runtimeReadies === 0) return;
+    const requests = capabilityRequests.current;
+    const request = ++requests.sent;
+    setCapabilitiesFailed(false);
+    void host.getCapabilities().then(
+      (listed) => {
+        if (!mounted.current || request <= requests.settled) return;
+        requests.settled = request;
+        setCapabilities(listed);
+      },
+      () => {
+        if (mounted.current && request === requests.sent) setCapabilitiesFailed(true);
+      },
+    );
+  }, [activeSessionId, runtimeReadies]);
 
   // 083 Wave 1: cost projection, refetched on session switch and after each
   // run outcome (`outcomeLabel` changes when a run settles).
@@ -783,10 +818,15 @@ export function App({
     }
   }, []);
 
-  async function send(prompt: string) {
-    if (!transport || !prompt.trim()) return;
+  /**
+   * Send a message, or answer false when it cannot be sent now. The answer
+   * comes at once, so the composer keeps the text of a message that was not taken (#108); the
+   * run goes on in `runMessage`.
+   */
+  function send(prompt: string): boolean {
+    if (!transport || !prompt.trim()) return false;
     // Read now, not from this render: a switch or a run may have started since (#20).
-    if (switchesPending.current > 0 || runActive.current) return;
+    if (switchesPending.current > 0 || runActive.current) return false;
     if (
       phase === "unavailable" ||
       phase === "incompatible" ||
@@ -794,7 +834,7 @@ export function App({
       phase === "cancelling" ||
       phase === "starting"
     ) {
-      return;
+      return false;
     }
     // Ensure focused pane holds the single interactive lease (presentation).
     // After New session the focused pane still shows the previous session, so
@@ -827,7 +867,7 @@ export function App({
           pane: claimed.ownerPaneId ?? t("pane.unknownOwner"),
         }),
       );
-      return;
+      return false;
     }
     setPaneWorkspace(claimed.state);
 
@@ -838,6 +878,12 @@ export function App({
     setTranscriptProblem(null);
     setState((current) => userPrompt(current, prompt));
     runActive.current = true;
+    void runMessage(transport, prompt);
+    return true;
+  }
+
+  /** The run of a message `send` took; it settles when the run has ended. */
+  async function runMessage(transport: SidecarTransport, prompt: string): Promise<void> {
     // A folder found unusable is left out until it checks out again, so a
     // plain message still gets a reply (FR-006): the sidecar refuses to open a
     // conversation with a workspace whose folder is gone.
@@ -1261,11 +1307,20 @@ export function App({
       ? [{ session_id: activeSessionId, title: null }, ...sessions]
       : sessions;
 
+  // Before that first event the conversation has no id the window may use: the runtime may still
+  // refuse it. The list shows a row for it from what is known already (#109). "starting" alone is
+  // also a runtime coming up, so the message has to be this window's own, still running.
+  const conversationStarting =
+    activeSessionId === null &&
+    state.status === "running" &&
+    (phase === "starting" || phase === "running" || phase === "cancelling");
+
   const leftSidebar = (
     <SessionSidebar
       sessions={listedSessions}
       notes={conversationNotes.notes}
       activeRunState={runState}
+      startingRunState={conversationStarting ? runState : undefined}
       // A folder found unusable shows the existing "Folder missing" state
       // instead of the stale "Ready" the list still reports.
       workspaces={workspaces.map((workspace) =>
@@ -1360,7 +1415,7 @@ export function App({
     switch (phase) {
       case "unavailable":
       case "incompatible":
-        return t("status.unavailable");
+        return t("status.runtimeUnavailable");
       case "starting":
         return t("status.starting");
       case "running":
@@ -1449,12 +1504,13 @@ export function App({
     }));
   }
 
-  function dispatchInput(text: string): void {
+  /** Whether the text was taken: a message `send` refuses was not. */
+  function dispatchInput(text: string): boolean {
     if (text.trim().startsWith("/")) {
       void runHostCommand(text.trim());
-      return;
+      return true;
     }
-    void send(text);
+    return send(text);
   }
 
   function regenerate(): void {
@@ -1464,7 +1520,7 @@ export function App({
 
   function submitPrompt(): void {
     if (blocked || !transport) return;
-    dispatchInput(input);
+    if (!dispatchInput(input)) return;
     setInput("");
     resetTextareaHeight(promptRef.current);
     transport?.clearDraft?.();
@@ -1869,6 +1925,14 @@ export function App({
             ]}
             initialTabId={settingsTabId}
             capabilities={displayCapabilities}
+            capabilitiesPendingText={
+              presentationHost.current &&
+              !capabilitiesFailed &&
+              phase !== "unavailable" &&
+              phase !== "incompatible"
+                ? t("settings.capabilitiesLoading")
+                : undefined
+            }
             capabilitiesTabId="capabilities"
             onCapabilityAction={(capabilityId, shown) =>
               // The button says the action in words; the host is sent the id it offered.

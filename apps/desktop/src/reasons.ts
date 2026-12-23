@@ -7,7 +7,8 @@
  * named captures; a captured path, tool name or number is put into the Chinese
  * sentence as it came. A reason no matcher accepts is shown as written, and in
  * the English window every reason is shown as written, except one a matcher
- * rewords with `en` so the window says "folder" and never "workspace" (#32).
+ * rewords with `en`: the window says "folder", never "workspace" (#32), and
+ * never calls the person a reviewer who disconnected (#33).
  *
  * The sentences are pinned to the runtime by
  * `__tests__/fixtures/runtime-reasons.json`, which
@@ -49,7 +50,13 @@ export const REASON_MATCHERS: readonly ReasonMatcher[] = [
     match: /^'(?<tool>[^']+)' denied by reviewer$/,
     zh: "你已拒絕這個操作。",
   },
-  { id: "cancelled-waiting", match: "reviewer disconnected", zh: "等待你回應時已取消。" },
+  {
+    id: "cancelled-waiting",
+    match: "reviewer disconnected",
+    zh: "等待你回應時已取消。",
+    // The person at the window is the runtime's "reviewer", and nothing disconnected (#33).
+    en: "Cancelled while waiting for your answer.",
+  },
   // A tool the run's cancel stopped while it ran, or kept from starting (#68).
   { id: "cancelled-running", match: "cancelled before the tool finished", zh: "工具完成前已取消。" },
   {
