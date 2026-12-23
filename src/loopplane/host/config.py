@@ -77,7 +77,11 @@ class ApprovalPolicy:
 class StorageConfig:
     """Durable checkpoint + artifact backends under one host-chosen base
     directory (host-overridable; FR-002). Both are wired together — the host
-    never connects the artifact handoff by hand."""
+    never connects the artifact handoff by hand.
+
+    With an ``authority`` the SQLite backend keeps one connection open (ADR 0027):
+    use the storage from one process and the host from one thread, and always call
+    ``aclose()``. After a power failure the newest messages can be missing."""
 
     root: Path
     artifact_threshold_bytes: int | None = None

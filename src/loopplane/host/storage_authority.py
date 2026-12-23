@@ -25,7 +25,11 @@ def _windows_ctypes() -> Any:
 
 
 class StorageAuthorityLease(Protocol):
-    """One per-Host lease that validates and retains its configured root."""
+    """One per-Host lease that validates and retains its configured root.
+
+    ``validate`` must fail once the lease is closed: that is what keeps a closed host
+    from opening its database again.
+    """
 
     @property
     def root(self) -> Path: ...

@@ -12,6 +12,7 @@ from pathlib import Path
 import anyio
 import pytest
 
+from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.host import (
     DesktopStorageAuthorityFactory,
     LoopPlaneHost,
@@ -19,6 +20,7 @@ from loopplane.host import (
     StorageConfig,
 )
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
+from tests.sqlite_recording import journal_mode_bytes, leave_a_journal, log_of
 
 from .conftest import (
     BIG_TOOL,
@@ -3438,3 +3440,141 @@ async def test_second_restore_over_a_generation_with_an_extra_result_file(
     assert await _started_sessions(state.root) == {
         session_id: ["X" * 200_000] * results
     }
+
+
+def _labels(database: Path) -> dict[str, str | None]:
+    store = SqliteCheckpointStore(database)
+    return {item.session_id: item.label for item in store.list_sessions()}
+
+
+@pytest.mark.parametrize("outcome", ["committed", "rolled_back"])
+async def test_backup_and_restore_while_the_database_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """The newest records are only in the log beside the file (ADR 0027)."""
+
+    import durability
+
+    (
+        dispatcher,
+        host,
+        state,
+        _lease,
+        _archive,
+        _source,
+        session_id,
+    ) = await _initialized_dispatcher(tmp_path)
+    database = state.root / "generation-storage" / "g0" / "checkpoints.sqlite3"
+    await host.set_session_title(session_id, "backed up")
+    assert b"backed up" in log_of(database).read_bytes()
+    assert b"backed up" not in database.read_bytes()
+    archive = tmp_path / "own.zip"
+    created = await _rpc(
+        dispatcher,
+        2,
+        "backup.create",
+        {
+            "mutation_id": "backup",
+            "acknowledgement": True,
+            "destination_path": str(archive),
+        },
+    )
+    assert "result" in created, created
+    # The store goes on with the same open file.
+    await host.set_session_title(session_id, "after the backup")
+    assert log_of(database).is_file()
+
+    original_replace = durability._durable_replace
+
+    def fail_proof(path: Path, payload: bytes) -> None:
+        if path.name == "active-generation-proof.json":
+            raise OSError("proof write failed")
+        original_replace(path, payload)
+
+    with monkeypatch.context() as patch:
+        if outcome == "rolled_back":
+            patch.setattr(durability, "_durable_replace", fail_proof)
+        response = await _restore(dispatcher, archive, "restore", request_id=3)
+
+    generations = {path.name for path in database.parents[1].iterdir()}
+    if outcome == "committed":
+        assert response["result"]["committed"] is True
+        assert generations == {"g0", state.generation_id}
+        # The replaced database is closed: one ordinary file, with every record.
+        assert [path.name for path in database.parent.glob("checkpoints*")] == [
+            database.name
+        ]
+        assert journal_mode_bytes(database) == b"\x01\x01"
+        assert b"after the backup" in database.read_bytes()
+    else:
+        assert response["error"] == _ROLLED_BACK_ERROR
+        assert generations == {"g0"}  # so nothing held the candidate's file open
+    listed = await _rpc(dispatcher, 5, "session.list", {})
+    assert [item["session_id"] for item in listed["result"]["sessions"]] == [session_id]
+    shutdown = await _rpc(dispatcher, 6, "system.shutdown", {})
+    assert shutdown["result"] == {"ok": True}
+    active = "g0" if outcome == "rolled_back" else state.generation_id
+    label = "backed up" if outcome == "committed" else "after the backup"
+    in_use = database.parents[1] / active / database.name
+    assert _labels(in_use) == {session_id: label}
+
+
+@pytest.mark.parametrize("left", ["log", "journal"])
+async def test_a_restored_profile_starts_after_a_hard_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """The restore decision reads the database too, so the repair comes first.
+
+    The log is left by an end in the middle of a second restore, the journal by one
+    of a release before this one.
+    """
+
+    from runtime import RuntimeHostHandover
+
+    after = tmp_path / "after"
+    copies: list[Callable[[], object]] = []
+    close = RuntimeHostHandover.close_previous
+
+    async def end_before_close(self: RuntimeHostHandover) -> None:
+        for copy in copies:
+            copy()
+        await close(self)
+
+    monkeypatch.setattr(RuntimeHostHandover, "close_previous", end_before_close)
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        archive,
+        session_id,
+        _old,
+    ) = await _initialized_dispatcher(tmp_path)
+    first = await _restore(dispatcher, archive, "restore-first")
+    assert first["result"]["committed"] is True
+    name = f"generation-storage/{state.generation_id}/checkpoints.sqlite3"
+
+    def copy_profile() -> None:
+        ignored = shutil.ignore_patterns("profile-owner.lock", "*-shm")
+        shutil.copytree(state.root, after, ignore=ignored)
+
+    if left == "log":
+        copies.append(copy_profile)
+        renamed = {"mutation_id": "m", "session_id": session_id, "title": "newest"}
+        frame = await _rpc(dispatcher, 4, "session.rename", renamed)
+        assert "result" in frame, frame
+        await _restore(dispatcher, archive, "restore-second", request_id=5)
+        await _rpc(dispatcher, 7, "system.shutdown", {})
+        assert b"newest" in (after / f"{name}-wal").read_bytes()
+    else:
+        await _rpc(dispatcher, 7, "system.shutdown", {})
+        leave_a_journal(state.root / name, copy_profile)
+        assert (after / f"{name}-journal").is_file()
+
+    assert await _started_sessions(after) == {session_id: []}
+
+    assert list(after.glob("generation-storage/*/checkpoints.sqlite3-*")) == []
+    # The second restore was not decided, so the first one holds, with its newest
+    # record.
+    label = "newest" if left == "log" else None
+    assert _labels(after / name) == {session_id: label}

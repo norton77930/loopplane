@@ -153,9 +153,13 @@ def _assemble_validated(
             validate_root=validate_storage,
         )
         if config.storage.checkpoint_backend == "sqlite":
+            # A storage authority means one process and a host that is closed at the
+            # end, which one kept connection needs (ADR 0027). Nobody closes a child
+            # host, so it opens the file for each operation beside its parent.
             checkpoint_store = SqliteCheckpointStore(
                 storage_root / "checkpoints.sqlite3",
                 validate_root=validate_storage,
+                keep_open=storage_lease is not None and subagent_depth == 0,
             )
         else:
             checkpoint_store = FileCheckpointStore(storage_root)

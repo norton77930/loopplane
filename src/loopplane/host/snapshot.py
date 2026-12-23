@@ -26,6 +26,7 @@ from loopplane.checkpoint.records import (
     deserialize_record,
 )
 from loopplane.checkpoint.sqlite import validate_sqlite_checkpoint_schema
+from loopplane.host.storage_authority import _is_canonical_generation_id
 
 _STREAM_CHUNK_BYTES = 1024 * 1024
 _MAX_ARTIFACT_METADATA_BYTES = 8 * 1024 * 1024
@@ -222,6 +223,31 @@ class DesktopRuntimeStorageInitializer:
             return PortableSnapshotResult(ok=True)
         except (OSError, sqlite3.Error, ValueError):
             return _failed("runtime_storage_invalid")
+
+    def repair_after_hard_end(self, profile_root: Path) -> None:
+        """Make each generation's database one ordinary file again (ADR 0027 D7).
+
+        A hard end can leave a journal or a log beside it, which the read-only
+        start-up checks cannot finish. Call this with the profile lock held and
+        before any of them. A file that cannot be repaired stays as it is, and the
+        checks decide about it; this step raises nothing. Staging folders and the
+        published copies under ``generations`` are not touched.
+        """
+
+        collection = Path(profile_root) / "generation-storage"
+        try:
+            if not _regular_directory(collection):
+                return
+            generations = sorted(collection.iterdir())
+        except OSError:
+            return
+        for generation in generations:
+            if not _is_canonical_generation_id(generation.name):
+                continue
+            try:
+                _finish_interrupted_write(generation)
+            except Exception:  # noqa: BLE001 - start-up goes on
+                continue
 
 
 class DesktopActiveGenerationProvider:
@@ -461,9 +487,46 @@ def _sqlite_backup_uri(source_uri: str, destination: Path) -> None:
     destination_connection = sqlite3.connect(destination)
     try:
         source_connection.backup(destination_connection)
+        # A copy of a database in use is marked as WAL too. Even a read-only look at
+        # such a file leaves two more beside it, which every check refuses.
+        switched = destination_connection.execute("PRAGMA journal_mode=DELETE")
+        if switched.fetchall() != [("delete",)]:
+            raise sqlite3.DatabaseError("snapshot is not an ordinary file")
     finally:
         destination_connection.close()
         source_connection.close()
+
+
+def _finish_interrupted_write(generation: Path) -> None:
+    """Let SQLite finish or undo what a hard end left, and leave the WAL mode."""
+
+    database = generation / "checkpoints.sqlite3"
+    journal, log, log_index = (
+        database.with_name(f"{database.name}{suffix}")
+        for suffix in ("-journal", "-wal", "-shm")
+    )
+    if not (_regular_directory(generation) and _regular_file(database)) or any(
+        os.path.lexists(path) and not _regular_file(path)
+        for path in (journal, log, log_index)
+    ):
+        return
+    with database.open("rb") as handle:
+        header = handle.read(20)
+    # SQLite deletes the log beside a file that is not a database. A journal is
+    # different: it can hold the first page as it was.
+    if not (header.startswith(b"SQLite format 3\x00") or journal.exists()):
+        return
+    marked_as_wal = header[18:20] == b"\x02\x02"
+    if not (marked_as_wal or journal.exists() or log.exists()):
+        return
+    # ``mode=rw`` never creates a file.
+    connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=rw", uri=True)
+    try:
+        # The first read makes SQLite undo what a journal describes.
+        connection.execute("SELECT count(*) FROM sqlite_schema").fetchall()
+        connection.execute("PRAGMA journal_mode=DELETE").fetchall()
+    finally:
+        connection.close()
 
 
 def _stream_stable(

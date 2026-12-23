@@ -39,6 +39,7 @@ from tests.integration.conftest import (
     make_result_files_differ,
     with_big_result,
 )
+from tests.sqlite_recording import journal_mode_bytes, log_of
 
 
 def _host(tmp_path: Path) -> LoopPlaneHost:
@@ -236,6 +237,38 @@ async def test_host_export_holds_the_result_file_of_either_record(
     assert [copy.name for copy in copies] == [payload.name]
     assert copies[0].read_bytes() == payload.read_bytes()
     assert host.validate_portable_snapshot(destination).ok
+
+
+@pytest.mark.anyio
+async def test_export_of_a_database_in_use_is_one_ordinary_file(
+    tmp_path: Path,
+) -> None:
+    """A copy marked as WAL would leave extra files at the first look at it."""
+
+    host, artifacts, _payload, _metadata = await _artifact_backed_host(
+        tmp_path, retained=True
+    )
+    database = artifacts.parents[1] / "checkpoints.sqlite3"
+    await host.set_session_title(artifacts.parent.name, "only in the log")
+    assert b"only in the log" in log_of(database).read_bytes()
+    assert b"only in the log" not in database.read_bytes()
+    destination = tmp_path / "snapshot"
+    destination.mkdir()
+
+    assert host.export_portable_snapshot(destination).ok
+
+    copy = destination / "sessions" / "checkpoints.sqlite3"
+    assert journal_mode_bytes(copy) == b"\x01\x01"
+    before = copy.read_bytes()
+    assert b"only in the log" in before
+    # Neither a look at the copy nor the backup changes anything around it.
+    assert host.validate_portable_snapshot(destination).ok
+    assert list(copy.parent.iterdir()) == [copy]
+    assert copy.read_bytes() == before
+    # The store goes on with the same open file.
+    await host.set_session_title(artifacts.parent.name, "after the backup")
+    assert [item.label for item in host.list_sessions()] == ["after the backup"]
+    await host.aclose()
 
 
 def _published_tree(host: LoopPlaneHost, tree: Path) -> None:
