@@ -261,7 +261,9 @@ enforcement that consumes it lives in `loopplane.budget` (unit 063). Exact `Deci
 
 The MCP tool adapter boundary.
 
-- `MCPToolAdapter` — a Tool Gateway adapter for MCP tool servers.
+- `MCPToolAdapter` — a Tool Gateway adapter for MCP tool servers. Use it as an async context manager,
+  or call `connect()` and `shutdown()`, from any task. `connection_failures` tells why a server did not
+  connect; `lost_connections` names the servers whose connection has ended since.
 - `MCPServerConfig` — configuration for an MCP server.
 - `translate_schema` — translate an MCP tool schema.
 - `merge_layers` — merge MCP capability layers.

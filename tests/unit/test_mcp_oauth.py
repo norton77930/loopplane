@@ -105,6 +105,13 @@ class _RecordingHandler:
         return self._result
 
 
+class _OpenStream:
+    """One end of a transport stream; the adapter asks whether it is closed."""
+
+    def statistics(self) -> Any:
+        return _Obj(open_send_streams=1)
+
+
 def _patch(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Patch ClientSession + the http/sse transports; capture transport kwargs."""
 
@@ -117,11 +124,11 @@ def _patch(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     def fake_http(url: str, **kw: Any) -> Any:
         captured["http"] = kw
-        return _CM((object(), object(), None))
+        return _CM((_OpenStream(), _OpenStream(), None))
 
     def fake_sse(url: str, **kw: Any) -> Any:
         captured["sse"] = kw
-        return _CM((object(), object()))
+        return _CM((_OpenStream(), _OpenStream()))
 
     monkeypatch.setattr(http_mod, "streamablehttp_client", fake_http)
     monkeypatch.setattr(sse_mod, "sse_client", fake_sse)

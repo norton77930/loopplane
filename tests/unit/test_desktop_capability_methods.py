@@ -271,6 +271,29 @@ async def test_mcp_list_projects_metadata_only() -> None:
     _assert_marker_free(result)
 
 
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        ("connected", "authorized"),
+        # Shown for a server whose live connection was lost: still signed in.
+        ("disconnected", "authorized"),
+        ("needs_authorization", "needs_authorization"),
+        ("failed", "failed"),
+        ("unavailable", "failed"),
+    ],
+)
+async def test_mcp_authorization_state_of_an_interactive_server(
+    status: str, state: str
+) -> None:
+    host = _FakeHost()
+    host.get_managed_mcp = lambda mcp_id, principal_id=None: _mcp(  # type: ignore[method-assign]
+        status, authorization="interactive"
+    )
+    shown = await _methods(host).mcp_get({"mcp_id": "mcp-1"})
+    assert shown["status"] == status
+    assert shown["authorization"]["state"] == state
+
+
 async def test_mcp_get_omits_endpoint_problem_and_owner() -> None:
     result = await _methods().mcp_get({"mcp_id": "mcp-1"})
     assert result["name"] == "internal tools"

@@ -8,6 +8,9 @@ Semantic Versioning.
 
 ### Added
 
+- `MCPToolAdapter.lost_connections` names the servers that were connected and whose
+  connection has ended since. The adapter can be connected, called and shut down from
+  any task (#147).
 - You are told when earlier messages were shortened. The terminal prints a line with
   the number of messages before and after (and the estimated size when it is known);
   the web and desktop apps show the notice "Earlier messages were shortened" once per
@@ -56,6 +59,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- MCP: a connection that breaks, a server that cannot be reached or answers with an
+  error, and the closing of an old connection no longer cancel the task that opened
+  it. In the desktop app that ended the sidecar, also with a healthy server: connecting
+  it and sending a message before the app was started again was enough. Each connection
+  now has a task of its own. A call whose connection ends answers at once with "external
+  server connection lost"; it used to wait for good. Settings shows such a server as
+  disconnected without its tools, and the next new conversation connects it again
+  (#147).
 - A conversation is not compacted again when that would free nothing, and if the
   provider still says it is too long the run ends at once with that reason. Skill
   descriptions are no longer missing from the request right after a summary model

@@ -49,7 +49,8 @@ class _McpMixin(_CommonMixin):
     _store: CapabilitySettingsStore | None
     _gateway: ToolGateway
     _shared_mcp: dict[str, tuple[str, ...]]
-    _active_mcp_ids: dict[str, set[str]]
+    # principal -> MCP id -> the adapter the gateway holds for it
+    _active_mcp: dict[str, dict[str, MCPToolAdapter]]
 
     async def upsert_mcp(
         self,
@@ -165,9 +166,12 @@ class _McpMixin(_CommonMixin):
         )
 
     def get_mcp(self, mcp_id: str, principal_id: str | None) -> ManagedMcpConfiguration:
-        state = self._load(self._principal(principal_id))
+        principal = self._principal(principal_id)
+        state = self._load(principal)
         if state is not None and mcp_id in state.mcp and mcp_id not in self._shared_mcp:
-            return self._mcp_entry(state.mcp[mcp_id])
+            return self._mcp_entry(
+                state.mcp[mcp_id], lost=self._mcp_connection_lost(principal, mcp_id)
+            )
         tools = self._shared_mcp.get(mcp_id)
         if tools is not None:
             return ManagedMcpConfiguration(
@@ -183,10 +187,11 @@ class _McpMixin(_CommonMixin):
 
     def list_mcp(self, principal_id: str | None) -> tuple[ManagedMcpConfiguration, ...]:
         entries: list[ManagedMcpConfiguration] = []
-        state = self._load(self._principal(principal_id))
+        principal = self._principal(principal_id)
+        state = self._load(principal)
         if state is not None:
             entries.extend(
-                self._mcp_entry(record)
+                self._mcp_entry(record, lost=self._mcp_connection_lost(principal, name))
                 for name, record in sorted(state.mcp.items())
                 if name not in self._shared_mcp
             )
@@ -264,7 +269,16 @@ class _McpMixin(_CommonMixin):
             return refusal
         return await self._connect_mcp(mcp_id, principal_id=principal_id)
 
-    def _mcp_entry(self, record: Mapping[str, object]) -> ManagedMcpConfiguration:
+    def _mcp_connection_lost(self, principal_id: str, mcp_id: str) -> bool:
+        adapter = self._active_mcp.get(principal_id, {}).get(mcp_id)
+        return adapter is not None and bool(adapter.lost_connections)
+
+    def _mcp_entry(
+        self, record: Mapping[str, object], *, lost: bool
+    ) -> ManagedMcpConfiguration:
+        """The record as shown. A ``lost`` live connection is shown but not stored:
+        the record stays "connected", so the next conversation connects again."""
+
         transport_value = self._string(record, "transport")
         transport = transport_value if transport_value in _MCP_TRANSPORTS else None
         status_value = self._string(record, "status")
@@ -287,7 +301,10 @@ class _McpMixin(_CommonMixin):
             "ManagedMcpAuthorization | None",
             authorization_value if authorization_value == "interactive" else None,
         )
+        problem = self._optional_string(record.get("problem"))
         tools = self._string_sequence(record.get("tools"))
+        if lost:
+            status, problem, tools = "disconnected", "connection unavailable", ()
         return ManagedMcpConfiguration(
             authorization=authorization,
             id=self._string(record, "id"),
@@ -297,7 +314,7 @@ class _McpMixin(_CommonMixin):
             transport=transport,
             url=self._optional_string(record.get("url")),
             tools=tools,
-            problem=self._optional_string(record.get("problem")),
+            problem=problem,
             updated_at=self._datetime(record.get("updated_at")),
             scope="owned",
             actions=self._mcp_owner_actions(),
@@ -430,6 +447,9 @@ class _McpMixin(_CommonMixin):
             return self._unavailable()
 
         if self._activation_enabled() and principal_id is not None:
+            # The gateway switches adapters before it waits for the old one to
+            # close, so this one is the live one from here on.
+            self._active_mcp.setdefault(principal_id, {})[mcp_id] = candidate
             try:
                 await self._gateway.replace_scoped_adapter(
                     principal_id,
@@ -439,7 +459,6 @@ class _McpMixin(_CommonMixin):
             except Exception:
                 await self._shutdown_mcp_candidate(candidate)
                 return await self._mcp_failure(principal, mcp_id)
-            self._active_mcp_ids.setdefault(principal_id, set()).add(mcp_id)
         else:
             await self._shutdown_mcp_candidate(candidate)
         return CapabilityOperationResult(
@@ -450,16 +469,15 @@ class _McpMixin(_CommonMixin):
         )
 
     async def _deactivate_mcp(self, principal_id: str, mcp_id: str) -> None:
-        try:
-            await self._gateway.remove_scoped_adapter(
-                principal_id, self._mcp_adapter_id(mcp_id)
-            )
-        finally:
-            active = self._active_mcp_ids.get(principal_id)
-            if active is not None:
-                active.discard(mcp_id)
-                if not active:
-                    self._active_mcp_ids.pop(principal_id, None)
+        # Before the wait: an adapter connected during it must stay listed.
+        active = self._active_mcp.get(principal_id)
+        if active is not None:
+            active.pop(mcp_id, None)
+            if not active:
+                self._active_mcp.pop(principal_id)
+        await self._gateway.remove_scoped_adapter(
+            principal_id, self._mcp_adapter_id(mcp_id)
+        )
 
     @staticmethod
     def _mcp_adapter_id(mcp_id: str) -> str:
@@ -552,7 +570,7 @@ class _McpMixin(_CommonMixin):
         state = self._load(principal_id)
         if state is None:
             return
-        active = self._active_mcp_ids.setdefault(principal_id, set())
+        active = set(self._active_mcp.get(principal_id, {}))
         configured = set(state.mcp)
         for mcp_id in sorted(active - configured):
             await self._deactivate_mcp(principal_id, mcp_id)
