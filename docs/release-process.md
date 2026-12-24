@@ -145,14 +145,14 @@ already covered it.
 
 ## Recommended next release
 
-`v0.6.0` (units **084–096**, the redesign and the fixes that followed) is the latest
+`v0.6.1` (fixes and smaller improvements after `v0.6.0`, no new unit) is the latest
 release. No next release is planned yet: use PATCH for fixes and MINOR for new units.
 
-`LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2026-12-22, which means dry run: a tag
+`LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2026-12-24, which means dry run: a tag
 validates and builds, but publishes nothing to PyPI and creates no GitHub Release. For
-`v0.6.0` the maintainer chose a GitHub-only release, so its GitHub Release is created by
-hand from the changelog section after the tag's run passes. Do the one-time setup above
-first if the intent is a real publish.
+`v0.6.0` and `v0.6.1` the maintainer chose a GitHub-only release, so each GitHub Release
+is created by hand from the changelog section after the tag's run passes. Do the one-time
+setup above first if the intent is a real publish.
 
 Give each unit its own `- **NNN**` changelog entry. `release_sync_check.py` does not read
 a range such as `091–094` as an entry.
