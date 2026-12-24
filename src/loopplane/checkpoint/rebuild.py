@@ -104,7 +104,13 @@ def rebuild_session(records: list[CheckpointRecord]) -> RebuildResult:
             result.context_workspace_label = record.payload.context_workspace_label
             result.context_status = record.payload.context_status
         elif isinstance(record, UserInputRecord):
+            # It always opens a run, so a call that still waits here belongs to a run
+            # that was killed. The result goes right after the call: providers refuse
+            # it anywhere else (ADR 0029 D9). What the killed run answered does not
+            # count for this one (the rule for cancelled runs below).
             flush_results()
+            repair_pending(record.recorded_at)
+            assistant_in_run = False
             entries.append(
                 HistoryEntry(
                     role="user",
@@ -148,7 +154,7 @@ def rebuild_session(records: list[CheckpointRecord]) -> RebuildResult:
         else:  # ReplacementDecisionRecord
             result.decisions.append(record.payload)
 
-    # The stream ended without a termination: the process died mid-run.
+    # The stream ended without a termination: the process died in the last run.
     flush_results()
     if records:
         repair_pending(records[-1].recorded_at)

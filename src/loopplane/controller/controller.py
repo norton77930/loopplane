@@ -62,7 +62,7 @@ from loopplane.events.envelope import (
     UserInputEvent,
     UserInputPayload,
 )
-from loopplane.events.sequencer import EventSequencer
+from loopplane.events.sequencer import EventSequencer, resumed_start
 from loopplane.fairness import PlatformFairnessGate
 from loopplane.gateway.gateway import ToolGateway
 from loopplane.hooks.dispatcher import HookDispatcher
@@ -351,6 +351,7 @@ class RuntimeController:
             )
             for payload in rebuilt.decisions
         )
+        next_record_sequence = max(record.sequence for record in records) + 1
         session = self._assemble(
             session_id=session_id,
             working_scope=Path.cwd() if working_scope is None else working_scope,
@@ -360,8 +361,9 @@ class RuntimeController:
             state="active",
             entries=rebuilt.entries,
             decisions=decisions,
-            next_record_sequence=max(record.sequence for record in records) + 1,
+            next_record_sequence=next_record_sequence,
             meta_recorded=True,
+            first_event_sequence=resumed_start(next_record_sequence),
             principal_id=rebuilt.principal_id,
             model=rebuilt.model,
             starred=rebuilt.starred,
@@ -392,6 +394,7 @@ class RuntimeController:
         decisions: Sequence[ReplacementDecision],
         next_record_sequence: int,
         meta_recorded: bool,
+        first_event_sequence: int = 1,
         principal_id: str | None = None,
         model: str | None = None,
         starred: bool = False,
@@ -491,7 +494,7 @@ class RuntimeController:
                 per_user_monthly_usd=self._per_user_monthly_usd,
             )
 
-        sequencer = EventSequencer()
+        sequencer = EventSequencer(first_event_sequence)
         emitter = EventEmitter(session_id=session_id, sequencer=sequencer, sink=sink)
         history = SessionHistory(on_append=hook)
         if entries is not None:

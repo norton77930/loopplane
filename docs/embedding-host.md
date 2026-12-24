@@ -120,6 +120,10 @@ reopened = LoopPlaneHost(
 await reopened.resume(outcome.session_id)
 ```
 
+The `sequence` of the events has no gap while a session stays open. A resumed session goes
+on at a much higher number, so the order holds over all openings, but the numbers are not
+consecutive (ADR 0029).
+
 Oversized tool outputs are offloaded to artifacts automatically; the tool result
 carries a bounded preview plus a stable reference, and the full content is
 retrievable with `host.retrieve_artifact(session_id, reference)`.

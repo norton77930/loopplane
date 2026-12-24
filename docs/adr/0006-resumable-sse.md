@@ -1,6 +1,8 @@
 # ADR 0006: Resumable SSE (server-side reconnect buffer)
 
 - **Status**: Accepted (2026-06-20)
+- **Amended by**: ADR **0029**, for D1 here: the event numbers have no gap while the conversation
+  stays open; a conversation that is opened again goes on at a higher number.
 - **Deciders**: LoopPlane maintainer (pre-approved as a *small* ADR for unit 058 at the Tier-4 plan
   step); spec 058 (sse-reconnect).
 - **Related**: Constitution **VI** (the webapi SSE streaming contract — today a *pure pass-through

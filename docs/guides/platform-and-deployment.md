@@ -45,6 +45,11 @@ A dropped connection resumes with `Last-Event-ID`: the host replays the events t
 missed from an in-memory ring buffer (ADR 0006). That is enough for a single long-lived
 process.
 
+The event numbers of a conversation have no gap while it stays open, also over a
+reconnect. When a stored conversation is opened again, they go on at a much higher number,
+a multiple of a million (ADR 0029). So a client keeps the last number it saw in a 64-bit
+integer and does not expect the next one to be one higher.
+
 ### Durable replay (071)
 
 An in-memory ring dies with the process and is not shared between workers. Unit 071 adds an

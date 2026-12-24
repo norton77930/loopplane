@@ -6,6 +6,25 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- The event numbers of a conversation go on rising when it is opened again (ADR 0029).
+  They counted from 1 again before, so a client that came back with its last number got
+  nothing of the new answer, and a full replay store dropped every new event. The numbers
+  have no gap while the conversation stays open; a conversation that is opened again goes
+  on at a much higher number, so keep them in a 64-bit integer. The shape of the events is
+  the same, so their `schema_version` is too. If you go back to an older version, empty the
+  event replay store.
+
+### Fixed
+
+- A conversation whose process was killed inside a tool call can be resumed more than once
+  (ADR 0029). From the second time on, the model got the replacement result after a later
+  message instead of right after the call, and providers refuse such a history. This also
+  applies to the CLI and the desktop app.
+- After a run that was killed, a message that was stopped before any answer no longer stays
+  in the model's context.
+
 ## [0.6.1] - 2026-12-24
 
 Contains the fix for GHSA-8m35-9fcc-x556, which affects web hosts on 0.5.0 and 0.6.0.
