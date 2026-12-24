@@ -9,22 +9,42 @@ the background task and frees the (sequential) host for the next one.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import deque
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import anyio
+from anyio.abc import TaskGroup
 from anyio.streams.memory import MemoryObjectReceiveStream
 
 from loopplane.events import RuntimeEvent, serialize_event
-from loopplane.host import LoopPlaneHost, Session
+from loopplane.host import LoopPlaneHost, RunActiveError, Session
 from loopplane.webapi.admission import AdmissionRejected
 from loopplane.webapi.replay import EventReplayRecord, EventReplayStore
 
+_log = logging.getLogger(__name__)
+
 _STREAM_CLOSED = (anyio.BrokenResourceError, anyio.ClosedResourceError)
+
+
+def start_contained[*Args](
+    task_group: TaskGroup, work: Callable[[*Args], Awaitable[None]], *args: *Args
+) -> None:
+    """Start one conversation's work in the task group that all of them share. An
+    error that left it would cancel every other conversation, so it ends here. The
+    work answers its own caller; this only keeps the rest going."""
+
+    async def contained() -> None:
+        try:
+            await work(*args)
+        except Exception as exc:
+            _log.warning("work of a conversation failed (%s)", type(exc).__name__)
+
+    task_group.start_soon(contained)
 
 
 @dataclass
@@ -43,6 +63,12 @@ class SessionEntry:
         None  # 058 — None = off (byte-identical)
     )
     host: LoopPlaneHost | None = None  # 077 — owning routed host for safe projections
+
+    @property
+    def ended(self) -> bool:
+        """Nothing may start here any more. An entry can outlive its conversation
+        for a moment, and by then the host may belong to somebody else."""
+        return self.close.is_set() or self.session.deleted
 
 
 def frame_sequence(frame: str) -> int | None:
@@ -174,8 +200,9 @@ async def run_session(
     bound: AbstractAsyncContextManager[object] | None = None,
 ) -> None:
     """Hold a ``host.session`` open until closed; register its handle + SSE
-    channel under its owning principal. On a sequential-host conflict, signal the
-    opener via ``box['error']``.
+    channel under its owning principal. The opener is answered on every way out:
+    ``ready`` is set, with ``box['error']`` naming why no session opened. An error
+    that is neither "busy" nor a refused admission is raised once that is done.
 
     When ``replay_buffer`` > 0 (058), each SSE frame carries an ``id:`` line (the
     event sequence) and is retained in a bounded per-session ring buffer for
@@ -233,14 +260,19 @@ async def run_session(
                     host=host,
                 )
                 ready.set()
-                await close.wait()
+                try:
+                    await close.wait()
+                finally:
+                    # Also when a lost grant ends it, and before the host is free.
+                    close.set()
     except AdmissionRejected as exc:
         box["error"] = exc.kind
-        ready.set()
-    except RuntimeError:
+    except RunActiveError:
         box["error"] = "conflict"
-        ready.set()
     finally:
+        if not ready.is_set():
+            box.setdefault("error", "internal")
+            ready.set()
         sessions.pop(box.get("sid", ""), None)
         with suppress(*_STREAM_CLOSED):
             await send.aclose()

@@ -114,6 +114,7 @@ The agent loop and conversation-history assembly.
 The runtime controller and dispatcher that drive a session.
 
 - `RuntimeController` — orchestrates a run over the agent loop.
+- `RunActiveError` — a `RuntimeError`: refused because a run is already active.
 - `Dispatcher` — dispatches consumer requests into the run.
 - `SessionState` — the controller's session state.
 - `ConsumerRequest` — a request from a consumer to the run.
@@ -411,6 +412,7 @@ The Host Application Interface that exposes the runtime to host applications.
 - `RuntimeConfig` — programmatic runtime configuration.
 - `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup.
 - `RunOutcome` — the terminal outcome of a run.
+- `RunActiveError` — a `RuntimeError`: refused because a run or session is already active on the host (the web layer also raises it for a principal at its in-flight cap).
 - `AssembledRuntime` — the assembled runtime components.
 - `assemble` — assemble a runtime from configuration.
 - `build_host` — build a host from configuration.

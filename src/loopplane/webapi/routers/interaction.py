@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 
 import anyio
 from fastapi import (
@@ -19,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from loopplane.events import RuntimeEvent
 from loopplane.host import (
     PlatformFairnessRejected,
+    RunActiveError,
 )
 from loopplane.webapi.admission import AdmissionRejected, admission_http
 from loopplane.webapi.auth import (
@@ -42,15 +44,30 @@ from loopplane.webapi.models import (
 from loopplane.webapi.replay import EventReplayRecord
 from loopplane.webapi.routers.context import RouterState
 from loopplane.webapi.sessions import (
+    SessionEntry,
     reconnect_stream,
     replay_store_stream,
     run_session,
+    start_contained,
 )
 from loopplane.webapi.streaming import run_event_stream
 
 
 async def _discard(event: RuntimeEvent) -> None:
     return None
+
+
+@contextmanager
+def _not_found_when_deleted(entry: SessionEntry) -> Iterator[None]:
+    """A delete removes the conversation before its entry ends, and until then
+    every use of it raises ``KeyError``. Any other ``KeyError`` is a fault."""
+
+    try:
+        yield
+    except KeyError:
+        if not entry.session.deleted:
+            raise
+        raise HTTPException(status_code=404, detail="not found") from None
 
 
 def build_router(state: RouterState, app: FastAPI) -> APIRouter:
@@ -180,7 +197,7 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 bound=bound,
             )
 
-        app.state.session_tg.start_soon(_open_session)
+        start_contained(app.state.session_tg, _open_session)
         await ready.wait()
         if err := box.get("error"):
             status, detail = admission_http(err)
@@ -276,7 +293,18 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 with suppress(WebSocketDisconnect, RuntimeError):
                     await websocket.send_json(message)
 
+        async def send_error(detail: str) -> None:
+            await send_live({"type": "error", "payload": {"detail": detail}})
+
+        def is_open() -> bool:
+            # The entry is the one from when the channel connected.
+            return sessions.get(session_id) is entry and not entry.ended
+
         async def drive_live(body: RunRequest) -> None:
+            # Again, because it can have ended since the message arrived.
+            if not is_open():
+                await send_error("not found")
+                return
             try:
                 blocks = _build_blocks(
                     body,
@@ -290,23 +318,16 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                     permission_mode=body.permission_mode,
                 )
             except HTTPException as exc:
-                await send_live(
-                    {"type": "error", "payload": {"detail": str(exc.detail)}}
-                )
+                await send_error(str(exc.detail))
             except ValueError:
-                await send_live(
-                    {
-                        "type": "error",
-                        "payload": {"detail": "permission mode unavailable"},
-                    }
-                )
-            except RuntimeError:
-                await send_live(
-                    {
-                        "type": "error",
-                        "payload": {"detail": "a run is already active"},
-                    }
-                )
+                await send_error("permission mode unavailable")
+            except PlatformFairnessRejected:
+                await send_error("capacity exceeded")
+            except RunActiveError:
+                await send_error("a run is already active")
+            except Exception:
+                await send_error("internal error")
+                raise
 
         async def pump_events() -> None:
             nonlocal seen_sequence
@@ -332,6 +353,9 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                     if message.sequence is not None:
                         seen_sequence = max(seen_sequence, message.sequence)
                     if message.type == "ack":
+                        continue
+                    if not is_open():
+                        await send_error("not found")
                         continue
                     if message.type == "abort":
                         entry.session.cancel()
@@ -374,7 +398,7 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                     _check_output_schema(
                         body.output_schema, entry.supports_structured_output
                     )
-                    app.state.session_tg.start_soon(drive_live, body)
+                    start_contained(app.state.session_tg, drive_live, body)
             except WebSocketDisconnect:
                 return
             finally:
@@ -388,6 +412,8 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
         # answered out-of-band by a concurrent request; a client that prefers to
         # observe progress incrementally reads the session events stream (FR-007).
         entry = _require(session_id, principal)
+        if entry.ended:
+            raise HTTPException(status_code=404, detail="not found")
         _check_output_schema(body.output_schema, entry.supports_structured_output)
         blocks = _build_blocks(
             body,
@@ -396,17 +422,22 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
             _read_upload_available(entry.host or host),
         )
         try:
-            outcome = await entry.session.submit(
-                blocks,
-                output_schema=body.output_schema,
-                permission_mode=body.permission_mode,
-            )
+            with _not_found_when_deleted(entry):
+                outcome = await entry.session.submit(
+                    blocks,
+                    output_schema=body.output_schema,
+                    permission_mode=body.permission_mode,
+                )
         except ValueError as exc:
             raise HTTPException(
                 status_code=400, detail="permission mode unavailable"
             ) from exc
         except PlatformFairnessRejected as exc:
             raise HTTPException(status_code=429, detail="capacity exceeded") from exc
+        except RunActiveError as exc:
+            raise HTTPException(
+                status_code=409, detail="a run is already active"
+            ) from exc
         return RunResult.from_outcome(outcome)
 
     @router.post("/sessions/{session_id}/approvals/{request_id}")
@@ -417,9 +448,10 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
         principal: Principal = Depends(require),
     ) -> Resolved:
         entry = _require(session_id, principal)
-        resolved = entry.session.answer_approval(
-            request_id, allow=body.allow, scope=body.scope, reason=body.reason
-        )
+        with _not_found_when_deleted(entry):
+            resolved = entry.session.answer_approval(
+                request_id, allow=body.allow, scope=body.scope, reason=body.reason
+            )
         return Resolved(resolved=resolved)
 
     @router.post("/sessions/{session_id}/questions/{request_id}")
@@ -430,7 +462,8 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
         principal: Principal = Depends(require),
     ) -> Resolved:
         entry = _require(session_id, principal)
-        resolved = entry.session.answer_question(request_id, body.answers)
+        with _not_found_when_deleted(entry):
+            resolved = entry.session.answer_question(request_id, body.answers)
         return Resolved(resolved=resolved)
 
     @router.post("/sessions/{session_id}/cancel")
@@ -438,8 +471,12 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
         entry = _require(session_id, principal)
-        entry.session.cancel()
-        entry.close.set()
+        try:
+            with _not_found_when_deleted(entry):
+                entry.session.cancel()
+        finally:
+            # In any case: an entry that is never closed keeps its host occupied.
+            entry.close.set()
         return Resolved(resolved=True)
 
     return router

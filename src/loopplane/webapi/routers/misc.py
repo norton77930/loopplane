@@ -30,6 +30,7 @@ def build_router(state: RouterState) -> APIRouter:
     # 079: which commands read one conversation, declared by the registry itself
     # so this gate cannot drift from the command set (see POST /commands).
     session_scoped_commands = command_registry.session_scoped_names()
+    sessions = state.sessions
     # The host that holds an owned session: the default host when no catalog
     # is configured, else the catalog host that holds it.
     _session_host_or_404 = state.session_host_or_404
@@ -70,6 +71,11 @@ def build_router(state: RouterState) -> APIRouter:
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
         owning_host = _session_host_or_404(session_id, principal)
+        entry = sessions.get(session_id)
+        if entry is not None and not entry.session.deleted:
+            # Open here already. Loading it again would replace what it works with:
+            # its folder, its cost, its reviewer and its record numbers.
+            return Resolved(resolved=True)
         try:
             await owning_host.resume(session_id)
         except (KeyError, RuntimeError):

@@ -1,6 +1,10 @@
 """The Runtime Controller and the Dispatcher (contracts/run-lifecycle.md)."""
 
-from loopplane.controller.controller import RuntimeController, SessionState
+from loopplane.controller.controller import (
+    RunActiveError,
+    RuntimeController,
+    SessionState,
+)
 from loopplane.controller.dispatcher import (
     ApprovalDecision,
     BatchingSink,
@@ -18,6 +22,7 @@ __all__ = [
     "ConsumerRequest",
     "Dispatcher",
     "QuestionAnswer",
+    "RunActiveError",
     "RuntimeController",
     "SessionState",
     "SubmitInput",

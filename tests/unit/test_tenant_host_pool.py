@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from loopplane.fairness import PlatformFairness, PlatformFairnessPolicy  # noqa: E402
-from loopplane.host import LoopPlaneHost  # noqa: E402
+from loopplane.host import LoopPlaneHost, RunActiveError  # noqa: E402
 from loopplane.webapi import TenantHostPool, create_app  # noqa: E402
 from tests.webapi_helpers import (  # noqa: E402
     allow_all,
@@ -83,7 +83,7 @@ def test_invalid_caps_rejected(tmp_path: Path) -> None:
 async def test_in_flight_cap_rejects_a_second_concurrent_run(tmp_path: Path) -> None:
     pool = TenantHostPool(_factory(tmp_path), per_principal_in_flight=1)
     async with pool.in_flight("alice"):
-        with pytest.raises(RuntimeError, match="in-flight"):
+        with pytest.raises(RunActiveError, match="in-flight"):
             async with pool.in_flight("alice"):
                 pass
     # released on exit -> can acquire again

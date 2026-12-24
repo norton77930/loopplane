@@ -8,6 +8,9 @@ Semantic Versioning.
 
 ### Added
 
+- `RunActiveError`, a `RuntimeError`, in `loopplane.host` and `loopplane.controller`:
+  raised when a run or session is already active, so a caller can tell "busy" from any
+  other failure.
 - `MCPToolAdapter.lost_connections` names the servers that were connected and whose
   connection has ended since. The adapter can be connected, called and shut down from
   any task (#147).
@@ -42,6 +45,11 @@ Semantic Versioning.
 
 ### Changed
 
+- **Behavior change for web API clients:** 409 now means that something is busy, and
+  nothing else. A second message during a run gets 409 (it was a 500). A conversation that
+  was stopped or deleted gets 404, and any other failure while a conversation opens a 500
+  with "internal error" (it was a 409). `POST /sessions/{id}/resume` leaves a conversation
+  that is already open as it is.
 - Desktop: conversations are written through one open database connection, and an
   ordinary message no longer waits for the disk, so the next answer after Stop starts
   sooner. What was written survives any end of the app itself. After a power failure
@@ -74,6 +82,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- Web: a failure while a conversation is opened, used or closed stays with that
+  conversation, and the person who opened it always gets an answer.
+- Web: the live channel of a conversation that was stopped or deleted answers "not found",
+  and nothing runs.
+- Web, with `admission=`: `POST /runs` and `POST /runs/events` name the reason when the
+  host is busy or a permission mode is not offered.
 - Desktop: deleting a conversation waits up to 3 seconds when another program, such as a
   virus or content scanner, has just opened its files. It failed at once before. When the
   files stay in use, the dialog says so and the conversation keeps its project. Any other

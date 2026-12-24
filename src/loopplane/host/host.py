@@ -24,7 +24,7 @@ from loopplane.artifacts import ArtifactsInUseError as ArtifactsInUseError
 from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.checkpoint.base import SessionSummary
 from loopplane.context import SubagentFanout
-from loopplane.controller.controller import RuntimeController
+from loopplane.controller.controller import RunActiveError, RuntimeController
 from loopplane.events.emitter import EventSink
 from loopplane.events.envelope import (
     ApprovalRequestedPayload,
@@ -1017,7 +1017,7 @@ class LoopPlaneHost:
 
     def _enter_run(self) -> None:
         if self._active:
-            raise RuntimeError(
+            raise RunActiveError(
                 "a run is already active on this host; runs are sequential"
             )
         self._active = True
