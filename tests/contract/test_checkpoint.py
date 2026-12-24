@@ -15,6 +15,7 @@ import pytest
 
 from loopplane.checkpoint import (
     AssistantMessageRecord,
+    CheckpointRecord,
     FileCheckpointStore,
     SessionMetaRecord,
     TerminationRecord,
@@ -209,6 +210,128 @@ async def test_dangling_call_is_repaired_with_a_warning(tmp_path: Path) -> None:
         category=synthetic.error.category, reason=synthetic.error.reason
     )
     assert synthetic.error.category == ErrorCategory.EXECUTION
+
+
+def _call(call_id: str) -> ToolCallBlock:
+    return ToolCallBlock(call_id=call_id, tool_name="echo", input={"text": "x"})
+
+
+def _outline(records: list[CheckpointRecord]) -> list[tuple[str, ...]]:
+    """The rebuilt history, one tuple per entry: the role, then its texts, calls and
+    results."""
+    outline = []
+    for entry in rebuild_session(records).entries:
+        parts = [entry.role]
+        for block in entry.blocks:
+            if isinstance(block, TextBlock):
+                parts.append(block.text)
+            elif isinstance(block, ToolCallBlock):
+                parts.append(f"call {block.call_id}")
+            elif isinstance(block, ToolResultBlock):
+                parts.append(f"{block.outcome} {block.call_id}")
+        outline.append(tuple(parts))
+    return outline
+
+
+def test_a_call_of_a_killed_run_is_repaired_before_the_next_message() -> None:
+    records = [
+        _meta("s1"),
+        _user("s1", 2, "go"),
+        _assistant("s1", 3, _call("c-lost")),
+        # Killed here, resumed, and the person went on.
+        _user("s1", 4, "still there?"),
+        _assistant("s1", 5, TextBlock(text="yes")),
+        _termination("s1", 6),
+    ]
+
+    assert _outline(records) == [
+        ("user", "go"),
+        ("assistant", "call c-lost"),
+        ("user", "failure c-lost"),
+        ("user", "still there?"),
+        ("assistant", "yes"),
+    ]
+    (repair,) = rebuild_session(records).repairs
+    assert "c-lost" in repair
+
+
+def test_a_repair_joins_the_results_the_killed_run_had_stored() -> None:
+    records = [
+        _meta("s1"),
+        _user("s1", 2, "go"),
+        _assistant("s1", 3, _call("c1"), _call("c2")),
+        _result("s1", 4, "c1", "hi"),
+        # Killed here.
+        _user("s1", 5, "still there?"),
+        _assistant("s1", 6, TextBlock(text="yes")),
+        _termination("s1", 7),
+    ]
+
+    assert _outline(records) == [
+        ("user", "go"),
+        ("assistant", "call c1", "call c2"),
+        ("user", "success c1", "failure c2"),
+        ("user", "still there?"),
+        ("assistant", "yes"),
+    ]
+
+
+def test_every_killed_run_is_repaired_in_its_own_place() -> None:
+    records = [
+        _meta("s1"),
+        _user("s1", 2, "first"),
+        _assistant("s1", 3, _call("c1")),
+        # Killed here, and again in the next run.
+        _user("s1", 4, "second"),
+        _assistant("s1", 5, _call("c2")),
+        _user("s1", 6, "third"),
+        _assistant("s1", 7, TextBlock(text="done")),
+        _termination("s1", 8),
+    ]
+
+    assert _outline(records) == [
+        ("user", "first"),
+        ("assistant", "call c1"),
+        ("user", "failure c1"),
+        ("user", "second"),
+        ("assistant", "call c2"),
+        ("user", "failure c2"),
+        ("user", "third"),
+        ("assistant", "done"),
+    ]
+
+
+@pytest.mark.parametrize("killed", [True, False], ids=["killed", "ended"])
+def test_a_message_cancelled_before_any_answer_is_left_out(killed: bool) -> None:
+    records: list[CheckpointRecord] = [
+        _meta("s1"),
+        _user("s1", 2, "first"),
+        _assistant("s1", 3, TextBlock(text="answered")),
+    ]
+    if not killed:
+        records.append(_termination("s1", 4))
+    records += [_user("s1", 5, "stopped"), _termination("s1", 6, reason="cancelled")]
+
+    assert _outline(records) == [("user", "first"), ("assistant", "answered")]
+
+
+def test_a_killed_run_without_an_answer_keeps_its_message() -> None:
+    records = [
+        _meta("s1"),
+        _user("s1", 2, "first"),
+        # Killed here.
+        _user("s1", 3, "stopped"),
+        _termination("s1", 4, reason="cancelled"),
+        _user("s1", 5, "second"),
+        _assistant("s1", 6, TextBlock(text="answered")),
+        _termination("s1", 7),
+    ]
+
+    assert _outline(records) == [
+        ("user", "first"),
+        ("user", "second"),
+        ("assistant", "answered"),
+    ]
 
 
 async def test_corrupted_record_is_skipped_and_the_rest_load(tmp_path: Path) -> None:
