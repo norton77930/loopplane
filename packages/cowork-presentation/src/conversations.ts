@@ -64,6 +64,16 @@ export function formatConversationTime(at: Date | null, locale: string, now: Dat
   }
 }
 
+/** "Fri, Dec 18 09:12" / "12月18日 週五 09:12", or only "09:12" on the same day as `previous` (ms). */
+export function formatMessageTime(at: number, locale: string, previous?: number): string {
+  const date = new Date(at);
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  if (previous !== undefined && new Date(previous).toDateString() === date.toDateString()) return time;
+  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date);
+  return locale === "zh-TW" ? `${day} ${weekday} ${time}` : `${weekday}, ${day} ${time}`;
+}
+
 // ---- What this device remembers ------------------------------------------------
 
 export const CONVERSATION_NOTES_KEY = "loopplane-conversation-notes";

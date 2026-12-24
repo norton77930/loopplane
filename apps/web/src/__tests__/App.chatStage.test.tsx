@@ -39,7 +39,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: async () => undefined,
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async () => ({ reference: "r", name: "f" }),
     starSession: async () => undefined,
@@ -98,22 +98,25 @@ describe("App chat stage", () => {
       <App
         client={makeClient({
           listSessions: async () => [session()],
-          history: async () => [
-            { type: "assistant-output-increment", payload: { text: "already said" } },
-            {
+          messages: async () => ({
+            open: true,
+            running: false,
+            stored: true,
+            items: [
+              { position: 2, recorded_at: "2026-12-18T01:00:00Z", role: "assistant", blocks: [{ kind: "text", text: "already said" }] },
+              { position: 3, recorded_at: "2026-12-18T01:00:01Z", ended: "natural-completion", turns_taken: 1 },
+            ],
+          }),
+          streamSession: async function* () {
+            yield {
               type: "turn-completed",
               payload: {
                 turn_index: 0,
                 stop_reason: "end-turn",
-                usage: {
-                  input_tokens: 3,
-                  output_tokens: 4,
-                  cached_tokens: 0,
-                  reasoning_tokens: 0,
-                },
+                usage: { input_tokens: 3, output_tokens: 4, cached_tokens: 0, reasoning_tokens: 0 },
               },
-            },
-          ],
+            };
+          },
         })}
       />,
     );

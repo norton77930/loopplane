@@ -27,7 +27,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: async () => undefined,
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async () => ({ reference: "r", name: "f" }),
     ...overrides,
@@ -85,22 +85,31 @@ describe("App column calm", () => {
               starred: false,
             },
           ],
-          history: async () => [
-            { type: "tool-call-started", payload: { call_id: "c1", tool_name: "echo" } },
-            {
+          messages: async () => ({
+            open: true,
+            running: false,
+            stored: true,
+            items: [
+              { position: 2, recorded_at: "2026-12-18T01:00:00Z", role: "user", blocks: [{ kind: "text", text: "say it" }] },
+              {
+                position: 3,
+                recorded_at: "2026-12-18T01:00:01Z",
+                role: "assistant",
+                blocks: [{ kind: "tool-call", call_id: "c1", tool_name: "echo", input: {} }],
+              },
+              { position: 4, recorded_at: "2026-12-18T01:00:02Z", ended: "unrecoverable-error", turns_taken: 1 },
+            ],
+          }),
+          streamSession: async function* () {
+            yield {
               type: "turn-completed",
               payload: {
                 turn_index: 0,
                 stop_reason: "end-turn",
-                usage: {
-                  input_tokens: 2,
-                  output_tokens: 3,
-                  cached_tokens: 0,
-                  reasoning_tokens: 0,
-                },
+                usage: { input_tokens: 2, output_tokens: 3, cached_tokens: 0, reasoning_tokens: 0 },
               },
-            },
-          ],
+            };
+          },
         })}
       />,
     );

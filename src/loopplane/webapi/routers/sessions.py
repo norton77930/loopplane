@@ -28,6 +28,7 @@ from loopplane.webapi.models import (
     Resolved,
     SessionContextBindRequest,
     SessionContextView,
+    SessionMessagesView,
     SessionSummaryView,
 )
 from loopplane.webapi.routers.context import RouterState
@@ -123,6 +124,25 @@ def build_router(state: RouterState) -> APIRouter:
                     "a pooled host could not delete a session (%s)",
                     type(exc).__name__,
                 )
+
+    def _is_running(
+        session_id: str, principal: Principal, holders: list[LoopPlaneHost]
+    ) -> bool:
+        # A run can outlive its entry, and a run without one (``/runs``) has none:
+        # ask every host that could have it.
+        candidates = [*holders, *store_hosts]
+        if host_pool is not None:
+            candidates.extend(host_pool.hosts_of(principal.id))
+        for candidate in candidates:
+            try:
+                if candidate.is_running(session_id):
+                    return True
+            except Exception as exc:
+                _log.warning(
+                    "a host could not say whether a run is under way (%s)",
+                    type(exc).__name__,
+                )
+        return False
 
     # --- US4: inspection (read-only, metadata-only) -------------------------
 
@@ -286,5 +306,34 @@ def build_router(state: RouterState) -> APIRouter:
             HistoryEntryView(role=entry.role, block_count=len(entry.blocks))
             for entry in entries
         ]
+
+    @router.get("/sessions/{session_id}/messages")
+    async def session_messages(
+        session_id: str, principal: Principal = Depends(require)
+    ) -> SessionMessagesView:
+        # Only reads the records: nothing is opened, resumed or admitted, so it
+        # works while the run slot is taken.
+        try:
+            owning_host = _session_host_or_404(session_id, principal)
+            entry = sessions.get(session_id)
+            holders = [owning_host]
+            if entry is not None:
+                # Deleted while its entry is still closing.
+                if entry.session.deleted:
+                    raise HTTPException(status_code=404, detail="not found")
+                # A pool host can keep a store of its own.
+                owning_host = entry.host or owning_host
+                holders.append(owning_host)
+            # Both before the records: a run that ends in between must not look
+            # cut off.
+            is_open = entry is not None and not entry.ended
+            running = _is_running(session_id, principal, holders)
+            items = owning_host.list_session_messages(session_id)
+            return SessionMessagesView.of(items, is_open=is_open, running=running)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            _log.warning("a conversation could not be read (%s)", type(exc).__name__)
+            raise HTTPException(status_code=500, detail="internal error") from None
 
     return router

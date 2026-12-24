@@ -184,6 +184,8 @@ describe("App run ending (N1)", () => {
     expect(screen.queryByTestId("run-ending")).toBeNull();
     expect(screen.queryByText(/has ended and cannot take new messages/)).toBeNull();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    // A conversation this tab opened itself still takes a message.
+    expect(screen.getByLabelText("prompt")).toBeEnabled();
   });
 
   it("shows one ending when the stream's terminal event arrives after the submit's outcome", async () => {

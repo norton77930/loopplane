@@ -47,6 +47,7 @@ All paths omit the configurable `api_prefix` (default `/v1`). Every route is beh
 | `POST /sessions/{id}/cancel` | Cancel + close the session (never hangs). |
 | `GET /sessions` | List known sessions (public-safe summaries). |
 | `GET /sessions/{id}/history` | A metadata-only history snapshot. |
+| `GET /sessions/{id}/messages` | What was said, read from the stored records, for the owner only (ADR 0029). |
 | `POST /sessions/{id}/resume` | Resume a session from durable records. A session that is open in this process stays as it is (`200`). |
 | `GET /sessions/{id}/artifacts/{ref}` | Retrieve an offloaded artifact, or `404`. |
 
@@ -68,6 +69,17 @@ A sharp line:
 - **JSON response bodies** (run result, history, session summaries, errors) are **metadata-only**:
   ids, counts, public-safe reasons. History is projected to `{role, block_count}` — never the raw
   `ContentBlock` text or tool I/O.
+- **Some answers do carry content, to the owner only:** artifacts, the snippets of the session search,
+  and `GET /v1/sessions/{id}/messages` (ADR 0029 D1). Everybody else gets `404` or an empty result.
+- **`GET /v1/sessions/{id}/messages`** opens and admits nothing, so it also answers after a restart
+  and while the run slot is taken. The answer is `{open, running, stored, items}`. `open`: a message
+  can be sent. `running`: a run of the conversation is under way in this server process (also one
+  that was stopped and has not ended yet), so a last run without an end is not cut off. `stored` is
+  `false` on a host that keeps no records. Each item has its record number (`position`) and time,
+  and either a `role` with blocks or how a run `ended`. A picture or document is named without its
+  bytes, an uploaded file that is not an image shows as `attached-file`, and provider signatures are
+  left out. With a host pool whose hosts have a store each, a conversation that has ended is not
+  found. Clients must ignore items and block kinds they do not know.
 - **Inspection endpoints** (`GET /v1/inspect/{skills,tools,mcp,memory}`, unit 027) are
   **read-only and metadata-only**: loaded skills (+ load problems), registered tools, connected
   MCP servers (+ their tools, derived from the `external-server:` descriptor source — never the

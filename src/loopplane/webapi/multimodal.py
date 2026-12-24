@@ -32,6 +32,31 @@ MAX_NON_IMAGE_HANDOFFS = 8
 MAX_UPLOAD_HANDOFF_BYTES = 256
 
 
+def _handoff_text(reference: str) -> str:
+    return json.dumps(
+        {
+            "type": "loopplane_upload_reference",
+            "reference": reference,
+            "reader": "read_upload",
+        },
+        separators=(",", ":"),
+    )
+
+
+def is_upload_handoff(text: str) -> bool:
+    """Whether ``text`` is exactly what ``assemble_blocks`` writes for a file that
+    is not an image."""
+
+    # The bound comes first: what a person typed is not parsed at any length.
+    if len(text) > MAX_UPLOAD_HANDOFF_BYTES:
+        return False
+    try:
+        reference = json.loads(text)["reference"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return isinstance(reference, str) and text == _handoff_text(reference)
+
+
 class UnknownUpload(ValueError):
     """A referenced upload is missing or not owned by the caller (no existence
     leak across principals — 022/028)."""
@@ -83,14 +108,7 @@ def assemble_blocks(
         if media_type is None:
             if not accepts_read_upload or len(handoffs) >= MAX_NON_IMAGE_HANDOFFS:
                 raise UploadHandoffRejected("upload handoff unavailable")
-            encoded = json.dumps(
-                {
-                    "type": "loopplane_upload_reference",
-                    "reference": reference,
-                    "reader": "read_upload",
-                },
-                separators=(",", ":"),
-            )
+            encoded = _handoff_text(reference)
             if len(encoded.encode("utf-8")) > MAX_UPLOAD_HANDOFF_BYTES:
                 raise UploadHandoffRejected("upload handoff unavailable")
             handoffs.append(TextBlock(text=encoded))

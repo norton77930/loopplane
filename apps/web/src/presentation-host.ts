@@ -14,6 +14,7 @@ import type {
   MonthlyCostView,
   RawEvent,
   SessionCostView,
+  SessionMessagesView,
   SessionSummary,
   SkillsResponse,
   ToolView,
@@ -118,8 +119,8 @@ export class WebPresentationHost {
     return this.transport.cancel(sessionId);
   }
 
-  history(sessionId: string): Promise<unknown[]> {
-    return this.webClient.history(sessionId);
+  readMessages(sessionId: string): Promise<SessionMessagesView> {
+    return this.webClient.messages(sessionId);
   }
 
   renameSession(sessionId: string, title: string): Promise<void> {

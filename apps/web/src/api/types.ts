@@ -34,6 +34,7 @@ import type {
   GeneratedReasoningPayload,
   GeneratedWorkspaceContext,
   GeneratedSessionCostView,
+  GeneratedSessionMessagesView,
   GeneratedSessionSummary,
   GeneratedTerminatedPayload,
   GeneratedTokenUsage,
@@ -75,6 +76,9 @@ export type SessionSummary = GeneratedSessionSummary & {
   context_workspace_label?: string | null;
   context_status?: string | null;
 };
+
+/** What was said in a conversation, read from its records (ADR 0029 D1). */
+export type SessionMessagesView = GeneratedSessionMessagesView;
 
 export type ForkSessionRequest = GeneratedForkSessionRequest;
 

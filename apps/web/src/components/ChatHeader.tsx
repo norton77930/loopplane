@@ -14,7 +14,8 @@ const LABEL_KEY: Record<ChatState["status"], string> = {
 };
 
 interface Props {
-  status: ChatState["status"];
+  /** `null` while the conversation is only read: it has no state to announce. */
+  status: ChatState["status"] | null;
   usage: UsageState;
   cost?: string | null;
   inspectOpen: boolean;
@@ -44,13 +45,17 @@ export function ChatHeader({
         <h1 className="chat-title">{title ?? t("rail.newConversation")}</h1>
         <span
           className="status"
-          data-status={status}
+          data-status={status ?? undefined}
           role="status"
           aria-live="polite"
           aria-atomic="true"
         >
-          <span className="dot" aria-hidden="true" />
-          {t(LABEL_KEY[status])}
+          {status ? (
+            <>
+              <span className="dot" aria-hidden="true" />
+              {t(LABEL_KEY[status])}
+            </>
+          ) : null}
         </span>
         {modelName && <span className="active-model">{t("composer.activeModel")}: {modelName}</span>}
         <UsageIndicator usage={usage} cost={cost} />

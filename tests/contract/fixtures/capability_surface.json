@@ -250,6 +250,10 @@
       "async": false,
       "signature": "(self) -> 'tuple[ToolInfo, ...]'"
     },
+    "is_running": {
+      "async": false,
+      "signature": "(self, session_id: 'str') -> 'bool'"
+    },
     "list_managed_mcp": {
       "async": false,
       "signature": "(self, principal_id: 'str | None' = None) -> 'tuple[ManagedMcpConfiguration, ...]'"
@@ -269,6 +273,10 @@
     "list_sessions": {
       "async": false,
       "signature": "(self) -> 'list[SessionSummary]'"
+    },
+    "list_session_messages": {
+      "async": false,
+      "signature": "(self, session_id: 'str') -> 'tuple[SessionMessage | SessionRunEnd, ...] | None'"
     },
     "list_turn_audit": {
       "async": false,

@@ -1,4 +1,4 @@
-export type RawEvent = { type: string; payload?: unknown };
+export type RawEvent = { type: string; payload?: unknown; occurred_at?: string };
 
 export type TokenUsage = {
   input_tokens: number;
@@ -82,9 +82,22 @@ export interface RunNotice {
   message: string;
 }
 
+/**
+ * A file that went with a message: its name, or what a record without a name still says of it.
+ * The words for those are chosen when it is drawn, because the language can change.
+ */
+export type SentFile = string | { kind: "picture"; format: string } | { kind: "file" };
+
+/** How a run read from the records ended, when it did not end well; `not-over`: it still went on then. */
+export type PastEnding = "stopped" | "failed" | "limited" | "cut-off" | "not-over";
+
 export type ConversationEntry =
-  /** `files`: the names of the files that went with the message, when any did. */
-  | { kind: "user"; text: string; files?: readonly string[] }
+  /**
+   * `files`: what went with the message, when anything did. `at`: when it was said (ms since the
+   * epoch), in a conversation read from its records and in what is added to it later.
+   * `over`: its run ended without a line that says so, or never started.
+   */
+  | { kind: "user"; text: string; files?: readonly SentFile[]; at?: number; over?: true }
   | { kind: "reasoning"; text: string }
   | { kind: "assistant"; text: string }
   | {
@@ -129,7 +142,12 @@ export type ConversationEntry =
       byUser?: true;
       /** Why it ended, when the reason does not say it all (ADR 0026). */
       cause?: RunEndCause;
-    };
+    }
+  /**
+   * A run read from the records that did not end well, said in the transcript. Never a
+   * `terminated` line: that one belongs to a run this client watched, and waits for the stream.
+   */
+  | { kind: "past-ending"; ending: PastEnding; replied: boolean };
 
 /**
  * When things happened, on this client's own clock: the time a frame arrived, never a
@@ -197,13 +215,46 @@ function withTiming(state: ChatState, change: (timing: RunTiming) => RunTiming):
   return { ...state, timing: change(state.timing ?? NO_TIMING) };
 }
 
+/** Whether the messages say when they were said: the conversation was read from its records. */
+export function isTimed(entries: readonly ConversationEntry[]): boolean {
+  return entries.some((entry) => entry.kind === "user" && entry.at !== undefined);
+}
+
+const lastMessage = (entries: readonly ConversationEntry[]): number => entries.map((entry) => entry.kind).lastIndexOf("user");
+
+/**
+ * Whether the run of the last message still goes, by what is shown. `status` cannot say it: it
+ * also changes with the connection, while the run goes on.
+ */
+export function lastRunOpen({ entries }: Pick<ChatState, "entries">): boolean {
+  const start = lastMessage(entries);
+  const message = entries[start];
+  return (
+    message?.kind === "user" &&
+    !message.over &&
+    !entries.slice(start).some((entry) => entry.kind === "past-ending" || entry.kind === "terminated")
+  );
+}
+
+/** Close the last run when it is known to be over and nothing in the transcript says so. */
+export function lastRunOver<T extends Pick<ChatState, "entries">>(state: T): T {
+  if (!lastRunOpen(state)) return state;
+  const start = lastMessage(state.entries);
+  return {
+    ...state,
+    entries: state.entries.map((entry, index) => (index === start && entry.kind === "user" ? { ...entry, over: true as const } : entry)),
+  };
+}
+
 /** `now` is the time the message was sent; tests pass their own. */
-export function userPrompt(state: ChatState, text: string, now: number = Date.now(), files?: readonly string[]): ChatState {
+export function userPrompt(state: ChatState, text: string, now: number = Date.now(), files?: readonly SentFile[]): ChatState {
   const { runEndedAt: _ended, ...earlier } = state.timing ?? NO_TIMING;
   const { notices: _notices, ...kept } = state;
+  // Where the earlier messages say when they were said, a new one does too.
+  const timed = isTimed(state.entries);
   return {
     ...kept,
-    entries: [...state.entries, { kind: "user", text, ...(files?.length ? { files } : {}) }],
+    entries: [...state.entries, { kind: "user", text, ...(files?.length ? { files } : {}), ...(timed ? { at: now } : {}) }],
     status: "running",
     timing: { ...earlier, runStartedAt: now },
   };
@@ -453,7 +504,7 @@ const OUT_OF_SCOPE_REASON = "path resolves outside the working scope";
  * reason sentence is the only thing that tells the two apart. This is the one
  * place that matches it.
  */
-function isScopeRefusal(payload: ToolCompletedPayload): boolean {
+export function isScopeRefusal(payload: ToolCompletedPayload): boolean {
   return (
     payload.outcome === "failure" &&
     payload.error?.category === "validation" &&
@@ -461,7 +512,8 @@ function isScopeRefusal(payload: ToolCompletedPayload): boolean {
   );
 }
 
-function resultOf(payload: ToolCompletedPayload): { result?: string } {
+/** The text a completed call returned, or the reason it failed. */
+export function resultOf(payload: ToolCompletedPayload): { result?: string } {
   const texts = (payload.outputs ?? []).flatMap((block) =>
     block.kind === "text" && typeof block.text === "string" && block.text ? [block.text] : [],
   );

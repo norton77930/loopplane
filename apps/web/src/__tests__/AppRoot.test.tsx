@@ -186,7 +186,7 @@ describe("AppRoot", () => {
                 listSessions: async () => [
                   { session_id: "old", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
                 ],
-                history: async () => [],
+                messages: async () => ({ open: true, running: false, stored: true, items: [] }),
                 // eslint-disable-next-line require-yield
                 streamSession: async function* (): AsyncGenerator<RawEvent> {
                   throw new ApiError(401);
@@ -282,7 +282,7 @@ describe("AppRoot", () => {
                   listSessions: async () => [
                     { session_id: "old", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
                   ],
-                  history: async () => [],
+                  messages: async () => ({ open: true, running: false, stored: true, items: [] }),
                   // eslint-disable-next-line require-yield
                   streamSession: async function* (): AsyncGenerator<RawEvent> {
                     throw new ApiError(401);

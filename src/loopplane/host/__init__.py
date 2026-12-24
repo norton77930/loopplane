@@ -45,6 +45,17 @@ from loopplane.host.host import (
     Session,
     build_host,
 )
+from loopplane.host.messages import (
+    MessageDocument,
+    MessageImage,
+    MessageText,
+    MessageToolCall,
+    MessageToolError,
+    MessageToolResult,
+    SessionMessage,
+    SessionRunEnd,
+    checkpoint_records_to_session_messages,
+)
 from loopplane.host.snapshot import (
     DesktopActiveGenerationProvider,
     DesktopPortableSnapshotProvider,
@@ -78,6 +89,12 @@ __all__ = [
     "ImageBlock",
     "LoopPlaneHost",
     "MemoryConfig",
+    "MessageDocument",
+    "MessageImage",
+    "MessageText",
+    "MessageToolCall",
+    "MessageToolError",
+    "MessageToolResult",
     "PlatformFairness",
     "PlatformFairnessPolicy",
     "PlatformFairnessRejected",
@@ -86,6 +103,8 @@ __all__ = [
     "RunOutcome",
     "RuntimeConfig",
     "Session",
+    "SessionMessage",
+    "SessionRunEnd",
     "SkillsConfig",
     "StorageAuthorityFactory",
     "StorageAuthorityLease",
@@ -99,6 +118,7 @@ __all__ = [
     "assemble",
     "build_host",
     "checkpoint_records_to_audit_entries",
+    "checkpoint_records_to_session_messages",
     "validate_active_generation",
     "validate_config",
 ]

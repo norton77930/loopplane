@@ -34,6 +34,7 @@ from loopplane.webapi.models import (
     RunRequest,
     RunResult,
     SessionAnswer,
+    SessionMessagesView,
     SessionSummaryView,
     UploadRef,
 )
@@ -68,6 +69,7 @@ __all__ = [
     "RunRequest",
     "RunResult",
     "SessionAnswer",
+    "SessionMessagesView",
     "SessionSummaryView",
     "SqliteEventReplayStore",
     "TenantHostPool",

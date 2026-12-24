@@ -18,18 +18,22 @@ import {
   firstLine,
   limitOf,
   runElapsed,
+  runsOf,
   summarizeResult,
   touchedFiles,
+  wasStopped,
   type EntryState,
   type ResultSummary,
   type ToolRecord,
 } from "../activity";
+import { formatMessageTime } from "../conversations";
 import { useTranslation } from "../i18n/i18n";
 import { chatRunState, runStateKey, ENDED_STATES, type RunState } from "../runState";
-import type { ChatState } from "../state/chat";
+import { isTimed, type ChatState } from "../state/chat";
 import { describeToolInput } from "../toolInput";
 import { RunEnding, endingOf } from "./RunEnding";
 import { RunNotices } from "./RunNotices";
+import { useShownRun } from "./ShellFrame";
 import { StateGlyph, StateMark } from "./StateMark";
 
 /** A tool record of the conversation, as the column draws it. */
@@ -58,6 +62,11 @@ export type DescribeToolRow = (tool: MessageListToolEntry, context?: ToolRowCont
 
 export interface ActivityColumnProps {
   chat: ChatState;
+  /**
+   * The conversation is only read, so no run's state, ending or files are shown. "unread" while
+   * its records are not there (loading, failed): then nothing is said about its tools either.
+   */
+  past?: "read" | "unread";
   /** The model the run uses, when the host knows it. */
   model?: string | null;
   /** Let the host word an entry: its label replaces the shared one for a call that did not complete. */
@@ -111,7 +120,7 @@ const NEWEST_GAP = 8;
  * the newest entry (a short column, the files touched after it), in which case the entry's top.
  */
 function followTop(body: HTMLElement): number {
-  const newest = body.querySelector<HTMLElement>(".timeline > li:last-child");
+  const newest = Array.from(body.querySelectorAll<HTMLElement>(".timeline > li:last-child")).pop();
   if (!newest) return body.scrollHeight;
   const aligned = Math.max(0, newest.offsetTop - NEWEST_GAP);
   return aligned < body.scrollHeight - body.clientHeight ? aligned : body.scrollHeight;
@@ -119,6 +128,7 @@ function followTop(body: HTMLElement): number {
 
 export function ActivityColumn({
   chat,
+  past,
   model,
   describeToolRow,
   showScopeRefusals,
@@ -130,11 +140,15 @@ export function ActivityColumn({
   onFollowUp,
   children,
 }: ActivityColumnProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const state = chatRunState(chat);
   const now = useNow(chat.status === "running", fixedNow);
   const tools = chat.entries.filter((entry): entry is ToolRecord => entry.kind === "tool");
-  const files = touchedFiles(chat);
+  // A conversation read from its records has its tools under the run they belong to.
+  const timed = isTimed(chat.entries);
+  const runs = timed ? runsOf(chat.entries) : [];
+  const groups = runs.filter((run) => run.entries.some((entry) => entry.kind === "tool"));
+  const files = past ? [] : touchedFiles(chat);
   const elapsed = runElapsed(chat, now);
   const ended = (ENDED_STATES as readonly RunState[]).includes(state);
   // The run's ending is the last entry of the timeline, unless the host brings its own.
@@ -146,9 +160,11 @@ export function ActivityColumn({
   const following = useRef(true);
   const holdTop = Boolean(top);
   const runStart = chat.timing?.runStartedAt;
+  // Another conversation that was read opens at its newest entry too.
+  const readFrom = timed ? chat.entries[0] : undefined;
   useEffect(() => {
     following.current = true;
-  }, [runStart]);
+  }, [runStart, readFrom]);
   useEffect(() => {
     const body = bodyRef.current;
     if (body && following.current && !holdTop) body.scrollTop = followTop(body);
@@ -162,8 +178,35 @@ export function ActivityColumn({
     observer.observe(body);
     return () => observer.disconnect();
   }, [holdTop]);
+  // The transcript asked for one run's tools: go there, and stay there while the column unfolds.
+  const shownRun = useShownRun();
+  const headingId = useId();
+  useEffect(() => {
+    const body = bodyRef.current;
+    const group = body?.querySelector<HTMLElement>(".tool-run[aria-current]");
+    if (!body || !group) return;
+    following.current = false;
+    body.scrollTop = group.offsetTop;
+  }, [shownRun]);
   // A call left without a result in a run that ended `cancelled` was cut by the stop.
   const stopped = state === "stopped";
+  const drawTools = (part: ToolRecord[], partChat: ChatState, cut: boolean) =>
+    part.map((entry, index) => (
+      // Only within one run is a call's id sure to be its own.
+      <li key={timed ? index : entry.callId} className="timeline-entry" data-state={entryState(entry, partChat, showScopeRefusals)}>
+        <ToolEntry
+          entry={entry}
+          chat={partChat}
+          now={now}
+          stopped={cut}
+          describeToolRow={describeToolRow}
+          showScopeRefusals={showScopeRefusals}
+          onAttachReference={onAttachReference}
+        />
+      </li>
+    ));
+  const drawnEnding = sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} onFollowUp={onFollowUp} /> : null;
+  const lastRun = runs[runs.length - 1];
 
   return (
     <>
@@ -175,11 +218,15 @@ export function ActivityColumn({
             <span className="activity-elapsed">{t("activity.elapsed").replace("{time}", clock(elapsed))}</span>
           ) : null}
         </div>
-        <div className={`run-state state-${state}`} data-state={state} aria-live="polite" aria-atomic="true">
-          <StateMark state={state} />
-          <span className="run-state-word">{t(runStateKey(state))}</span>
-          {model ? <span className="run-state-model">{model}</span> : null}
-        </div>
+        {past ? (
+          past === "read" && tools.length > 0 ? <p className="activity-note">{t("past.tools")}</p> : null
+        ) : (
+          <div className={`run-state state-${state}`} data-state={state} aria-live="polite" aria-atomic="true">
+            <StateMark state={state} />
+            <span className="run-state-word">{t(runStateKey(state))}</span>
+            {model ? <span className="run-state-model">{model}</span> : null}
+          </div>
+        )}
       </div>
       <RunNotices chat={chat} endingCard={ending === undefined} />
       <div
@@ -192,23 +239,39 @@ export function ActivityColumn({
         }}
       >
         {top}
-        {tools.length === 0 ? <p className="activity-hint">{ended ? t("activity.noTools") : t("activity.hint")}</p> : null}
-        {tools.length > 0 || sharedEnding ? (
+        {tools.length === 0 && past !== "unread" ? (
+          <p className="activity-hint">{t(past ? "past.noTools" : ended ? "activity.noTools" : "activity.hint")}</p>
+        ) : null}
+        {groups.map((run) => {
+          const last = run === lastRun;
+          const at = run.user?.at;
+          const id = `${headingId}-${run.start}`;
+          return (
+            <section
+              key={run.start}
+              className="tool-run"
+              aria-labelledby={at === undefined ? undefined : id}
+              aria-current={run.user !== undefined && run.user === shownRun?.start ? "true" : undefined}
+            >
+              {at === undefined ? null : <h3 id={id}><time dateTime={new Date(at).toISOString()}>{formatMessageTime(at, locale)}</time></h3>}
+              <ol className="timeline" aria-label={t("activity.timeline")}>
+                {drawTools(
+                  run.entries.filter((entry): entry is ToolRecord => entry.kind === "tool"),
+                  // Only the last run can be going or have something waiting.
+                  last ? { ...chat, entries: run.entries } : { ...chat, entries: run.entries, status: "idle", pendingApproval: undefined },
+                  wasStopped(run),
+                )}
+                {last ? drawnEnding : null}
+              </ol>
+            </section>
+          );
+        })}
+        {timed ? (
+          drawnEnding && !groups.includes(lastRun!) ? <ol className="timeline" aria-label={t("activity.timeline")}>{drawnEnding}</ol> : null
+        ) : tools.length > 0 || sharedEnding ? (
           <ol className="timeline" aria-label={t("activity.timeline")}>
-            {tools.map((entry) => (
-              <li key={entry.callId} className="timeline-entry" data-state={entryState(entry, chat, showScopeRefusals)}>
-                <ToolEntry
-                  entry={entry}
-                  chat={chat}
-                  now={now}
-                  stopped={stopped}
-                  describeToolRow={describeToolRow}
-                  showScopeRefusals={showScopeRefusals}
-                  onAttachReference={onAttachReference}
-                />
-              </li>
-            ))}
-            {sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} onFollowUp={onFollowUp} /> : null}
+            {drawTools(tools, chat, stopped)}
+            {drawnEnding}
           </ol>
         ) : null}
         {ending}
@@ -307,6 +370,9 @@ function ToolEntry({
       break;
     case "interrupted":
       status = hostRow?.label ?? t(cancelled ? "activity.cancelled" : "activity.interrupted");
+      break;
+    case "noResult":
+      status = t("activity.noResult");
       break;
     case "answered":
       status = hostRow ? hostRow.label : answerText;

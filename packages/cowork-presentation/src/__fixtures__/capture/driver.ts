@@ -105,6 +105,19 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
       element.dispatchEvent(new Event("scroll"));
       await wait(300);
     },
+    async openConversation(title: string) {
+      const panel = await waitFor(() => document.querySelector<HTMLElement>(".conversation-panel"), "conversation panel");
+      if (panel.hidden) {
+        document.querySelector<HTMLButtonElement>(`button[aria-controls="${panel.id}"]`)?.click();
+        await wait(300);
+      }
+      const row = await waitFor(
+        () => [...panel.querySelectorAll("button")].find((button) => button.textContent?.includes(title)),
+        `conversation "${title}"`,
+      );
+      row.click();
+      await wait(500);
+    },
     async clickIfExpanded(name: ControlName) {
       const label = name[surface]?.[lang];
       if (!label) return;

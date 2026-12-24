@@ -32,7 +32,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: vi.fn(async () => undefined),
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async () => ({ reference: "r", name: "f" }),
     renameSession: vi.fn(async () => undefined),
@@ -195,20 +195,21 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
     stubMatchMedia();
   });
 
-  it("says a reopened conversation has ended instead of disconnected", async () => {
+  it("says a reopened conversation can only be read instead of disconnected", async () => {
     const client = makeClient({
       listSessions: async () => [summary()],
-      // eslint-disable-next-line require-yield
-      streamSession: async function* (): AsyncGenerator<RawEvent> {
-        throw new ApiError(404);
-      },
+      messages: async () => ({
+        open: false,
+        running: false,
+        stored: true,
+        items: [{ position: 2, recorded_at: "2026-12-18T01:00:00Z", role: "user", blocks: [{ kind: "text", text: "hi" }] }],
+      }),
     });
     render(<App client={client} />);
     fireEvent.click(await screen.findByText("Alpha"));
 
-    expect(
-      await screen.findByText("This conversation has ended and cannot take new messages."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^This is an earlier conversation\./)).toBeInTheDocument();
+    expect(screen.queryByText("This conversation has ended and cannot take new messages.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/Disconnected/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
@@ -218,20 +219,17 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
   it("puts an ended conversation with no messages under the header, with no greeting", async () => {
     const client = makeClient({
       listSessions: async () => [summary()],
-      // eslint-disable-next-line require-yield
-      streamSession: async function* (): AsyncGenerator<RawEvent> {
-        throw new ApiError(404);
-      },
+      messages: async () => ({ open: false, running: false, stored: true, items: [] }),
     });
     render(<App client={client} />);
     fireEvent.click(await screen.findByText("Alpha"));
-    await screen.findByText("This conversation has ended and cannot take new messages.");
+    await screen.findByText("Nothing was said in this conversation");
 
     expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "thread");
     expect(screen.queryByRole("heading", { name: "Start a conversation" })).toBeNull();
     expect(screen.queryByText("Ask a question, or tell me what you want done.")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Start a new chat" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]);
     expect(screen.getByRole("heading", { name: "Start a conversation" })).toBeInTheDocument();
     expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "empty");
   });
@@ -261,6 +259,7 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
     });
     render(<App client={client} />);
     fireEvent.click(await screen.findByText("Alpha"));
+    await screen.findByLabelText("prompt");
     sendPrompt("carry me");
 
     expect(
@@ -289,8 +288,7 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
         <App
           client={makeClient({
             listSessions: async () => [summary()],
-            // eslint-disable-next-line require-yield
-            streamSession: async function* (): AsyncGenerator<RawEvent> {
+            submit: async () => {
               throw new ApiError(404);
             },
           })}
@@ -298,6 +296,8 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
       </I18nProvider>,
     );
     fireEvent.click(await screen.findByText("Alpha"));
+    await screen.findByLabelText("輸入訊息");
+    sendPrompt("還在嗎");
     expect(await screen.findByText("這段對話已結束，無法再接收新訊息。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "開始新對話" })).toBeInTheDocument();
     expect(screen.queryByText(/已斷線/)).toBeNull();
@@ -473,6 +473,7 @@ describe("App automatic session title", () => {
     await waitFor(() => expect(client.renameSession).toHaveBeenCalledWith("s1", "hello there"));
 
     fireEvent.click(await screen.findByText("Alpha"));
+    await screen.findByLabelText("prompt");
     sendPrompt("more for alpha");
     await waitFor(() => expect(submitted(client)).toContainEqual(["old", "more for alpha"]));
     expect(client.renameSession).toHaveBeenCalledTimes(1);

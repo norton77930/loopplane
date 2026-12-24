@@ -7,10 +7,38 @@
  * one come back as data and the component says them in the reader's language.
  */
 
-import type { RunState } from "./runState";
+import { endedStateOf, type RunState } from "./runState";
 import type { ChatState, ConversationEntry } from "./state/chat";
 
 export type ToolRecord = Extract<ConversationEntry, { kind: "tool" }>;
+
+/** One run of a conversation: the message that started it and all that came of it. */
+export interface ConversationRun {
+  /** Absent for what stands before the first message. */
+  user?: Extract<ConversationEntry, { kind: "user" }>;
+  /** Where it starts in the conversation's entries. */
+  start: number;
+  entries: ConversationEntry[];
+}
+
+export function runsOf(entries: readonly ConversationEntry[]): ConversationRun[] {
+  const runs: ConversationRun[] = [];
+  entries.forEach((entry, index) => {
+    if (entry.kind === "user") runs.push({ user: entry, start: index, entries: [entry] });
+    else if (runs.length === 0) runs.push({ start: index, entries: [entry] });
+    else runs[runs.length - 1]!.entries.push(entry);
+  });
+  return runs;
+}
+
+/** Whether this run ended by being stopped, so a call it left open was cancelled. */
+export function wasStopped(run: ConversationRun): boolean {
+  return run.entries.some((entry) =>
+    entry.kind === "past-ending"
+      ? entry.ending === "stopped"
+      : entry.kind === "terminated" && endedStateOf(entry.reason, entry.byUser, entry.cause) === "stopped",
+  );
+}
 
 /** How the run's last tool results read in one line. `text` is the tool's own words. */
 export type ResultSummary =
@@ -110,7 +138,7 @@ export function limitOf(input: Record<string, unknown> | undefined): number | un
 
 // ---- Entries ----------------------------------------------------------------
 
-export type EntryState = "running" | "waiting" | "success" | "failure" | "denied" | "outOfScope" | "answered" | "interrupted";
+export type EntryState = "running" | "waiting" | "success" | "failure" | "denied" | "outOfScope" | "answered" | "interrupted" | "noResult";
 
 /** The icon a tool entry carries: the run states' own marks, so one set of shapes serves both. */
 export const ENTRY_MARK: Record<EntryState, RunState> = {
@@ -122,6 +150,7 @@ export const ENTRY_MARK: Record<EntryState, RunState> = {
   denied: "stopped",
   outOfScope: "limited",
   interrupted: "stopped",
+  noResult: "stopped",
 };
 
 /**
@@ -136,7 +165,11 @@ export function entryState(entry: ToolRecord, chat: ChatState, showScopeRefusals
   if (entry.answer) return "answered";
   if (entry.outcome === "success") return "success";
   if (chat.pendingApproval?.callId === entry.callId) return "waiting";
-  return chat.status === "running" && inCurrentRun(entry, chat) ? "running" : "interrupted";
+  if (!inCurrentRun(entry, chat)) return "interrupted";
+  if (chat.status === "running") return "running";
+  // Read while its run still went on: how the call came out is not known.
+  const last = chat.entries[chat.entries.length - 1];
+  return last?.kind === "past-ending" && last.ending === "not-over" ? "noResult" : "interrupted";
 }
 
 /**

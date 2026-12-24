@@ -3,8 +3,12 @@ import { createContext, useContext, useId, useState, type ReactNode } from "reac
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useTranslation } from "../i18n/i18n";
 import { runStateKey } from "../runState";
+import type { ConversationEntry } from "../state/chat";
 import { ActivityMark } from "./IconRail";
 import { StateMark } from "./StateMark";
+
+/** The message that started a run stands for the run: no other conversation holds the same object. */
+type RunStart = Extract<ConversationEntry, { kind: "user" }>;
 
 interface FrameContext {
   activityOpen: boolean;
@@ -13,22 +17,32 @@ interface FrameContext {
   hasActivity: boolean;
   /** Something waits for the person: an approval or a question. */
   attention: boolean;
+  /** The run asked for last. A new object each time, so asking for it again counts. */
+  shownRun: { start: RunStart } | null;
+  showRun: (start: RunStart) => void;
 }
 
 const FrameContext = createContext<FrameContext | null>(null);
 
 /**
  * Open the activity column and move focus into it, wherever it sits: a link from the
- * conversation to the work behind it. Absent a frame, or a column, it does nothing.
+ * conversation to the work behind it. Given a run, the column goes to that run's tools.
+ * Absent a frame, or a column, it does nothing.
  */
-export function useShowActivity(): (() => void) | null {
+export function useShowActivity(): ((run?: RunStart) => void) | null {
   const frame = useContext(FrameContext);
   if (!frame || !frame.hasActivity) return null;
-  return () => {
+  return (run) => {
     if (!frame.activityOpen) frame.toggleActivity();
+    if (run) frame.showRun(run);
     // The column folds in below the fold width, so it may not be drawn until after this render.
     setTimeout(() => document.getElementById(frame.activityId)?.focus(), 0);
   };
+}
+
+/** The run the conversation asked the column to show, for the column itself. */
+export function useShownRun(): { start: RunStart } | null {
+  return useContext(FrameContext)?.shownRun ?? null;
 }
 
 /**
@@ -113,6 +127,7 @@ export function ShellFrame({
   const { t } = useTranslation();
   const activityId = useId();
   const [activityOpen, setActivityOpen] = useState(attention);
+  const [shownRun, setShownRun] = useState<FrameContext["shownRun"]>(null);
   const modal = conversationPanelOverlay && conversationPanelOpen;
   const panelRef = useFocusTrap<HTMLElement>(onDismissConversationPanel ?? (() => undefined), modal);
   const hasActivity = Boolean(activity);
@@ -126,7 +141,15 @@ export function ShellFrame({
 
   return (
     <FrameContext.Provider
-      value={{ activityOpen, activityId, toggleActivity: () => setActivityOpen((open) => !open), hasActivity, attention }}
+      value={{
+        activityOpen,
+        activityId,
+        toggleActivity: () => setActivityOpen((open) => !open),
+        hasActivity,
+        attention,
+        shownRun,
+        showRun: (start) => setShownRun({ start }),
+      }}
     >
       <div
         className="shell"

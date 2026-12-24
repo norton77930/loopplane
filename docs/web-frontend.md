@@ -47,6 +47,41 @@ UI renders only metadata-safe content (assistant text; tool name + outcome; norm
 termination) and embeds no secret. It consumes the existing web API and changes nothing
 server-side.
 
+## Reading an earlier conversation (ADR 0029)
+
+Selecting a conversation in the list reads `GET /v1/sessions/{id}/messages`; that does not
+open it. `chatFromMessages` (`packages/cowork-presentation/src/state/storedMessages.ts`)
+turns the stored items into the same entries a live run draws, with a time on each of the
+person's messages. A transcript with times shows them, gathers the tools of a run in one
+line, and says which runs did not end well; the activity column then groups the tools by run,
+and a "used N tools" line opens it at that run.
+
+`open` says whether a message can be sent, and with it what the page offers:
+
+- `open: false`: the conversation can only be read. Nothing is opened or subscribed to, and a
+  strip with **Start a new chat** stands in the composer's place.
+- `open: true` (another tab holds it): the composer stays and the event stream is followed.
+  The stream can still hold frames of what was just read; `wasAlreadyRead` drops those by
+  `occurred_at`. If the stream answers 404, the conversation was closed in between and is
+  shown as one that can only be read.
+- `running` decides about a last run without an end: under way when a message can be sent,
+  "not over yet" when it cannot (after a stop a run can still be ending; the page does not
+  ask again), and cut off when nothing runs.
+- When the stream of such a conversation ends while its last run is still open on the page, the
+  records are read once more. If that fails, or the run still goes on, the connection banner with
+  **Retry** shows; what waits for an answer stays. If the run is over and the conversation is
+  still open, its stream is followed again. Whether a run is open is read from the transcript
+  (`lastRunOpen`), not from the connection's status.
+- While that last run is open and the connection is lost, the composer and **Regenerate** are
+  off: the server refuses a message during a run. **Retry** is the way on.
+- Items and blocks of a kind the page does not know are passed over.
+- No items, `stored: false` (the server keeps no conversations) and a failed request each
+  have a view of their own; a failed one can be tried again. A 404 leads to a new chat.
+
+The old records hold no cause of a failure, no tool durations and no file names, so the page
+does not show them for earlier runs. The capture views `old-read`, `old-tools`,
+`old-loading`, `old-failed` and `old-empty` draw these states.
+
 ## Logging in (unit 023)
 
 Against the unit-022 per-principal backend the app must send a bearer token. `AppRoot`

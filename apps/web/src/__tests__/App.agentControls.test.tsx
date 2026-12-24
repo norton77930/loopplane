@@ -63,7 +63,7 @@ describe("App agent controls", () => {
       ...createCapabilitySettingsClient(),
       getAgentControls,
       listSessions: async () => [],
-      history: async () => [],
+      messages: async () => ({ open: true, running: false, stored: true, items: [] }),
       inspectSkills: async () => ({ skills: [], problems: [] }),
       inspectTools: async () => [],
     } as unknown as ApiClient;

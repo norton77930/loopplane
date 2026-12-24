@@ -39,7 +39,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: async () => undefined,
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [{ id: "claude-opus", label: "Claude Opus" }],
     uploadFile: async () => ({ reference: "r", name: "f" }),
     starSession: async () => undefined,
@@ -90,9 +90,15 @@ describe("App chat surface", () => {
       <App
         client={makeClient({
           listSessions: async () => [session()],
-          history: async () => [
-            { type: "assistant-output-increment", payload: { text: "already said" } },
-          ],
+          messages: async () => ({
+            open: true,
+            running: false,
+            stored: true,
+            items: [
+              { position: 2, recorded_at: "2026-12-18T01:00:00Z", role: "assistant", blocks: [{ kind: "text", text: "already said" }] },
+              { position: 3, recorded_at: "2026-12-18T01:00:01Z", ended: "natural-completion", turns_taken: 1 },
+            ],
+          }),
         })}
       />,
     );

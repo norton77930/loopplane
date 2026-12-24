@@ -4,16 +4,32 @@
 
 import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
-import type { CaptureRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
-import type { RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
+import type { CaptureRun, CaptureState } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
+import { oldConversation } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
+import type { FixtureLocale, RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
 import type { RawEvent } from "../api/types";
 
 const CURRENT = CURRENT_CONVERSATION;
 
+/** Where the earlier conversation stands in the fixture's list. */
+export const OLD_INDEX = 5;
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined): typeof fetch {
+/** What the host answers when the earlier conversation is read. */
+function oldMessages(old: CaptureState["old"], lang: FixtureLocale): Response | Promise<Response> {
+  if (old === "loading") return new Promise(() => undefined);
+  if (old === "failed") return json({ detail: "failed" }, 500);
+  if (old === "messages") return json(oldConversation(lang, new Date(fixtureTime("earlier", OLD_INDEX))));
+  return json({ open: false, running: false, stored: true, items: [] });
+}
+
+export function fixtureFetch(
+  fix: RedesignFixture,
+  run: CaptureRun | undefined,
+  { old, lang = "en" }: { old?: CaptureState["old"]; lang?: FixtureLocale } = {},
+): typeof fetch {
   const sessions = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
     label: index === 0 && run?.title ? run.title : conversation.title,
@@ -53,7 +69,8 @@ export function fixtureFetch(fix: RedesignFixture, run: CaptureRun | undefined):
       if (!run) return json({ accepted: true });
       return json({ accepted: true, ...(await playRun(run, emit)) });
     }
-    if (path.endsWith("/history")) return json([]);
+    if (path === `/v1/sessions/${fixtureConversationId(OLD_INDEX)}/messages`) return oldMessages(old, lang);
+    if (path.endsWith("/messages")) return json({ open: false, running: false, stored: true, items: [] });
     // An approval or question answered from the capture route (the keyboard script drives it).
     if (method === "POST" && /\/v1\/sessions\/[^/]+\/(approvals|questions)\//.test(path)) return json({});
     // The settings sections: a few rows each, all editable.

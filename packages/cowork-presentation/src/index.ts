@@ -100,6 +100,8 @@ export {
   approvalDecided,
   errored,
   initialState,
+  lastRunOpen,
+  lastRunOver,
   questionAnswered,
   reduce,
   runSettled,
@@ -109,11 +111,16 @@ export {
 export type {
   ChatState,
   ConversationEntry,
+  PastEnding,
   RawEvent,
   RunSettlement,
+  SentFile,
   TokenUsage,
   UsageState,
 } from "./state/chat";
+export { chatFromMessages, wasAlreadyRead } from "./state/storedMessages";
+export type { StoredConversation, StoredItem } from "./state/storedMessages";
+export { TranscriptNote, ReadOnlyStrip } from "./components/PastConversation";
 export {
   ActivityMark,
   BrandMark,

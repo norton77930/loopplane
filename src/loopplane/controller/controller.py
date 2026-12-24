@@ -288,6 +288,9 @@ class RuntimeController:
         # FAIL-SAFE overlay summarizes the dropped span into the summary marker.
         self._compaction_summarizer = compaction_summarizer
         self._sessions: dict[str, _Session] = {}
+        # Runs under way per session id. resume replaces the _Session object
+        # while an old run of the id may still write, so the object cannot say.
+        self._runs_under_way: dict[str, int] = {}
         self._pending_artifact_deletions: list[ArtifactSessionDeletion] = []
 
     def create_session(
@@ -690,6 +693,7 @@ class RuntimeController:
         if session.driving:
             raise RunActiveError(f"a run is already active for session: {session_id}")
         session.driving = True
+        self._count_runs(session_id, 1)
         session.state = "active"
         # A validated browser selection is authoritative only after this point. The
         # active/last values are live controller fields, never recorder input.
@@ -698,19 +702,24 @@ class RuntimeController:
         session.active_permission_mode = permission_mode or "host-default"
         session.active_plan_mode = plan_mode_state
         if self._hooks is not None:
-            if not self._setup_fired:
-                self._setup_fired = True
-                await self._hooks.fire(
-                    LifecyclePoint.process_setup, ProcessSetupPayload()
-                )
-            if not session.started:
-                session.started = True
-                await self._hooks.fire(
-                    LifecyclePoint.session_start,
-                    SessionStartPayload(
-                        session_id=session.session_id, label=session.label
-                    ),
-                )
+            try:
+                if not self._setup_fired:
+                    self._setup_fired = True
+                    await self._hooks.fire(
+                        LifecyclePoint.process_setup, ProcessSetupPayload()
+                    )
+                if not session.started:
+                    session.started = True
+                    await self._hooks.fire(
+                        LifecyclePoint.session_start,
+                        SessionStartPayload(
+                            session_id=session.session_id, label=session.label
+                        ),
+                    )
+            except BaseException:
+                # Cancelled before the run below, whose end does the counting.
+                self._count_runs(session_id, -1)
+                raise
         fanout = self._select_fanout()
         context = RunContext(
             session_id=session_id,
@@ -744,6 +753,7 @@ class RuntimeController:
             session.active_permission_mode = None
             session.active_plan_mode = None
             session.driving = False
+            self._count_runs(session_id, -1)
             session.last_active_at = datetime.now(UTC)
             # The signal is one-shot; arm a fresh one for the next run, which may
             # ask the reviewer again.
@@ -1063,6 +1073,19 @@ class RuntimeController:
     def has_session(self, session_id: str) -> bool:
         """Whether the session is loaded here; false once it was deleted."""
         return session_id in self._sessions
+
+    def is_running(self, session_id: str) -> bool:
+        """Whether any run of the session is under way here, one started before a
+        resume included; false for an unknown id. A deleted session stays running
+        until its runs have ended."""
+        return session_id in self._runs_under_way
+
+    def _count_runs(self, session_id: str, change: int) -> None:
+        count = self._runs_under_way.get(session_id, 0) + change
+        if count:
+            self._runs_under_way[session_id] = count
+        else:
+            del self._runs_under_way[session_id]
 
     def _drop_session(self, session_id: str) -> None:
         """Forget a deleted session and stop its run: nobody can reach it any
