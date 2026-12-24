@@ -15,7 +15,8 @@ LoopPlane is a **spec-first, embeddable agent-harness runtime**. It drives a
 model support, agent-capability tools, and full CLI / web / desktop host surfaces.
 
 Units 001–096 are released through **v0.6.0**, with the redesign and the fixes that
-followed; [`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
+followed. **v0.6.1** adds fixes and smaller improvements, no new unit.
+[`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through
 `WeightedPlatformFairness`, with memory and isolated Postgres coordination. Weights

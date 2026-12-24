@@ -6,6 +6,24 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-24
+
+Contains the fix for GHSA-8m35-9fcc-x556, which affects web hosts on 0.5.0 and 0.6.0.
+There is no new unit. The release corrects and improves released ones, mainly the web
+host (**011**, **085**), automatic compaction (**041**), the desktop app (**078**) and
+the CLI (**079**).
+
+**Read this before you upgrade:**
+
+- `loopplane run` exits 1 when the run did not complete normally, and 130 after
+  `Ctrl-C`. It exited 0 before.
+- Hosts that answer approvals in code: the answer must be `True` or `False`. Any other
+  value now refuses the call.
+- Web API clients: 409 now means only "busy". A conversation that is gone gets 404, an
+  unexpected failure 500.
+- Desktop: a backup that holds a result over 64 KiB, and a profile restored from it,
+  cannot be used by 0.6.0 or older.
+
 ### Added
 
 - `RunActiveError`, a `RuntimeError`, in `loopplane.host` and `loopplane.controller`:
@@ -83,7 +101,8 @@ Semantic Versioning.
 ### Fixed
 
 - Web: a failure while a conversation is opened, used or closed stays with that
-  conversation, and the person who opened it always gets an answer.
+  conversation, and the person who opened it always gets an answer
+  (GHSA-8m35-9fcc-x556).
 - Web: the live channel of a conversation that was stopped or deleted answers "not found",
   and nothing runs.
 - Web, with `admission=`: `POST /runs` and `POST /runs/events` name the reason when the
@@ -1125,6 +1144,7 @@ quality by unit 014.
   **first-run example prompts**. With 032, the product-polish sprint (030–032) is complete; the
   backend is untouched throughout (only unit 030 was additive backend, no ADR).
 
+[0.6.1]: https://github.com/norton77930/loopplane/releases/tag/v0.6.1
 [0.6.0]: https://github.com/norton77930/loopplane/releases/tag/v0.6.0
 [0.5.0]: https://github.com/norton77930/loopplane/releases/tag/v0.5.0
 [0.4.0]: https://github.com/norton77930/loopplane/releases/tag/v0.4.0
