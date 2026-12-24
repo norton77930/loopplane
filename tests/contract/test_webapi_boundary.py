@@ -92,6 +92,72 @@ def test_webapi_references_no_runtime_internal_or_bus() -> None:
     )
 
 
+def _uses_of_the_shared_task_group(tree: ast.Module) -> list[int]:
+    """Lines that could start work in the app's shared task group without
+    ``start_contained``. An error that leaves such work ends every open
+    conversation, so the group may only be stored, or handed to that helper."""
+
+    handed_over = {
+        id(node.args[0])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "start_contained"
+        and node.args
+    }
+    # The names the group has where it is made.
+    names = {
+        ast.unparse(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Attribute) and target.attr == "session_tg"
+            for target in node.targets
+        )
+    }
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            read = node.attr == "session_tg" and isinstance(node.ctx, ast.Load)
+            starts = node.attr in ("start", "start_soon")
+            if (read and id(node) not in handed_over) or (
+                starts and ast.unparse(node.value) in names
+            ):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Constant) and node.value == "session_tg":
+            lines.append(node.lineno)
+    return lines
+
+
+def test_work_in_the_shared_task_group_is_contained() -> None:
+    violations = [
+        f"{_label(path)}:{line}"
+        for path in _modules()
+        for line in _uses_of_the_shared_task_group(_parsed(path))
+    ]
+    assert not violations, "Started around start_contained:\n" + "\n".join(violations)
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("app.state.session_tg.start_soon(work)", True),
+        ("await app.state.session_tg.start(work)", True),
+        ("group = app.state.session_tg", True),
+        ("helper(app.state.session_tg, work)", True),
+        ("getattr(app.state, 'session_tg').start_soon(work)", True),
+        ("app.state.session_tg = group\ngroup.start_soon(work)", True),
+        ("app.state.session_tg = group", False),
+        ("start_contained(app.state.session_tg, work)", False),
+        ("other.start_soon(work)", False),
+    ],
+)
+def test_the_shared_task_group_check_finds_a_planted_use(
+    source: str, found: bool
+) -> None:
+    assert bool(_uses_of_the_shared_task_group(ast.parse(source))) is found
+
+
 def test_webapi_response_models_are_metadata_only() -> None:
     # Response projections carry only ids / counts / public-safe reasons — never
     # a content block or tool I/O (FR-016, NFR-006, SC-003).

@@ -103,6 +103,11 @@ ScopedSkillsProvider = Callable[[str | None], Mapping[str, LoadedSkill]]
 _log = logging.getLogger(__name__)
 
 
+class RunActiveError(RuntimeError):
+    """Refused because a run or session is already active. A type of its own, so
+    that a caller can tell "busy" from any other failure."""
+
+
 @dataclass
 class _Session:
     session_id: str
@@ -680,7 +685,7 @@ class RuntimeController:
         if session.state == "terminated":
             raise RuntimeError(f"session is terminated: {session_id}")
         if session.driving:
-            raise RuntimeError(f"a run is already active for session: {session_id}")
+            raise RunActiveError(f"a run is already active for session: {session_id}")
         session.driving = True
         session.state = "active"
         # A validated browser selection is authoritative only after this point. The

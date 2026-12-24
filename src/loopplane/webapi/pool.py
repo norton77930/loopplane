@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 
 import anyio
 
-from loopplane.host import LoopPlaneHost
+from loopplane.host import LoopPlaneHost, RunActiveError
 
 
 class TenantHostPool:
@@ -88,7 +88,7 @@ class TenantHostPool:
     @asynccontextmanager
     async def in_flight(self, principal_id: str) -> AsyncIterator[None]:
         """Bound a principal's concurrent in-flight runs — **reject** (not block) when
-        the per-principal cap is exceeded (a clear ``RuntimeError``)."""
+        the per-principal cap is exceeded (a clear ``RunActiveError``)."""
 
         semaphore = self._semaphores.setdefault(
             principal_id, anyio.Semaphore(self.per_principal_in_flight)
@@ -96,7 +96,7 @@ class TenantHostPool:
         try:
             semaphore.acquire_nowait()
         except anyio.WouldBlock as exc:
-            raise RuntimeError("principal is at its in-flight run cap") from exc
+            raise RunActiveError("principal is at its in-flight run cap") from exc
         try:
             yield
         finally:

@@ -12,6 +12,7 @@ Typical use::
     outcome = await host.run("please echo hello", on_event=my_sink)
 """
 
+from loopplane.controller.controller import RunActiveError
 from loopplane.fairness import (
     PlatformFairness,
     PlatformFairnessPolicy,
@@ -81,6 +82,7 @@ __all__ = [
     "PlatformFairnessPolicy",
     "PlatformFairnessRejected",
     "Prompt",
+    "RunActiveError",
     "RunOutcome",
     "RuntimeConfig",
     "Session",

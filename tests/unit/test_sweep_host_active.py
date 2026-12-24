@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 
 from loopplane.events import RuntimeEvent
-from loopplane.host import LoopPlaneHost, RuntimeConfig
-from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement
+from loopplane.host import LoopPlaneHost, RunActiveError, RuntimeConfig
+from loopplane.model import ModelRequest, ScriptedModel, ScriptedTurn, TextIncrement
 
 pytestmark = pytest.mark.anyio
 
@@ -98,3 +98,43 @@ async def test_session_setup_failure_leaves_host_reusable(
 
     async with host.session(_discard) as session:
         assert session is not None
+
+
+async def test_a_busy_host_says_so_with_its_own_error(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with host.session(_discard):
+        with pytest.raises(RunActiveError, match="already active on this host"):
+            await host.run("hi", _discard)
+        for opening in (
+            host.session(_discard),
+            host.resume_session("any", _discard),
+        ):
+            with pytest.raises(RunActiveError, match="already active on this host"):
+                async with opening:
+                    pass
+    # Callers that catch the RuntimeError of before keep working.
+    assert issubclass(RunActiveError, RuntimeError)
+
+
+async def test_a_second_message_during_a_run_says_so_with_the_same_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = _host(tmp_path)
+    async with host.session(_discard) as session:
+        refused: list[BaseException] = []
+        stream_turn = ScriptedModel.stream_turn
+
+        def submit_again(self: ScriptedModel, request: ModelRequest) -> Any:
+            async def stream() -> Any:
+                with pytest.raises(RunActiveError, match="already active for") as again:
+                    await session.submit("again")
+                refused.append(again.value)
+                async for increment in stream_turn(self, request):
+                    yield increment
+
+            return stream()
+
+        monkeypatch.setattr(ScriptedModel, "stream_turn", submit_again)
+        outcome = await session.submit("hi")
+    assert len(refused) == 1
+    assert outcome.termination_reason == "natural-completion"

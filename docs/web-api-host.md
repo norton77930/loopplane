@@ -37,15 +37,17 @@ All paths omit the configurable `api_prefix` (default `/v1`). Every route is beh
 |---|---|
 | `POST /runs` | Start one run; returns a metadata-only `RunResult` (terminal reason, turns, history view, consumer failures). A sequential-run conflict → `409`. |
 | `POST /runs/events` | Start one run and stream its normalized events as **SSE** in recorded order, then an `outcome` frame. |
-| `POST /sessions` | Open an interactive session → `{session_id}`. |
+| `POST /sessions` | Open an interactive session → `{session_id}`. `409` / `429` only when something is busy; any other failure while it opens is a `500` and touches no other session. |
 | `GET /sessions/{id}/events` | The session's live **SSE** event stream. |
-| `POST /sessions/{id}/submit` | Drive the session to its outcome (a pending approval/question is answered out-of-band). |
+| `POST /sessions/{id}/submit` | Drive the session to its outcome (a pending approval/question is answered out-of-band). A second submit while a run works → `409`; after a stop or a delete → `404`. |
+| `POST /sessions/{id}/live-ticket` | A one-time ticket for the live channel. |
+| `WS /sessions/{id}/live?ticket=…` | The live channel: submits, answers and `abort` over one connection, and the events of the session when `sse_replay_buffer` is above 0. A refused message gets an `error` frame with a `detail`, for example `a run is already active`; once the session was stopped or deleted it is `not found`, and nothing runs. |
 | `POST /sessions/{id}/approvals/{request_id}` | Answer a pending approval → `{resolved}`. |
 | `POST /sessions/{id}/questions/{request_id}` | Answer a pending question → `{resolved}`. |
 | `POST /sessions/{id}/cancel` | Cancel + close the session (never hangs). |
 | `GET /sessions` | List known sessions (public-safe summaries). |
 | `GET /sessions/{id}/history` | A metadata-only history snapshot. |
-| `POST /sessions/{id}/resume` | Resume a session from durable records. |
+| `POST /sessions/{id}/resume` | Resume a session from durable records. A session that is open in this process stays as it is (`200`). |
 | `GET /sessions/{id}/artifacts/{ref}` | Retrieve an offloaded artifact, or `404`. |
 
 See [contracts/web-api.md](../specs/011-loopplane-web-api-host/contracts/web-api.md) for the full

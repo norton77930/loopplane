@@ -26,6 +26,7 @@ from loopplane.webapi.pool import TenantHostPool
 
 _CONFLICT = "a run is already active"
 _CAPACITY = "capacity exceeded"
+_INTERNAL = "internal error"
 
 
 class AdmissionRejected(Exception):
@@ -37,11 +38,14 @@ class AdmissionRejected(Exception):
 
 
 def admission_http(kind: str) -> tuple[int, str]:
-    """Map a reject kind (or session-box marker) to the public HTTP pair."""
+    """Map a reject kind (or session-box marker) to the public HTTP pair. An
+    unknown one is not "busy": a client offers to end the other run for that."""
 
     if kind == "capacity":
         return 429, _CAPACITY
-    return 409, _CONFLICT
+    if kind == "conflict":
+        return 409, _CONFLICT
+    return 500, _INTERNAL
 
 
 def reject_if_over(
@@ -212,18 +216,44 @@ class AdmissionCoordinator:
         in_flight_cap: int = 1,
         outstanding_cap: int | None = None,
     ) -> AsyncIterator[AdmissionGrant]:
+        """Hold a grant around the body and end the body when the grant is lost.
+
+        A lost grant leaves as ``AdmissionRejected("conflict")``, and an exception
+        of the body as it is, which wins over a lost grant. Neither leaves as the
+        ``ExceptionGroup`` a task group makes of it: no caller would know it. A body
+        that got to its end is not refused afterwards."""
+
         grant = await self._safe_take(
             principal_id,
             in_flight_cap=in_flight_cap,
             outstanding_cap=outstanding_cap,
         )
+        failed: Exception | None = None
+        lost: AdmissionRejected | None = None
+        completed = False
+
+        async def renew() -> None:
+            nonlocal lost
+            try:
+                await self._heartbeat_loop(grant)
+            except AdmissionRejected as exc:
+                lost = exc
+                tg.cancel_scope.cancel()
+
         try:
             async with anyio.create_task_group() as tg:
-                tg.start_soon(self._heartbeat_loop, grant)
+                tg.start_soon(renew)
                 try:
                     yield grant
+                    completed = True
+                except Exception as exc:
+                    failed = exc
                 finally:
                     tg.cancel_scope.cancel()
+            if failed is not None:
+                raise failed
+            if lost is not None and not completed:
+                raise lost
         finally:
             with suppress(Exception):
                 await self._store.release(grant.grant_id, self.holder_id)

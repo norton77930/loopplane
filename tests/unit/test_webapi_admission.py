@@ -69,6 +69,8 @@ class _GateModel:
 def test_admission_http_maps_kind() -> None:
     assert admission_http("conflict") == (409, "a run is already active")
     assert admission_http("capacity") == (429, "capacity exceeded")
+    # Not "busy": the page would offer to end the person's other conversation.
+    assert admission_http("something else") == (500, "internal error")
 
 
 def test_admission_rejected_phrases() -> None:
@@ -213,7 +215,7 @@ async def test_failed_renewal_ends_body_before_second_enters() -> None:
 
     async def occupy() -> None:
         nonlocal inside, peak
-        try:
+        with pytest.raises(AdmissionRejected) as caught:
             async with left.hold("alice", in_flight_cap=1):
                 inside += 1
                 peak = max(peak, inside)
@@ -224,8 +226,7 @@ async def test_failed_renewal_ends_body_before_second_enters() -> None:
                 finally:
                     inside -= 1
                     order.append("leave-1")
-        except BaseExceptionGroup:
-            return
+        assert caught.value.kind == "conflict"
 
     async def challenger() -> None:
         nonlocal inside, peak
@@ -260,6 +261,85 @@ async def test_failed_renewal_ends_body_before_second_enters() -> None:
         ttl=timedelta(seconds=30),
     )
     assert later.holder_id == "w3"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("own"),
+        AdmissionRejected("capacity"),
+        ExceptionGroup("own", [ValueError("one")]),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+async def test_hold_lets_the_bodys_own_exception_out_as_it_is(
+    error: Exception,
+) -> None:
+    coord = AdmissionCoordinator(InMemoryAdmissionStore())
+    with pytest.raises(type(error)) as caught:
+        async with coord.hold("alice"):
+            raise error
+    assert caught.value is error
+    async with coord.hold("alice"):
+        pass
+
+
+class _LostGrants(InMemoryAdmissionStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = anyio.Event()
+
+    async def heartbeat(self, grant_id: str, holder_id: str, *, ttl: timedelta) -> bool:
+        self.asked.set()
+        return False
+
+
+@pytest.mark.anyio
+async def test_a_lost_grant_is_a_conflict_of_its_own() -> None:
+    coord = AdmissionCoordinator(_LostGrants(), ttl_seconds=0.06)
+    with pytest.raises(AdmissionRejected) as caught, anyio.fail_after(10):
+        async with coord.hold("alice"):
+            await anyio.sleep_forever()
+    assert caught.value.kind == "conflict"
+
+
+@pytest.mark.anyio
+async def test_a_body_that_got_to_its_end_is_not_refused() -> None:
+    # Its run is done and recorded: a refusal would ask for it to be sent again.
+    store = _LostGrants()
+    coord = AdmissionCoordinator(store, ttl_seconds=0.06)
+    async with coord.hold("alice"):
+        with anyio.fail_after(10, shield=True):
+            await store.asked.wait()
+    async with coord.hold("alice"):
+        pass
+
+
+@pytest.mark.anyio
+async def test_the_bodys_own_exception_wins_over_a_lost_grant() -> None:
+    own = ValueError("while it was being ended")
+    coord = AdmissionCoordinator(_LostGrants(), ttl_seconds=0.06)
+    with pytest.raises(ValueError) as caught, anyio.fail_after(10):
+        async with coord.hold("alice"):
+            try:
+                await anyio.sleep_forever()
+            finally:
+                raise own
+    assert caught.value is own
+
+
+@pytest.mark.anyio
+async def test_cancellation_from_outside_passes_through_a_hold() -> None:
+    coord = AdmissionCoordinator(InMemoryAdmissionStore())
+    after = False
+    with anyio.CancelScope() as scope:
+        async with coord.hold("alice"):
+            scope.cancel()
+            await anyio.sleep_forever()
+        after = True
+    assert scope.cancelled_caught
+    assert not after
 
 
 @pytest.mark.anyio
