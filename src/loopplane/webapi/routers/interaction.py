@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
@@ -19,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from loopplane.events import RuntimeEvent
 from loopplane.host import (
+    LoopPlaneHost,
     PlatformFairnessRejected,
     RunActiveError,
 )
@@ -36,6 +38,7 @@ from loopplane.webapi.models import (
     LiveTicketView,
     OpenedSession,
     QuestionAnswer,
+    ReopenedSession,
     Resolved,
     RunRequest,
     RunResult,
@@ -51,6 +54,12 @@ from loopplane.webapi.sessions import (
     start_contained,
 )
 from loopplane.webapi.streaming import run_event_stream
+
+_log = logging.getLogger(__name__)
+
+# How long opening an old conversation waits for its earlier opening to end.
+REOPEN_WAIT_SECONDS = 5.0
+_REOPEN_POLL_SECONDS = 0.02
 
 
 async def _discard(event: RuntimeEvent) -> None:
@@ -177,7 +186,28 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
     async def open_session(
         model: str | None = None, principal: Principal = Depends(require)
     ) -> OpenedSession:
-        chosen, accepts_media, supports_so = _resolve(model, principal)
+        model_in_use = state.effective_model(model, principal)
+        chosen, accepts_media, supports_so = _resolve(model_in_use, principal)
+        ready, box = _start_opening(
+            principal, chosen, accepts_media, supports_so, model_in_use, model=model
+        )
+        await ready.wait()
+        if err := box.get("error"):
+            status, detail = admission_http(err)
+            raise HTTPException(status_code=status, detail=detail)
+        return OpenedSession(session_id=box["sid"])
+
+    def _start_opening(
+        principal: Principal,
+        chosen: LoopPlaneHost,
+        accepts_media: bool,
+        supports_so: bool,
+        model_in_use: str | None,
+        *,
+        model: str | None = None,
+        reopen: str | None = None,
+    ) -> tuple[anyio.Event, dict[str, str]]:
+        # Outside the request: the conversation stays open after it.
         ready = anyio.Event()
         box: dict[str, str] = {}
         bound = state.drive_bound(principal.id, host=chosen, hold_local=False)
@@ -195,14 +225,87 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 event_replay_store,
                 model,
                 bound=bound,
+                reopen=reopen,
+                model_in_use=model_in_use,
             )
 
         start_contained(app.state.session_tg, _open_session)
+        return ready, box
+
+    @router.post("/sessions/{session_id}/open")
+    async def reopen_session(
+        session_id: str, principal: Principal = Depends(require)
+    ) -> ReopenedSession:
+        # An old conversation takes messages again (ADR 0029 D2); one that is open
+        # stays as it is.
+        try:
+            model = await _reopen(session_id, principal)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            _log.warning(
+                "a conversation could not be opened again (%s)", type(exc).__name__
+            )
+            raise HTTPException(status_code=500, detail="internal error") from None
+        return ReopenedSession(session_id=session_id, model=model)
+
+    async def _reopen(session_id: str, principal: Principal) -> str | None:
+        """Open it unless it is open; the catalog name of the model it uses."""
+
+        entry = sessions.get(session_id)
+        if entry is None:
+            state.stored_or_404(session_id, principal)
+        elif entry.owner != principal.id or entry.session.deleted:
+            raise HTTPException(status_code=404, detail="not found")
+
+        has_turn = False
+        try:
+            # The time behind another request counts too.
+            with anyio.move_on_after(REOPEN_WAIT_SECONDS) as wait:
+                await state.openings.begin(session_id)
+                has_turn = True
+                entry = sessions.get(session_id)
+                if entry is not None and not entry.ended:
+                    return entry.model
+                # Its last run may still write records, and the entry goes last.
+                while session_id in sessions or state.is_running(
+                    session_id, principal.id
+                ):
+                    await anyio.sleep(_REOPEN_POLL_SECONDS)
+
+            # It may have been deleted while this waited.
+            state.stored_or_404(session_id, principal)
+            if wait.cancelled_caught:
+                status, detail = admission_http("ending")
+                raise HTTPException(status_code=status, detail=detail)
+            chosen, accepts_media, supports_so, model = state.reopen_on(
+                session_id, principal
+            )
+            ready, box = _start_opening(
+                principal, chosen, accepts_media, supports_so, model, reopen=session_id
+            )
+
+            async def _end_turn() -> None:
+                try:
+                    await ready.wait()
+                finally:
+                    state.openings.end(session_id)
+
+            # Not left to this request: when it is cancelled the opening goes on, and
+            # nobody else may begin one before it is done.
+            start_contained(app.state.session_tg, _end_turn)
+            has_turn = False
+        finally:
+            if has_turn:
+                state.openings.end(session_id)
+
         await ready.wait()
         if err := box.get("error"):
+            if err == "missing":
+                state.stored_or_404(session_id, principal)
             status, detail = admission_http(err)
             raise HTTPException(status_code=status, detail=detail)
-        return OpenedSession(session_id=box["sid"])
+        return model
 
     @router.get("/sessions/{session_id}/events")
     async def session_events(

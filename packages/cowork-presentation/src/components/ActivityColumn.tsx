@@ -82,6 +82,8 @@ export interface ActivityColumnProps {
   ending?: ReactNode;
   /** Send the last message again: the action of a run that failed. Absent, the ending offers none. */
   onRetry?: () => void;
+  /** False holds the Retry button while no message can be sent; the card keeps its size. */
+  canRetry?: boolean;
   /** Carry on in the composer: the action of a run that hit a limit. Absent, the ending offers none. */
   onFollowUp?: () => void;
   /** What sits at the foot of the column, under the scrolling body: the inspection section. */
@@ -137,6 +139,7 @@ export function ActivityColumn({
   top,
   ending,
   onRetry,
+  canRetry,
   onFollowUp,
   children,
 }: ActivityColumnProps) {
@@ -205,7 +208,7 @@ export function ActivityColumn({
         />
       </li>
     ));
-  const drawnEnding = sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} onFollowUp={onFollowUp} /> : null;
+  const drawnEnding = sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} canRetry={canRetry} onFollowUp={onFollowUp} /> : null;
   const lastRun = runs[runs.length - 1];
 
   return (

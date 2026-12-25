@@ -70,16 +70,20 @@ def build_router(state: RouterState) -> APIRouter:
     async def resume_session(
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
-        owning_host = _session_host_or_404(session_id, principal)
-        entry = sessions.get(session_id)
-        if entry is not None and not entry.session.deleted:
-            # Open here already. Loading it again would replace what it works with:
-            # its folder, its cost, its reviewer and its record numbers.
-            return Resolved(resolved=True)
-        try:
-            await owning_host.resume(session_id)
-        except (KeyError, RuntimeError):
-            raise HTTPException(status_code=404, detail="not found") from None
+        _session_host_or_404(session_id, principal)
+        # Not while ``/open`` works on it: that could finish between the look at the
+        # entry and the loading, which would then replace the open conversation.
+        async with state.openings.turn(session_id):
+            owning_host = _session_host_or_404(session_id, principal)
+            entry = sessions.get(session_id)
+            if entry is not None and not entry.session.deleted:
+                # Open here already. Loading it again would replace what it works
+                # with: its folder, its cost, its reviewer and its record numbers.
+                return Resolved(resolved=True)
+            try:
+                await owning_host.resume(session_id)
+            except (KeyError, RuntimeError):
+                raise HTTPException(status_code=404, detail="not found") from None
         return Resolved(resolved=True)
 
     @router.get("/sessions/{session_id}/artifacts/{reference}")

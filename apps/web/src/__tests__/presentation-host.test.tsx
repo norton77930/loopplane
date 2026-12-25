@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import type { ApiClient } from "../api/client";
+import { ApiError, type ApiClient } from "../api/client";
 import type { SessionTransport } from "../api/transport";
 import type { RawEvent } from "../api/types";
 import { App } from "../App";
@@ -105,6 +105,33 @@ describe("WebPresentationHost (T063)", () => {
     expect(answerApproval).toHaveBeenCalledWith("web-1", "approval-1", { allow: true, scope: "session" });
     expect(answerQuestion).toHaveBeenCalledWith("web-1", "question-1", ["A"]);
     expect(cancel).toHaveBeenCalledWith("web-1");
+  });
+
+  it("opens an earlier conversation over HTTP, whatever carries the messages", async () => {
+    const reopenSession = vi.fn().mockResolvedValue({ session_id: "old-1", model: "m2" });
+    const openSession = vi.fn();
+    const host = new WebPresentationHost({
+      client: makeClient({ reopenSession }),
+      transport: makeTransport([], { mode: "live", openSession } as Partial<SessionTransport>),
+    });
+
+    await expect(host.reopenSession("old-1")).resolves.toEqual({ session_id: "old-1", model: "m2" });
+    expect(reopenSession).toHaveBeenCalledWith("old-1");
+    expect(openSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another conversation runs", new ApiError(409, { detail: "a run is already active" }), "conflict"],
+    ["its earlier run still ends", new ApiError(409, { detail: "the conversation is still ending" }), "ending"],
+    ["a 409 of another kind", new ApiError(409, { detail: "something new" }), "busy"],
+    ["a 409 without a body", new ApiError(409), "busy"],
+    ["no place on the server", new ApiError(429, { detail: "capacity exceeded" }), "busy"],
+    ["it is not there", new ApiError(404, { detail: "not found" }), "ended"],
+    ["a fault of the server", new ApiError(500), null],
+    ["a refused token", new ApiError(401), null],
+    ["no answer at all", new TypeError("network"), null],
+  ])("tells why a conversation was not opened again: %s", (_case, error, expected) => {
+    expect(new WebPresentationHost({ client: makeClient() }).refusalToReopen(error)).toBe(expected);
   });
 });
 

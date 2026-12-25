@@ -18,6 +18,8 @@ export interface RunEndingProps {
   chat: ChatState;
   /** Send the last message again; offered on a failed run. */
   onRetry?: () => void;
+  /** False holds the Retry button while no message can be sent. */
+  canRetry?: boolean;
   /** Take the person to the composer to carry on; offered on a run that hit a limit. */
   onFollowUp?: () => void;
 }
@@ -58,7 +60,7 @@ function took(ms: number, t: (key: string) => string): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
+export function RunEnding({ chat, onRetry, canRetry, onFollowUp }: RunEndingProps) {
   const { t } = useTranslation();
   const ending = endingOf(chat);
   if (!ending) return null;
@@ -84,7 +86,12 @@ export function RunEnding({ chat, onRetry, onFollowUp }: RunEndingProps) {
         {/* Replaced by a function, so a "$" in the host's words stays as written. */}
         {reason !== undefined ? <p className="run-ending-cause">{t("runEnding.reason").replace("{reason}", () => reason)}</p> : null}
         {action ? (
-          <button type="button" className={`run-ending-action ${kind === "failed" ? "primary" : "warn"}`} onClick={action}>
+          <button
+            type="button"
+            className={`run-ending-action ${kind === "failed" ? "primary" : "warn"}`}
+            disabled={kind === "failed" && canRetry === false}
+            onClick={action}
+          >
             {t(kind === "failed" ? "terminated.failed.retry" : "runEnding.followUp")}
           </button>
         ) : null}

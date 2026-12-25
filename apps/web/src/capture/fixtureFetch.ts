@@ -13,6 +13,7 @@ const CURRENT = CURRENT_CONVERSATION;
 
 /** Where the earlier conversation stands in the fixture's list. */
 export const OLD_INDEX = 5;
+const OLD = fixtureConversationId(OLD_INDEX);
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -28,7 +29,7 @@ function oldMessages(old: CaptureState["old"], lang: FixtureLocale): Response | 
 export function fixtureFetch(
   fix: RedesignFixture,
   run: CaptureRun | undefined,
-  { old, lang = "en" }: { old?: CaptureState["old"]; lang?: FixtureLocale } = {},
+  { old, reopen, lang = "en" }: { old?: CaptureState["old"]; reopen?: CaptureState["reopen"]; lang?: FixtureLocale } = {},
 ): typeof fetch {
   const sessions = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
@@ -56,7 +57,17 @@ export function fixtureFetch(
     if (path === "/v1/sessions" && method === "GET") return json(sessions);
     if (path === "/v1/sessions" && method === "POST") return json({ session_id: CURRENT });
     if (path === "/v1/models") return json([{ id: fix.current.model, label: fix.current.model }]);
-    if (path === `/v1/sessions/${CURRENT}/events`) {
+    if (path === `/v1/sessions/${OLD}/open`) {
+      if (!reopen || reopen.answer === "never") return new Promise(() => undefined);
+      if (reopen.answer !== "opened") return json({ detail: reopen.answer }, 409);
+      return json({ session_id: OLD, model: reopen.model ?? fix.current.model });
+    }
+    if (reopen?.answer === "opened") {
+      if (path === `/v1/sessions/${OLD}/submit`) return json(await playRun({ prompt: "", events: reopen.events(lang) }, emit));
+      if (path === `/v1/sessions/${OLD}/cost`) return json({ session_id: OLD, usd_spent: reopen.cost });
+      if (path === `/v1/sessions/${OLD}/cancel`) return json({ resolved: true });
+    }
+    if (path === `/v1/sessions/${CURRENT}/events` || path === `/v1/sessions/${OLD}/events`) {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           stream = controller;
@@ -69,7 +80,7 @@ export function fixtureFetch(
       if (!run) return json({ accepted: true });
       return json({ accepted: true, ...(await playRun(run, emit)) });
     }
-    if (path === `/v1/sessions/${fixtureConversationId(OLD_INDEX)}/messages`) return oldMessages(old, lang);
+    if (path === `/v1/sessions/${OLD}/messages`) return oldMessages(old, lang);
     if (path.endsWith("/messages")) return json({ open: false, running: false, stored: true, items: [] });
     // An approval or question answered from the capture route (the keyboard script drives it).
     if (method === "POST" && /\/v1\/sessions\/[^/]+\/(approvals|questions)\//.test(path)) return json({});

@@ -74,6 +74,11 @@ export function formatMessageTime(at: number, locale: string, previous?: number)
   return locale === "zh-TW" ? `${day} ${weekday} ${time}` : `${weekday}, ${day} ${time}`;
 }
 
+/** "Dec 25 10:05" / "12月25日 10:05". */
+export function formatReopenedAt(at: number, locale: string): string {
+  return `${new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at)} ${formatMessageTime(at, locale, at)}`;
+}
+
 // ---- What this device remembers ------------------------------------------------
 
 export const CONVERSATION_NOTES_KEY = "loopplane-conversation-notes";

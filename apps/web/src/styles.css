@@ -13,6 +13,36 @@
   white-space: nowrap;
 }
 
+/* One line. What does not fit beside the title (the model, the figures) wraps to a second one, which
+   is not shown: the activity column has them too. Only then the context gives way, and the title last. */
+.chat-header-main {
+  flex: 1;
+  flex-wrap: wrap;
+  row-gap: 0;
+  height: 28px;
+  overflow: hidden;
+}
+.chat-header-main > * {
+  height: 28px;
+  align-items: center;
+  white-space: nowrap;
+}
+.chat-header-name {
+  display: flex;
+  min-width: 0;
+  gap: 12px;
+}
+.chat-header-name .chat-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.chat-header-name .status {
+  flex: none;
+}
+.chat-header-name .session-context {
+  flex: 0 1000 auto;
+}
+
 .shell[data-chat-stage="empty"] .chat-column {
   justify-content: center;
 }
@@ -106,6 +136,20 @@
   padding: 6px 12px 0;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+/* The strip on top of the box: what sending does in a conversation that is not open. It breaks
+   after its comma, not inside a phrase. */
+.composer-note {
+  margin: 0;
+  padding: 7px 18px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--bg2);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+  word-break: keep-all;
+  text-wrap: balance;
 }
 
 /* ---- Conversation rows ----

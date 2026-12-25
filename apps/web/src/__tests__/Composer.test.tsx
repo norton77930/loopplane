@@ -72,6 +72,49 @@ describe("Composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("says what a message does here, in the box and on top of it, also while one types", () => {
+    const { rerender, container } = render(
+      <Composer disabled={false} onSend={() => undefined} placeholder="Write to go on…" note="It goes on here." />,
+    );
+    const input = screen.getByLabelText("prompt");
+    expect(input).toHaveAttribute("placeholder", "Write to go on…");
+    expect(input).toHaveAccessibleDescription("It goes on here.");
+
+    fireEvent.change(input, { target: { value: "and now" } });
+    expect(container.querySelector(".composer-surface")).toContainElement(screen.getByText("It goes on here."));
+
+    rerender(<Composer disabled={false} onSend={() => undefined} />);
+    expect(input).toHaveAttribute("placeholder", "Message LoopPlane...");
+    expect(input).not.toHaveAccessibleDescription();
+    expect(screen.queryByText("It goes on here.")).toBeNull();
+  });
+
+  it("is as tall as a text that comes from outside, also when that came while the box was away", () => {
+    let hidden = false;
+    // jsdom has no layout: 20px a line, and nothing while the box is not drawn.
+    const layout = { configurable: true, get(this: HTMLTextAreaElement) { return hidden ? 0 : 20 * this.value.split("\n").length; } };
+    const composer = (value: string) => <Composer disabled={false} onSend={() => undefined} value={value} hidden={hidden} />;
+    const { rerender } = render(composer("one"));
+    const input = screen.getByLabelText("prompt");
+    Object.defineProperty(input, "scrollHeight", layout);
+
+    rerender(composer("one\ntwo\nthree"));
+    expect(input.style.height).toBe("60px");
+
+    hidden = true;
+    rerender(composer("one\ntwo\nthree\nfour"));
+    hidden = false;
+    rerender(composer("one\ntwo\nthree\nfour"));
+    expect(input.style.height).toBe("80px");
+  });
+
+  it("takes the focus when it is told to, and not only because it appears", () => {
+    const { rerender } = render(<Composer disabled={false} onSend={() => undefined} />);
+    expect(screen.getByLabelText("prompt")).not.toHaveFocus();
+    rerender(<Composer disabled={false} onSend={() => undefined} focusToken={1} />);
+    expect(screen.getByLabelText("prompt")).toHaveFocus();
+  });
+
   describe("a message that is a slash command", () => {
     const COMMANDS = [{ id: "toggle-inspect", label: "Toggle inspection panel" }];
 

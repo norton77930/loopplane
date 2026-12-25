@@ -4,11 +4,11 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
 import { runsOf } from "../activity";
-import { formatMessageTime } from "../conversations";
+import { formatMessageTime, formatReopenedAt } from "../conversations";
 import { useTranslation } from "../i18n/i18n";
 import { remarkCjkEmphasis } from "../markdown/cjkEmphasis";
 import { settledMarkdown } from "../markdown/streamingTable";
-import { isTimed, type ConversationEntry, type PastEnding, type SentFile } from "../state/chat";
+import { isTimed, type ConversationEntry, type PastEnding, type Reopened, type SentFile } from "../state/chat";
 import { useShowActivity } from "./ShellFrame";
 import { StateGlyph } from "./StateMark";
 
@@ -133,14 +133,16 @@ export function MessageList({
       "tools" in block ? (
         <UsedTools key={block.index} count={block.tools} waiting={block.waiting} onOpen={showActivity ? () => showActivity(run) : null} />
       ) : (
-        <Entry
-          key={block.index}
-          entry={block.entry}
-          onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
-          canRegenerate={canRegenerate}
-          onFork={onFork ? () => onFork(block.index + 1) : undefined}
-          streaming={streaming === true && block.index === entries.length - 1}
-        />
+        <Fragment key={block.index}>
+          {block.entry.kind === "user" && block.entry.reopened ? <ReopenedLine reopened={block.entry.reopened} /> : null}
+          <Entry
+            entry={block.entry}
+            onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
+            canRegenerate={canRegenerate}
+            onFork={onFork ? () => onFork(block.index + 1) : undefined}
+            streaming={streaming === true && block.index === entries.length - 1}
+          />
+        </Fragment>
       ),
     );
 
@@ -153,7 +155,8 @@ export function MessageList({
       previous = user.at;
       return (
         <div key={start} className="message-run">
-          <div className="message-when"><time dateTime={new Date(user.at).toISOString()}>{time}</time></div>
+          {/* The line over a message the conversation was opened again for says when, too. */}
+          {user.reopened ? null : <div className="message-when"><time dateTime={new Date(user.at).toISOString()}>{time}</time></div>}
           {draw(part, start, user)}
         </div>
       );
@@ -272,6 +275,26 @@ function Entry({
     case "past-ending":
       return <PastEndingLine ending={entry.ending} replied={entry.replied} />;
   }
+}
+
+/** Over the message a conversation was opened again for: that it is on its way, then when and on which model. */
+function ReopenedLine({ reopened }: { reopened: Reopened }) {
+  const { t, locale } = useTranslation();
+  if (reopened === "opening") return <div className="message-reopened" data-opening="true"><span>{t("reopened.opening")}</span></div>;
+  const { at, model, before } = reopened;
+  const changed = before !== undefined;
+  const name = (text: string) => <span className="model-name">{text}</span>;
+  const parts: Record<string, ReactNode> = {
+    "{when}": <time dateTime={new Date(at).toISOString()}>{formatReopenedAt(at, locale)}</time>,
+    "{model}": name(model ?? t("reopened.defaultModel")),
+    "{before}": before === undefined ? null : name(before),
+  };
+  const words = t(changed ? "reopened.changed" : model === null ? "reopened.unnamed" : "reopened.line");
+  return (
+    <div className="message-reopened" data-changed={changed || undefined}>
+      <span>{words.split(/(\{\w+\})/).map((part, index) => <Fragment key={index}>{parts[part] ?? part}</Fragment>)}</span>
+    </div>
+  );
 }
 
 const PAST_ENDING_MARK = { stopped: "stopped", failed: "failed", limited: "limited", "cut-off": "stopped", "not-over": "stopped" } as const;

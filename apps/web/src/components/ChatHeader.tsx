@@ -18,6 +18,7 @@ interface Props {
   status: ChatState["status"] | null;
   usage: UsageState;
   cost?: string | null;
+  sinceReopened?: boolean;
   inspectOpen: boolean;
   onToggleInspect: () => void;
   contextName?: string | null;
@@ -31,6 +32,7 @@ export function ChatHeader({
   status,
   usage,
   cost,
+  sinceReopened,
   inspectOpen,
   onToggleInspect,
   contextName,
@@ -42,26 +44,28 @@ export function ChatHeader({
   return (
     <header className="chat-header">
       <div className="chat-header-main">
-        <h1 className="chat-title">{title ?? t("rail.newConversation")}</h1>
-        <span
-          className="status"
-          data-status={status ?? undefined}
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {status ? (
-            <>
-              <span className="dot" aria-hidden="true" />
-              {t(LABEL_KEY[status])}
-            </>
-          ) : null}
-        </span>
+        <div className="chat-header-name">
+          <h1 className="chat-title">{title ?? t("rail.newConversation")}</h1>
+          <span
+            className="status"
+            data-status={status ?? undefined}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {status ? (
+              <>
+                <span className="dot" aria-hidden="true" />
+                {t(LABEL_KEY[status])}
+              </>
+            ) : null}
+          </span>
+          {contextName && (
+            <span className="session-context">{t("header.context")}: {contextName}</span>
+          )}
+        </div>
         {modelName && <span className="active-model">{t("composer.activeModel")}: {modelName}</span>}
-        <UsageIndicator usage={usage} cost={cost} />
-        {contextName && (
-          <span className="session-context">{t("header.context")}: {contextName}</span>
-        )}
+        <UsageIndicator usage={usage} cost={cost} sinceReopened={sinceReopened} />
       </div>
       <div className="chat-header-actions">
         <button

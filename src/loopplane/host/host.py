@@ -245,6 +245,13 @@ class LoopPlaneHost:
 
         return self._config.platform_fairness
 
+    @property
+    def working_scope(self) -> Path:
+        """The folder this host's runs work in when the caller names no other.
+        ``resume_session`` does not use it by itself: pass it there."""
+
+        return self._working_scope
+
     async def run(
         self,
         prompt: Prompt,

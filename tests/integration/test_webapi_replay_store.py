@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -12,8 +13,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from loopplane.cli.remote import StreamCursor, parse_frame  # noqa: E402
-from loopplane.events.emitter import EventSink  # noqa: E402
-from loopplane.host import LoopPlaneHost, Session  # noqa: E402
+from loopplane.host import LoopPlaneHost  # noqa: E402
 from loopplane.model import TextBlock  # noqa: E402
 from loopplane.webapi import (  # noqa: E402
     EventReplayStore,
@@ -220,28 +220,13 @@ def test_delete_session_removes_replay_records(tmp_path: Path) -> None:
 
 
 # --- a resumed conversation (ADR 0029 D5) -----------------------------------
-# No route opens an old conversation yet, so the web layer's own run_session gets a
-# host whose next session is the old one.
-
-
-class _Reopening:
-    def __init__(self, host: LoopPlaneHost, session_id: str, scope: Path) -> None:
-        self._host = host
-        self._session_id = session_id
-        self._scope = scope
-
-    def session(
-        self, sink: EventSink, *, principal_id: str, model: str | None = None
-    ) -> AbstractAsyncContextManager[Session]:
-        return self._host.resume_session(
-            self._session_id, sink, principal_id=principal_id, working_scope=self._scope
-        )
 
 
 @asynccontextmanager
 async def _web_session(
-    host: LoopPlaneHost | _Reopening,
+    host: LoopPlaneHost,
     *,
+    reopen: str | None = None,
     ring: int = 0,
     store: EventReplayStore | None = None,
 ) -> AsyncIterator[SessionEntry]:
@@ -250,7 +235,8 @@ async def _web_session(
     box: dict[str, str] = {}
     async with anyio.create_task_group() as tg:
         tg.start_soon(
-            run_session, host, sessions, ready, box, "alice", False, False, ring, store
+            partial(run_session, replay_buffer=ring, replay_store=store, reopen=reopen),
+            *(host, sessions, ready, box, "alice"),
         )
         await ready.wait()
         entry = sessions[box["sid"]]
@@ -298,7 +284,7 @@ async def test_a_full_replay_store_takes_the_frames_of_a_resumed_conversation(
     last = _numbers(first)[-1]
     assert len(first) > window
 
-    async with _web_session(_Reopening(host, session_id, tmp_path), store=store) as new:
+    async with _web_session(host, reopen=session_id, store=store) as new:
         second = await _send(new)
     assert len(second) < window
 
@@ -334,7 +320,7 @@ async def test_a_client_with_its_last_number_gets_a_resumed_conversation_once(
     last = _numbers(first)[-1]
 
     connected: list[str] = []
-    async with _web_session(_Reopening(host, session_id, tmp_path), ring=50) as new:
+    async with _web_session(host, reopen=session_id, ring=50) as new:
 
         async def client() -> None:
             async for frame in reconnect_stream(

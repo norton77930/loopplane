@@ -81,6 +81,11 @@ export interface GeneratedOpenedSession {
   session_id: string;
 }
 
+export interface GeneratedReopenedSession {
+  session_id: string;
+  model: string | null;
+}
+
 export interface GeneratedUploadRef {
   reference: string;
 }
@@ -341,6 +346,7 @@ export interface GeneratedCapabilitySettingsStatus {
 
 export const generatedApiResponseFixtures = {
   opened_session: { session_id: "session-1" },
+  reopened_session: { session_id: "session-1", model: "model-a" },
   forked_session: { session_id: "session-fork" },
   session_summary: {
     session_id: "session-1",
@@ -367,6 +373,7 @@ export const generatedApiResponseFixtures = {
   },
 } as const satisfies {
   opened_session: GeneratedOpenedSession;
+  reopened_session: GeneratedReopenedSession;
   forked_session: GeneratedOpenedSession;
   session_summary: GeneratedSessionSummary;
   bulk_delete_result: GeneratedBulkDeleteResult;

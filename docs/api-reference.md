@@ -408,7 +408,7 @@ The Host Application Interface that exposes the runtime to host applications.
 
 - `AllowedWorkspaceContextProvider` — optional host-owned, principal-aware source of safe read-only workspace contexts.
 - `CapabilityManagementConfig` — default-off durable capability mutation, runtime activation, MCP endpoint policy, schedule-runner, and allowed-context-provider configuration.
-- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077. `list_session_messages(session_id)` reads what was said in a stored conversation, or returns None when the host stores none (ADR 0029). `is_running(session_id)` says whether a run of the conversation is under way on this host.
+- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077. `list_session_messages(session_id)` reads what was said in a stored conversation, or returns None when the host stores none (ADR 0029). `is_running(session_id)` says whether a run of the conversation is under way on this host. `working_scope` (read-only) is the folder its runs work in when the caller names no other.
 - `RuntimeConfig` — programmatic runtime configuration.
 - `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup.
 - `RunOutcome` — the terminal outcome of a run.
@@ -709,6 +709,7 @@ The web/API host transport over the Host Application Interface.
 - `UploadRef` — a reference to an uploaded file a run carries (036).
 - `RunResult` — a run result (metadata only).
 - `OpenedSession` — an opened session handle.
+- `ReopenedSession` — an old conversation that takes messages again, and the catalog name of the model in use (ADR 0029).
 - `SessionAnswer` — an answer submitted to a session.
 - `SessionSummaryView` — a session summary view.
 - `SessionMessagesView` — what was said in one conversation, for its owner (ADR 0029).

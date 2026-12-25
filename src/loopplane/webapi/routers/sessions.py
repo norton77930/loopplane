@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from typing import Protocol, TypeVar
 
@@ -125,24 +125,20 @@ def build_router(state: RouterState) -> APIRouter:
                     type(exc).__name__,
                 )
 
-    def _is_running(
-        session_id: str, principal: Principal, holders: list[LoopPlaneHost]
-    ) -> bool:
-        # A run can outlive its entry, and a run without one (``/runs``) has none:
-        # ask every host that could have it.
-        candidates = [*holders, *store_hosts]
-        if host_pool is not None:
-            candidates.extend(host_pool.hosts_of(principal.id))
-        for candidate in candidates:
-            try:
-                if candidate.is_running(session_id):
-                    return True
-            except Exception as exc:
-                _log.warning(
-                    "a host could not say whether a run is under way (%s)",
-                    type(exc).__name__,
-                )
-        return False
+    @asynccontextmanager
+    async def _turn_to_write(
+        session_id: str, principal: Principal
+    ) -> AsyncIterator[LoopPlaneHost]:
+        # For a route that writes records outside a run: not while an opening reads
+        # them. Yields the host that holds the session.
+        def owning_host() -> LoopPlaneHost:
+            _owned_or_404(session_id, principal)
+            return _owning_host(session_id, principal)
+
+        # Nobody else waits, and what this found may be gone after the wait.
+        owning_host()
+        async with state.openings.turn(session_id):
+            yield owning_host()
 
     # --- US4: inspection (read-only, metadata-only) -------------------------
 
@@ -213,18 +209,16 @@ def build_router(state: RouterState) -> APIRouter:
     async def star_session(
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
-        _owned_or_404(session_id, principal)
-        owning_host = _owning_host(session_id, principal)
-        await owning_host.set_session_starred(session_id, True)
+        async with _turn_to_write(session_id, principal) as owning_host:
+            await owning_host.set_session_starred(session_id, True)
         return Resolved(resolved=True)
 
     @router.delete("/sessions/{session_id}/star")
     async def unstar_session(
         session_id: str, principal: Principal = Depends(require)
     ) -> Resolved:
-        _owned_or_404(session_id, principal)
-        owning_host = _owning_host(session_id, principal)
-        await owning_host.set_session_starred(session_id, False)
+        async with _turn_to_write(session_id, principal) as owning_host:
+            await owning_host.set_session_starred(session_id, False)
         return Resolved(resolved=True)
 
     @router.post("/sessions/{session_id}/context")
@@ -233,13 +227,13 @@ def build_router(state: RouterState) -> APIRouter:
         body: SessionContextBindRequest,
         principal: Principal = Depends(require),
     ) -> SessionContextView:
-        _owned_or_404(session_id, principal)
-        try:
-            binding = await host.bind_session_context(
-                session_id, body.context_id, principal_id=principal.id
-            )
-        except KeyError:
-            raise HTTPException(status_code=404, detail="not found") from None
+        async with _turn_to_write(session_id, principal):
+            try:
+                binding = await host.bind_session_context(
+                    session_id, body.context_id, principal_id=principal.id
+                )
+            except KeyError:
+                raise HTTPException(status_code=404, detail="not found") from None
         return SessionContextView.from_binding(binding)
 
     @router.post("/sessions/{session_id}/fork")
@@ -268,12 +262,11 @@ def build_router(state: RouterState) -> APIRouter:
         principal: Principal = Depends(require),
     ) -> Resolved:
         # Rename a session the caller owns (030); non-owner / unknown -> 404.
-        _owned_or_404(session_id, principal)
-        owning_host = _owning_host(session_id, principal)
-        try:
-            await owning_host.set_session_title(session_id, body.title)
-        except (KeyError, RuntimeError):
-            raise HTTPException(status_code=404, detail="not found") from None
+        async with _turn_to_write(session_id, principal) as owning_host:
+            try:
+                await owning_host.set_session_title(session_id, body.title)
+            except (KeyError, RuntimeError):
+                raise HTTPException(status_code=404, detail="not found") from None
         return Resolved(resolved=True)
 
     @router.delete("/sessions/{session_id}")
@@ -327,7 +320,7 @@ def build_router(state: RouterState) -> APIRouter:
             # Both before the records: a run that ends in between must not look
             # cut off.
             is_open = entry is not None and not entry.ended
-            running = _is_running(session_id, principal, holders)
+            running = state.is_running(session_id, principal.id, holders)
             items = owning_host.list_session_messages(session_id)
             return SessionMessagesView.of(items, is_open=is_open, running=running)
         except HTTPException:

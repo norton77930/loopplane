@@ -31,6 +31,7 @@ import type {
   ModelDefault,
   OpenedSession,
   RawEvent,
+  ReopenedSession,
   ScheduleMutationResponse,
   ScheduleWriteRequest,
   SessionCostView,
@@ -54,6 +55,12 @@ export class ApiError extends Error {
     super(`api error ${status}`);
     this.name = "ApiError";
   }
+}
+
+/** The reason (and, for 413, the limit) is in the body; an unreadable one is no reason to hide the status. */
+async function failed(res: Response): Promise<ApiError> {
+  const body: unknown = await res.json().catch(() => undefined);
+  return new ApiError(res.status, body);
 }
 
 export interface ClientOptions {
@@ -103,6 +110,11 @@ export class ApiClient {
     return this.json(`/v1/sessions${suffix}`, { method: "POST" });
   }
 
+  /** Make an earlier conversation take messages again; the server answers within seconds, not at once. */
+  async reopenSession(id: string): Promise<ReopenedSession> {
+    return this.json(`/v1/sessions/${encodeURIComponent(id)}/open`, { method: "POST" });
+  }
+
   async listModels(): Promise<ModelInfo[]> {
     return this.json("/v1/models");
   }
@@ -116,11 +128,7 @@ export class ApiClient {
         body: file,
       },
     );
-    if (!res.ok) {
-      // The reason (and, for 413, the limit) is in the body; an unreadable one is no reason to hide the status.
-      const body: unknown = await res.json().catch(() => undefined);
-      throw new ApiError(res.status, body);
-    }
+    if (!res.ok) throw await failed(res);
     return (await res.json()) as UploadResult;
   }
 
@@ -453,7 +461,7 @@ export class ApiClient {
       ...init,
       headers: { ...this.headers, ...(init?.headers ?? {}) },
     });
-    if (!res.ok) throw new ApiError(res.status);
+    if (!res.ok) throw await failed(res);
     return (await res.json()) as T;
   }
 }

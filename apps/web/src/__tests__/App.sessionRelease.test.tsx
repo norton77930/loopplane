@@ -32,6 +32,10 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: vi.fn(async () => undefined),
+    // Nothing of what these conversations said is kept, so none is opened again.
+    reopenSession: vi.fn(async () => {
+      throw new ApiError(404);
+    }),
     messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async () => ({ reference: "r", name: "f" }),
@@ -195,7 +199,7 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
     stubMatchMedia();
   });
 
-  it("says a reopened conversation can only be read instead of disconnected", async () => {
+  it("lets an earlier conversation be written in instead of saying ended or disconnected", async () => {
     const client = makeClient({
       listSessions: async () => [summary()],
       messages: async () => ({
@@ -208,12 +212,12 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
     render(<App client={client} />);
     fireEvent.click(await screen.findByText("Alpha"));
 
-    expect(await screen.findByText(/^This is an earlier conversation\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^Your message goes on in this conversation\./)).toBeInTheDocument();
     expect(screen.queryByText("This conversation has ended and cannot take new messages.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/Disconnected/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Start a new chat" })).toBeInTheDocument();
+    expect(screen.getByLabelText("prompt")).toBeEnabled();
   });
 
   it("puts an ended conversation with no messages under the header, with no greeting", async () => {
@@ -244,12 +248,12 @@ describe("App ended-conversation state (404 on a conversation that is not live)"
     });
     render(<App client={client} />);
     sendPrompt("list them");
-    await screen.findByText("This conversation has ended and cannot take new messages.");
 
-    expect(screen.getByTestId("messages")).toHaveTextContent("| half a row");
+    // A row that is still being written is held back.
+    await waitFor(() => expect(screen.getByTestId("messages")).toHaveTextContent("| half a row"));
   });
 
-  it("moves text sent into an ended conversation to a new chat once", async () => {
+  it("moves text sent into a conversation that is gone to a new chat once", async () => {
     const client = makeClient({
       listSessions: async () => [summary()],
       submit: vi.fn(async (id: string) => {
@@ -336,7 +340,7 @@ describe("App busy-session state (409 on open)", () => {
     sendPrompt("pending words");
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Another conversation of yours is still running.");
+    expect(alert).toHaveTextContent("Another conversation of yours is still running, so your message was not sent.");
     expect(alert).not.toHaveTextContent("Disconnected");
     expect(document.querySelector(".status")).not.toHaveAttribute("data-status", "error");
     expect(screen.getByLabelText(/^(prompt|輸入訊息)$/)).toHaveValue("pending words");
@@ -362,7 +366,7 @@ describe("App busy-session state (409 on open)", () => {
     );
     sendPrompt("pending");
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("你的另一段對話仍在進行中。");
+    expect(alert).toHaveTextContent("你的另一段對話仍在進行中，這則訊息還沒送出。");
     expect(alert).not.toHaveTextContent("已斷線");
     expect(screen.getByRole("button", { name: "結束它並送出" })).toBeInTheDocument();
   });

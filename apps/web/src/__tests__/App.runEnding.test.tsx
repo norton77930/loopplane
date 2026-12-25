@@ -124,8 +124,9 @@ describe("App run ending (N1)", () => {
     expect(server.cancels).toBe(1);
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(screen.getByTestId("run-ending")).toHaveTextContent("Stopped by you");
-    // Cancel closed the session: the app says so and offers a new chat.
-    expect(screen.getByText(/has ended and cannot take new messages/)).toBeInTheDocument();
+    // Cancel closed the session: the next message opens it again.
+    expect(screen.queryByText(/has ended and cannot take new messages/)).toBeNull();
+    expect(screen.getByText(/^Your message goes on in this conversation\./)).toBeInTheDocument();
   });
 
   it("ends the run on the confirmed Stop while the submit is still pending, then fills in the turns", async () => {
@@ -284,9 +285,13 @@ describe("App composer once the conversation has ended (D5)", () => {
   const send = () => screen.getByRole("button", { name: "Send" });
   const attach = () => screen.getByLabelText("attach files");
 
-  it("disables the message box, Send and attach after Stop, and a new chat enables them again", async () => {
+  it("disables the message box, Send and attach after Stop where nothing is stored, and a new chat enables them again", async () => {
     const server = fakeServer();
-    render(<App client={new ApiClient({ fetch: server.fetch })} />);
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/messages")
+        ? Promise.resolve(new Response(JSON.stringify({ open: false, running: false, stored: false, items: [] })))
+        : server.fetch(input, init)) as typeof globalThis.fetch;
+    render(<App client={new ApiClient({ fetch })} />);
     sendPrompt("stream a long answer");
     await waitFor(() => expect(server.submits).toHaveLength(1));
     server.emit(increment("partial "));

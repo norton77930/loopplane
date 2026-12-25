@@ -48,11 +48,42 @@ All paths omit the configurable `api_prefix` (default `/v1`). Every route is beh
 | `GET /sessions` | List known sessions (public-safe summaries). |
 | `GET /sessions/{id}/history` | A metadata-only history snapshot. |
 | `GET /sessions/{id}/messages` | What was said, read from the stored records, for the owner only (ADR 0029). |
+| `POST /sessions/{id}/open` | Open an old conversation again, so that it takes messages → `{session_id, model}`. One that is open stays as it is (`200`). `409` / `429` as for `POST /sessions`, `404` for anybody but its owner. See below. |
 | `POST /sessions/{id}/resume` | Resume a session from durable records. A session that is open in this process stays as it is (`200`). |
 | `GET /sessions/{id}/artifacts/{ref}` | Retrieve an offloaded artifact, or `404`. |
 
 See [contracts/web-api.md](../specs/011-loopplane-web-api-host/contracts/web-api.md) for the full
 request/response shapes and status codes.
+
+### Opening an old conversation again
+
+`POST /sessions/{id}/open` works after a stop and after a restart, and also at once after a stop: it
+waits up to five seconds for the run that was stopped.
+
+- **Kept:** the id, everything said so far, and the event numbers, which go on rising, so a client
+  can read on with its last one.
+- **Starts anew:** the cost and token counts of the conversation and its per-conversation limit, the
+  answers "allow for this conversation", and the `session_start` hook, which fires with the first
+  message.
+- **Model:** the one the conversation had. When that is no longer offered, or the records name none,
+  it is the one a new conversation would get. `model` in the answer is the catalog name in use, `null`
+  for the server's own. The session list keeps showing the model the conversation began with.
+- **Two different `409`:** `a run is already active` means that something else holds the place;
+  `the conversation is still ending` means "not ready yet, try again": its last run has not ended, or
+  another request is opening or changing it.
+- A host that stores no records has no old conversations and answers `404`.
+- A message that was stopped before any answer is still shown, but the model does not get it.
+
+**Several web workers over one store.** Two workers that have the same conversation open both write its
+records: the file store then repeats record numbers, and SQLite answers one message with `500`.
+
+- Use `admission=` with a shared store, and keep the limit of one opening per person. That is the
+  default; with a pool it is `per_principal_in_flight=1`.
+- **Send all requests of one person to the same worker.** `admission=` alone leaves two gaps:
+  - Right after a stop only the worker that ran the stopped run waits for its end. When another worker
+    opens the conversation at once, both can still write.
+  - It does not look at a rename, a star or a context. Another worker can write one while the
+    conversation is open in the first.
 
 ## The event stream (Constitution VI)
 

@@ -55,6 +55,31 @@ describe("ApiClient", () => {
     expect(error.body).toBeUndefined();
   });
 
+  it("opens an earlier conversation again, and keeps why it could not", async () => {
+    const seen: string[] = [];
+    let answer = () => jsonResponse({ session_id: "s/1", model: null });
+    const fetchFn: typeof fetch = async (url, init) => {
+      seen.push(`${init?.method} ${String(url)}`);
+      return answer();
+    };
+    const client = new ApiClient({ fetch: fetchFn });
+
+    expect(await client.reopenSession("s/1")).toEqual({ session_id: "s/1", model: null });
+    expect(seen).toEqual(["POST /v1/sessions/s%2F1/open"]);
+
+    answer = () => jsonResponse({ detail: "the conversation is still ending" }, 409);
+    const refused = await client.reopenSession("s1").catch((caught) => caught);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({ detail: "the conversation is still ending" });
+
+    // A gateway's page is no reason to hide the status.
+    answer = () => new Response("<html>", { status: 502 });
+    const unreadable = await client.reopenSession("s1").catch((caught) => caught);
+    expect(unreadable.status).toBe(502);
+    expect(unreadable.body).toBeUndefined();
+  });
+
   it("calls session parity endpoints", async () => {
     const requests: Array<{ url: string; method?: string; body?: string }> = [];
     const fetchFn: typeof fetch = async (url, init) => {

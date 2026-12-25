@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import logging
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
@@ -18,8 +19,10 @@ from loopplane.webapi.live import LiveTicketStore
 from loopplane.webapi.models import RunRequest
 from loopplane.webapi.pool import TenantHostPool
 from loopplane.webapi.replay import EventReplayStore
-from loopplane.webapi.sessions import SessionEntry
+from loopplane.webapi.sessions import Openings, SessionEntry
 from loopplane.webapi.uploads import UploadStore
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,9 @@ class ModelHost:
 RequirePrincipal = Callable[[str | None], Awaitable[Principal]]
 SelectHost = Callable[[str | None], tuple[LoopPlaneHost, bool, bool]]
 ResolveHost = Callable[[str | None, Principal], tuple[LoopPlaneHost, bool, bool]]
+EffectiveModel = Callable[[str | None, Principal], str | None]
+# As ``ResolveHost``, and the catalog name of the model that the host gives.
+ReopenOn = Callable[[str, Principal], tuple[LoopPlaneHost, bool, bool, str | None]]
 ReadUploadAvailable = Callable[[LoopPlaneHost], bool]
 BuildBlocks = Callable[[RunRequest, str, bool, bool], list[ContentBlock]]
 CheckOutputSchema = Callable[[dict[str, object] | None, bool], None]
@@ -51,6 +57,7 @@ class RouterState:
     host: LoopPlaneHost
     require: RequirePrincipal
     sessions: dict[str, SessionEntry]
+    openings: Openings
     session_hosts: dict[str, tuple[str, LoopPlaneHost]]
     live_tickets: LiveTicketStore
     catalog: dict[str, ModelHost]
@@ -65,12 +72,16 @@ class RouterState:
     host_pool: TenantHostPool | None
     admission: AdmissionCoordinator | None
     select: SelectHost
+    effective_model: EffectiveModel
     resolve: ResolveHost
+    reopen_on: ReopenOn
     read_upload_available: ReadUploadAvailable
     build_blocks: BuildBlocks
     check_output_schema: CheckOutputSchema
     require_session: RequireSession
     owned_or_404: OwnedOr404
+    # The same for the stored records alone; also 404 when the host stores none.
+    stored_or_404: OwnedOr404
     agent_control_host_or_404: AgentControlHostOr404
     session_host_or_404: AgentControlHostOr404
     # The default host first, then each distinct catalog host: every host a
@@ -93,3 +104,24 @@ class RouterState:
             outstanding_cap=outstanding_cap_for(host),
             hold_local=hold_local,
         )
+
+    def is_running(
+        self, session_id: str, principal_id: str, holders: Iterable[LoopPlaneHost] = ()
+    ) -> bool:
+        """Whether a run of the conversation is under way in this process. A run can
+        outlive its entry, and a run without one (``/runs``) has none, so every host
+        that could have it is asked."""
+
+        candidates = [*holders, *self.session_store_hosts]
+        if self.host_pool is not None:
+            candidates.extend(self.host_pool.hosts_of(principal_id))
+        for candidate in candidates:
+            try:
+                if candidate.is_running(session_id):
+                    return True
+            except Exception as exc:
+                _log.warning(
+                    "a host could not say whether a run is under way (%s)",
+                    type(exc).__name__,
+                )
+        return False

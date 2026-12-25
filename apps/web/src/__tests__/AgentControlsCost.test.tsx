@@ -76,6 +76,26 @@ describe("AgentControlsSettings cost", () => {
     expect(screen.queryByText("caller")).toBeNull();
   });
 
+  it("says that the conversation's cost counts from the reopening", () => {
+    render(
+      <AgentControlsSettings
+        projection={projection("priced")}
+        loading={false}
+        failed={false}
+        permissionModeDraft={null}
+        onPermissionModeChange={() => undefined}
+        onRefresh={() => undefined}
+        sessionCost={{ session_id: "s1", usd_spent: "0.006" }}
+        costSinceReopened
+      />,
+    );
+
+    const cost = within(screen.getByRole("region", { name: "Cost and budget" }));
+    expect(cost.getByText("Cost since opened again").nextSibling).toHaveTextContent("$0.006");
+    expect(cost.queryByText("Conversation spend")).toBeNull();
+    expect(cost.getByText("Monthly spend")).toBeInTheDocument();
+  });
+
   it("labels partially priced exact totals without rounding", () => {
     renderCost(
       projection("partially_unpriced"),

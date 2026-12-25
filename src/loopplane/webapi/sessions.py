@@ -13,7 +13,12 @@ import logging
 import math
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from contextlib import AbstractAsyncContextManager, nullcontext, suppress
+from contextlib import (
+    AbstractAsyncContextManager,
+    asynccontextmanager,
+    nullcontext,
+    suppress,
+)
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -63,12 +68,39 @@ class SessionEntry:
         None  # 058 — None = off (byte-identical)
     )
     host: LoopPlaneHost | None = None  # 077 — owning routed host for safe projections
+    model: str | None = None  # catalog name in use; None = the server's own model
 
     @property
     def ended(self) -> bool:
         """Nothing may start here any more. An entry can outlive its conversation
         for a moment, and by then the host may belong to somebody else."""
         return self.close.is_set() or self.session.deleted
+
+
+class Openings:
+    """Turns for one conversation: only one request at a time opens it or writes its
+    records outside a run. An opening reads the last record number and goes on from
+    there, so nothing may be written in between. Whoever began may end it from another
+    task, so an opening can last longer than its request."""
+
+    def __init__(self) -> None:
+        self._under_way: dict[str, anyio.Event] = {}
+
+    async def begin(self, session_id: str) -> None:
+        while (other := self._under_way.get(session_id)) is not None:
+            await other.wait()
+        self._under_way[session_id] = anyio.Event()
+
+    def end(self, session_id: str) -> None:
+        self._under_way.pop(session_id).set()
+
+    @asynccontextmanager
+    async def turn(self, session_id: str) -> AsyncIterator[None]:
+        await self.begin(session_id)
+        try:
+            yield
+        finally:
+            self.end(session_id)
 
 
 def frame_sequence(frame: str) -> int | None:
@@ -198,11 +230,17 @@ async def run_session(
     replay_store: EventReplayStore | None = None,
     model: str | None = None,
     bound: AbstractAsyncContextManager[object] | None = None,
+    reopen: str | None = None,
+    model_in_use: str | None = None,
 ) -> None:
     """Hold a ``host.session`` open until closed; register its handle + SSE
     channel under its owning principal. The opener is answered on every way out:
     ``ready`` is set, with ``box['error']`` naming why no session opened. An error
     that is neither "busy" nor a refused admission is raised once that is done.
+
+    ``reopen`` is the id of an old conversation to open again instead of a new one
+    (ADR 0029); the error is ``missing`` when the host did not find it. ``model`` is
+    what a new one asked for, ``model_in_use`` the catalog name it got.
 
     When ``replay_buffer`` > 0 (058), each SSE frame carries an ``id:`` line (the
     event sequence) and is retained in a bounded per-session ring buffer for
@@ -216,6 +254,7 @@ async def run_session(
     )
 
     live: Session | None = None
+    entry: SessionEntry | None = None
 
     async def sink(event: RuntimeEvent) -> None:
         # A gone client must never crash or hang the session (FR-006 posture).
@@ -246,10 +285,18 @@ async def run_session(
     close = anyio.Event()
     try:
         async with bound if bound is not None else nullcontext():
-            async with host.session(sink, principal_id=owner, model=model) as session:
+            opening = (
+                host.session(sink, principal_id=owner, model=model)
+                if reopen is None
+                # Without the host's folder it would work in the server's own.
+                else host.resume_session(
+                    reopen, sink, principal_id=owner, working_scope=host.working_scope
+                )
+            )
+            async with opening as session:
                 box["sid"] = session.session_id
                 live = session
-                sessions[session.session_id] = SessionEntry(
+                entry = sessions[session.session_id] = SessionEntry(
                     session,
                     receive,
                     close,
@@ -258,6 +305,7 @@ async def run_session(
                     supports_structured_output,
                     replay_buffer=buf,
                     host=host,
+                    model=model_in_use,
                 )
                 ready.set()
                 try:
@@ -269,10 +317,16 @@ async def run_session(
         box["error"] = exc.kind
     except RunActiveError:
         box["error"] = "conflict"
+    except KeyError:
+        if reopen is not None:
+            box["error"] = "missing"
+        raise
     finally:
         if not ready.is_set():
             box.setdefault("error", "internal")
             ready.set()
-        sessions.pop(box.get("sid", ""), None)
+        # Only its own: the conversation may have been opened again.
+        if entry is not None and sessions.get(box["sid"]) is entry:
+            del sessions[box["sid"]]
         with suppress(*_STREAM_CLOSED):
             await send.aclose()

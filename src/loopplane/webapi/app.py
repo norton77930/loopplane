@@ -45,7 +45,7 @@ from loopplane.webapi.routers.interaction import build_router as interaction_rou
 from loopplane.webapi.routers.misc import build_router as misc_router
 from loopplane.webapi.routers.model_files import build_router as model_files_router
 from loopplane.webapi.routers.sessions import build_router as sessions_router
-from loopplane.webapi.sessions import SessionEntry
+from loopplane.webapi.sessions import Openings, SessionEntry
 from loopplane.webapi.uploads import UploadStore
 
 _log = logging.getLogger(__name__)
@@ -91,19 +91,24 @@ def create_app(
             raise HTTPException(status_code=400, detail="unknown model")
         return entry.host, entry.accepts_media, entry.supports_structured_output
 
-    def _resolve(
-        model: str | None, principal: Principal
-    ) -> tuple[LoopPlaneHost, bool, bool]:
-        effective_model = model
+    def _effective_model(model: str | None, principal: Principal) -> str | None:
+        # What was asked for, else the person's default, else None: the host's own.
         resolve_default = getattr(host, "model_default", None)
-        if effective_model is None and callable(resolve_default):
+        if model is None and callable(resolve_default):
             available = {model_id: entry.label for model_id, entry in catalog.items()}
             default = resolve_default(
                 principal.id,
                 available_models=available,
             )
             if default.status == "available":
-                effective_model = default.model_id
+                chosen_default: str | None = default.model_id
+                return chosen_default
+        return model
+
+    def _resolve(
+        model: str | None, principal: Principal
+    ) -> tuple[LoopPlaneHost, bool, bool]:
+        effective_model = _effective_model(model, principal)
         chosen, accepts_media, supports_so = _select(effective_model)
         if host_pool is not None:
             try:
@@ -188,7 +193,10 @@ def create_app(
         if not any(catalog_entry.host is known for known in session_store_hosts):
             session_store_hosts.append(catalog_entry.host)
 
-    def _durable_host_of(session_id: str, principal: Principal) -> LoopPlaneHost:
+    def _stored(
+        session_id: str, principal: Principal
+    ) -> tuple[LoopPlaneHost, str | None]:
+        # The host whose store lists the session, and the model in the records.
         for candidate in session_store_hosts:
             if len(session_store_hosts) == 1:
                 summaries = candidate.list_sessions()
@@ -207,8 +215,40 @@ def create_app(
                 if summary.session_id == session_id:
                     if summary.principal_id != principal.id:
                         raise HTTPException(status_code=404, detail="not found")
-                    return candidate
+                    return candidate, summary.model
         raise HTTPException(status_code=404, detail="not found")
+
+    def _durable_host_of(session_id: str, principal: Principal) -> LoopPlaneHost:
+        return _stored(session_id, principal)[0]
+
+    def _stored_or_404(session_id: str, principal: Principal) -> None:
+        holder, _model = _stored(session_id, principal)
+        # A host without a store lists what it has in memory. It says so for any
+        # id, and an unknown one loads nothing.
+        if holder.list_session_messages("no-such-session") is None:
+            raise HTTPException(status_code=404, detail="not found")
+
+    def _reopen_on(
+        session_id: str, principal: Principal
+    ) -> tuple[LoopPlaneHost, bool, bool, str | None]:
+        # As for a new conversation with the model in the records (ADR 0029 D7), or
+        # without one if it is no longer offered.
+        holder, stored = _stored(session_id, principal)
+        name = _effective_model(stored if stored in catalog else None, principal)
+        chosen, accepts_media, supports_so = _resolve(name, principal)
+        if (
+            host_pool is not None
+            or chosen is holder
+            or any(s.session_id == session_id for s in chosen.list_sessions())
+        ):
+            return chosen, accepts_media, supports_so, name
+        # The chosen host keeps its records elsewhere: only the one that has the
+        # conversation can go on with it.
+        if holder is host:
+            name = None
+        else:
+            name = next(n for n, entry in catalog.items() if entry.host is holder)
+        return holder, *_select(name)[1:], name
 
     def _owned_or_404(session_id: str, principal: Principal) -> None:
         entry = sessions.get(session_id)
@@ -249,6 +289,7 @@ def create_app(
         host=host,
         require=require,
         sessions=sessions,
+        openings=Openings(),
         session_hosts=session_hosts,
         live_tickets=live_tickets,
         catalog=catalog,
@@ -263,12 +304,15 @@ def create_app(
         host_pool=host_pool,
         admission=admission,
         select=_select,
+        effective_model=_effective_model,
         resolve=_resolve,
+        reopen_on=_reopen_on,
         read_upload_available=_read_upload_available,
         build_blocks=_build_blocks,
         check_output_schema=_check_output_schema,
         require_session=_require,
         owned_or_404=_owned_or_404,
+        stored_or_404=_stored_or_404,
         agent_control_host_or_404=_agent_control_host_or_404,
         session_host_or_404=_session_host_or_404,
         session_store_hosts=tuple(session_store_hosts),

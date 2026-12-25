@@ -217,6 +217,10 @@ case. A prototype on the real web host also showed what goes wrong around it:
 - Not covered: a client that is further behind than `event_replay_limit` still loses
   the middle when it reconnects, and with a host pool only the default host's store is
   searched for old conversations.
+- Not covered: a stop in one web worker followed at once by an opening in another. The
+  wait of D4 sees only runs of its own worker, and `admission=` does not count a run that
+  is still ending (ADR 0025), so both workers can write. The same holds for a rename, a
+  star or a context that another worker writes while the conversation is open.
 
 ## Verification
 

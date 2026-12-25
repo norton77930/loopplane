@@ -9,7 +9,8 @@ import { App } from "../App";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n/i18n";
 
-const READ_ONLY = "This is an earlier conversation. For now you can only read it. To go on, start a new chat.";
+const GOES_ON = "Your message goes on in this conversation. The cost starts from zero.";
+const NOT_KEPT = "To go on, start a new chat.";
 const CLOSED = oldConversation("en", new Date(2026, 11, 18)) as SessionMessagesView;
 const EMPTY: SessionMessagesView = { open: false, running: false, stored: true, items: [] };
 
@@ -134,18 +135,17 @@ beforeEach(() => {
 });
 
 describe("a conversation the server does not hold open", () => {
-  it("is read, not opened: its words, no composer, and nothing subscribed or sent", async () => {
+  it("is read, not opened: its words, and nothing subscribed or sent", async () => {
     const net = network({ old: () => json(CLOSED) });
     start(net);
     await open("Alpha");
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     expect(transcript()).toHaveTextContent("The lockfile is updated and the build passes.");
-    expect(composer()).toBeNull();
+    expect(composer()).toBeEnabled();
     await flush();
     expect(about(net.calls, "old").sort()).toEqual([
       "GET /v1/sessions/old/agent-controls",
-      "GET /v1/sessions/old/cost",
       "GET /v1/sessions/old/messages",
     ]);
     expect(net.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
@@ -154,7 +154,7 @@ describe("a conversation the server does not hold open", () => {
   it("offers to copy a message but not to run or fork it, and never says it has ended or is ready", async () => {
     start(network({ old: () => json(CLOSED) }));
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
+    await screen.findByText(GOES_ON);
 
     expect(within(transcript()).getAllByRole("button", { name: "Copy" }).length).toBeGreaterThan(0);
     expect(within(transcript()).queryByRole("button", { name: /Regenerate|Fork/ })).toBeNull();
@@ -170,22 +170,25 @@ describe("a conversation the server does not hold open", () => {
     await open("Alpha");
 
     expect(await screen.findByText("Not over yet: this run was still going when this was read.")).toBeInTheDocument();
-    expect(screen.getByText(READ_ONLY)).toBeInTheDocument();
-    expect(composer()).toBeNull();
+    expect(screen.getByText(GOES_ON)).toBeInTheDocument();
+    expect(composer()).toBeEnabled();
     expect(screen.getByText("No result yet")).toBeInTheDocument();
     await flush();
     expect(net.calls.filter((call) => /old\/(messages|events)$/.test(call))).toEqual(["GET /v1/sessions/old/messages"]);
   });
 
-  it("leads to a new chat with the cursor in the composer", async () => {
-    start(network({ old: () => json(CLOSED) }));
+  it.each([
+    ["its button, where it was not kept", { ...EMPTY, stored: false }, NOT_KEPT, "Start a new chat"],
+    ["the list", CLOSED, GOES_ON, "New conversation"],
+  ])("leads to a new chat with the cursor in the composer, by %s", async (_how, view, words, button) => {
+    start(network({ old: () => json(view) }));
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
+    await screen.findByText(words);
 
-    fireEvent.click(screen.getByRole("button", { name: "Start a new chat" }));
+    fireEvent.click(screen.getAllByRole("button", { name: button })[0]!);
 
     expect(composer()).toHaveFocus();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(screen.queryByText(words)).toBeNull();
     expect(screen.getByRole("heading", { name: "Start a conversation" })).toBeInTheDocument();
   });
 
@@ -193,8 +196,9 @@ describe("a conversation the server does not hold open", () => {
     start(network({ old: () => json(CLOSED) }));
     fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "half typed" } });
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
-    fireEvent.click(screen.getByRole("button", { name: "Start a new chat" }));
+    await screen.findByText(GOES_ON);
+    expect(composer()).toHaveValue("half typed");
+    fireEvent.click(screen.getAllByRole("button", { name: "New conversation" })[0]!);
 
     expect(composer()).toHaveValue("half typed");
   });
@@ -204,7 +208,7 @@ describe("a conversation the server does not hold open", () => {
     localStorage.setItem("loopplane-conversation-notes", notes);
     start(network({ old: () => json(CLOSED) }));
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
+    await screen.findByText(GOES_ON);
     await flush();
 
     expect(localStorage.getItem("loopplane-conversation-notes")).toBe(notes);
@@ -213,16 +217,16 @@ describe("a conversation the server does not hold open", () => {
   it("follows the language and stays while settings is open", async () => {
     start(network({ old: () => json(CLOSED) }));
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
+    await screen.findByText(GOES_ON);
 
     const settings = screen.getByRole("button", { name: "Settings" });
     fireEvent.click(settings);
     fireEvent.click(settings);
-    expect(screen.getByText(READ_ONLY)).toBeVisible();
-    expect(composer()).toBeNull();
+    expect(screen.getByText(GOES_ON)).toBeVisible();
+    expect(composer()).toBeVisible();
 
     fireEvent.change(screen.getByRole("combobox", { name: "language" }), { target: { value: "zh-TW" } });
-    expect(await screen.findByText("這是先前的對話，目前只能閱讀。想繼續聊，請開始新對話。")).toBeInTheDocument();
+    expect(await screen.findByText("送出後會接在這段對話後面，花費從零重新計算")).toBeInTheDocument();
     expect(transcript()).toHaveTextContent("圖片（PNG）");
     expect(transcript()).toHaveTextContent("已停止：上面的回覆沒有寫完。");
   });
@@ -232,13 +236,13 @@ describe("while a conversation is read", () => {
   it("shows that it loads, with nothing of the one before and no composer", async () => {
     start(network({ old: () => json(CLOSED), other: () => new Promise(() => undefined) }));
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
+    await screen.findByText(GOES_ON);
     await open("Beta");
 
     expect(screen.getByTestId("skeleton")).toBeInTheDocument();
     expect(transcript()).not.toHaveTextContent("lockfile");
     expect(composer()).toBeNull();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(screen.queryByText(GOES_ON)).toBeNull();
     expect(document.querySelector(".activity-body")).toBeEmptyDOMElement();
   });
 
@@ -253,7 +257,7 @@ describe("while a conversation is read", () => {
     await flush();
 
     expect(screen.getByText("Nothing was said in this conversation")).toBeInTheDocument();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(document.body).not.toHaveTextContent("lockfile");
   });
 
   it.each([
@@ -287,11 +291,11 @@ describe("a conversation that cannot be shown", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("This conversation could not be read just now");
     expect(composer()).toBeNull();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(screen.queryByText(GOES_ON)).toBeNull();
     expect(screen.queryByText("No tools were used in this conversation.")).toBeNull();
 
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(answers).toBe(2);
   });
@@ -316,14 +320,14 @@ describe("a conversation that cannot be shown", () => {
     await waitFor(() => expect(screen.queryByText("Alpha")).toBeNull());
   });
 
-  it("tells one in which nothing was said, without the strip", async () => {
+  it("tells one in which nothing was said, and takes a message in it", async () => {
     start(network({ old: () => json(EMPTY) }));
     await open("Alpha");
 
     expect(await screen.findByText("Nothing was said in this conversation")).toBeInTheDocument();
     expect(screen.getByText("No tools were used in this conversation.")).toBeInTheDocument();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
-    expect(composer()).toBeNull();
+    expect(screen.getByText(GOES_ON)).toBeInTheDocument();
+    expect(composer()).toBeEnabled();
     expect(document.querySelector(".shell")).toHaveAttribute("data-chat-stage", "thread");
   });
 
@@ -340,7 +344,7 @@ describe("a conversation that cannot be shown", () => {
   it("returns to a new chat when the one being read is deleted", async () => {
     start(network({ old: () => json(CLOSED) }));
     await open("Alpha");
-    await screen.findByText(READ_ONLY);
+    await screen.findByText(GOES_ON);
 
     const row = within(document.querySelector<HTMLElement>(".conversation-panel")!).getByText("Alpha").closest("li")!;
     fireEvent.click(within(row).getByRole("button", { name: "Conversation menu" }));
@@ -348,7 +352,7 @@ describe("a conversation that cannot be shown", () => {
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(composer()).toBeEnabled());
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(screen.queryByText(GOES_ON)).toBeNull();
   });
 });
 
@@ -359,7 +363,7 @@ describe("a conversation another tab holds open", () => {
     await open("Alpha");
     await screen.findByText("Looking.");
     expect(composer()).toBeInTheDocument();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(screen.queryByText(GOES_ON)).toBeNull();
 
     // What the stream still held of the time before the read.
     stream.emit("assistant-output-increment", { text: "Looking." }, 4);
@@ -447,7 +451,7 @@ describe("a conversation another tab holds open", () => {
     closed = true;
     stream.close();
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
   });
 
   it("reads it once more when the stream of a retried connection ends under its run", async () => {
@@ -465,11 +469,11 @@ describe("a conversation another tab holds open", () => {
     closed = true;
     stream.close();
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     expect(net.calls.filter((call) => call.endsWith("/messages"))).toHaveLength(2);
   });
 
-  it("ends as one that can only be read when it was closed before the connection is retried", async () => {
+  it("ends as an earlier one when it was closed before the connection is retried", async () => {
     let connections = 0;
     const net = network(
       { old: () => json({ ...UNDER_WAY, open: connections < 2, running: connections < 2 }) },
@@ -479,7 +483,7 @@ describe("a conversation another tab holds open", () => {
     await open("Alpha");
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     await flush();
     expect(connections).toBe(2);
@@ -567,7 +571,7 @@ describe("a conversation another tab holds open", () => {
 
     closed = true;
     stream.close();
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     await flush();
     expect(net.calls.filter((call) => call.endsWith("/messages"))).toHaveLength(2);
   });
@@ -613,7 +617,7 @@ describe("a conversation another tab holds open", () => {
     expect(connections).toBe(2);
   });
 
-  it("is only read when it was closed right after the second read, without a third", async () => {
+  it("is an earlier one when it was closed right after the second read, without a third", async () => {
     const stream = eventStream();
     let connections = 0;
     let over = false;
@@ -627,7 +631,7 @@ describe("a conversation another tab holds open", () => {
     over = true;
     stream.close();
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     await flush();
     expect(net.calls.filter((call) => call.endsWith("/messages"))).toHaveLength(2);
     expect(connections).toBe(2);
@@ -691,14 +695,14 @@ describe("a conversation another tab holds open", () => {
     expect(await screen.findByRole("button", { name: "Allow" })).toBeInTheDocument();
   });
 
-  it("is only read when it was closed in between, without asking for it again", async () => {
+  it("is an earlier one when it was closed in between, without asking for it again", async () => {
     const net = network({ old: () => json(UNDER_WAY) });
     start(net);
     await open("Alpha");
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     expect(transcript()).toHaveTextContent("Not over yet: this run was still going when this was read.");
-    expect(composer()).toBeNull();
+    expect(composer()).toBeEnabled();
     expect(screen.queryByText("This conversation has ended and cannot take new messages.")).toBeNull();
     expect(net.calls.filter((call) => call.endsWith("/messages"))).toHaveLength(1);
   });
@@ -713,7 +717,7 @@ describe("a conversation another tab holds open", () => {
     closed = true;
     stream.close();
 
-    expect(await screen.findByText(READ_ONLY)).toBeInTheDocument();
+    expect(await screen.findByText(GOES_ON)).toBeInTheDocument();
     expect(net.calls.filter((call) => call.endsWith("/messages"))).toHaveLength(2);
   });
 
@@ -723,7 +727,7 @@ describe("a conversation another tab holds open", () => {
 
     expect(await screen.findByText("Did not finish: this run was cut off, so the reply above is not complete.")).toBeInTheDocument();
     expect(composer()).toBeEnabled();
-    expect(screen.queryByText(READ_ONLY)).toBeNull();
+    expect(screen.queryByText(GOES_ON)).toBeNull();
   });
 
   it("puts what is said next under its time, after what was read", async () => {

@@ -92,6 +92,16 @@ describe("a run's ending, written once at the end of the timeline", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Retry in its place while nothing can be sent, but holds it", () => {
+    const onRetry = vi.fn();
+    show(KINDS.failed!, { onRetry, canRetry: false });
+
+    const retry = within(ending()).getByRole("button", { name: "Retry" });
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(onRetry).not.toHaveBeenCalled();
+  });
+
   it("offers no Retry where the host cannot resend", () => {
     show(KINDS.failed!);
 
