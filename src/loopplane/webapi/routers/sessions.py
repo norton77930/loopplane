@@ -14,7 +14,7 @@ from fastapi import (
     HTTPException,
 )
 
-from loopplane.host import LoopPlaneHost
+from loopplane.host import ForkRefusedError, ForkUnsupportedError, LoopPlaneHost
 from loopplane.webapi.auth import (
     Principal,
 )
@@ -242,17 +242,32 @@ def build_router(state: RouterState) -> APIRouter:
         body: ForkSessionRequest,
         principal: Principal = Depends(require),
     ) -> OpenedSession:
-        _owned_or_404(session_id, principal)
+        # Only reads the source, so it does not wait for an opening. The fork goes
+        # beside it, on a host where it is found again.
         try:
-            fork_id = await host.fork_session(
+            source_host = state.durable_host_or_404(session_id, principal)
+            fork_id = await source_host.fork_session(
                 session_id,
                 principal_id=principal.id,
                 source_sequence=body.sequence,
                 title=body.title,
                 model=body.model,
             )
+        except HTTPException:
+            raise
         except KeyError:
             raise HTTPException(status_code=404, detail="not found") from None
+        except ForkUnsupportedError:
+            raise HTTPException(
+                status_code=400, detail="this server cannot fork conversations"
+            ) from None
+        except ForkRefusedError:
+            raise HTTPException(
+                status_code=400, detail="the conversation cannot be forked there"
+            ) from None
+        except Exception as exc:
+            _log.warning("a conversation could not be forked (%s)", type(exc).__name__)
+            raise HTTPException(status_code=500, detail="internal error") from None
         return OpenedSession(session_id=fork_id)
 
     @router.patch("/sessions/{session_id}")

@@ -38,6 +38,9 @@ export type WebSessionProjection = {
 /** Why a conversation was not opened again, as the notice that says it (`SessionNotice`). */
 export type ReopenRefusal = "conflict" | "ending" | "busy" | "ended";
 
+/** Why no branch was made, as the notice that says it (`SessionNotice`). */
+export type ForkRefusal = "forkUnfinished" | "forkUnsupported" | "forkFailed";
+
 export class WebPresentationHost {
   readonly webClient: ApiClient;
   private readonly transport: SessionTransport;
@@ -210,6 +213,15 @@ export class WebPresentationHost {
     if (detail === "a run is already active") return "conflict";
     if (detail === "the conversation is still ending") return "ending";
     return "busy";
+  }
+
+  /** Why no branch was made; null when no answer came. */
+  refusalToFork(error: unknown): ForkRefusal | null {
+    if (!(error instanceof ApiError)) return null;
+    const detail = error.status === 400 ? (error.body as { detail?: unknown } | null | undefined)?.detail : undefined;
+    if (detail === "the conversation cannot be forked there") return "forkUnfinished";
+    if (detail === "this server cannot fork conversations") return "forkUnsupported";
+    return "forkFailed";
   }
 
   /** The session is not live on the server (ended, released or never opened here). */

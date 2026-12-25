@@ -42,6 +42,7 @@ import {
   useConversationNotes,
   useConversationPanel,
   useRunNotes,
+  type RecordedMessage,
   type AuditEntry,
   type ChatState,
   type PaneWorkspaceState,
@@ -64,8 +65,11 @@ import {
   approvalDecided,
   errored,
   initialState,
+  lastRunOver,
+  recordedPosition,
   reduce,
   runSettled,
+  shownPosition,
   streamOpened,
   userPrompt,
 } from "@web/state/chat";
@@ -249,19 +253,51 @@ function deleteProblemKey(error: unknown): string {
     : "session.deleteFailed";
 }
 
+/** What the window says when a conversation could not be opened, read or forked. */
+const CONVERSATION_PROBLEMS = {
+  open: { testId: "conversation-open-failed", key: "session.openFailed" },
+  read: { testId: "conversation-read-failed", key: "session.readFailed" },
+  forkUnfinished: { testId: "conversation-fork-failed", key: "notice.forkUnfinished" },
+  fork: { testId: "conversation-fork-failed", key: "notice.forkFailed" },
+} as const;
+
+/** Why no branch was made; as above, only the end of the message names the reason. */
+function forkProblem(error: unknown): keyof typeof CONVERSATION_PROBLEMS {
+  return error instanceof Error && error.message.endsWith("desktop.error.fork_refused")
+    ? "forkUnfinished"
+    : "fork";
+}
+
+/** `session.history` gives at most this much of a message. */
+const HISTORY_TEXT_LIMIT = 4096;
+
+/** The messages of `session.history` with their numbers, to find that of one sent here. */
+function recordedInHistory(raw: unknown): RecordedMessage[] {
+  const entries = (raw as { entries?: unknown } | null)?.entries;
+  if (!Array.isArray(entries)) return [];
+  return (entries as RecordedMessage[]).map(({ position, role, text }) => ({
+    position,
+    role,
+    text,
+    cut: Array.from(text).length >= HISTORY_TEXT_LIMIT,
+  }));
+}
+
 /**
  * What was said in a past conversation, from `session.history` (#20): the person's and the
  * assistant's text. Entries with no text (a tool call, the results sent back) are left out.
+ * `position` is the number to fork at. Nothing runs in a conversation that is read this way.
  */
 function transcriptEntries(raw: unknown): ConversationEntry[] {
   const entries = (raw as { entries?: unknown } | null)?.entries;
   if (!Array.isArray(entries)) return [];
   return entries.flatMap((entry): ConversationEntry[] => {
-    const { role, text } = (entry ?? {}) as { role?: unknown; text?: unknown };
+    const { role, text, position } = (entry ?? {}) as { role?: unknown; text?: unknown; position?: unknown };
     if ((role !== "user" && role !== "assistant") || typeof text !== "string" || !text.trim()) {
       return [];
     }
-    return [{ kind: role, text }];
+    const said = { text, ...(typeof position === "number" ? { position } : {}) };
+    return [role === "user" ? { kind: role, ...said, over: true } : { kind: role, ...said }];
   });
 }
 
@@ -387,8 +423,13 @@ export function App({
    */
   const switchesPending = useRef(0);
   const [switching, setSwitching] = useState(false);
-  /** A past conversation that could not be opened, or not read; said above the composer (#20). */
-  const [transcriptProblem, setTranscriptProblem] = useState<"open" | "read" | null>(null);
+  /**
+   * The Fork whose new conversation takes the window. None once the person left the conversation
+   * or went on in it: what an earlier one brings then is only listed.
+   */
+  const forkingNow = useRef<object | null>(null);
+  /** A conversation that could not be opened, read or forked; said above the composer (#20). */
+  const [transcriptProblem, setTranscriptProblem] = useState<keyof typeof CONVERSATION_PROBLEMS | null>(null);
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
   /**
@@ -892,6 +933,7 @@ export function App({
     setOutcomeLabel(null);
     setRemovedFolderLabel(null);
     setTranscriptProblem(null);
+    forkingNow.current = null;
     setState((current) => userPrompt(current, prompt));
     runActive.current = true;
     void runMessage(transport, prompt);
@@ -977,6 +1019,7 @@ export function App({
         } else if (seen.lastEvent?.type !== "run-terminated") {
           setPhase("outcome");
           runActive.current = false;
+          setState(lastRunOver);
         }
       }
       // A completed transport run proves the Host accepted this one-run option.
@@ -1000,7 +1043,7 @@ export function App({
         return;
       }
       runActive.current = false;
-      setState(errored);
+      setState((current) => errored(lastRunOver(current)));
       setPhase("error");
     }
   }
@@ -1154,6 +1197,7 @@ export function App({
   }
 
   function selectSession(sessionId: string): Promise<void> {
+    forkingNow.current = null;
     return switchConversation(async () => {
       if (!transport || runActive.current || !mounted.current) return;
       // Switching session keeps unsent draft in transport until cleared/sent.
@@ -1206,6 +1250,7 @@ export function App({
   }
 
   function newSession(): Promise<void> {
+    forkingNow.current = null;
     return switchConversation(async () => {
       if (!transport || runActive.current || !mounted.current) return;
       if (transport.activeSubscriptionId) {
@@ -1218,6 +1263,37 @@ export function App({
       setOutcomeLabel(null);
       setTranscriptProblem(null);
     });
+  }
+
+  /**
+   * Fork a conversation and open the new one (ADR 0029 D11): at the shown message with this index,
+   * or the whole of it. While a run is active no other conversation opens, so it is only listed.
+   */
+  async function forkSession(sessionId: string, index?: number) {
+    if (!transport || forkingNow.current) return;
+    const mine = {};
+    forkingNow.current = mine;
+    setTranscriptProblem(null);
+    const stillHere = () => mounted.current && forkingNow.current === mine;
+    const { entries } = state;
+    try {
+      const sequence =
+        index === undefined
+          ? 0
+          : shownPosition(entries, index) ??
+            recordedPosition(entries, index, recordedInHistory(await transport.sessionHistory(sessionId)));
+      if (sequence === undefined) {
+        if (stillHere()) setTranscriptProblem("forkUnfinished");
+        return;
+      }
+      const forked = (await transport.forkSession(sessionId, true, sequence)) as { session_id: string };
+      await refreshLists();
+      if (stillHere() && !runActive.current) void selectSession(forked.session_id);
+    } catch (error) {
+      if (stillHere()) setTranscriptProblem(forkProblem(error));
+    } finally {
+      if (forkingNow.current === mine) forkingNow.current = null;
+    }
   }
 
   /** Open the confirm dialog for a conversation, or close it; an earlier reason goes with it. */
@@ -1389,7 +1465,10 @@ export function App({
       }}
       onDeleteSession={askToDelete}
       onForkSession={(id) => {
-        void transport?.forkSession(id, true, 0).then(refreshLists);
+        conversationPanel.dismissIfOverlay();
+        setShowSettings(false);
+        setShowBackupRestore(false);
+        void forkSession(id);
       }}
       onBindWorkspace={() => void bindFolder()}
       onRelinkWorkspace={relinkFolder}
@@ -1523,6 +1602,7 @@ export function App({
   // no model round-trip, no Gateway, no Event Bus. Anything else is a prompt,
   // byte-identical to before.
   async function runHostCommand(text: string): Promise<void> {
+    forkingNow.current = null;
     const api = window.loopplaneDesktop;
     let answer = t("command.unavailable");
     try {
@@ -1736,11 +1816,7 @@ export function App({
           // simply never passed them, so the controls were hidden.
           onFork={
             activeSessionId && transport
-              ? (sequence) => {
-                  void transport
-                    .forkSession(activeSessionId, true, sequence)
-                    .then(refreshLists);
-                }
+              ? (index) => void forkSession(activeSessionId, index)
               : undefined
           }
           onRegenerate={lastUserPrompt && !blocked ? regenerate : undefined}
@@ -1759,10 +1835,10 @@ export function App({
           <div
             className="no-folder-line"
             role="status"
-            data-testid={`conversation-${transcriptProblem}-failed`}
+            data-testid={CONVERSATION_PROBLEMS[transcriptProblem].testId}
           >
             <span>
-              {t(transcriptProblem === "open" ? "session.openFailed" : "session.readFailed")}
+              {t(CONVERSATION_PROBLEMS[transcriptProblem].key)}
             </span>
           </div>
         )}

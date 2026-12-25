@@ -115,6 +115,8 @@ The runtime controller and dispatcher that drive a session.
 
 - `RuntimeController` — orchestrates a run over the agent loop.
 - `RunActiveError` — a `RuntimeError`: refused because a run is already active.
+- `ForkRefusedError` — a `RuntimeError`: the conversation cannot be forked at this place.
+- `ForkUnsupportedError` — a `ForkRefusedError`: this host cannot fork any conversation.
 - `Dispatcher` — dispatches consumer requests into the run.
 - `SessionState` — the controller's session state.
 - `ConsumerRequest` — a request from a consumer to the run.
@@ -339,7 +341,7 @@ Durable session recording, checkpoint records, and session rebuild.
 
 - `SessionRecorder` — records a session to durable records.
 - `RecordingSink` — an event sink that records to the store.
-- `CheckpointStore` — the checkpoint store interface (Protocol).
+- `CheckpointStore` — the checkpoint store interface (Protocol). `write_new_session(records)` stores all records of a new session or none; a store without it works, but its sessions cannot be forked (ADR 0029).
 - `FileCheckpointStore` — the default filesystem checkpoint store.
 - `SqliteCheckpointStore` — the optional SQLite checkpoint store.
 - `PostgresCheckpointStore` — the optional PostgreSQL checkpoint store (`loopplane[postgres]`).
@@ -413,6 +415,8 @@ The Host Application Interface that exposes the runtime to host applications.
 - `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup.
 - `RunOutcome` — the terminal outcome of a run.
 - `RunActiveError` — a `RuntimeError`: refused because a run or session is already active on the host (the web layer also raises it for a principal at its in-flight cap).
+- `ForkRefusedError` — a `RuntimeError` from `fork_session`: the position names no finished run (ADR 0029). An unknown conversation is a `KeyError`.
+- `ForkUnsupportedError` — a `ForkRefusedError`: the host stores no records, or its store has no `write_new_session`, so it cannot fork any conversation.
 - `AssembledRuntime` — the assembled runtime components.
 - `assemble` — assemble a runtime from configuration.
 - `build_host` — build a host from configuration.

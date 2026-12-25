@@ -1,6 +1,8 @@
 """The Runtime Controller and the Dispatcher (contracts/run-lifecycle.md)."""
 
 from loopplane.controller.controller import (
+    ForkRefusedError,
+    ForkUnsupportedError,
     RunActiveError,
     RuntimeController,
     SessionState,
@@ -21,6 +23,8 @@ __all__ = [
     "Cancel",
     "ConsumerRequest",
     "Dispatcher",
+    "ForkRefusedError",
+    "ForkUnsupportedError",
     "QuestionAnswer",
     "RunActiveError",
     "RuntimeController",

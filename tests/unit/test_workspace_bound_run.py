@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from loopplane.checkpoint import FileCheckpointStore
 from loopplane.context import RunContext
 from loopplane.controller.controller import RuntimeController
 from loopplane.errors import ErrorCategory
@@ -296,7 +297,12 @@ async def test_a_forked_session_is_unbound(tmp_path: Path) -> None:
     model = _RecordingModel(_text_turns(2))
     gateway = ToolGateway()
     gateway.register_adapter(_MarkedAdapter(), workspace_bound_only=True)
-    controller = RuntimeController(model=model, gateway=gateway, event_sink=_discard)
+    controller = RuntimeController(
+        model=model,
+        gateway=gateway,
+        event_sink=_discard,
+        checkpoint_store=FileCheckpointStore(tmp_path / "store"),
+    )
     source = controller.create_session(working_scope=tmp_path, workspace_bound=True)
     await controller.drive(source, [TextBlock(text="hi")])
 

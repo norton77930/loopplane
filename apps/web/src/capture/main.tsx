@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 
 import { driveCapture, readCaptureRequest } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/driver";
 import { seedConversationNotes } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
-import { OLD_CONVERSATION_TITLE, OTHER_CONVERSATION_TITLE } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
+import { LONG_CONVERSATION_TITLE, OLD_CONVERSATION_TITLE, OTHER_CONVERSATION_TITLE } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
 import { ApiClient } from "../api/client";
 import { AppRoot } from "../AppRoot";
 import { ToastProvider } from "../components/Toast";
@@ -20,10 +20,13 @@ const { conversations } = request.fix;
 if (request.state.old) {
   // The fixture has the earlier conversation's title on its third one, which gives way.
   conversations[2]!.title = OTHER_CONVERSATION_TITLE[request.lang];
-  Object.assign(conversations[OLD_INDEX]!, { title: OLD_CONVERSATION_TITLE[request.lang], state: request.state.old === "empty" ? "" : "completed" });
+  // The driver opens it by this title, too.
+  if (request.state.fork?.longTitle) OLD_CONVERSATION_TITLE[request.lang] = LONG_CONVERSATION_TITLE[request.lang];
+  const ended = request.state.old !== "empty" && !request.state.fork?.cutOff;
+  Object.assign(conversations[OLD_INDEX]!, { title: OLD_CONVERSATION_TITLE[request.lang], state: ended ? "completed" : "" });
 }
 seedConversationNotes(request.fix.conversations, { folders: false });
-const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix), { old: request.state.old, reopen: request.state.reopen, lang: request.lang });
+const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix), { old: request.state.old, reopen: request.state.reopen, fork: request.state.fork, lang: request.lang });
 if (request.state.signedOut) sessionStorage.removeItem("loopplane.token");
 else sessionStorage.setItem("loopplane.token", "capture");
 initTheme();

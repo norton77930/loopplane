@@ -15,6 +15,7 @@ from typing import Literal
 
 from loopplane.checkpoint.records import (
     CheckpointRecord,
+    SessionMetaRecord,
     TerminationRecord,
     UserInputRecord,
 )
@@ -45,13 +46,20 @@ def checkpoint_records_to_audit_entries(
     termination record completes that turn.  A following user input, or an
     end-of-stream without termination, is the only durable evidence available
     for an interrupted turn; its reason and turn count remain unavailable.
+
+    What stands before the conversation's first own entry was copied by a fork and is
+    the source's to audit (ADR 0029 D13). An ordinary conversation begins with it.
     """
 
     entries: list[TurnAuditEntry] = []
     active: UserInputRecord | None = None
     ordinal = 0
 
-    for record in sorted(records, key=lambda item: item.sequence):
+    ordered = sorted(records, key=lambda item: item.sequence)
+    own = next(
+        (i for i, item in enumerate(ordered) if isinstance(item, SessionMetaRecord)), 0
+    )
+    for record in ordered[own:]:
         if isinstance(record, UserInputRecord):
             if active is not None:
                 entries.append(_interrupted_entry(active, ordinal))

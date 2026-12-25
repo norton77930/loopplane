@@ -25,6 +25,9 @@ export function savePreferredModel(
   else storage.removeItem(PREFERRED_MODEL_KEY);
 }
 
+/** What the list calls a conversation. */
+export const titleOf = (session: SessionSummary) => session.label ?? session.session_id.slice(0, 8);
+
 const TITLE_LIMIT = 80;
 
 /** A sidebar title from a first message: one trimmed line, capped with an ellipsis. */

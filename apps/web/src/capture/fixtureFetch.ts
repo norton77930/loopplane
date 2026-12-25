@@ -2,18 +2,20 @@
 // real ApiClient answers from fixture data instead of a host. Routes the captured
 // states do not need answer 404, which the app already handles.
 
+import { ADVANCE } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/clock";
 import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
 import type { CaptureRun, CaptureState } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
-import { oldConversation } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
+import { BRANCH_REPLY, oldConversation } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
 import type { FixtureLocale, RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
-import type { RawEvent } from "../api/types";
+import type { RawEvent, SessionSummary } from "../api/types";
 
 const CURRENT = CURRENT_CONVERSATION;
 
 /** Where the earlier conversation stands in the fixture's list. */
 export const OLD_INDEX = 5;
 const OLD = fixtureConversationId(OLD_INDEX);
+const BRANCH = "conversation-branch";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -26,12 +28,27 @@ function oldMessages(old: CaptureState["old"], lang: FixtureLocale): Response | 
   return json({ open: false, running: false, stored: true, items: [] });
 }
 
+/** The records of the earlier conversation whose last run was cut off in its answer. */
+function cutOff(lang: FixtureLocale) {
+  const whole = oldConversation(lang, new Date(fixtureTime("earlier", OLD_INDEX)));
+  const items = whole.items.slice(0, -1);
+  const last = items[items.length - 1]!;
+  if ("blocks" in last && last.blocks[0]?.kind === "text") last.blocks[0].text = last.blocks[0].text.split("\n\n")[0]!;
+  return { ...whole, items };
+}
+
+/** Its branch: the first run. */
+function branchMessages(lang: FixtureLocale) {
+  const whole = oldConversation(lang, new Date(fixtureTime("earlier", OLD_INDEX)));
+  return { ...whole, items: whole.items.slice(0, whole.items.findIndex((item) => "ended" in item) + 1) };
+}
+
 export function fixtureFetch(
   fix: RedesignFixture,
   run: CaptureRun | undefined,
-  { old, reopen, lang = "en" }: { old?: CaptureState["old"]; reopen?: CaptureState["reopen"]; lang?: FixtureLocale } = {},
+  { old, reopen, fork, lang = "en" }: Pick<CaptureState, "old" | "reopen" | "fork"> & { lang?: FixtureLocale } = {},
 ): typeof fetch {
-  const sessions = fix.conversations.map((conversation, index) => ({
+  let sessions: SessionSummary[] = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
     label: index === 0 && run?.title ? run.title : conversation.title,
     created_at: fixtureTime(conversation.group, index),
@@ -67,7 +84,7 @@ export function fixtureFetch(
       if (path === `/v1/sessions/${OLD}/cost`) return json({ session_id: OLD, usd_spent: reopen.cost });
       if (path === `/v1/sessions/${OLD}/cancel`) return json({ resolved: true });
     }
-    if (path === `/v1/sessions/${CURRENT}/events` || path === `/v1/sessions/${OLD}/events`) {
+    if ([CURRENT, OLD, BRANCH].some((id) => path === `/v1/sessions/${id}/events`)) {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           stream = controller;
@@ -80,6 +97,32 @@ export function fixtureFetch(
       if (!run) return json({ accepted: true });
       return json({ accepted: true, ...(await playRun(run, emit)) });
     }
+    if (path === `/v1/sessions/${OLD}/fork`) {
+      if (!fork || fork.refused) return json({ detail: fork?.refused }, 400);
+      const now = new Date().toISOString();
+      const branch = { ...sessions[OLD_INDEX]!, session_id: BRANCH, created_at: now, last_active_at: now, forked_from_session_id: OLD };
+      sessions = [branch, ...sessions.filter((each) => !fork.originDeleted || each.session_id !== OLD)];
+      return json({ session_id: BRANCH });
+    }
+    if (path === `/v1/sessions/${BRANCH}/messages`) return json(branchMessages(lang));
+    if (path === `/v1/sessions/${BRANCH}/open`) return json({ session_id: BRANCH, model: fix.current.model });
+    if (path === `/v1/sessions/${BRANCH}/cost`) return json({ session_id: BRANCH, usd_spent: "0.004" });
+    if (path === `/v1/sessions/${BRANCH}/submit`) {
+      const reply = BRANCH_REPLY[lang];
+      const events = (value: string): RawEvent[] => [
+        { type: ADVANCE, payload: { ms: 4_000 } },
+        { type: "assistant-output-increment", payload: { text: value } },
+      ];
+      return json(
+        await playRun(
+          fork?.replying
+            ? { prompt: "", events: events(reply.slice(0, reply.lastIndexOf("\n- "))) }
+            : { prompt: "", events: events(reply), end: { reason: "natural-completion", turns: 1 } },
+          emit,
+        ),
+      );
+    }
+    if (path === `/v1/sessions/${OLD}/messages` && fork?.cutOff) return json(cutOff(lang));
     if (path === `/v1/sessions/${OLD}/messages`) return oldMessages(old, lang);
     if (path.endsWith("/messages")) return json({ open: false, running: false, stored: true, items: [] });
     // An approval or question answered from the capture route (the keyboard script drives it).

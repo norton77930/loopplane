@@ -549,7 +549,11 @@ class LoopPlaneHost:
         title: str | None = None,
         model: str | None = None,
     ) -> str:
-        """Create a new owned fork summary from an existing session point."""
+        """Copy an owned session into a new one, up to the end of the run that holds
+        record ``source_sequence``; ``0`` is everything finished (ADR 0029 D11).
+        ``ForkRefusedError`` when it cannot be forked there, ``ForkUnsupportedError``
+        when this host can fork none, ``KeyError`` when it is not the principal's
+        own."""
         await self._assembled.capability_manager.activate_principal(principal_id)
         return await self._assembled.controller.fork_session(
             source_session_id,

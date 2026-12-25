@@ -7,7 +7,9 @@ across resume (FR-090–FR-093).
 
 from __future__ import annotations
 
+import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -1460,3 +1462,94 @@ async def test_a_rollback_that_finds_files_in_use_says_so(
 
     store.retry_session_deletion(deletion)
     assert store.retrieve("s1", reference) == "owned artifact"
+
+
+async def test_copied_artifacts_belong_to_the_other_session(tmp_path: Path) -> None:
+    """ADR 0029 D12: the same references, readable through the copy alone."""
+
+    checks: list[None] = []
+    store = ArtifactStore(tmp_path, validate_root=lambda: checks.append(None))
+    first, _ = await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="one\r\n" * 50_000)]
+    )
+    second, _ = await store.offload(
+        session_id="s1", call_id="c2", outputs=[TextBlock(text="two")]
+    )
+    left_out, _ = await store.offload(
+        session_id="s1", call_id="c3", outputs=[TextBlock(text="three")]
+    )
+    source = tmp_path / "s1" / "artifacts"
+    before = {path.name: path.read_bytes() for path in source.iterdir()}
+    checks.clear()
+
+    await store.copy_artifacts("s1", "s2", [first, second, first])
+
+    assert checks
+    assert {path.name: path.read_bytes() for path in source.iterdir()} == before
+    assert store.retrieve("s2", left_out) is None
+    for reference in (first, second):
+        original = json.loads((source / f"{reference}.meta.json").read_text("utf-8"))
+        copied = tmp_path / "s2" / "artifacts" / f"{reference}.meta.json"
+        assert json.loads(copied.read_text("utf-8")) == {
+            **original,
+            "session_id": "s2",
+        }
+        # A copy, and not a second name of the same file.
+        assert copied.with_name(f"{reference}.txt").stat().st_nlink == 1
+    store.delete_session("s1")
+    assert store.retrieve("s2", first) == "one\r\n" * 50_000
+    assert store.retrieve("s2", second) == "two"
+
+
+async def test_copying_leaves_out_what_the_source_has_lost(tmp_path: Path) -> None:
+    store = ArtifactStore(tmp_path)
+    kept, _ = await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="kept")]
+    )
+    damaged, _ = await store.offload(
+        session_id="s1", call_id="c2", outputs=[TextBlock(text="damaged")]
+    )
+    source = tmp_path / "s1" / "artifacts"
+    (source / f"{damaged}.meta.json").write_text("{", encoding="utf-8")
+    (tmp_path / "outside.txt").write_text("private", encoding="utf-8")
+
+    await store.copy_artifacts(
+        "s1", "s2", ["0" * 32, "../../outside", str(tmp_path), damaged, kept]
+    )
+
+    assert {path.name for path in (tmp_path / "s2" / "artifacts").iterdir()} == {
+        f"{kept}.txt",
+        f"{kept}.meta.json",
+        f"{damaged}.txt",
+    }
+
+    await store.copy_artifacts("gone", "s3", [kept])
+    assert not (tmp_path / "s3").exists()
+
+
+@pytest.mark.parametrize("linked", ["the content", "the folder"])
+async def test_copying_follows_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
+) -> None:
+    store = ArtifactStore(tmp_path)
+    reference, _ = await store.offload(
+        session_id="s1", call_id="c1", outputs=[TextBlock(text="private")]
+    )
+    folder = tmp_path / "s1" / "artifacts"
+    link = folder if linked == "the folder" else folder / f"{reference}.txt"
+    # Making a real link needs a right that not every Windows account has.
+    lstat = os.lstat
+    monkeypatch.setattr(
+        artifact_store_module.os,
+        "lstat",
+        lambda path: (
+            os.stat_result((stat.S_IFLNK, *lstat(path)[1:]))
+            if Path(path) == link
+            else lstat(path)
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="layout invalid"):
+        await store.copy_artifacts("s1", "s2", [reference])
+
+    assert store.retrieve("s2", reference) is None

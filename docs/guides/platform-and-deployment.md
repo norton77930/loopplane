@@ -69,6 +69,17 @@ backends:
 | `SqliteCheckpointStore` | single-host deployments | 021 |
 | `PostgresCheckpointStore` | shared/multi-process deployments (extra `postgres`) | 060 |
 
+A store of your own implements the same protocol. One method is newer than the others:
+`write_new_session(records)` stores all records of a new conversation, or none of them when it
+fails, and raises `ValueError` when the conversation already has records. It is async and returns
+only when the records are durable. A store without it goes on working; only a fork is refused, with
+`400` on the web (ADR 0029). Two things to look out for:
+
+- The `session-meta` record of a fork is its last record, not record 1. Read the title and the owner
+  from the latest `session-meta`.
+- A fork does not go through `append`. A store, or a subclass of one of ours, that does more there,
+  such as mirroring or encrypting, has to do the same in `write_new_session`.
+
 Postgres bridges sync and async carefully (ADR 0008). The USD ledger has the same triad
 and the same reasoning — see [Cost governance](cost-governance.md).
 
