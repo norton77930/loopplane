@@ -8,9 +8,13 @@ from typing import Any
 
 import anyio
 
-from loopplane.host import LoopPlaneHost
+from loopplane.host import (
+    ForkRefusedError,
+    LoopPlaneHost,
+    MessageText,
+    SessionMessage,
+)
 from loopplane.host.host import ArtifactsInUseError
-from loopplane.model import TextBlock
 
 try:
     from ..mutation_lease import MutationLeaseBusy, ProfileMutationLease
@@ -33,16 +37,17 @@ _IN_USE_WAIT_SECONDS = 3.0
 _IN_USE_RETRY_SECONDS = 0.1
 
 
-def _entry_text(entry: object) -> str:
-    """What was said in one history entry: its text blocks, bounded (#20).
+def _entry_text(message: SessionMessage) -> str:
+    """What was said in one message: its text blocks, bounded (#20).
 
-    A history entry carries content blocks, not text; an entry with no text
-    (a tool call, or the tool results sent back) reads as empty.
+    A message with no text (a tool call, or the tool results sent back) reads
+    as empty.
     """
 
-    blocks = getattr(entry, "blocks", ()) or ()
     text = "\n\n".join(
-        block.text for block in blocks if isinstance(block, TextBlock) and block.text
+        block.text
+        for block in message.blocks
+        if isinstance(block, MessageText) and block.text
     )
     return text[:4096]
 
@@ -76,12 +81,19 @@ _FILES_IN_USE = RpcError(
     message_key="desktop.error.files_in_use",
     recovery="wait",
 )
-_DELETE_FAILED = RpcError(
+_UNAVAILABLE = RpcError(
     code=-32008,
     message="Unavailable",
     category="unavailable",
     retryable=False,
     message_key="desktop.error.unavailable",
+)
+_FORK_REFUSED = RpcError(
+    code=-32013,
+    message="Fork refused",
+    category="fork_refused",
+    retryable=False,
+    message_key="desktop.error.fork_refused",
 )
 
 
@@ -168,12 +180,20 @@ class SessionMethods:
         if summary is None:
             raise _NOT_FOUND
         try:
-            snap = self._host.history_snapshot(session_id)
+            stored = self._host.list_session_messages(session_id)
         except Exception as exc:
-            raise _NOT_FOUND from exc
+            raise _UNAVAILABLE from exc
+        if stored is None:
+            raise _UNAVAILABLE
+        # ``position`` is what ``session.fork`` takes as ``source_sequence``.
         entries = [
-            {"role": getattr(item, "role", None), "text": _entry_text(item)}
-            for item in snap
+            {
+                "role": item.role,
+                "text": _entry_text(item),
+                "position": item.position,
+            }
+            for item in stored
+            if isinstance(item, SessionMessage)
         ]
         return {"session_id": session_id, "entries": entries, "summary": summary}
 
@@ -288,14 +308,14 @@ class SessionMethods:
                 if to_delete and not self._is_listed(session_id):
                     to_delete = []
             except Exception as exc:
-                raise _DELETE_FAILED from exc
+                raise _UNAVAILABLE from exc
             in_use = isinstance(failure, ArtifactsInUseError)
             if in_use and anyio.current_time() + _IN_USE_RETRY_SECONDS <= deadline:
                 await anyio.sleep(_IN_USE_RETRY_SECONDS)
                 continue
             if not to_delete:
                 return
-            raise (_FILES_IN_USE if in_use else _DELETE_FAILED) from failure
+            raise (_FILES_IN_USE if in_use else _UNAVAILABLE) from failure
 
     async def fork(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation(params)
@@ -305,7 +325,12 @@ class SessionMethods:
         if not params.get("confirmation"):
             raise _INVALID
         source_sequence = params.get("source_sequence", 0)
-        if not isinstance(source_sequence, int) or source_sequence < 0:
+        # ``bool`` is an ``int`` in Python, but not a position.
+        if (
+            not isinstance(source_sequence, int)
+            or isinstance(source_sequence, bool)
+            or source_sequence < 0
+        ):
             raise _INVALID
         try:
             self._lease.require_free_or_owner("session", mutation_id)
@@ -324,8 +349,12 @@ class SessionMethods:
                     if isinstance(params.get("title"), str)
                     else None,
                 )
-            except Exception as exc:
+            except KeyError as exc:
                 raise _NOT_FOUND from exc
+            except ForkRefusedError as exc:
+                raise _FORK_REFUSED from exc
+            except Exception as exc:
+                raise _UNAVAILABLE from exc
         finally:
             self._lease.release("session", mutation_id)
         session_out = (

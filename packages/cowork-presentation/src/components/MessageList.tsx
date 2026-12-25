@@ -1,4 +1,4 @@
-import { Fragment, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Fragment, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -9,6 +9,7 @@ import { useTranslation } from "../i18n/i18n";
 import { remarkCjkEmphasis } from "../markdown/cjkEmphasis";
 import { settledMarkdown } from "../markdown/streamingTable";
 import { isTimed, type ConversationEntry, type PastEnding, type Reopened, type SentFile } from "../state/chat";
+import { forkable } from "../state/forking";
 import { useShowActivity } from "./ShellFrame";
 import { StateGlyph } from "./StateMark";
 
@@ -21,7 +22,10 @@ export interface MessageListProps {
   entries: ConversationEntry[];
   onRegenerate?: () => void;
   canRegenerate?: boolean;
-  onFork?: (sequence: number) => void;
+  /** Fork at the entry with this index. It is offered on the messages of every run that is over. */
+  onFork?: (index: number) => void;
+  /** In a branch: the entry that starts the first run which was not copied into it. */
+  newFrom?: number;
   loading?: boolean;
   /** The conversation takes no more messages: an empty one is not greeted. */
   ended?: boolean;
@@ -40,6 +44,7 @@ export function MessageList({
   onRegenerate,
   canRegenerate,
   onFork,
+  newFrom,
   loading,
   ended,
   emptyHint,
@@ -58,6 +63,7 @@ export function MessageList({
   // since it was seen, and a position at the very end is nobody's scrolling.
   if (ref.current && gapBelow(ref.current) <= 1) seenTop.current = ref.current.scrollTop;
   const showActivity = useShowActivity();
+  const canFork = useMemo(() => forkable(entries), [entries]);
   let lastAssistant = -1;
   entries.forEach((entry, index) => {
     if (entry.kind === "assistant") lastAssistant = index;
@@ -139,7 +145,7 @@ export function MessageList({
             entry={block.entry}
             onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
             canRegenerate={canRegenerate}
-            onFork={onFork ? () => onFork(block.index + 1) : undefined}
+            onFork={onFork && canFork[block.index] ? () => onFork(block.index) : undefined}
             streaming={streaming === true && block.index === entries.length - 1}
           />
         </Fragment>
@@ -154,11 +160,14 @@ export function MessageList({
       const time = formatMessageTime(user.at, locale, previous);
       previous = user.at;
       return (
-        <div key={start} className="message-run">
-          {/* The line over a message the conversation was opened again for says when, too. */}
-          {user.reopened ? null : <div className="message-when"><time dateTime={new Date(user.at).toISOString()}>{time}</time></div>}
-          {draw(part, start, user)}
-        </div>
+        <Fragment key={start}>
+          {start === newFrom ? <div className="message-reopened"><span>{t("transcript.newFromHere")}</span></div> : null}
+          <div className="message-run">
+            {/* The line over a message the conversation was opened again for says when, too. */}
+            {user.reopened && !isStart(user.reopened) ? null : <div className="message-when"><time dateTime={new Date(user.at).toISOString()}>{time}</time></div>}
+            {draw(part, start, user)}
+          </div>
+        </Fragment>
       );
     });
   }
@@ -277,6 +286,8 @@ function Entry({
   }
 }
 
+const isStart = (reopened: Reopened) => reopened !== "opening" && reopened.start === true;
+
 /** Over the message a conversation was opened again for: that it is on its way, then when and on which model. */
 function ReopenedLine({ reopened }: { reopened: Reopened }) {
   const { t, locale } = useTranslation();
@@ -289,7 +300,8 @@ function ReopenedLine({ reopened }: { reopened: Reopened }) {
     "{model}": name(model ?? t("reopened.defaultModel")),
     "{before}": before === undefined ? null : name(before),
   };
-  const words = t(changed ? "reopened.changed" : model === null ? "reopened.unnamed" : "reopened.line");
+  const again = t(model === null || changed ? "reopened.unnamed" : "reopened.line");
+  const words = [...(isStart(reopened) ? [] : [again]), ...(changed ? [t("reopened.changed")] : [])].join("\n");
   return (
     <div className="message-reopened" data-changed={changed || undefined}>
       <span>{words.split(/(\{\w+\})/).map((part, index) => <Fragment key={index}>{parts[part] ?? part}</Fragment>)}</span>

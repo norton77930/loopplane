@@ -23,7 +23,7 @@ session. This mode needs one process, and one thread for all operations.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from itertools import groupby
@@ -32,7 +32,11 @@ from pathlib import Path
 
 import anyio
 
-from loopplane.checkpoint.base import SessionSummary
+from loopplane.checkpoint.base import (
+    SessionSummary,
+    new_session_id,
+    session_exists_error,
+)
 from loopplane.checkpoint.records import (
     CheckpointRecord,
     ReplacementDecisionRecord,
@@ -232,6 +236,34 @@ class SqliteCheckpointStore:
                         record.recorded_at.isoformat(),
                         line,
                     ),
+                )
+                connection.commit()
+
+    async def write_new_session(self, records: Sequence[CheckpointRecord]) -> None:
+        """Insert a whole new session in one transaction (ADR 0029 D14)."""
+        session_id = new_session_id(records)
+        rows = [
+            (
+                session_id,
+                record.sequence,
+                record.recorded_at.isoformat(),
+                serialize_record(record),
+            )
+            for record in records
+        ]
+        async with self._lock(session_id):
+            with self._connection() as connection:
+                self._commit_waits(connection, True)
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute(
+                    "SELECT 1 FROM records WHERE session_id = ? LIMIT 1", (session_id,)
+                ).fetchone():
+                    connection.rollback()
+                    raise session_exists_error()
+                connection.executemany(
+                    "INSERT INTO records(session_id, sequence, recorded_at, data) "
+                    "VALUES (?, ?, ?, ?)",
+                    rows,
                 )
                 connection.commit()
 

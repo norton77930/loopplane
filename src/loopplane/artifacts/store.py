@@ -7,14 +7,17 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import uuid
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, BinaryIO, Literal, cast
+
+import anyio
 
 from loopplane.context import RunContext
 from loopplane.gateway.gateway import ArtifactHandoff
@@ -274,6 +277,25 @@ class ArtifactStore:
             media_kind=document["media_kind"],
             created_at=datetime.fromisoformat(document["created_at"]),
         )
+
+    async def copy_artifacts(
+        self, source_session_id: str, target_session_id: str, references: Iterable[str]
+    ) -> None:
+        """Give another session its own copies under the same references.
+
+        What the source has lost is left out: it is a not-found there too. A link is
+        refused and never followed.
+        """
+
+        for reference in dict.fromkeys(references):
+            # Checked again for each file, and here: a storage authority belongs to
+            # the thread of its host.
+            source = self._directory(source_session_id)
+            target = self._directory(target_session_id)
+            if _is_artifact_reference(reference):
+                await anyio.to_thread.run_sync(
+                    _copy_artifact, source, target, reference, target_session_id
+                )
 
     def validate_session_deletion(self, session_id: str) -> None:
         """Reject deletion unless the session tree is entirely store-owned."""
@@ -1070,6 +1092,42 @@ def _file_identity(path: Path) -> tuple[int, int]:
     ):
         raise RuntimeError("artifact session layout invalid")
     return info.st_dev, info.st_ino
+
+
+def _copy_artifact(source: Path, target: Path, reference: str, session_id: str) -> None:
+    try:
+        _directory_identity(source.parent)
+        _directory_identity(source)
+    except FileNotFoundError:
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    with (
+        suppress(FileNotFoundError),
+        _open_unlinked(source / f"{reference}.txt") as content,
+    ):
+        with (target / f"{reference}.txt").open("xb") as copy:
+            shutil.copyfileobj(content, copy)
+    try:
+        with _open_unlinked(source / f"{reference}.meta.json") as handle:
+            metadata = json.loads(handle.read())
+    except (FileNotFoundError, ValueError):
+        return
+    if isinstance(metadata, dict):
+        document = json.dumps({**metadata, "session_id": session_id})
+        with (target / f"{reference}.meta.json").open("x", encoding="utf-8") as copy:
+            copy.write(document)
+
+
+def _open_unlinked(path: Path) -> BinaryIO:
+    """Open a file that is no link, and is still the one that was looked at."""
+
+    identity = _file_identity(path)
+    handle = path.open("rb")
+    opened = os.fstat(handle.fileno())
+    if (opened.st_dev, opened.st_ino) != identity:
+        handle.close()
+        raise RuntimeError("artifact session layout invalid")
+    return handle
 
 
 def _retained_descriptor_root(path: Path) -> bool:

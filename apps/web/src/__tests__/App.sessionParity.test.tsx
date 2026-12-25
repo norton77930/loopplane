@@ -177,7 +177,16 @@ describe("App session parity wiring", () => {
 
   it("wires message fork to the active session", async () => {
     const forkSession = vi.fn().mockResolvedValue({ session_id: "fork" });
-    const client = makeClient({ forkSession });
+    const client = makeClient({
+      forkSession,
+      submit: async () => ({ termination_reason: "natural-completion", turns_taken: 1 }),
+      messages: async () => ({
+        open: true,
+        running: false,
+        stored: true,
+        items: [{ position: 2, recorded_at: new Date().toISOString(), role: "user", blocks: [{ kind: "text", text: "hello" }] }],
+      }),
+    });
 
     render(<App client={client} />);
 
@@ -186,7 +195,7 @@ describe("App session parity wiring", () => {
     fireEvent.click(await screen.findByText("Fork"));
 
     await waitFor(() =>
-      expect(forkSession).toHaveBeenCalledWith("s1", { sequence: 1 }),
+      expect(forkSession).toHaveBeenCalledWith("s1", { sequence: 2 }),
     );
   });
 });

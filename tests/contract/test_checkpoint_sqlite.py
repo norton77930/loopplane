@@ -11,7 +11,11 @@ the parametrized fixture; every test body is backend-agnostic.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import subprocess
+import sys
+import textwrap
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -29,8 +33,15 @@ from loopplane.checkpoint import (
     UserInputRecord,
     rebuild_session,
 )
+from loopplane.checkpoint import file as checkpoint_file
 from loopplane.model.content import TextBlock
 from tests import pg_stub
+from tests.sqlite_recording import (
+    DOES_NOT_WAIT,
+    WAITS,
+    record_sqlite,
+    stop_at_second_insert,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -119,10 +130,12 @@ def test_sqlite_initialize_rejects_extra_schema_objects(
 @dataclass
 class _Backend:
     """A backend under test: a factory for a fresh store on the same backing, plus a
-    backend-specific way to inject a corrupt record into a session."""
+    backend-specific way to inject a corrupt record into a session and to make the
+    next write fail after some of its records."""
 
     open: Callable[[], CheckpointStore]
     corrupt: Callable[[str], None]
+    break_next_write: Callable[[], None]
 
 
 @pytest.fixture(params=["file", "sqlite", "sqlite-kept-open", "postgres"])
@@ -138,7 +151,20 @@ def backend(
             with record_file.open("a", encoding="utf-8") as handle:
                 handle.write("{this is not valid json\n")
 
-        yield _Backend(open=lambda: FileCheckpointStore(tmp_path), corrupt=corrupt_file)
+        def fail_the_rename() -> None:
+            replace = checkpoint_file._replace
+
+            def fail_once(source: Path, target: Path) -> None:
+                monkeypatch.setattr(checkpoint_file, "_replace", replace)
+                raise OSError("injected failure")
+
+            monkeypatch.setattr(checkpoint_file, "_replace", fail_once)
+
+        yield _Backend(
+            open=lambda: FileCheckpointStore(tmp_path),
+            corrupt=corrupt_file,
+            break_next_write=fail_the_rename,
+        )
         return
 
     if request.param == "postgres":
@@ -148,6 +174,7 @@ def backend(
         yield _Backend(
             open=lambda: PostgresCheckpointStore(conninfo),
             corrupt=lambda session_id: pg_stub.corrupt(conninfo, session_id),
+            break_next_write=lambda: pg_stub.fail_second_insert(monkeypatch),
         )
         return
 
@@ -172,7 +199,19 @@ def backend(
         opened.append(SqliteCheckpointStore(db_path, keep_open=keep_open))
         return opened[-1]
 
-    yield _Backend(open=open_sqlite, corrupt=corrupt_sqlite)
+    def fail_the_second_insert() -> None:
+        def fail() -> None:
+            raise sqlite3.OperationalError("injected failure")
+
+        for store in opened:
+            store.close()  # a kept connection from before would not fail
+        monkeypatch.setattr(sqlite3, "connect", stop_at_second_insert(fail))
+
+    yield _Backend(
+        open=open_sqlite,
+        corrupt=corrupt_sqlite,
+        break_next_write=fail_the_second_insert,
+    )
     for store in opened:
         store.close()
 
@@ -299,3 +338,215 @@ async def test_delete_session_removes_and_is_idempotent(backend: _Backend) -> No
     assert backend.open().load("s1") == ([], [])
 
     backend.open().delete_session("s1")  # idempotent — no error on a second delete
+
+
+async def test_write_new_session_writes_every_record(backend: _Backend) -> None:
+    records = [_user("s1", 1, "hello"), _user("s1", 2, "again"), _meta("s1", 3)]
+
+    await backend.open().write_new_session(records)
+
+    assert backend.open().load("s1") == (records, [])
+    (summary,) = backend.open().list_sessions()
+    assert (summary.session_id, summary.label) == ("s1", "test session")
+    # It goes on like any other session.
+    await backend.open().append(_user("s1", 4, "after"))
+    assert len(backend.open().load("s1")[0]) == 4
+
+
+@pytest.mark.parametrize("existing", ["records", "only a corrupt record"])
+async def test_write_new_session_refuses_a_session_with_records(
+    backend: _Backend, existing: str
+) -> None:
+    store = backend.open()
+    await store.append(_meta("s1"))
+    if existing != "records":
+        store.delete_session("s1")
+        await store.append(_meta("other"))
+        if isinstance(store, FileCheckpointStore):
+            store._record_file("s1").parent.mkdir()
+            store._record_file("s1").write_text("{not a record\n", encoding="utf-8")
+        else:
+            backend.corrupt("s1")
+    before = backend.open().load("s1")
+    assert before != ([], [])
+
+    with pytest.raises(ValueError, match="already has records"):
+        await backend.open().write_new_session([_user("s1", 20, "x"), _meta("s1", 21)])
+
+    assert backend.open().load("s1") == before
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
+        [],
+        [_user("s1", 1, "x"), _meta("s2", 2)],
+        [_user("s1", 1, "x"), _meta("s1", 1)],
+        [_user("s1", 2, "x"), _meta("s1", 1)],
+    ],
+    ids=["none", "two sessions", "a repeated number", "falling numbers"],
+)
+async def test_write_new_session_refuses_what_is_not_one_session(
+    backend: _Backend, records: list[UserInputRecord | SessionMetaRecord]
+) -> None:
+    with pytest.raises(ValueError, match="one session"):
+        await backend.open().write_new_session(records)
+    assert backend.open().list_sessions() == []
+    assert backend.open().load("s1") == ([], [])
+
+
+async def test_a_failure_in_the_middle_of_write_new_session_leaves_nothing(
+    backend: _Backend, tmp_path: Path
+) -> None:
+    records = [_user("s1", 1, "hello"), _user("s1", 2, "again"), _meta("s1", 3)]
+    store = backend.open()
+    await store.append(_meta("s0"))
+    entries = {path.name for path in tmp_path.iterdir()}
+    backend.break_next_write()
+
+    with pytest.raises(Exception, match="injected failure"):
+        await store.write_new_session(records)
+
+    assert backend.open().load("s1") == ([], [])
+    assert [item.session_id for item in backend.open().list_sessions()] == ["s0"]
+    if isinstance(store, FileCheckpointStore):
+        assert {path.name for path in tmp_path.iterdir()} == entries
+    await store.write_new_session(records)
+    assert backend.open().load("s1") == (records, [])
+
+
+_STOPPED_IN_THE_MIDDLE = """
+    import os, sqlite3, sys
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    import anyio
+
+    from loopplane.checkpoint import (
+        FileCheckpointStore, SessionMetaRecord, SqliteCheckpointStore, UserInputRecord
+    )
+    from loopplane.checkpoint import file
+    from tests.sqlite_recording import stop_at_second_insert
+
+    kind, root = sys.argv[1], Path(sys.argv[2])
+    sqlite3.connect = stop_at_second_insert(lambda: os._exit(17))
+    file._replace = lambda source, target: os._exit(17)
+    if kind == "file":
+        store = FileCheckpointStore(root)
+    else:
+        store = SqliteCheckpointStore(
+            root / "checkpoints.sqlite3", keep_open=kind == "sqlite-kept-open"
+        )
+    now = datetime(2026, 6, 13, tzinfo=UTC)
+    common = {"session_id": "s1", "recorded_at": now}
+    anyio.run(
+        store.write_new_session,
+        [
+            UserInputRecord(sequence=1, payload={"blocks": []}, **common),
+            SessionMetaRecord(sequence=2, payload={"created_at": now}, **common),
+        ],
+    )
+"""
+
+
+@pytest.mark.parametrize("kind", ["file", "sqlite", "sqlite-kept-open"])
+async def test_a_process_that_ends_in_the_middle_leaves_no_session(
+    tmp_path: Path, kind: str
+) -> None:
+    ended = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(_STOPPED_IN_THE_MIDDLE), kind, tmp_path],
+        cwd=Path(__file__).parents[2],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert ended.returncode == 17, ended.stderr
+
+    store: CheckpointStore = (
+        FileCheckpointStore(tmp_path)
+        if kind == "file"
+        else SqliteCheckpointStore(tmp_path / "checkpoints.sqlite3")
+    )
+    assert store.list_sessions() == []
+    assert store.load("s1") == ([], [])
+    records = [_user("s1", 1, "hello"), _meta("s1", 2)]
+    await store.write_new_session(records)
+    assert store.load("s1") == (records, [])
+
+
+async def test_a_new_session_waits_for_the_disk_on_a_kept_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0027 D3: the project list and the stored results depend on it."""
+
+    recording = record_sqlite(monkeypatch)
+    store = SqliteCheckpointStore(tmp_path / "checkpoints.sqlite3", keep_open=True)
+    await store.append(_user("s0", 1, "does not wait"))
+    assert recording.commits[-1] == DOES_NOT_WAIT
+
+    await store.write_new_session([_user("s1", 1, "hello"), _user("s1", 2, "again")])
+
+    assert recording.commits[-1] == WAITS
+    store.close()
+
+
+async def test_the_file_store_syncs_a_new_session_before_it_appears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[str] = []
+    fsync, replace = os.fsync, checkpoint_file._replace
+    monkeypatch.setattr(os, "fsync", lambda fd: (steps.append("sync"), fsync(fd)))
+    monkeypatch.setattr(
+        checkpoint_file,
+        "_replace",
+        lambda *paths: (steps.append("rename"), replace(*paths)),
+    )
+
+    await FileCheckpointStore(tmp_path).write_new_session([_meta("s1")])
+
+    assert steps == ["sync", "rename"]
+
+
+async def test_the_file_store_waits_for_a_new_session_that_is_held_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scanner that holds the file refuses the rename for a moment (Windows)."""
+
+    replace = os.replace
+    refused: list[Path] = []
+
+    def held_once(source: Path, target: Path) -> None:
+        if not refused:
+            refused.append(source)
+            raise PermissionError("held by a scanner")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", held_once)
+    store = FileCheckpointStore(tmp_path)
+
+    await store.write_new_session([_meta("s1")])
+
+    assert refused
+    assert store.load("s1") == ([_meta("s1")], [])
+
+
+async def test_a_file_held_for_long_tells_the_first_error_and_leaves_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What holds the temporary file against the rename also refuses its removal."""
+
+    def held_rename(source: Path, target: Path) -> None:
+        raise PermissionError("the rename was refused")
+
+    def held_removal(path: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("the removal was refused")
+
+    monkeypatch.setattr(os, "replace", held_rename)
+    monkeypatch.setattr(Path, "unlink", held_removal)
+    store = FileCheckpointStore(tmp_path)
+
+    with pytest.raises(PermissionError, match="the rename was refused"):
+        await store.write_new_session([_meta("s1")])
+
+    assert not (tmp_path / "s1").exists()
+    assert store.list_sessions() == []

@@ -733,6 +733,13 @@ const WIRE_ERROR_ROWS: readonly PublicRpcError[] = [
     recovery: "retry",
     messageKey: "restore.error.rolled_back",
   },
+  {
+    code: -32013,
+    message: "Fork refused",
+    category: "fork_refused",
+    retryable: false,
+    messageKey: "desktop.error.fork_refused",
+  },
 ];
 
 function mapWireError(error: unknown): PublicRpcError {

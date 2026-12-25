@@ -38,6 +38,7 @@ ErrorCategory = Literal[
     "deadline_exceeded",
     "durability_unsupported",
     "publication_failed",
+    "fork_refused",
 ]
 
 

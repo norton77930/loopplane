@@ -30,9 +30,16 @@ from loopplane.artifacts.budget import (
 from loopplane.artifacts.store import ArtifactSessionDeletion, ArtifactStore
 from loopplane.budget import BudgetChecker, BudgetPostureSnapshot, UsdBudgetCaps
 from loopplane.checkpoint.base import CheckpointStore, SessionSummary
-from loopplane.checkpoint.rebuild import rebuild_session
+from loopplane.checkpoint.fork import records_to_fork
+from loopplane.checkpoint.rebuild import RebuildResult, rebuild_session
 from loopplane.checkpoint.recorder import RecordingSink, SessionRecorder
-from loopplane.checkpoint.records import CheckpointRecord
+from loopplane.checkpoint.records import (
+    CheckpointRecord,
+    ReplacementDecisionRecord,
+    SessionMetaPayload,
+    SessionMetaRecord,
+    ToolResultRecord,
+)
 from loopplane.context import (
     BackgroundSupervisor,
     BackgroundSupervisorFactory,
@@ -106,6 +113,43 @@ _log = logging.getLogger(__name__)
 class RunActiveError(RuntimeError):
     """Refused because a run or session is already active. A type of its own, so
     that a caller can tell "busy" from any other failure."""
+
+
+class ForkRefusedError(RuntimeError):
+    """The fork was refused and nothing was written: this conversation cannot be forked
+    at the place asked for, or, for the subclass, none can be on this host. An unknown
+    conversation is a ``KeyError``."""
+
+
+class ForkUnsupportedError(ForkRefusedError):
+    """No conversation can be forked on this host: it stores no records, or its store
+    cannot write a whole conversation at once."""
+
+
+def _replacement_decisions(rebuilt: RebuildResult) -> tuple[ReplacementDecision, ...]:
+    return tuple(
+        ReplacementDecision(
+            artifact_reference=payload.artifact_reference,
+            replaced_call_id=payload.replaced_call_id,
+            preview=payload.preview,
+            decided_at=payload.decided_at,
+        )
+        for payload in rebuilt.decisions
+    )
+
+
+def _artifact_references(records: Sequence[CheckpointRecord]) -> list[str]:
+    """The stored results that the records name."""
+
+    references: list[str] = []
+    for record in records:
+        if isinstance(record, ReplacementDecisionRecord):
+            references.append(record.payload.artifact_reference)
+        elif isinstance(record, ToolResultRecord):
+            reference = record.payload.block.artifact_reference
+            if reference is not None:
+                references.append(reference)
+    return references
 
 
 @dataclass
@@ -345,15 +389,6 @@ class RuntimeController:
         if not records:
             raise KeyError(f"unknown session: {session_id}")
         rebuilt = rebuild_session(records)
-        decisions = tuple(
-            ReplacementDecision(
-                artifact_reference=payload.artifact_reference,
-                replaced_call_id=payload.replaced_call_id,
-                preview=payload.preview,
-                decided_at=payload.decided_at,
-            )
-            for payload in rebuilt.decisions
-        )
         next_record_sequence = max(record.sequence for record in records) + 1
         session = self._assemble(
             session_id=session_id,
@@ -363,7 +398,7 @@ class RuntimeController:
             created_at=rebuilt.created_at or datetime.now(UTC),
             state="active",
             entries=rebuilt.entries,
-            decisions=decisions,
+            decisions=_replacement_decisions(rebuilt),
             next_record_sequence=next_record_sequence,
             meta_recorded=True,
             first_event_sequence=resumed_start(next_record_sequence),
@@ -988,7 +1023,15 @@ class RuntimeController:
         title: str | None = None,
         model: str | None = None,
     ) -> str:
-        """Create an owned fork summary from an existing session point."""
+        """Copy an owned session up to the end of the run that holds record
+        ``source_sequence`` into a new one (ADR 0029 D11, D12, D14).
+
+        ``0`` copies every finished run. ``ForkRefusedError`` when the copy cannot be
+        made, ``KeyError`` for a session that is unknown, not the principal's own, or
+        deleted meanwhile. When the copy fails or is cancelled, the fork is erased
+        again, in one attempt. If that fails too, or the process ends before all result
+        files are copied, a fork without all its files stays listed and can be deleted.
+        """
         source = next(
             (
                 summary
@@ -999,36 +1042,87 @@ class RuntimeController:
         )
         if source is None or source.principal_id != principal_id:
             raise KeyError(f"unknown session: {source_session_id}")
+        store = self._checkpoint
+        # An embedder's own store may be older than this method.
+        write_new_session = getattr(store, "write_new_session", None)
+        if store is None or write_new_session is None:
+            raise ForkUnsupportedError("this host cannot store a fork")
+        records, problems = store.load(source_session_id)
+        chosen = records_to_fork(records, source_sequence)
+        if chosen is None:
+            raise ForkRefusedError("the session cannot be forked at this position")
+
         session_id = uuid.uuid4().hex
         now = datetime.now(UTC)
         label = title if title is not None else source.label
-        if self._checkpoint is not None:
-            await self._checkpoint.create_session_metadata(
-                session_id,
+        fork_model = model if model is not None else source.model
+        copied: list[CheckpointRecord] = [
+            record.model_copy(update={"session_id": session_id, "sequence": number})
+            for number, record in enumerate(chosen, start=1)
+        ]
+        # Last, not first: what stands before it is the source's (ADR 0029 D13).
+        own = SessionMetaRecord(
+            session_id=session_id,
+            sequence=len(copied) + 1,
+            recorded_at=now,
+            payload=SessionMetaPayload(
                 created_at=now,
                 label=label,
                 principal_id=principal_id,
-                model=model if model is not None else source.model,
+                model=fork_model,
+                forked_from_session_id=source_session_id,
+                forked_from_sequence=source_sequence,
+            ),
+        )
+        rebuilt = rebuild_session([*copied, own])
+        try:
+            await write_new_session([*copied, own])
+            session = self._assemble(
+                session_id=session_id,
+                working_scope=Path.cwd(),
+                label=label,
+                turn_budget=None,
+                created_at=now,
+                state="created",
+                entries=rebuilt.entries,
+                decisions=_replacement_decisions(rebuilt),
+                next_record_sequence=own.sequence + 1,
+                meta_recorded=True,
+                principal_id=principal_id,
+                model=fork_model,
                 forked_from_session_id=source_session_id,
                 forked_from_sequence=source_sequence,
             )
-        self._sessions[session_id] = self._assemble(
-            session_id=session_id,
-            working_scope=Path.cwd(),
-            label=label,
-            turn_budget=None,
-            created_at=now,
-            state="created",
-            entries=None,
-            decisions=(),
-            next_record_sequence=2 if self._checkpoint is not None else 1,
-            meta_recorded=self._checkpoint is not None,
-            principal_id=principal_id,
-            model=model if model is not None else source.model,
-            forked_from_session_id=source_session_id,
-            forked_from_sequence=source_sequence,
-        )
+            self._sessions[session_id] = session
+            await self._copy_artifacts(source_session_id, session_id, copied)
+        except BaseException:
+            try:
+                self.delete_session(session_id)
+            except Exception as exc:
+                _log.warning(
+                    "could not erase a fork that failed (%s)", type(exc).__name__
+                )
+            raise
+        for problem in [*problems, *rebuilt.repairs]:
+            await session.emitter.diagnostic("warning", "checkpoint", problem)
         return session_id
+
+    async def _copy_artifacts(
+        self,
+        source_session_id: str,
+        session_id: str,
+        records: Sequence[CheckpointRecord],
+    ) -> None:
+        references = _artifact_references(records)
+        if self._artifacts is None or not references:
+            return
+        await self._artifacts.copy_artifacts(source_session_id, session_id, references)
+        # A deletion while they were copied: of the fork, whose files may be back now,
+        # or of the source, whose files may be missing.
+        if not self.has_session(session_id) or not any(
+            summary.session_id == source_session_id for summary in self.list_sessions()
+        ):
+            raise KeyError(f"unknown session: {source_session_id}")
 
     def search_sessions(
         self, query: str, principal_id: str | None

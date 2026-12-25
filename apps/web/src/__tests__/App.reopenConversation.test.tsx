@@ -224,7 +224,7 @@ describe("an earlier conversation that was read", () => {
     // Drawn as an earlier one all the same.
     expect(header().getByRole("status")).toBeEmptyDOMElement();
     expect(screen.getByText("Tools used in this conversation")).toBeInTheDocument();
-    expect(within(transcript()).queryByRole("button", { name: /Regenerate|Fork/ })).toBeNull();
+    expect(within(transcript()).queryByRole("button", { name: "Regenerate" })).toBeNull();
     fireEvent.change(box()!, { target: { value: "half typed" } });
     expect(screen.getByText(LINE)).toBeInTheDocument();
     expect(net.calls).toEqual([]);

@@ -24,6 +24,13 @@ Semantic Versioning.
 - `GET /v1/sessions/{id}/messages` answers with the stored messages of one conversation, to
   its owner only: `{open, running, stored, items}`. It opens nothing and needs no free run
   slot. In Python: `LoopPlaneHost.list_session_messages` and `LoopPlaneHost.is_running`.
+- A branch of a conversation on the web shows which conversation it comes from, with a link
+  back, has a mark in the list, and a line where the new part begins (ADR 0029). An earlier
+  conversation that is only being read can be branched too.
+- `CheckpointStore.write_new_session(records)` writes a whole new conversation or nothing
+  (ADR 0029). A store of your own without it goes on working, but its conversations cannot be
+  forked. In Python: `ForkRefusedError` and `ForkUnsupportedError` in `loopplane.host` and
+  `loopplane.controller`.
 
 ### Changed
 
@@ -42,6 +49,12 @@ Semantic Versioning.
   on at a much higher number, so keep them in a 64-bit integer. The shape of the events is
   the same, so their `schema_version` is too. If you go back to an older version, empty the
   event replay store.
+- `POST /v1/sessions/{id}/fork`: `sequence` is the `position` of a message from
+  `GET /v1/sessions/{id}/messages`, and `0` means every finished run (ADR 0029). A number that
+  names nothing, a run that has not ended and a server that stores no conversations answer
+  400. They answered 200 with an empty conversation before.
+- Desktop RPC: `session.history` gives each message its `position`, `session.fork` takes it as
+  `source_sequence`, and a refused fork is the error `fork_refused`.
 
 ### Fixed
 
@@ -51,6 +64,13 @@ Semantic Versioning.
   applies to the CLI and the desktop app.
 - After a run that was killed, a message that was stopped before any answer no longer stays
   in the model's context.
+- Forking a conversation copies what was said, up to the end of the chosen answer, with the
+  tool results and stored files (ADR 0029, #152). The new conversation was empty before, and
+  the model knew nothing of the first one. This applies to the web, the desktop app and
+  `fork_session` in Python. The copy stands alone: either conversation can be deleted without
+  the other. Its cost starts from zero. Forks made by older versions stay empty.
+- Fork on the web and on the desktop opens the new conversation, and says why when none was
+  made.
 
 ## [0.6.1] - 2026-12-24
 

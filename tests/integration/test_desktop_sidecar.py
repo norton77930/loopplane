@@ -1459,6 +1459,154 @@ async def test_history_shows_a_tool_call_as_no_text_and_caps_a_long_reply(
     assert "hello from the folder" not in json.dumps(said)
 
 
+def _error_kind(frames: list[dict], req_id: str) -> tuple[str, str]:
+    frame = next(frame for frame in frames if frame.get("id") == req_id)
+    data = frame["error"]["data"]
+    return data["category"], data["messageKey"]
+
+
+async def test_a_fork_goes_to_the_position_that_the_history_gave(
+    tmp_path: Path,
+) -> None:
+    """ADR 0029 D15: the number of the record, not the place on the screen."""
+
+    first = _desktop_rig(tmp_path, "first answer", "second answer")
+    frames = first.frames
+
+    def say(mutation_id: str, prompt: str) -> Callable[[], dict]:
+        return lambda: {
+            "mutation_id": mutation_id,
+            "subscription_id": _result(frames, "open")["subscription_id"],
+            "prompt": prompt,
+        }
+
+    await _drive(
+        first,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+            ("one", "interaction.submit", say("m2", "one")),
+            ("two", "interaction.submit", say("m3", "two")),
+        ],
+    )
+    source = _result(frames, "open")["session_id"]
+
+    # Read and forked from the records alone, without opening it first.
+    rig = _desktop_rig(tmp_path)
+    frames = rig.frames
+
+    def position(text: str) -> int:
+        entries = _result(frames, "hist")["entries"]
+        return next(e["position"] for e in entries if e["text"] == text)
+
+    def fork(req_id: str, *place: Callable[[], object] | object) -> tuple:
+        def params() -> dict:
+            asked = [item() if callable(item) else item for item in place]
+            return {
+                "mutation_id": req_id,
+                "session_id": source,
+                "confirmation": True,
+                **({"source_sequence": asked[0]} if asked else {}),
+            }
+
+        return req_id, "session.fork", params
+
+    def history(req_id: str) -> tuple:
+        return (
+            f"{req_id}-hist",
+            "session.history",
+            lambda: {"session_id": _result(frames, req_id)["session_id"]},
+        )
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("hist", "session.history", {"session_id": source}),
+            fork("early", lambda: position("first answer")),
+            history("early"),
+            fork("late", lambda: position("two")),
+            history("late"),
+            fork("all", 0),
+            history("all"),
+            fork("unsaid"),
+            history("unsaid"),
+            fork("refused", 999),
+            fork("a-bool", True),
+            fork("negative", -1),
+            (
+                "unknown",
+                "session.fork",
+                {
+                    "mutation_id": "unknown",
+                    "session_id": "never-existed",
+                    "confirmation": True,
+                },
+            ),
+            ("list", "session.list", {}),
+        ],
+    )
+
+    def said(req_id: str) -> list[tuple[str, str]]:
+        entries = _result(frames, req_id)["entries"]
+        assert all(set(entry) == {"role", "text", "position"} for entry in entries)
+        return [(entry["role"], entry["text"]) for entry in entries]
+
+    one = [("user", "one"), ("assistant", "first answer")]
+    everything = [*one, ("user", "two"), ("assistant", "second answer")]
+    assert said("hist") == everything
+    assert said("early-hist") == one
+    for whole in ("late", "all", "unsaid"):
+        assert said(f"{whole}-hist") == everything
+    assert _error_kind(frames, "refused") == (
+        "fork_refused",
+        "desktop.error.fork_refused",
+    )
+    invalid = ("invalid_params", "desktop.error.invalid_params")
+    assert _error_kind(frames, "a-bool") == _error_kind(frames, "negative") == invalid
+    assert _error_kind(frames, "unknown") == ("not_found", "desktop.error.not_found")
+    assert len(_result(frames, "list")["sessions"]) == 5
+
+
+async def test_a_fork_that_fails_does_not_say_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = _desktop_rig(tmp_path, "answer")
+    outcome = await rig.host.run(
+        "one", _ignored, principal_id=rig.owner.ensure_profile_state().principal_id
+    )
+
+    async def full(_records: object) -> None:
+        raise OSError("no space left")
+
+    store = rig.host._assembled.checkpoint_store
+    monkeypatch.setattr(store, "write_new_session", full)
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            (
+                "fork",
+                "session.fork",
+                {
+                    "mutation_id": "m1",
+                    "session_id": outcome.session_id,
+                    "confirmation": True,
+                },
+            ),
+        ],
+    )
+
+    assert _error_kind(rig.frames, "fork") == (
+        "unavailable",
+        "desktop.error.unavailable",
+    )
+
+
+async def _ignored(_event: object) -> None:
+    return None
+
+
 async def test_bound_session_reads_a_file_and_unbound_session_is_offered_no_tools(
     tmp_path: Path,
 ) -> None:

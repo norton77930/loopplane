@@ -3585,6 +3585,59 @@ async def test_restore_stages_its_working_copy_under_a_short_unique_name(
     assert leftover.is_dir()
 
 
+async def test_a_backup_with_a_fork_in_it_can_be_restored(restore_root: Path) -> None:
+    """ADR 0029: the fork's result files are its own, so the backup finds them."""
+
+    (
+        dispatcher,
+        _host_,
+        state,
+        _lease,
+        _archive,
+        _source,
+        session_id,
+    ) = await _initialized_dispatcher(
+        restore_root,
+        destination_config=_large_result_config,
+        destination_profile=_SHORT_PROFILE,
+    )
+    forked = await _rpc(
+        dispatcher,
+        2,
+        "session.fork",
+        {
+            "mutation_id": "fork",
+            "session_id": session_id,
+            "confirmation": True,
+            "source_sequence": 0,
+        },
+    )
+    fork = forked["result"]["session_id"]
+    archive = restore_root / "own.zip"
+    created = await _rpc(
+        dispatcher,
+        3,
+        "backup.create",
+        {
+            "mutation_id": "backup",
+            "acknowledgement": True,
+            "destination_path": str(archive),
+        },
+    )
+    assert "result" in created, created
+
+    committed = await _restore(dispatcher, archive, "restore", request_id=4)
+
+    assert committed["result"]["committed"] is True
+    read = await _rpc(dispatcher, 6, "session.history", {"session_id": fork})
+    assert read["result"]["entries"][0]["text"] == "old destination"
+    await _rpc(dispatcher, 7, "system.shutdown", {})
+    assert await _started_sessions(state.root) == {
+        session_id: ["X" * 200_000],
+        fork: ["X" * 200_000],
+    }
+
+
 def _labels(database: Path) -> dict[str, str | None]:
     store = SqliteCheckpointStore(database)
     return {item.session_id: item.label for item in store.list_sessions()}

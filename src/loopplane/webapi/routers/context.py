@@ -84,6 +84,9 @@ class RouterState:
     stored_or_404: OwnedOr404
     agent_control_host_or_404: AgentControlHostOr404
     session_host_or_404: AgentControlHostOr404
+    # The host in ``session_store_hosts`` that lists it, also while it is open on a
+    # host of the pool, which is never searched.
+    durable_host_or_404: AgentControlHostOr404
     # The default host first, then each distinct catalog host: every host a
     # session can live on. ``(host,)`` when no catalog is configured.
     session_store_hosts: tuple[LoopPlaneHost, ...]
