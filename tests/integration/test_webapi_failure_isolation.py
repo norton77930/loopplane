@@ -8,10 +8,7 @@ never answered; here ``_serving`` ends the whole test instead.
 
 from __future__ import annotations
 
-import json
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -60,6 +57,8 @@ from loopplane.webapi.sessions import (  # noqa: E402
     start_contained,
 )
 from tests.integration.webapi_live_helpers import bearer  # noqa: E402
+from tests.integration.webapi_live_helpers import live as _live  # noqa: E402
+from tests.integration.webapi_live_helpers import serving as _serving  # noqa: E402
 from tests.webapi_helpers import build_test_host, multi_text_model  # noqa: E402
 
 pytestmark = pytest.mark.anyio
@@ -72,110 +71,6 @@ INTERNAL = (500, {"detail": "internal error"})
 GONE_FRAME = {"type": "error", "payload": {"detail": "not found"}}
 
 # --- the app under test ------------------------------------------------------
-
-
-@asynccontextmanager
-async def _serving(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    stop = anyio.Event()
-
-    async def lifespan(*, task_status: anyio.abc.TaskStatus[None]) -> None:
-        try:
-            async with app.router.lifespan_context(app):
-                task_status.started()
-                await stop.wait()
-        except Exception:
-            # A server logs it and goes on answering, so the requests must show it.
-            return
-
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    with anyio.fail_after(30):
-        async with (
-            anyio.create_task_group() as tasks,
-            httpx.AsyncClient(transport=transport, base_url="http://app/v1") as client,
-        ):
-            await tasks.start(lifespan)
-            try:
-                yield client
-            finally:
-                stop.set()
-
-
-class _Live:
-    """One live channel of a conversation, driven message by message."""
-
-    def __init__(
-        self,
-        send: Callable[[dict[str, object]], Awaitable[None]],
-        receive: Callable[[], Awaitable[dict[str, object]]],
-    ) -> None:
-        self.send = send
-        self._receive = receive
-
-    async def answer(self) -> dict[str, object]:
-        """The next frame that is no event of a run."""
-        while True:
-            frame = await self._receive()
-            if frame["type"] != "event":
-                return frame
-
-    async def approval(self) -> object:
-        """The id of the next approval a run asks for."""
-        while True:
-            payload = (await self._receive())["payload"]
-            assert isinstance(payload, dict)
-            if payload.get("type") == "approval-requested":
-                return payload["payload"]["request_id"]
-
-    async def ask(self, kind: str, **payload: object) -> dict[str, object]:
-        await self.send({"type": kind, "payload": payload})
-        return await self.answer()
-
-
-@asynccontextmanager
-async def _live(
-    app: FastAPI, client: httpx.AsyncClient, session_id: str, who: dict[str, str]
-) -> AsyncIterator[_Live]:
-    issued = await client.post(f"/sessions/{session_id}/live-ticket", headers=who)
-    to_app, app_receives = anyio.create_memory_object_stream[dict[str, object]](50)
-    app_sends, from_app = anyio.create_memory_object_stream[dict[str, object]](1000)
-    path = f"/v1/sessions/{session_id}/live"
-    scope = {
-        "type": "websocket",
-        "scheme": "ws",
-        "path": path,
-        "raw_path": path.encode(),
-        "root_path": "",
-        "query_string": f"ticket={issued.json()['ticket']}".encode(),
-        "headers": [],
-        "subprotocols": [],
-        "client": ("test", 1),
-        "server": ("app", 80),
-    }
-
-    async def connection() -> None:
-        # Closed however the connection ends, so a dead one is an ``EndOfStream``.
-        async with app_sends:
-            try:
-                await app(scope, app_receives.receive, app_sends.send)
-            except Exception:
-                return
-
-    async def send(message: dict[str, object]) -> None:
-        await to_app.send({"type": "websocket.receive", "text": json.dumps(message)})
-
-    async def receive() -> dict[str, object]:
-        while True:
-            frame = await from_app.receive()
-            if frame["type"] == "websocket.send":
-                return json.loads(str(frame["text"]))
-
-    async with anyio.create_task_group() as tasks:
-        tasks.start_soon(connection)
-        await to_app.send({"type": "websocket.connect"})
-        channel = _Live(send, receive)
-        assert (await channel.answer())["type"] == "ready"
-        yield channel
-        await to_app.send({"type": "websocket.disconnect", "code": 1000})
 
 
 def _auth() -> object:

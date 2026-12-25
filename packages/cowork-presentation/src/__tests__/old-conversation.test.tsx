@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { oldConversation } from "../__fixtures__/oldConversation";
@@ -245,12 +245,75 @@ describe("what stands in for the words of a conversation", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("says that it can only be read, and what to do instead", () => {
+  it("says what to do where nothing was kept", () => {
     let started = 0;
     draw(<ReadOnlyStrip onNewChat={() => (started += 1)} />, "zh-TW");
 
-    expect(screen.getByRole("note")).toHaveTextContent("這是先前的對話，目前只能閱讀。想繼續聊，請開始新對話。");
+    expect(screen.getByRole("note")).toHaveTextContent(/^想繼續聊，請開始新對話。開始新對話$/);
     fireEvent.click(screen.getByRole("button", { name: "開始新對話" }));
     expect(started).toBe(1);
+  });
+});
+
+describe("a conversation that was opened again for a message", () => {
+  // Friday 25 December 2026, a week after what was said before.
+  const AT = new Date(2026, 11, 25, 10, 5).getTime();
+  const untimed = reduce(userPrompt(initialState, "Before"), { type: "assistant-output-increment", payload: { text: "Reply." } });
+  const divider = () => transcript().querySelector(".message-reopened");
+  const words = () => divider()?.textContent;
+
+  it.each([
+    ["en", "Opening this conversation. This can take a few seconds…"],
+    ["zh-TW", "正在開啟這段對話，可能要幾秒鐘…"],
+  ] as const)("says that it is being opened, over the message and in place of its time (%s)", (locale, line) => {
+    const before = times(show(read(locale), { locale }).container.querySelector<HTMLElement>(".messages")!);
+    cleanup();
+    show(userPrompt(read(locale), "Go on", AT, undefined, "opening"), { locale });
+
+    expect(words()).toBe(line);
+    expect(times(transcript())).toEqual(before);
+    expect(divider()!.nextElementSibling).toHaveTextContent("Go on");
+  });
+
+  it.each([
+    ["en", { model: "claude-sonnet-5-5" }, "Opened again · Dec 25 10:05 · claude-sonnet-5-5"],
+    ["zh-TW", { model: "claude-sonnet-5-5" }, "重新開啟 · 12月25日 10:05 · claude-sonnet-5-5"],
+    ["en", { model: "claude-opus-5-5", before: "claude-sonnet-5-5" }, "Opened again · Dec 25 10:05\nNow with claude-opus-5-5, before claude-sonnet-5-5"],
+    ["zh-TW", { model: "claude-opus-5-5", before: "claude-sonnet-5-5" }, "重新開啟 · 12月25日 10:05\n改由 claude-opus-5-5 回覆（原本是 claude-sonnet-5-5）"],
+    // The server's own default answers: it has no name of its own.
+    ["en", { model: null, before: "claude-sonnet-5-5" }, "Opened again · Dec 25 10:05\nNow with Default model, before claude-sonnet-5-5"],
+    ["zh-TW", { model: null, before: "claude-sonnet-5-5" }, "重新開啟 · 12月25日 10:05\n改由 預設模型 回覆（原本是 claude-sonnet-5-5）"],
+    ["en", { model: null }, "Opened again · Dec 25 10:05"],
+    ["zh-TW", { model: null }, "重新開啟 · 12月25日 10:05"],
+  ] as const)("says when it was opened and what answers now (%s, %o)", (locale, models, line) => {
+    const { unmount } = show(userPrompt(read(locale), "Go on", AT, undefined, { at: AT, ...models }), { locale });
+    expect(words()).toBe(line);
+    // Stronger only where something is different from before.
+    expect(divider()!.hasAttribute("data-changed")).toBe("before" in models);
+    expect(divider()!.querySelector("time")).toHaveAttribute("datetime", new Date(AT).toISOString());
+    unmount();
+
+    // After a Stop in this tab the messages have no times, and the line is there all the same.
+    show(userPrompt(untimed, "Go on", AT, undefined, { at: AT, ...models }), { locale });
+    expect(words()).toBe(line);
+    expect(divider()!.nextElementSibling).toHaveTextContent("Go on");
+  });
+
+  it("does not repeat the day on the next message", () => {
+    const opened = userPrompt(read(), "Go on", AT, undefined, { at: AT, model: "m" });
+    show(userPrompt(opened, "And then", AT + 60_000));
+
+    expect(times(transcript()).slice(-2)).toEqual(["Dec 25 10:05", "10:06"]);
+  });
+
+  it("changes nothing where nothing was opened again", () => {
+    show(userPrompt(read(), "Go on", AT));
+    expect(divider()).toBeNull();
+    expect(times(transcript()).at(-1)).toBe("Fri, Dec 25 10:05");
+    cleanup();
+
+    show(untimed);
+    expect(divider()).toBeNull();
+    expect(transcript().querySelector(".message-run")).toBeNull();
   });
 });

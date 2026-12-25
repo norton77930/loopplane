@@ -46,9 +46,11 @@ import {
 import { useTranslation } from "./i18n/i18n";
 import {
   createWebPresentationHost,
+  type ReopenRefusal,
   type WebPresentationHost,
   type WebPresentationHostOptions,
 } from "./presentation-host";
+import { noticeOfRefusal, openedAgain } from "./reopening";
 import {
   approvalDecided,
   chatFromMessages,
@@ -83,6 +85,22 @@ interface ReadBefore {
   view: SessionMessagesView;
   /** The number of the read (`readCount`), to tell whether it is still the one shown. */
   read: number;
+}
+
+/** A message on its way: what was written, the files that left the composer with it, and their names. */
+interface Message {
+  prompt: string;
+  sent: Attachment[];
+  files?: string[];
+}
+
+/** A message that waits for its conversation to be opened again. */
+interface Opening {
+  id: string;
+  message: Message;
+  at: number;
+  /** Ends with whether the server may hold the conversation open for this tab. */
+  held: Promise<boolean>;
 }
 
 /** The composer's files with those of a message that did not go, once and ahead of the rest. */
@@ -123,7 +141,8 @@ export function App({
   const [selectedModel, setSelectedModel] = useState<string | null>(() =>
     loadPreferredModel(),
   );
-  const [sessionModel, setSessionModel] = useState<string | null>(null);
+  // Null is the server's own default, which has no name; undefined is one this tab does not know.
+  const [sessionModel, setSessionModel] = useState<string | null | undefined>(undefined);
   // The host's models, as the model selector loaded them: what each one is called.
   const [modelCatalog, setModelCatalog] = useState<ModelInfo[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>(initialAttachments);
@@ -136,7 +155,9 @@ export function App({
   useEffect(() => {
     latestDraft.current = composerDraft;
   }, [composerDraft]);
-  const [composerFocusToken, setComposerFocusToken] = useState(0);
+  // Undefined after a conversation was chosen in the list: the focus stays there.
+  const [composerFocusToken, setComposerFocusToken] = useState<number | undefined>(0);
+  const focusComposer = () => setComposerFocusToken((current) => (current ?? 0) + 1);
   const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
   const [agentControls, setAgentControls] =
     useState<AgentControlProjection | null>(null);
@@ -146,6 +167,10 @@ export function App({
     null,
   );
   const [sessionCost, setSessionCost] = useState<SessionCostView | null>(null);
+  // The server counts a conversation's cost anew each time it is opened again.
+  const [sinceReopened, setSinceReopened] = useState(false);
+  const costCount = useRef(0);
+  const onlyRead = useRef(false);
   const [monthlyCost, setMonthlyCost] = useState<MonthlyCostView | null>(null);
   const [sessionCostLoading, setSessionCostLoading] = useState(false);
   const [monthlyCostLoading, setMonthlyCostLoading] = useState(false);
@@ -174,9 +199,23 @@ export function App({
   const { notify } = useToast();
   const { t, locale } = useTranslation();
   const [loadingSessions, setLoadingSessions] = useState(true);
-  // What can be done with the conversation shown: `live` takes messages, `read-only` is an earlier
-  // one the server does not hold open.
-  const [stage, setStage] = useState<"live" | "loading" | "read-only">("live");
+  // How the conversation is drawn: as one followed here, or as an earlier one.
+  const [stage, setStage] = useState<"live" | "loading" | "earlier">("live");
+  // Whether the server holds it open is another matter: a stopped one is drawn as before. The next
+  // message opens a closed one again.
+  const [closed, setClosed] = useState(false);
+  const closedNow = useRef(false);
+  // Without records it cannot be opened again. The same for the whole server; null until known.
+  const serverStores = useRef<boolean | null>(null);
+  const storesAsked = useRef(false);
+  // Drawn on top of the conversation, which itself stays as it is until the server has answered.
+  const [opening, setOpening] = useState<Opening | null>(null);
+  const openingNow = useRef<Opening | null>(null);
+  const openingCount = useRef(0);
+  // An opening the server may still carry out after nobody waits for it any more.
+  const openingLeft = useRef<string | null>(null);
+  // The server could not be reached to open it. There is no stream to follow again.
+  const [openingFailed, setOpeningFailed] = useState(false);
   // Why a conversation that was opened has no words to show, when it has none.
   const [transcriptNote, setTranscriptNote] = useState<"failed" | "empty" | "not-stored" | null>(null);
   // Counts what was opened: an answer to an earlier read, or one from before a new chat, is dropped.
@@ -192,7 +231,7 @@ export function App({
   // The last run of a conversation that was read goes on whatever happened to the connection, and
   // the server takes no message during a run: then nothing can be sent, and Retry is the way on.
   const readRunOpen = readUntil.current !== null && lastRunOpen(state);
-  const busy = state.status === "running" || readRunOpen;
+  const busy = state.status === "running" || readRunOpen || opening !== null;
   const releasedSessions = useRef(new Set<string>());
   // A new transcript for each conversation opened: it starts at its end, wherever the last one was left.
   const [transcriptKey, setTranscriptKey] = useState(0);
@@ -207,8 +246,9 @@ export function App({
   // The composer goes away with this view. An upload that is still running cannot end in the
   // next one, so only the finished ones are kept.
   function leaveForLogin(draft: string, sent: Attachment[] = []) {
-    const files = withReturned(sent, latestAttachments.current);
-    onUnauthorized?.(draft, files.filter((item) => item.status === "done"));
+    const waiting = openingNow.current?.message;
+    const files = withReturned(waiting?.sent ?? sent, latestAttachments.current);
+    onUnauthorized?.(waiting?.prompt ?? draft, files.filter((item) => item.status === "done"));
   }
 
   function readEvents(id: string, before?: ReadBefore) {
@@ -235,7 +275,7 @@ export function App({
         else if (before && before.read === readCount.current) showRead(id, { ...before.view, open: false });
         // Closed before the connection was retried: the records say how it went on.
         else if (readUntil.current !== null) void readConversation(id, { again: true });
-        else markEnded(id);
+        else markClosed(id);
       },
       () => {
         reading.current = false;
@@ -246,10 +286,36 @@ export function App({
     );
   }
 
-  // The conversation is not live on the server any more: say so, never "Disconnected".
-  function markEnded(id: string) {
+  function stopFollowing() {
+    streamUnsubscribe.current?.();
+    streamUnsubscribe.current = null;
+    reading.current = false;
+  }
+
+  function setHeld(open: boolean) {
+    closedNow.current = !open;
+    setClosed(!open);
+  }
+
+  // The server does not hold the conversation open any more. The next message opens it again,
+  // unless the server keeps no records.
+  function markClosed(id: string) {
     if (ownedSession.current === id) ownedSession.current = null;
-    setNotice("ended");
+    if (sessionId.current !== id) return;
+    setHeld(false);
+    if (serverStores.current === false) setNotice("ended");
+    else if (serverStores.current === null) void askStores(id);
+  }
+
+  async function askStores(id: string) {
+    if (storesAsked.current) return;
+    storesAsked.current = true;
+    try {
+      serverStores.current = (await host.readMessages(id)).stored;
+    } catch {
+      return; // the server's answer to the next message will say it
+    }
+    if (!serverStores.current && closedNow.current && !openingNow.current) setNotice("ended");
   }
 
   // End a session this tab opened without deleting it: its history stays readable. The next
@@ -273,7 +339,7 @@ export function App({
     const { session_id } = await host.openSession(model ?? undefined);
     ownedSession.current = session_id;
     sessionId.current = session_id;
-    setSessionModel(model);
+    setSessionModel(model ?? undefined);
     setActiveId(session_id);
     void readEvents(session_id);
     return { id: session_id, opened: true };
@@ -291,18 +357,17 @@ export function App({
     void refreshSessions();
   }
 
-  // Take back an optimistic user line whose message never reached the server.
+  // Take back an optimistic user line whose message never reached the server, with the ending of a
+  // run that did not begin.
   function withdrawPrompt(prompt: string, previous: ChatState["status"]) {
     setState((current) => {
-      const last = current.entries[current.entries.length - 1];
+      const start = current.entries.map((entry) => entry.kind).lastIndexOf("user");
+      const last = current.entries[start];
       const entries =
-        last?.kind === "user" && last.text === prompt
-          ? current.entries.slice(0, -1)
-          : current.entries;
+        last?.kind === "user" && last.text === prompt ? current.entries.slice(0, start) : current.entries;
       const status = previous === "error" || previous === "running" ? "idle" : previous;
       return { ...current, entries, status };
     });
-    setComposerDraft(prompt);
   }
 
   // Goes with giving the text back: the files return to the composer, once, ahead of any added
@@ -341,26 +406,35 @@ export function App({
     }
   }
 
+  function clearSessionCost() {
+    costCount.current += 1;
+    setSessionCost(null);
+    setSessionCostLoading(false);
+    setSessionCostFailed(false);
+  }
+
   async function refreshSessionCost(id = sessionId.current) {
-    if (!id) {
-      setSessionCost(null);
-      setSessionCostFailed(false);
+    // That of an earlier conversation would count from its last reopening, which nothing here says.
+    if (!id || onlyRead.current) {
+      clearSessionCost();
       return;
     }
+    const count = costCount.current;
+    const current = () => sessionId.current === id && count === costCount.current;
     setSessionCostLoading(true);
     try {
       const cost = await host.getSessionCost(id);
-      if (sessionId.current === id) {
+      if (current()) {
         setSessionCost(cost);
         setSessionCostFailed(false);
       }
     } catch {
-      if (sessionId.current === id) {
+      if (current()) {
         setSessionCost(null);
         setSessionCostFailed(true);
       }
     } finally {
-      if (sessionId.current === id) setSessionCostLoading(false);
+      if (current()) setSessionCostLoading(false);
     }
   }
 
@@ -383,26 +457,23 @@ export function App({
   }
 
   async function send(prompt: string, { afterConflict = false } = {}) {
-    if (!prompt.trim()) return;
-    const previousStatus = state.status;
+    // One message at a time: another opening would take the place of this one, and its message with it.
+    if (!prompt.trim() || openingNow.current) return;
     setNotice(null);
-    const completedAttachments = attachments.filter(
-      (item) => item.status === "done" && item.reference,
-    );
-    const uploads = completedAttachments.map((item) => ({
-      reference: item.reference as string,
-    }));
+    setOpeningFailed(false);
+    const sent = attachments.filter((item) => item.status === "done" && item.reference);
     // The message names what goes with it.
-    const files = completedAttachments.length > 0 ? completedAttachments.map((item) => item.name) : undefined;
-    const includesNonImage = completedAttachments.some(
-      (item) => !item.mediaType?.startsWith("image/"),
-    );
-
+    const message: Message = { prompt, sent, files: sent.length > 0 ? sent.map((item) => item.name) : undefined };
     // The files leave the composer as the message that shows them appears. What is still there
     // (a failed upload, anything attached from now on) is not part of it.
+    setAttachments((current) => current.filter((item) => !sent.includes(item)));
+    if (sessionId.current && closedNow.current) {
+      await openAndSend(sessionId.current, message, afterConflict);
+      return;
+    }
+
     sentSinceRead.current = true;
-    setState((current) => userPrompt(current, prompt, undefined, files));
-    setAttachments((current) => current.filter((item) => !completedAttachments.includes(item)));
+    setState((current) => userPrompt(current, prompt, undefined, message.files));
     let id: string;
     try {
       const ensured = await ensureSession();
@@ -410,24 +481,44 @@ export function App({
       if (ensured.opened) void nameSession(id, prompt);
     } catch (error) {
       // The message never reached the server: keep it once, in the composer.
-      returnFiles(completedAttachments, files);
+      returnFiles(sent, message.files);
+      setComposerDraft(prompt);
       if (host.isConflict(error)) {
-        withdrawPrompt(prompt, previousStatus);
+        withdrawPrompt(prompt, state.status);
         pendingPrompt.current = prompt;
         setNotice(afterConflict ? "busy" : "conflict");
       } else {
-        setComposerDraft(prompt);
         setState(lastRunOver);
-        fail(error, prompt, completedAttachments);
+        fail(error, prompt, sent);
       }
       return;
     }
+    await submit(id, message, { afterConflict });
+  }
+
+  /** `opened`: the conversation was opened again for this very message. */
+  async function submit(id: string, message: Message, { afterConflict = false, opened = false } = {}) {
+    const { prompt, sent, files } = message;
+    const uploads = sent.map((item) => ({ reference: item.reference as string }));
+    const includesNonImage = sent.some((item) => !item.mediaType?.startsWith("image/"));
+    // The message was not accepted: the page is as before it was sent.
+    const giveBack = () => {
+      returnFiles(sent, files);
+      setComposerDraft(prompt);
+      if (sessionId.current === id) withdrawPrompt(prompt, state.status);
+    };
+    const stopped = () => sessionId.current === id && (closedNow.current || stopping.current === id);
+    let submitted: number | null = null;
     try {
       if (includesNonImage) {
         const projection = await host.getAgentControls(id);
         if (sessionId.current === id) {
           setAgentControls(projection);
           setAgentControlsFailed(false);
+        }
+        if (sessionId.current !== id || stopped()) {
+          giveBack();
+          return;
         }
         if (!projection.actions.includes("attach_non_image_upload")) {
           throw new Error("upload reference unavailable");
@@ -437,7 +528,7 @@ export function App({
       // The run is about to start: read the conversation's cost now so the inspection foot
       // does not wait for the submit to resolve (the refresh after it stays).
       void refreshSessionCost(id);
-      const submitted = ++submitCount.current;
+      submitted = ++submitCount.current;
       const result =
         permissionModeDraft || uploads.length > 0
           ? await host.submit(id, prompt, {
@@ -447,23 +538,157 @@ export function App({
               ...(uploads.length > 0 ? { uploads } : {}),
             })
           : await host.submit(id, prompt);
-      if (submitted === submitCount.current) settleFromOutcome(id, result);
+      if (submitted !== submitCount.current) return;
+      settleFromOutcome(id, result);
       setPermissionModeDraft(null);
       void refreshAgentControls(id);
       refreshCosts(id);
       void refreshSessions();
     } catch (error) {
-      returnFiles(completedAttachments, files);
-      if (host.isNotFound(error)) {
-        // Submitting into a conversation that is not live: the message was not accepted.
-        withdrawPrompt(prompt, previousStatus);
-        markEnded(id);
+      // About a run that was stopped, and by now another message may be on its way.
+      if (submitted !== null && submitted !== submitCount.current) return;
+      // Stopped while its files were checked: nothing was sent.
+      if (submitted === null && stopped() && !host.isUnauthorized(error)) {
+        giveBack();
         return;
       }
+      if (host.isNotFound(error) && (opened || !stopped())) {
+        // The server closed the conversation meanwhile: open it again, once for each message.
+        if (sessionId.current === id && !opened) {
+          setHeld(false);
+          withdrawPrompt(prompt, state.status);
+          await openAndSend(id, message, afterConflict);
+          return;
+        }
+        giveBack();
+        if (sessionId.current === id) refuse("ended", message, afterConflict);
+        return;
+      }
+      if (stopped() && !host.isUnauthorized(error)) return;
+      returnFiles(sent, files);
       setComposerDraft(prompt);
       setState(lastRunOver);
-      fail(error, prompt, completedAttachments);
+      fail(error, prompt, sent);
     }
+  }
+
+  // Send into a conversation the server does not hold open (ADR 0029 D2). Until it has answered,
+  // the message is all that changes on the page.
+  async function openAndSend(id: string, message: Message, afterConflict: boolean) {
+    // What is still under way is about the time before: the stopped run's answer, its stream, a read.
+    submitCount.current += 1;
+    readCount.current += 1;
+    openingCount.current += 1;
+    stopFollowing();
+    const shownModel = activeModel;
+    const answer = pendingRelease.current.then(() => {
+      if (openingNow.current !== run) return null;
+      openingLeft.current = id;
+      return host.reopenSession(id);
+    });
+    const run: Opening = {
+      id,
+      message,
+      at: Date.now(),
+      // Without an answer of its own the server may have opened it all the same.
+      held: answer.then(
+        (reopened) => reopened !== null,
+        (error) => host.refusalToReopen(error) === null && !host.isUnauthorized(error),
+      ),
+    };
+    openingNow.current = run;
+    setOpening(run);
+    setState((current) => (current.status === "error" ? { ...current, status: "idle" } : current));
+
+    let model: string | null;
+    try {
+      const reopened = await answer;
+      if (openingNow.current !== run || !reopened) return;
+      model = reopened.model ?? null;
+    } catch (error) {
+      if (openingNow.current !== run) return;
+      openingNow.current = null;
+      openingLeft.current = null;
+      setOpening(null);
+      giveMessageBack(message);
+      const refusal = host.refusalToReopen(error);
+      if (refusal) refuse(refusal, message, afterConflict);
+      else if (host.isUnauthorized(error)) leaveForLogin(message.prompt, message.sent);
+      else {
+        // It may be open on the server, so leaving it releases it.
+        ownedSession.current = id;
+        setOpeningFailed(true);
+      }
+      return;
+    }
+
+    openingNow.current = null;
+    openingLeft.current = null;
+    ownedSession.current = id;
+    setOpening(null);
+    setHeld(true);
+    setStage("live");
+    onlyRead.current = false;
+    sentSinceRead.current = true;
+    setSessionModel(model);
+    clearSessionCost();
+    setSinceReopened(true);
+    const at = Date.now();
+    const nameOf = (modelId: string) => modelCatalog.find((each) => each.id === modelId)?.label || modelId;
+    // The server's token count starts anew with the cost beside it.
+    setState((current) => ({
+      ...userPrompt(current, message.prompt, at, message.files, openedAgain(at, model, shownModel, nameOf)),
+      usage: initialState.usage,
+    }));
+    void readEvents(id);
+    // The server knows of it once it has recorded the message; the list is read again after the run.
+    setSessions((current) => [
+      ...current.filter((each) => each.session_id === id).map((each) => ({ ...each, last_active_at: new Date(at).toISOString() })),
+      ...current.filter((each) => each.session_id !== id),
+    ]);
+    await submit(id, message, { afterConflict, opened: true });
+  }
+
+  // In front of what was typed meanwhile.
+  function giveTextBack(prompt: string) {
+    setComposerDraft((current) => (current ? `${prompt}\n\n${current}` : prompt));
+  }
+
+  function giveMessageBack({ prompt, sent }: Message) {
+    giveTextBack(prompt);
+    setAttachments((current) => withReturned(sent, current));
+    focusComposer();
+  }
+
+  function refuse(refusal: ReopenRefusal, { prompt }: Message, afterConflict: boolean) {
+    pendingPrompt.current = prompt;
+    setHeld(false);
+    setNotice(noticeOfRefusal(refusal, afterConflict));
+    if (refusal === "ended") {
+      ownedSession.current = null;
+      void refreshSessions();
+    }
+  }
+
+  // Nobody waits for the opening any more. It cannot be taken back while it is under way, so what
+  // it opens is released as soon as it answers, and the next message waits for that.
+  function leaveOpening() {
+    const left = openingNow.current;
+    if (!left) return;
+    openingNow.current = null;
+    setOpening(null);
+    giveMessageBack(left.message);
+    releasedSessions.current.add(left.id);
+    pendingRelease.current = pendingRelease.current
+      .then(() => left.held)
+      .then((held) => (held ? host.cancel(left.id) : undefined))
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        if (openingLeft.current === left.id) openingLeft.current = null;
+      });
   }
 
   // 409 action: end the user's other live session, then send the pending message once. The
@@ -472,6 +697,7 @@ export function App({
   async function endBusySessionAndSend() {
     const text = composerDraft.trim() || pendingPrompt.current;
     if (!text) return;
+    const shown = readCount.current;
     setNotice(null);
     setComposerDraft("");
     const candidates: string[] = [];
@@ -485,22 +711,25 @@ export function App({
     }
     let ended = false;
     for (const candidate of candidates) {
+      if (candidate === sessionId.current) continue; // the one the message is for
       try {
         await host.cancel(candidate);
         ended = true;
         break;
       } catch (error) {
         if (host.isUnauthorized(error)) {
-          setComposerDraft(text);
+          giveTextBack(text);
           leaveForLogin(text);
           return;
         }
         // 404: that conversation was not live; try the next one.
       }
     }
-    if (!ended) {
-      setComposerDraft(text);
-      setNotice("busy");
+    // Not into a conversation the person went to meanwhile: it was not meant for that one.
+    const left = shown !== readCount.current;
+    if (left || !ended) {
+      giveTextBack(text);
+      if (!left) setNotice("busy");
       return;
     }
     await send(text, { afterConflict: true });
@@ -512,7 +741,7 @@ export function App({
         ? `${current}\n\n[artifact: ${reference}]`
         : `[artifact: ${reference}]`,
     );
-    setComposerFocusToken((current) => current + 1);
+    focusComposer();
   }
 
   // 031 — regenerate: re-run the last user turn through the existing send path.
@@ -550,21 +779,32 @@ export function App({
     if (!outcome || sessionId.current !== id) return;
     // While the connection is lost the answer draws no line, but the run is over all the same.
     setState((current) => lastRunOver(runSettled(current, { ...outcome, source: "outcome" })));
-    if (outcome.reason === "cancelled" && streamClosed.current === id) markEnded(id);
+    if (outcome.reason === "cancelled" && streamClosed.current === id) markClosed(id);
   }
 
   async function stop() {
+    if (openingNow.current) {
+      leaveOpening();
+      return;
+    }
     const id = sessionId.current;
     if (!id) return;
+    // A second press can be answered after the next message has opened the conversation again.
+    const before = openingCount.current;
+    const outdated = () => openingCount.current !== before;
     stopping.current = id;
     try {
       await host.cancel(id);
     } catch (error) {
-      fail(error);
-      return;
+      // 404: the server had closed it already, so it is stopped.
+      if (!host.isNotFound(error)) {
+        if (!outdated()) fail(error);
+        return;
+      }
     } finally {
       stopping.current = null;
     }
+    if (outdated()) return;
     // Cancel also closes the session on the server; there is nothing left to release.
     if (ownedSession.current === id) ownedSession.current = null;
     if (sessionId.current !== id) return;
@@ -573,7 +813,8 @@ export function App({
     setState((current) =>
       runSettled(current, { reason: "cancelled", source: "stop", byUser: true }),
     );
-    markEnded(id);
+    markClosed(id);
+    focusComposer();
   }
 
   function changeModel(model: string | null) {
@@ -669,55 +910,64 @@ export function App({
   function retry() {
     // Decided on the latest state: the run can have ended since the last render.
     const read = readUntil.current !== null;
-    setState((current) => ({ ...current, status: read && lastRunOpen(current) ? "running" : "idle" }));
-    if (sessionId.current && stage === "live") void readEvents(sessionId.current);
+    setOpeningFailed(false);
+    setState((current) =>
+      current.status === "error" ? { ...current, status: read && lastRunOpen(current) ? "running" : "idle" } : current,
+    );
+    if (sessionId.current && stage === "live" && !closedNow.current) void readEvents(sessionId.current);
   }
 
   // Starting a new chat ends the previous session (owner decision, F1); the composer draft stays.
   function newChat() {
-    streamUnsubscribe.current?.();
-    streamUnsubscribe.current = null;
+    stopFollowing();
+    leaveOpening();
     release();
     setNotice(null);
+    setOpeningFailed(false);
+    setHeld(true);
+    onlyRead.current = false;
+    setSinceReopened(false);
+    // The box had no focus while a conversation chosen in the list was shown.
+    setComposerFocusToken((current) => current ?? 0);
     readCount.current += 1;
     readUntil.current = null;
     setStage("live");
     setTranscriptNote(null);
     sessionId.current = null;
-    reading.current = false;
     setActiveId(null);
-    setSessionModel(null);
+    setSessionModel(undefined);
     setAgentControls(null);
     setAgentControlsFailed(false);
     setPermissionModeDraft(null);
-    setSessionCost(null);
+    clearSessionCost();
     setMonthlyCost(null);
-    setSessionCostFailed(false);
     setMonthlyCostFailed(false);
     setState(initialState);
   }
 
   async function selectSession(id: string) {
     if (id === activeId) return;
-    streamUnsubscribe.current?.();
-    streamUnsubscribe.current = null;
+    stopFollowing();
+    leaveOpening();
     if (ownedSession.current !== id) release();
     setNotice(null);
+    setOpeningFailed(false);
+    setHeld(true);
+    setSinceReopened(false);
+    setComposerFocusToken(undefined);
     sessionId.current = id;
     setAgentControls(null);
     setAgentControlsFailed(false);
     setPermissionModeDraft(null);
-    setSessionCost(null);
-    setSessionCostFailed(false);
-    setSessionModel(sessions.find((session) => session.session_id === id)?.model ?? null);
-    reading.current = false;
+    clearSessionCost();
+    setSessionModel(sessions.find((session) => session.session_id === id)?.model ?? undefined);
     setActiveId(id);
     setTranscriptKey((current) => current + 1);
     await readConversation(id);
   }
 
   // Read a conversation from its records. That does not open it: only one the server already
-  // holds open is followed, any other can only be read (ADR 0029 D1).
+  // holds open is followed, any other is opened again by the next message in it (ADR 0029 D1/D2).
   // `again`: its stream ended under a run, so what is shown stays until the answer is there. While
   // that run still goes it is not followed again by itself: a server that ends each stream would be
   // asked without end.
@@ -746,7 +996,7 @@ export function App({
         fail(error);
       } else {
         setTranscriptNote("failed");
-        setStage("read-only");
+        setStage("earlier");
       }
       return;
     }
@@ -768,7 +1018,11 @@ export function App({
     readUntil.current = last ? Date.parse(last.recorded_at) : null;
     sentSinceRead.current = false;
     setState(chatFromMessages(view));
-    setStage(view.open ? "live" : "read-only");
+    serverStores.current = view.stored;
+    setHeld(view.open);
+    onlyRead.current = !view.open;
+    if (!view.open) clearSessionCost();
+    setStage(view.open ? "live" : "earlier");
     if (!view.stored) setTranscriptNote("not-stored");
     else setTranscriptNote(!view.open && view.items.length === 0 ? "empty" : null);
   }
@@ -803,7 +1057,8 @@ export function App({
       release(remembered);
     }
     const onPageHide = () => {
-      if (ownedSession.current) sessionStorage.setItem(LIVE_SESSION_KEY, ownedSession.current);
+      const held = ownedSession.current ?? openingLeft.current;
+      if (held) sessionStorage.setItem(LIVE_SESSION_KEY, held);
     };
     // Restored from the back/forward cache: this page still holds its session.
     const onPageShow = (event: Event) => {
@@ -815,6 +1070,7 @@ export function App({
       readCount.current += 1;
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
+      leaveOpening();
       release();
     };
   }, [host]);
@@ -880,7 +1136,7 @@ export function App({
     />
   ) : null;
   const activeSession = sessions.find((session) => session.session_id === activeId);
-  const activeModel = sessionModel ?? activeSession?.model ?? null;
+  const activeModel = sessionModel === undefined ? activeSession?.model ?? null : sessionModel;
   const activeModelName = modelCatalog.find((model) => model.id === activeModel)?.label || activeModel;
   // The web knows the model and the cost of this conversation; the rest of the section is the
   // lists the person opens (skills, tools, MCP servers, memory).
@@ -888,8 +1144,10 @@ export function App({
     t,
     model: activeModelName,
     cost: sessionCost && !sessionCostFailed && sessionCost.usd_spent !== null ? { status: "priced", usd: sessionCost.usd_spent } : null,
+    costSinceReopened: sinceReopened,
   }).filter((item) => item.id === "model" || item.id === "cost");
-  const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
+  const costItem = footItems.find((item) => item.id === "cost");
+  const footCost = costItem?.value && sinceReopened ? `${costItem.label} ${costItem.value}` : costItem?.value ?? null;
   const attachmentUploading = attachments.some((item) => item.status === "uploading");
   const suggestionInput = useMemo(() => {
     const terminated = [...state.entries]
@@ -936,15 +1194,19 @@ export function App({
     .filter((suggestion) => !dismissedSuggestions.includes(suggestion.id))
     .map((suggestion) => ({ ...suggestion, text: t(suggestion.textKey) }));
 
-  // The server closed this conversation (Stop, or it was no longer live): it takes no new
-  // message, so the composer waits until a new chat or another conversation is opened.
+  // This conversation cannot be opened again: it takes no message, so the composer waits until a
+  // new chat or another conversation is opened.
   const conversationEnded = notice === "ended";
-  // An earlier conversation is only read, or its words are not there to read yet.
+  // An earlier conversation, or one whose words are not there to read yet, is not drawn as followed.
   const live = stage === "live";
-  const noWords = transcriptNote !== null && state.entries.length === 0 ? transcriptNote : null;
+  const entries = opening
+    ? userPrompt(state, opening.message.prompt, opening.at, opening.message.files, "opening").entries
+    : state.entries;
+  const noWords = transcriptNote !== null && entries.length === 0 ? transcriptNote : null;
+  const writable = live || (stage === "earlier" && (transcriptNote === null || transcriptNote === "empty"));
   const startNewChat = () => {
     newChat();
-    setComposerFocusToken((current) => current + 1);
+    focusComposer();
   };
 
   return (
@@ -1018,6 +1280,7 @@ export function App({
           status={live ? state.status : null}
           usage={state.usage}
           cost={sessionCostFailed ? null : sessionCost?.usd_spent ?? null}
+          sinceReopened={sinceReopened}
           inspectOpen={showInspect}
           onToggleInspect={() => setShowInspect((value) => !value)}
           inspectButtonRef={inspectButtonRef}
@@ -1026,9 +1289,9 @@ export function App({
         />
       }
       banner={
-        state.status === "error" ? (
+        state.status === "error" || openingFailed ? (
           <ErrorBanner onRetry={retry} />
-        ) : notice && live ? (
+        ) : notice ? (
           <SessionNotice
             kind={notice}
             onAction={
@@ -1048,7 +1311,8 @@ export function App({
           model={activeModelName}
           onAttachReference={live ? attachArtifactReference : undefined}
           onRetry={regenerate}
-          onFollowUp={() => setComposerFocusToken((current) => current + 1)}
+          canRetry={!busy}
+          onFollowUp={focusComposer}
           top={waitingBlock}
         >
           <InspectionFoot
@@ -1067,9 +1331,9 @@ export function App({
       composerHidden={showSettings}
       bare={showSettings}
       // Only a new conversation is the centred start: one that has ended, or has no words to show, is not.
-      chatStage={!showSettings && live && !noWords && !conversationEnded && state.entries.length === 0 ? "empty" : "thread"}
-      composer={!live ? (
-        stage === "read-only" && (noWords === null || noWords === "not-stored") ? (
+      chatStage={!showSettings && live && !noWords && !closed && entries.length === 0 ? "empty" : "thread"}
+      composer={!writable ? (
+        stage === "earlier" && transcriptNote === "not-stored" ? (
           <div className="composer-area">
             <ReadOnlyStrip onNewChat={startNewChat} />
           </div>
@@ -1082,7 +1346,7 @@ export function App({
             onSelect={(suggestion) => {
               setComposerDraft(suggestion.text);
               setDismissedSuggestions((current) => [...current, suggestion.id]);
-              setComposerFocusToken((current) => current + 1);
+              focusComposer();
             }}
             onDismiss={(id) =>
               setDismissedSuggestions((current) => [...current, id])
@@ -1090,7 +1354,7 @@ export function App({
           />
           <Composer
             disabled={busy || conversationEnded}
-            running={state.status === "running"}
+            running={state.status === "running" || opening !== null}
             onStop={() => void stop()}
             unavailable={conversationEnded}
             sendDisabled={attachmentUploading}
@@ -1098,6 +1362,9 @@ export function App({
             value={composerDraft}
             onValueChange={setComposerDraft}
             focusToken={composerFocusToken}
+            hidden={showSettings}
+            placeholder={!conversationEnded && (closed || sinceReopened) ? t("composer.goOn") : undefined}
+            note={closed && !conversationEnded && !busy ? t("composer.goOnNote") : undefined}
             commands={[{ id: "toggle-inspect", label: t("composer.toggleInspect") }]}
             onCommand={(id) => {
               if (id === "toggle-inspect") setShowInspect((value) => !value);
@@ -1136,15 +1403,15 @@ export function App({
         ) : (
           <MessageList
             key={transcriptKey}
-            entries={state.entries}
-            // Nothing more comes into an ended conversation: all of its last reply is drawn.
-            streaming={runState === "streaming" && !conversationEnded}
+            entries={entries}
+            // Nothing more comes into a closed conversation: all of its last reply is drawn.
+            streaming={runState === "streaming" && !closed}
             waitingCall={state.pendingApproval?.callId}
             onRegenerate={live ? regenerate : undefined}
             canRegenerate={!busy}
             onFork={live ? (sequence) => void forkFrom(sequence) : undefined}
             loading={stage === "loading"}
-            ended={conversationEnded}
+            ended={closed}
           />
         )}
       </div>
@@ -1168,6 +1435,7 @@ export function App({
             refreshCosts();
           }}
           sessionCost={sessionCost}
+          costSinceReopened={sinceReopened}
           monthlyCost={monthlyCost}
           sessionCostLoading={sessionCostLoading}
           monthlyCostLoading={monthlyCostLoading}

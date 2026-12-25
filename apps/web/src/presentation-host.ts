@@ -13,6 +13,7 @@ import type {
   McpServerView,
   MonthlyCostView,
   RawEvent,
+  ReopenedSession,
   SessionCostView,
   SessionMessagesView,
   SessionSummary,
@@ -33,6 +34,9 @@ export type WebSessionProjection = {
   starred: boolean;
   projectId: null;
 };
+
+/** Why a conversation was not opened again, as the notice that says it (`SessionNotice`). */
+export type ReopenRefusal = "conflict" | "ending" | "busy" | "ended";
 
 export class WebPresentationHost {
   readonly webClient: ApiClient;
@@ -60,6 +64,11 @@ export class WebPresentationHost {
 
   openSession(model?: string): Promise<{ session_id: string }> {
     return this.transport.openSession(model);
+  }
+
+  /** Open an earlier conversation again: always over HTTP, the live transport has no word for it. */
+  reopenSession(sessionId: string): Promise<ReopenedSession> {
+    return this.webClient.reopenSession(sessionId);
   }
 
   subscribeProgress(
@@ -191,6 +200,16 @@ export class WebPresentationHost {
   /** The server's run slot is taken (409 on open). */
   isConflict(error: unknown): boolean {
     return error instanceof ApiError && error.status === 409;
+  }
+
+  /** Why the server did not open a conversation again; null for anything it did not decide. */
+  refusalToReopen(error: unknown): ReopenRefusal | null {
+    if (this.isNotFound(error)) return "ended";
+    if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 429)) return null;
+    const detail = error.status === 409 ? (error.body as { detail?: unknown } | null | undefined)?.detail : undefined;
+    if (detail === "a run is already active") return "conflict";
+    if (detail === "the conversation is still ending") return "ending";
+    return "busy";
   }
 
   /** The session is not live on the server (ended, released or never opened here). */

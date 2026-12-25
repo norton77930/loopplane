@@ -403,6 +403,14 @@ button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
    it did not end well. */
 .message-run { display: flex; flex-direction: column; gap: 14px; }
 .message-when { width: min(var(--conversation-max-width), 100%); margin: 6px auto 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The conversation was opened again for the message under it: a line across the column with the words
+   in it, which break only between their phrases. */
+.message-reopened { display: flex; align-items: center; justify-content: center; gap: 12px; width: min(var(--conversation-max-width), 100%); margin: 4px auto; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+.message-reopened::before, .message-reopened::after { content: ""; flex: 1 1 24px; border-top: 1px solid var(--rule); }
+.message-reopened > span { flex: 0 1 auto; max-width: 88%; white-space: pre-line; text-wrap: balance; }
+.message-reopened[data-opening], .message-reopened[data-changed] { color: var(--ink); font-weight: 600; }
+/* A name stays whole at its hyphens, and breaks only when it has no room on a line of its own. */
+.model-name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .run-ended { display: flex; align-items: center; gap: 7px; width: min(var(--conversation-max-width), 100%); margin: 0 auto; font-size: 13.5px; color: var(--muted); }
 .run-ended[data-state="failed"] { color: var(--err); }
 .run-ended svg { flex: none; }

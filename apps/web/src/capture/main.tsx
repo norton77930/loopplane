@@ -23,7 +23,7 @@ if (request.state.old) {
   Object.assign(conversations[OLD_INDEX]!, { title: OLD_CONVERSATION_TITLE[request.lang], state: request.state.old === "empty" ? "" : "completed" });
 }
 seedConversationNotes(request.fix.conversations, { folders: false });
-const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix), { old: request.state.old, lang: request.lang });
+const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix), { old: request.state.old, reopen: request.state.reopen, lang: request.lang });
 if (request.state.signedOut) sessionStorage.removeItem("loopplane.token");
 else sessionStorage.setItem("loopplane.token", "capture");
 initTheme();

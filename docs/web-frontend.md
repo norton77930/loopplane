@@ -47,7 +47,7 @@ UI renders only metadata-safe content (assistant text; tool name + outcome; norm
 termination) and embeds no secret. It consumes the existing web API and changes nothing
 server-side.
 
-## Reading an earlier conversation (ADR 0029)
+## Reading an earlier conversation, and writing on in it (ADR 0029)
 
 Selecting a conversation in the list reads `GET /v1/sessions/{id}/messages`; that does not
 open it. `chatFromMessages` (`packages/cowork-presentation/src/state/storedMessages.ts`)
@@ -56,14 +56,16 @@ person's messages. A transcript with times shows them, gathers the tools of a ru
 line, and says which runs did not end well; the activity column then groups the tools by run,
 and a "used N tools" line opens it at that run.
 
-`open` says whether a message can be sent, and with it what the page offers:
+`open` says whether the server holds the conversation open:
 
-- `open: false`: the conversation can only be read. Nothing is opened or subscribed to, and a
-  strip with **Start a new chat** stands in the composer's place.
+- `open: false`: it is drawn as an earlier one, and nothing is opened or subscribed to. The
+  composer says that a message goes on in this conversation and that the cost starts from zero;
+  sending opens it (below). Its cost is not shown, because the figure would count from its last
+  opening. With `stored: false` a strip with **Start a new chat** stands in the composer's place.
 - `open: true` (another tab holds it): the composer stays and the event stream is followed.
   The stream can still hold frames of what was just read; `wasAlreadyRead` drops those by
   `occurred_at`. If the stream answers 404, the conversation was closed in between and is
-  shown as one that can only be read.
+  shown as an earlier one.
 - `running` decides about a last run without an end: under way when a message can be sent,
   "not over yet" when it cannot (after a stop a run can still be ending; the page does not
   ask again), and cut off when nothing runs.
@@ -81,6 +83,27 @@ and a "used N tools" line opens it at that run.
 The old records hold no cause of a failure, no tool durations and no file names, so the page
 does not show them for earlier runs. The capture views `old-read`, `old-tools`,
 `old-loading`, `old-failed` and `old-empty` draw these states.
+
+How a conversation is drawn (`stage`), whether the server holds it open (`closed`) and whether it
+takes a message at all are three separate things in `App.tsx`: one that was stopped here stays as
+it is and is closed, and its next message opens it again in the same way.
+
+A message into a closed conversation shows at once under "Opening this conversation". No other
+message can be sent meanwhile; Retry on the card of a failed run is held too. The page then calls
+`POST /v1/sessions/{id}/open`, follows the events and submits:
+
+- After a 200 the line says when it was opened again and which model answers, and which one did
+  before when that is another. The cost and the token total are labelled as counting from then.
+- After a refusal the page is as before, with the reason under the header and the message back in
+  the box. **End it and send** shows only when another conversation runs (`a run is already
+  active`). A 404 leads to a new chat; this is also how a server that keeps no conversations answers.
+- **Stop**, a new chat or another selection while it opens gives the message back at once. An answer
+  that comes later is released, and the next message waits for that.
+- A 404 to a submit means that the conversation closed meanwhile: it is opened again, once for each
+  message.
+
+The capture views `reopen-ready`, `reopen-opening`, `reopen-after`, `reopen-model`,
+`reopen-ending`, `reopen-busy` and `reopen-stopped` draw these states.
 
 ## Logging in (unit 023)
 

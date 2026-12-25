@@ -1,10 +1,9 @@
 import {
   COMPOSER_MAX_HEIGHT,
   growTextarea,
-  resetTextareaHeight,
   shouldSubmitOnKey,
 } from "@loopplane/cowork-presentation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useTranslation } from "../i18n/i18n";
 import { CommandPalette, commandToken, matchCommands, type PaletteCommand } from "./CommandPalette";
@@ -24,7 +23,13 @@ interface Props {
   onSend: (text: string) => void;
   value?: string;
   onValueChange?: (value: string) => void;
+  /** Each new number puts the focus in the box; absent, it is left where it is. */
   focusToken?: number;
+  placeholder?: string;
+  /** What sending does here, on top of the box for as long as it is true. */
+  note?: string;
+  /** The composer is not drawn: it is measured again once it is. */
+  hidden?: boolean;
   extras?: ReactNode;
   commands?: PaletteCommand[];
   loadMentions?: (query: string) => Promise<string[]>;
@@ -43,6 +48,9 @@ export function Composer({
   value: controlledValue,
   onValueChange,
   focusToken,
+  placeholder,
+  note,
+  hidden = false,
   extras,
   commands = [],
   loadMentions,
@@ -54,6 +62,7 @@ export function Composer({
   const [unavailableCommand, setUnavailableCommand] = useState<string | null>(null);
   const value = controlledValue ?? internalValue;
   const ref = useRef<HTMLTextAreaElement>(null);
+  const noteId = useId();
 
   function setValue(next: string | ((current: string) => string)) {
     const resolved = typeof next === "function" ? next(value) : next;
@@ -66,9 +75,10 @@ export function Composer({
     if (focusToken !== undefined) ref.current?.focus();
   }, [focusToken]);
 
-  function grow() {
-    growTextarea(ref.current, MAX_HEIGHT);
-  }
+  // Whoever wrote the text: a message that did not go comes back whole.
+  useLayoutEffect(() => {
+    if (!hidden) growTextarea(ref.current, MAX_HEIGHT);
+  }, [value, hidden]);
 
   function submit() {
     const text = value.trim();
@@ -79,7 +89,6 @@ export function Composer({
       const [command] = matchCommands(commands, token);
       if (command) {
         runCommand(command.id);
-        resetTextareaHeight(ref.current);
       } else {
         setUnavailableCommand(text);
       }
@@ -87,7 +96,6 @@ export function Composer({
     }
     onSend(text);
     setValue("");
-    resetTextareaHeight(ref.current);
   }
 
   function insertMention(name: string) {
@@ -103,6 +111,7 @@ export function Composer({
   return (
     <div className="composer-area">
       <div className="composer-surface" data-unavailable={unavailable ? "true" : undefined}>
+        {note ? <p id={noteId} className="composer-note">{note}</p> : null}
         <CommandPalette
           text={value}
           commands={commands}
@@ -128,11 +137,9 @@ export function Composer({
             rows={1}
             value={value}
             disabled={disabled}
-            placeholder={t("composer.placeholder")}
-            onChange={(event) => {
-              setValue(event.target.value);
-              grow();
-            }}
+            placeholder={placeholder ?? t("composer.placeholder")}
+            aria-describedby={note ? noteId : undefined}
+            onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
               // Not a bare `Enter && !shiftKey`: Chinese, Japanese and Korean
               // input methods use Enter to accept a candidate, and sending there

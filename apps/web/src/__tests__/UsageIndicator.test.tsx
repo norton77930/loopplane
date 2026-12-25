@@ -84,6 +84,34 @@ describe("UsageIndicator", () => {
     expect(usage).not.toHaveTextContent("est.");
   });
 
+  it.each([
+    ["en", "Since opened again $0.006"],
+    ["zh-TW", "重新開啟後 US$0.006"],
+  ])("says that the cost counts from the reopening (%s)", (locale, words) => {
+    localStorage.setItem("loopplane-locale", locale);
+    render(
+      <I18nProvider>
+        <UsageIndicator usage={{ total: ZERO_USAGE }} cost="0.006" sinceReopened />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("usage")).toHaveTextContent(new RegExp(`^${words.replace("$", "\\$")}$`));
+    localStorage.clear();
+  });
+
+  it.each([
+    ["en", "Since opened again 10 in / 5 out"],
+    ["zh-TW", "重新開啟後 輸入 10 / 輸出 5"],
+  ])("says that the total counts from the reopening, too (%s)", (locale, words) => {
+    localStorage.setItem("loopplane-locale", locale);
+    render(
+      <I18nProvider>
+        <UsageIndicator usage={{ total: { ...ZERO_USAGE, input_tokens: 10, output_tokens: 5 } }} sinceReopened />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId("usage").textContent).toBe(words);
+    localStorage.clear();
+  });
+
   it("keeps authoritative known zero visible even before token totals arrive", () => {
     render(<UsageIndicator usage={{ total: ZERO_USAGE }} cost="0" />);
     expect(screen.getByTestId("usage")).toHaveTextContent("$0");

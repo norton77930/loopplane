@@ -80,6 +80,9 @@ Both routes are owner-scoped and read-only: a caller sees only their own spend.
 dimension is off). When a cap is exceeded the run terminates with the existing
 `budget-exceeded` reason — no new event or record schema was introduced (ADR 0005).
 
+The per-session cap counts from each time a conversation is opened. Opening an old one again
+starts it at zero (ADR 0029); the monthly cap goes on.
+
 ### The durable USD ledger (062)
 
 Enforcing a *monthly* cap requires memory across sessions and processes. `loopplane.ledger`
@@ -135,6 +138,8 @@ Leave any line out and that dimension is simply off.
   ([`../capabilities.md`](../capabilities.md#scope-boundaries-out-of-scope--deferred)).
 - Costs are only as good as the rates you supply; an unpriced model yields `None`, and
   posture reports `unpriced` rather than pretending.
+- The per-session cap does not hold a person back for long: stopping a conversation and opening
+  it again restarts it. Use the monthly cap to limit what a person can spend.
 - Monthly enforcement is per **principal**, so it depends on authenticated principals —
   see [Platform & deployment](platform-and-deployment.md).
 

@@ -105,6 +105,11 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
       element.dispatchEvent(new Event("scroll"));
       await wait(300);
     },
+    async send(prompt: string) {
+      installClock();
+      await send(prompt);
+      await wait(800);
+    },
     async openConversation(title: string) {
       const panel = await waitFor(() => document.querySelector<HTMLElement>(".conversation-panel"), "conversation panel");
       if (panel.hidden) {
@@ -133,11 +138,7 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
   try {
     await wait(400);
     const run = state.run?.(fix);
-    if (run) {
-      installClock();
-      await send(run.prompt);
-      await wait(800);
-    }
+    if (run) await driver.send(run.prompt);
     await state.then?.(driver);
     await wait(500);
   } catch (error) {

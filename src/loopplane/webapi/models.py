@@ -558,6 +558,15 @@ class OpenedSession(BaseModel):
     session_id: str
 
 
+class ReopenedSession(BaseModel):
+    """An old conversation that takes messages again (ADR 0029 D2). ``model`` is the
+    catalog name in use, which can differ from the one it had; ``None`` is the
+    server's own model, which has no name there."""
+
+    session_id: str
+    model: str | None
+
+
 class BulkDeleteResult(BaseModel):
     deleted: list[str]
 

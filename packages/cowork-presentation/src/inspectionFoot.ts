@@ -18,6 +18,8 @@ export interface InspectionFootInput {
   model?: string | null;
   /** What this conversation has cost. */
   cost?: InspectionFootCost | null;
+  /** The conversation was opened again, and its cost counts from then. */
+  costSinceReopened?: boolean;
   /** What this month has cost so far. */
   monthly?: InspectionFootCost | null;
   /** The share of the context in use, 0 to 100, when the host knows it. */
@@ -51,7 +53,8 @@ export function inspectionFootItems(input: InspectionFootInput): InspectionFootI
   const tools = inspection && !inspection.unavailable ? inspection.tools.filter((tool) => tool.available).length : 0;
   const schedules = capabilities?.find((capability) => capability.id === "schedules");
   const context = typeof input.contextPercent === "number" ? `${Math.round(input.contextPercent)}%` : null;
-  const item = (id: string, value: string | null): InspectionFootItem => ({ id, label: t(`inspectionFoot.${id === "approval" ? "approvalMode" : id}`), value });
+  const words: Record<string, string> = { approval: "approvalMode", cost: input.costSinceReopened ? "costSinceReopened" : "cost" };
+  const item = (id: string, value: string | null): InspectionFootItem => ({ id, label: t(`inspectionFoot.${words[id] ?? id}`), value });
 
   return [
     item("model", input.model || null),

@@ -26,6 +26,7 @@ from loopplane.webapi.pool import TenantHostPool
 
 _CONFLICT = "a run is already active"
 _CAPACITY = "capacity exceeded"
+_ENDING = "the conversation is still ending"
 _INTERNAL = "internal error"
 
 
@@ -45,6 +46,8 @@ def admission_http(kind: str) -> tuple[int, str]:
         return 429, _CAPACITY
     if kind == "conflict":
         return 409, _CONFLICT
+    if kind == "ending":
+        return 409, _ENDING
     return 500, _INTERNAL
 
 

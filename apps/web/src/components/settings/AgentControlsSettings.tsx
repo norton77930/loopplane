@@ -33,6 +33,7 @@ interface Props {
   monthlyCostLoading?: boolean;
   sessionCostFailed?: boolean;
   monthlyCostFailed?: boolean;
+  costSinceReopened?: boolean;
 }
 
 /** Web-only adapter for the shared renderer; HTTP/client ownership remains outside the package. */

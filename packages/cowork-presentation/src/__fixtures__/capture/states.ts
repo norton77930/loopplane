@@ -7,7 +7,7 @@
 
 import type { RawEvent } from "../../state/chat";
 import { ADVANCE } from "./clock";
-import { OLD_CONVERSATION_TITLE } from "../oldConversation";
+import { NEXT_MESSAGE, NEXT_REPLY, OLD_CONVERSATION_TITLE } from "../oldConversation";
 import type { FixtureLocale, RedesignFixture } from "../redesign";
 
 export type CaptureSurface = "desktop" | "web";
@@ -38,11 +38,18 @@ export interface CaptureDriver {
   clickIfExpanded(name: ControlName): Promise<void>;
   /** Type a value into the field the selector names, as a person would, without sending it anywhere. */
   fill(selector: string, value: string): Promise<void>;
+  /** Type the message into the composer and press Send, with the clock held from then on. */
+  send(prompt: string): Promise<void>;
   /** Open the conversation with this title from the list, which a narrow window keeps closed. */
   openConversation(title: string): Promise<void>;
   /** Let pending renders and timers settle. */
   settle(ms?: number): Promise<void>;
 }
+
+/** `never`: it has not answered yet. The refusals are the host's own words. */
+export type CaptureReopening =
+  | { answer: "never" | "a run is already active" | "the conversation is still ending" }
+  | { answer: "opened"; model?: string; cost: string; events: (lang: FixtureLocale) => RawEvent[] };
 
 export interface CaptureState {
   view: string;
@@ -54,6 +61,8 @@ export interface CaptureState {
   unbound?: true;
   /** An earlier conversation of the list, and what the scripted host answers when it is read. */
   old?: "messages" | "loading" | "failed" | "empty";
+  /** What the scripted host does when a message opens the earlier conversation again. */
+  reopen?: CaptureReopening;
   /** Steps after the run has played, such as opening a panel. */
   then?: (driver: CaptureDriver) => Promise<void>;
 }
@@ -198,6 +207,7 @@ const CONVERSATIONS: ControlName = {
   desktop: { en: "Conversations", "zh-TW": "對話" },
   web: { en: "Conversations", "zh-TW": "對話" },
 };
+const STOP: ControlName = { web: { en: "Stop", "zh-TW": "停止" } };
 const ACTIVITY: ControlName = {
   desktop: { en: "Activity", "zh-TW": "活動" },
   web: { en: "Activity", "zh-TW": "活動" },
@@ -557,6 +567,57 @@ CAPTURE_STATES.push(
   { view: "old-loading", surfaces: ["web"], old: "loading", then: openOldConversation },
   { view: "old-failed", surfaces: ["web"], old: "failed", then: openOldConversation },
   { view: "old-empty", surfaces: ["web"], old: "empty", then: openOldConversation },
+);
+
+// Writing on in it (ADR 0029, issue #48).
+const reopening = (view: string, reopen: CaptureReopening): CaptureState => ({
+  view,
+  surfaces: ["web"],
+  old: "messages",
+  reopen,
+  then: async (driver) => {
+    await openOldConversation(driver);
+    await driver.send(NEXT_MESSAGE[driver.lang]);
+  },
+});
+/** The reply that comes then, `ms` after the message was sent. */
+const nextReply = (ms: number) => (lang: FixtureLocale): RawEvent[] => [
+  advance(1_200),
+  text(NEXT_REPLY[lang][0]),
+  advance(700),
+  { type: "tool-call-started", payload: { call_id: "new-1", tool_name: "grep", input: { pattern: '"vite"', path: "apps/desktop/package.json" } } },
+  advance(400),
+  {
+    type: "tool-call-completed",
+    payload: { call_id: "new-1", outcome: "success", duration_seconds: 0.4, outputs: [{ kind: "text", text: 'apps/desktop/package.json:31: "vite": "^6.0.0"' }] },
+  },
+  advance(1_900),
+  text(NEXT_REPLY[lang][1]),
+  advance(ms - 4_200),
+];
+const stoppedReply = reopening("reopen-stopped", { answer: "opened", cost: "0.011", events: nextReply(14_000) });
+CAPTURE_STATES.push(
+  {
+    view: "reopen-ready",
+    surfaces: ["web"],
+    old: "messages",
+    then: async (driver) => {
+      await openOldConversation(driver);
+      document.querySelector<HTMLTextAreaElement>("form textarea")?.focus();
+    },
+  },
+  reopening("reopen-opening", { answer: "never" }),
+  reopening("reopen-after", { answer: "opened", cost: "0.006", events: nextReply(6_000) }),
+  reopening("reopen-model", { answer: "opened", model: "claude-opus-5-5", cost: "0.019", events: nextReply(6_000) }),
+  reopening("reopen-ending", { answer: "the conversation is still ending" }),
+  reopening("reopen-busy", { answer: "a run is already active" }),
+  {
+    ...stoppedReply,
+    then: async (driver) => {
+      await stoppedReply.then?.(driver);
+      await driver.click(STOP);
+    },
+  },
 );
 
 export function captureState(view: string): CaptureState | undefined {

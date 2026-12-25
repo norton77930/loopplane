@@ -32,6 +32,7 @@ import type {
   GeneratedQuestionPayload,
   GeneratedRawEvent,
   GeneratedReasoningPayload,
+  GeneratedReopenedSession,
   GeneratedWorkspaceContext,
   GeneratedSessionCostView,
   GeneratedSessionMessagesView,
@@ -69,6 +70,9 @@ export type TurnCompletedPayload = GeneratedTurnCompletedPayload;
 export type TerminatedPayload = GeneratedTerminatedPayload;
 
 export type OpenedSession = GeneratedOpenedSession;
+
+/** An earlier conversation that takes messages again; `model` null: the server's own default answers. */
+export type ReopenedSession = GeneratedReopenedSession;
 
 export type SessionSummary = GeneratedSessionSummary & {
   context_id?: string | null;

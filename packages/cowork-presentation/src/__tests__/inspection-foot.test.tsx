@@ -169,6 +169,15 @@ function Words({ input }: { input: Partial<InspectionFootInput> }) {
 }
 
 describe("what the foot lists", () => {
+  it.each([
+    ["en", "Cost since opened again", "$0.006"],
+    ["zh-TW", "重新開啟後的花費", "US$0.006"],
+  ])("says that the cost counts from the reopening (%s)", (locale, label, figure) => {
+    render(<Projection locale={locale} input={{ cost: { status: "priced", usd: "0.006" }, costSinceReopened: true }} />);
+    fireEvent.click(document.querySelector<HTMLElement>(".inspection-foot-title")!);
+    expect(screen.getByText(label).nextSibling).toHaveTextContent(figure);
+  });
+
   it("lists Cost once, however many places the host knows it from", () => {
     render(<Projection locale="en" input={{}} />);
     fireEvent.click(screen.getByRole("button", { name: /Inspection/ }));

@@ -113,6 +113,7 @@ export type {
   ConversationEntry,
   PastEnding,
   RawEvent,
+  Reopened,
   RunSettlement,
   SentFile,
   TokenUsage,

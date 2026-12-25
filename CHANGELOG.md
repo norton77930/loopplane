@@ -10,9 +10,17 @@ Semantic Versioning.
 
 - An earlier conversation can be read again on the web, also after a restart of the server
   (ADR 0029). It shows what was said and when, the tools and results of each run, and which
-  runs were stopped, failed or were cut off. For now it can only be read; to go on, start a
-  new chat. Old records hold no cause of a failure, no duration of a tool and no name of an
-  uploaded file.
+  runs were stopped, failed or were cut off. Old records hold no cause of a failure, no
+  duration of a tool and no name of an uploaded file.
+- An earlier conversation can be written in again on the web: type and send, and it is opened
+  again with everything that was said (ADR 0029). The page says before you send that the
+  message goes on in the same conversation, marks where it was opened again, names the model
+  when another one answers, and shows the cost and the token total as counted from then on.
+  If it cannot be opened right now, the page says why and your text stays in the box.
+- `POST /v1/sessions/{id}/open` opens a stored conversation again for its owner and answers
+  `{session_id, model}`, also when it is open already. It waits up to five seconds for an
+  earlier run that is still ending; after that it answers 409. In Python:
+  `loopplane.webapi.ReopenedSession` and `LoopPlaneHost.working_scope`.
 - `GET /v1/sessions/{id}/messages` answers with the stored messages of one conversation, to
   its owner only: `{open, running, stored, items}`. It opens nothing and needs no free run
   slot. In Python: `LoopPlaneHost.list_session_messages` and `LoopPlaneHost.is_running`.
@@ -20,7 +28,13 @@ Semantic Versioning.
 ### Changed
 
 - Selecting a conversation on the web that the server does not hold open no longer ends with
-  "this conversation has ended" over an empty page; it shows the conversation, to read only.
+  "this conversation has ended" over an empty page; it shows the conversation.
+- Stop on the web no longer ends the conversation for good: the message box is free at once,
+  and the next message opens the conversation again. A server that stores no conversations
+  still says that it has ended.
+- When a conversation is opened again, its cost and a cost limit per conversation start from
+  zero, and permissions given "for this conversation" are asked for again. The monthly limit
+  goes on counting.
 - The event numbers of a conversation go on rising when it is opened again (ADR 0029).
   They counted from 1 again before, so a client that came back with its last number got
   nothing of the new answer, and a full replay store dropped every new event. The numbers

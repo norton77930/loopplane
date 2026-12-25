@@ -113,3 +113,19 @@ export function oldConversation(locale: FixtureLocale, day: Date): StoredConvers
 
   return { open: false, running: false, stored: true, items };
 }
+
+/** What is written on in it, and how the reply to that begins: before its tool, and after it. */
+export const NEXT_MESSAGE: Record<FixtureLocale, string> = {
+  en: "Now check whether the desktop app has the same problem.",
+  "zh-TW": "接著檢查桌面版有沒有同樣的問題。",
+};
+export const NEXT_REPLY: Record<FixtureLocale, [string, string]> = {
+  en: [
+    "I'll compare the desktop app's `package.json` with the lockfile in the same way.",
+    "The desktop app asks for `vite` 6 as well, and it shares the lockfile you just updated, so",
+  ],
+  "zh-TW": [
+    "我用同樣的方式比對桌面版的 `package.json` 和 lockfile。",
+    "桌面版要求的也是 `vite` 6，而且和網頁版共用剛更新過的 lockfile，所以",
+  ],
+};
