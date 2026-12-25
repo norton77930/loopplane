@@ -6,8 +6,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- An earlier conversation can be read again on the web, also after a restart of the server
+  (ADR 0029). It shows what was said and when, the tools and results of each run, and which
+  runs were stopped, failed or were cut off. For now it can only be read; to go on, start a
+  new chat. Old records hold no cause of a failure, no duration of a tool and no name of an
+  uploaded file.
+- `GET /v1/sessions/{id}/messages` answers with the stored messages of one conversation, to
+  its owner only: `{open, running, stored, items}`. It opens nothing and needs no free run
+  slot. In Python: `LoopPlaneHost.list_session_messages` and `LoopPlaneHost.is_running`.
+
 ### Changed
 
+- Selecting a conversation on the web that the server does not hold open no longer ends with
+  "this conversation has ended" over an empty page; it shows the conversation, to read only.
 - The event numbers of a conversation go on rising when it is opened again (ADR 0029).
   They counted from 1 again before, so a client that came back with its last number got
   nothing of the new answer, and a full replay store dropped every new event. The numbers

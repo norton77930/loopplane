@@ -287,6 +287,16 @@ button.danger { color: var(--danger); border-color: var(--danger); }
 .inspection-foot .inspection { background: none; border-left: 0; overflow: visible; }
 .inspection-foot .inspection-tabs { background: var(--bg2); position: static; }
 .activity-hint { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted); }
+/* What the column holds, in place of a run's state, while a conversation is only read. */
+.activity-note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+/* The tools of one run, under its time; the run the transcript asked for has its time in the accent. */
+.tool-run h3 { margin: 0; padding: 14px 16px 0; font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tool-run + .tool-run, .tool-run + .timeline { border-top: 1px solid var(--rule); margin-top: 8px; }
+.tool-run .timeline { padding-top: 10px; }
+.tool-run[aria-current] h3 { color: var(--accent); }
+@media (forced-colors: active) {
+  .tool-run[aria-current] h3 { text-decoration: underline; }
+}
 .activity-toggle { display: none; flex: none; align-items: center; gap: 6px; align-self: flex-start; margin: 6px var(--shell-gutter) 0; padding: 4px 10px; font-size: 13px; }
 .activity-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 /* Something waits for the person: said in words on the toggle, in the warning colour. */
@@ -388,6 +398,18 @@ button.used-tools:hover { background: var(--accent-soft); }
 /* The call an approval waits on: its own line, in the warning colour (the words say it too). */
 .used-tools[data-waiting] { border-color: var(--warn); color: var(--warn); }
 button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
+
+/* A conversation read from its records: each run under the time it started, and how it ended when
+   it did not end well. */
+.message-run { display: flex; flex-direction: column; gap: 14px; }
+.message-when { width: min(var(--conversation-max-width), 100%); margin: 6px auto 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-ended { display: flex; align-items: center; gap: 7px; width: min(var(--conversation-max-width), 100%); margin: 0 auto; font-size: 13.5px; color: var(--muted); }
+.run-ended[data-state="failed"] { color: var(--err); }
+.run-ended svg { flex: none; }
+/* In the transcript's place: it could not be read, nothing was said, or nothing was kept. */
+.conversation-note { width: min(var(--conversation-max-width), 100%); margin: 0 auto; padding-top: 24px; }
+.conversation-note h2 { margin: 0 0 6px; font-size: 20px; line-height: 1.35; }
+.conversation-note p { margin: 0 0 14px; color: var(--muted); }
 
 /* Its own strip above the composer, in the flow: the control never covers a line of the transcript. */
 .jump-strip { flex: none; height: 32px; display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--shell-gutter); }
@@ -514,6 +536,10 @@ button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
 /* The proposal still has to be read where it cannot be taken. */
 .follow-up-select:disabled { opacity: 1; }
 .composer-surface { width: min(var(--conversation-max-width), 100%); margin: 0 auto; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--bg-elev); box-shadow: var(--shadow); }
+/* In the composer's place while a conversation can only be read. */
+.read-only-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; width: min(var(--conversation-max-width), 100%); margin: 0 auto; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 12px; background: var(--bg2); }
+.read-only-strip span { flex: 1 1 16rem; }
+.read-only-strip button { flex: none; min-height: 36px; padding: 0 14px; font-weight: 600; border-radius: 8px; }
 .composer-extras { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 10px 9px; }
 .composer { display: flex; gap: 8px; align-items: flex-end; padding: 8px; }
 /* An ended conversation takes no more messages: the surface itself reads as unavailable, so it is

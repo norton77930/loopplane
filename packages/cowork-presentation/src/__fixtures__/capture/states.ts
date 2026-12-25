@@ -7,6 +7,7 @@
 
 import type { RawEvent } from "../../state/chat";
 import { ADVANCE } from "./clock";
+import { OLD_CONVERSATION_TITLE } from "../oldConversation";
 import type { FixtureLocale, RedesignFixture } from "../redesign";
 
 export type CaptureSurface = "desktop" | "web";
@@ -37,6 +38,8 @@ export interface CaptureDriver {
   clickIfExpanded(name: ControlName): Promise<void>;
   /** Type a value into the field the selector names, as a person would, without sending it anywhere. */
   fill(selector: string, value: string): Promise<void>;
+  /** Open the conversation with this title from the list, which a narrow window keeps closed. */
+  openConversation(title: string): Promise<void>;
   /** Let pending renders and timers settle. */
   settle(ms?: number): Promise<void>;
 }
@@ -49,6 +52,8 @@ export interface CaptureState {
   run?: (fix: RedesignFixture) => CaptureRun;
   /** The desktop has no folder bound (the host lists none), as on a first launch. */
   unbound?: true;
+  /** An earlier conversation of the list, and what the scripted host answers when it is read. */
+  old?: "messages" | "loading" | "failed" | "empty";
   /** Steps after the run has played, such as opening a panel. */
   then?: (driver: CaptureDriver) => Promise<void>;
 }
@@ -218,6 +223,8 @@ function editOf(diff: readonly string[]): { old_string: string; new_string: stri
       .join("\n");
   return { old_string: side("-"), new_string: side("+") };
 }
+
+const openOldConversation = (driver: CaptureDriver): Promise<void> => driver.openConversation(OLD_CONVERSATION_TITLE[driver.lang]);
 
 export const CAPTURE_STATES: CaptureState[] = [
   {
@@ -530,6 +537,27 @@ export const CAPTURE_STATES: CaptureState[] = [
     then: (driver) => driver.fill('input[type="password"]', "x".repeat(16)),
   },
 ];
+
+// Reading an earlier conversation (ADR 0029, issue #105).
+CAPTURE_STATES.push(
+  { view: "old-read", surfaces: ["web"], old: "messages", then: openOldConversation },
+  {
+    // The last run's tools, with the one that failed opened.
+    view: "old-tools",
+    surfaces: ["web"],
+    old: "messages",
+    then: async (driver) => {
+      await openOldConversation(driver);
+      [...document.querySelectorAll<HTMLButtonElement>("button.used-tools")].pop()?.click();
+      await driver.settle();
+      document.querySelector<HTMLButtonElement>('.tool-card[data-state="failure"] .tool-card-header')?.click();
+      await driver.settle();
+    },
+  },
+  { view: "old-loading", surfaces: ["web"], old: "loading", then: openOldConversation },
+  { view: "old-failed", surfaces: ["web"], old: "failed", then: openOldConversation },
+  { view: "old-empty", surfaces: ["web"], old: "empty", then: openOldConversation },
+);
 
 export function captureState(view: string): CaptureState | undefined {
   return CAPTURE_STATES.find((state) => state.view === view);

@@ -30,6 +30,57 @@ _API_RESPONSE_FIXTURES: dict[str, dict[str, object]] = {
         "context_status": "available",
     },
     "bulk_delete_result": {"deleted": ["session-1"]},
+    "session_messages": {
+        "open": False,
+        "running": False,
+        "stored": True,
+        "items": [
+            {
+                "position": 2,
+                "recorded_at": "2026-01-01T00:00:00Z",
+                "role": "user",
+                "blocks": [
+                    {"kind": "image", "format": "image/png"},
+                    {"kind": "attached-file"},
+                    {"kind": "text", "text": "hello"},
+                ],
+            },
+            {
+                "position": 3,
+                "recorded_at": "2026-01-01T00:00:01Z",
+                "role": "assistant",
+                "blocks": [
+                    {
+                        "kind": "tool-call",
+                        "call_id": "call-1",
+                        "tool_name": "read_file",
+                        "input": {"path": "notes.md"},
+                    }
+                ],
+            },
+            {
+                "position": 4,
+                "recorded_at": "2026-01-01T00:00:02Z",
+                "role": "tool",
+                "blocks": [
+                    {
+                        "kind": "tool-result",
+                        "call_id": "call-1",
+                        "outcome": "success",
+                        "outputs": [{"kind": "text", "text": "notes"}],
+                        "error": None,
+                        "artifact_reference": None,
+                    }
+                ],
+            },
+            {
+                "position": 5,
+                "recorded_at": "2026-01-01T00:00:03Z",
+                "ended": "natural-completion",
+                "turns_taken": 2,
+            },
+        ],
+    },
     "live_ticket": {
         "ticket": "ticket-1",
         "session_id": "session-1",
@@ -50,6 +101,7 @@ _API_RESPONSE_REQUIRED_FIELDS: dict[str, set[str]] = {
     "forked_session": {"session_id"},
     "session_summary": {"session_id", "label", "last_active_at", "created_at"},
     "bulk_delete_result": {"deleted"},
+    "session_messages": {"open", "running", "stored", "items"},
     "live_ticket": {"ticket", "session_id", "expires_at", "issued_at", "capabilities"},
 }
 
@@ -532,6 +584,47 @@ export interface GeneratedSessionSummary {
   context_name?: string | null;
   context_workspace_label?: string | null;
   context_status?: string | null;
+}
+
+export type GeneratedSessionMessageBlock =
+  | { kind: "text"; text: string }
+  | { kind: "image"; format: string }
+  | { kind: "document"; format: string; name?: string | null }
+  | { kind: "attached-file" }
+  | {
+      kind: "tool-call";
+      call_id: string;
+      tool_name: string;
+      input: Record<string, unknown>;
+    }
+  | {
+      kind: "tool-result";
+      call_id: string;
+      outcome: "success" | "failure";
+      outputs: ({ kind: "text"; text: string } | { kind: "image"; format: string })[];
+      error?: { category: string; reason: string } | null;
+      artifact_reference?: string | null;
+    };
+
+export interface GeneratedSessionMessage {
+  position: number;
+  recorded_at: string;
+  role: "user" | "assistant" | "tool";
+  blocks: GeneratedSessionMessageBlock[];
+}
+
+export interface GeneratedSessionRunEnd {
+  position: number;
+  recorded_at: string;
+  ended: string;
+  turns_taken: number;
+}
+
+export interface GeneratedSessionMessagesView {
+  open: boolean;
+  running: boolean;
+  stored: boolean;
+  items: (GeneratedSessionMessage | GeneratedSessionRunEnd)[];
 }
 
 export interface GeneratedForkSessionRequest {

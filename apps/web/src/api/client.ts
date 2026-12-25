@@ -34,6 +34,7 @@ import type {
   ScheduleMutationResponse,
   ScheduleWriteRequest,
   SessionCostView,
+  SessionMessagesView,
   SessionSummary,
   SkillsResponse,
   ToolView,
@@ -179,8 +180,9 @@ export class ApiClient {
     return this.json("/v1/sessions");
   }
 
-  async history(id: string): Promise<unknown[]> {
-    return this.json(`/v1/sessions/${id}/history`);
+  /** What was said in a conversation, from its records; the server does not open it for this. */
+  async messages(id: string): Promise<SessionMessagesView> {
+    return this.json(`/v1/sessions/${id}/messages`);
   }
 
   async getAgentControls(id: string): Promise<AgentControlProjection> {

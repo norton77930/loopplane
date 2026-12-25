@@ -5,6 +5,8 @@ import {
   inspectionFootItems,
   IconRail,
   QuestionDock,
+  ReadOnlyStrip,
+  TranscriptNote,
   chatRunState,
   useConversationNotes,
   useConversationPanel,
@@ -18,8 +20,8 @@ import type {
   AgentControlProjection,
   ModelInfo,
   MonthlyCostView,
-  RawEvent,
   SessionCostView,
+  SessionMessagesView,
   SessionSummary,
 } from "./api/types";
 import { AppShell } from "./components/AppShell";
@@ -49,13 +51,17 @@ import {
 } from "./presentation-host";
 import {
   approvalDecided,
+  chatFromMessages,
   errored,
   initialState,
+  lastRunOpen,
+  lastRunOver,
   questionAnswered,
   reduce,
   runSettled,
   streamOpened,
   userPrompt,
+  wasAlreadyRead,
   type ChatState,
 } from "./state/chat";
 import { runOutcome } from "./lib/runOutcome";
@@ -71,6 +77,13 @@ import {
 // released by the next page load in the same tab. A duplicated tab copies sessionStorage
 // while the original page is still alive, so it never finds — and never ends — that run.
 const LIVE_SESSION_KEY = "loopplane.liveSession";
+
+/** The read that a conversation's first event stream follows. */
+interface ReadBefore {
+  view: SessionMessagesView;
+  /** The number of the read (`readCount`), to tell whether it is still the one shown. */
+  read: number;
+}
 
 /** The composer's files with those of a message that did not go, once and ahead of the rest. */
 function withReturned(sent: Attachment[], current: Attachment[]): Attachment[] {
@@ -161,7 +174,28 @@ export function App({
   const { notify } = useToast();
   const { t, locale } = useTranslation();
   const [loadingSessions, setLoadingSessions] = useState(true);
-  const [loadingHistory, setLoadingHistory] = useState(false);
+  // What can be done with the conversation shown: `live` takes messages, `read-only` is an earlier
+  // one the server does not hold open.
+  const [stage, setStage] = useState<"live" | "loading" | "read-only">("live");
+  // Why a conversation that was opened has no words to show, when it has none.
+  const [transcriptNote, setTranscriptNote] = useState<"failed" | "empty" | "not-stored" | null>(null);
+  // Counts what was opened: an answer to an earlier read, or one from before a new chat, is dropped.
+  const readCount = useRef(0);
+  // The time of the last record read of the conversation shown (ms).
+  const readUntil = useRef<number | null>(null);
+  // Whether this tab has sent a message since that read.
+  const sentSinceRead = useRef(false);
+  // The last stream the server ended, and what this tab had sent when it was opened.
+  const [endedStream, setEndedStream] = useState<{ id: string; sent: number } | null>(null);
+  // The conversation whose Stop is on its way: its stream ends, and the answer closes the run.
+  const stopping = useRef<string | null>(null);
+  // The last run of a conversation that was read goes on whatever happened to the connection, and
+  // the server takes no message during a run: then nothing can be sent, and Retry is the way on.
+  const readRunOpen = readUntil.current !== null && lastRunOpen(state);
+  const busy = state.status === "running" || readRunOpen;
+  const releasedSessions = useRef(new Set<string>());
+  // A new transcript for each conversation opened: it starts at its end, wherever the last one was left.
+  const [transcriptKey, setTranscriptKey] = useState(0);
 
   // `draft` is what the composer holds now; a send that failed passes its own message and files.
   function fail(error: unknown, draft = latestDraft.current, sent: Attachment[] = []) {
@@ -177,24 +211,37 @@ export function App({
     onUnauthorized?.(draft, files.filter((item) => item.status === "done"));
   }
 
-  function readEvents(id: string) {
+  function readEvents(id: string, before?: ReadBefore) {
     if (reading.current) return;
     reading.current = true;
     streamClosed.current = null;
     setState(streamOpened);
+    const sent = submitCount.current;
+    let failed = false;
     streamUnsubscribe.current = host.subscribeProgress(
       id,
-      (event) => setState((current) => reduce(current, event)),
+      (event) => {
+        // The stream can start with what was already read.
+        const until = readUntil.current;
+        const sentSince = sentSinceRead.current;
+        setState((current) => (until !== null && wasAlreadyRead(current, event, until, sentSince) ? current : reduce(current, event)));
+      },
       (error) => {
+        failed = true;
         reading.current = false;
         streamUnsubscribe.current = null;
-        if (host.isNotFound(error)) markEnded(id);
-        else fail(error);
+        if (!host.isNotFound(error)) fail(error);
+        // Closed between the read and the stream: what was read is all there is.
+        else if (before && before.read === readCount.current) showRead(id, { ...before.view, open: false });
+        // Closed before the connection was retried: the records say how it went on.
+        else if (readUntil.current !== null) void readConversation(id, { again: true });
+        else markEnded(id);
       },
       () => {
         reading.current = false;
         streamUnsubscribe.current = null;
         streamClosed.current = id;
+        if (!failed) setEndedStream({ id, sent });
       },
     );
   }
@@ -210,6 +257,7 @@ export function App({
   function release(id = ownedSession.current) {
     if (!id) return;
     if (ownedSession.current === id) ownedSession.current = null;
+    releasedSessions.current.add(id);
     pendingRelease.current = pendingRelease.current
       .then(() => host.cancel(id))
       .then(
@@ -265,7 +313,7 @@ export function App({
     setState((current) => ({
       ...current,
       entries: current.entries.map((entry) =>
-        entry.kind === "user" && entry.files === names ? { kind: "user", text: entry.text } : entry,
+        entry.kind === "user" && entry.files === names ? { ...entry, files: undefined } : entry,
       ),
     }));
   }
@@ -352,6 +400,7 @@ export function App({
 
     // The files leave the composer as the message that shows them appears. What is still there
     // (a failed upload, anything attached from now on) is not part of it.
+    sentSinceRead.current = true;
     setState((current) => userPrompt(current, prompt, undefined, files));
     setAttachments((current) => current.filter((item) => !completedAttachments.includes(item)));
     let id: string;
@@ -368,6 +417,7 @@ export function App({
         setNotice(afterConflict ? "busy" : "conflict");
       } else {
         setComposerDraft(prompt);
+        setState(lastRunOver);
         fail(error, prompt, completedAttachments);
       }
       return;
@@ -411,6 +461,7 @@ export function App({
         return;
       }
       setComposerDraft(prompt);
+      setState(lastRunOver);
       fail(error, prompt, completedAttachments);
     }
   }
@@ -497,18 +548,22 @@ export function App({
   function settleFromOutcome(id: string, result: unknown) {
     const outcome = runOutcome(result);
     if (!outcome || sessionId.current !== id) return;
-    setState((current) => runSettled(current, { ...outcome, source: "outcome" }));
+    // While the connection is lost the answer draws no line, but the run is over all the same.
+    setState((current) => lastRunOver(runSettled(current, { ...outcome, source: "outcome" })));
     if (outcome.reason === "cancelled" && streamClosed.current === id) markEnded(id);
   }
 
   async function stop() {
     const id = sessionId.current;
     if (!id) return;
+    stopping.current = id;
     try {
       await host.cancel(id);
     } catch (error) {
       fail(error);
       return;
+    } finally {
+      stopping.current = null;
     }
     // Cancel also closes the session on the server; there is nothing left to release.
     if (ownedSession.current === id) ownedSession.current = null;
@@ -612,8 +667,10 @@ export function App({
 
   // 032 — retry: clear the error and re-establish the live stream.
   function retry() {
-    setState((current) => ({ ...current, status: "idle" }));
-    if (sessionId.current) void readEvents(sessionId.current);
+    // Decided on the latest state: the run can have ended since the last render.
+    const read = readUntil.current !== null;
+    setState((current) => ({ ...current, status: read && lastRunOpen(current) ? "running" : "idle" }));
+    if (sessionId.current && stage === "live") void readEvents(sessionId.current);
   }
 
   // Starting a new chat ends the previous session (owner decision, F1); the composer draft stays.
@@ -622,6 +679,10 @@ export function App({
     streamUnsubscribe.current = null;
     release();
     setNotice(null);
+    readCount.current += 1;
+    readUntil.current = null;
+    setStage("live");
+    setTranscriptNote(null);
     sessionId.current = null;
     reading.current = false;
     setActiveId(null);
@@ -651,21 +712,65 @@ export function App({
     setSessionModel(sessions.find((session) => session.session_id === id)?.model ?? null);
     reading.current = false;
     setActiveId(id);
-    // Replay history through the same reducer, then stream live (R6).
-    let next = initialState;
-    setLoadingHistory(true);
-    try {
-      const events = (await host.history(id)) as RawEvent[];
-      for (const event of events) next = reduce(next, event);
-    } catch {
-      next = initialState;
-    } finally {
-      setLoadingHistory(false);
+    setTranscriptKey((current) => current + 1);
+    await readConversation(id);
+  }
+
+  // Read a conversation from its records. That does not open it: only one the server already
+  // holds open is followed, any other can only be read (ADR 0029 D1).
+  // `again`: its stream ended under a run, so what is shown stays until the answer is there. While
+  // that run still goes it is not followed again by itself: a server that ends each stream would be
+  // asked without end.
+  async function readConversation(id: string, { again = false } = {}) {
+    const read = ++readCount.current;
+    if (!again) {
+      setState(initialState);
+      setTranscriptNote(null);
+      setStage("loading");
     }
-    setState(next);
+    const sent = submitCount.current;
+    // One this tab just left is held open until its release is through.
+    if (releasedSessions.current.has(id)) await pendingRelease.current;
+    if (read !== readCount.current) return;
+    let view: SessionMessagesView;
+    try {
+      view = await host.readMessages(id);
+    } catch (error) {
+      if (read !== readCount.current) return;
+      if (host.isUnauthorized(error)) fail(error);
+      else if (host.isNotFound(error)) {
+        notify(t("toast.conversationGone"));
+        newChat();
+        void refreshSessions();
+      } else if (again) {
+        fail(error);
+      } else {
+        setTranscriptNote("failed");
+        setStage("read-only");
+      }
+      return;
+    }
+    if (read !== readCount.current || (again && sent !== submitCount.current)) return;
+    if (again && view.open && chatFromMessages(view).status === "running") {
+      // Only the connection is gone. What is shown stays, with anything that waits for an answer.
+      setState(errored);
+      return;
+    }
+    showRead(id, view);
     void refreshAgentControls(id);
     refreshCosts(id);
-    void readEvents(id);
+    if (view.open) readEvents(id, { view, read });
+  }
+
+  function showRead(id: string, view: SessionMessagesView) {
+    if (!view.open && ownedSession.current === id) ownedSession.current = null;
+    const last = view.items[view.items.length - 1];
+    readUntil.current = last ? Date.parse(last.recorded_at) : null;
+    sentSinceRead.current = false;
+    setState(chatFromMessages(view));
+    setStage(view.open ? "live" : "read-only");
+    if (!view.stored) setTranscriptNote("not-stored");
+    else setTranscriptNote(!view.open && view.items.length === 0 ? "empty" : null);
   }
 
   // Command-palette @-mentions: skill + tool names from the unit-027 inspection data (029).
@@ -707,16 +812,25 @@ export function App({
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     return () => {
+      readCount.current += 1;
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       release();
     };
   }, [host]);
 
+  // Decided on what is drawn, so after every frame the stream still brought. A stream does not say
+  // how a run ended when the server closes the conversation, so its records are read once more.
+  useEffect(() => {
+    if (!endedStream || endedStream.id !== sessionId.current || !readRunOpen) return;
+    if (endedStream.sent !== submitCount.current || stopping.current === endedStream.id) return;
+    void readConversation(endedStream.id, { again: true });
+  }, [endedStream]);
+
   // What this device last saw of how a conversation's run ended: the list shows it for the
   // conversations that are not open, where no run is being watched.
   const runState = chatRunState(state);
-  useRunNotes(conversationNotes, activeId, runState, { enabled: !loadingHistory });
+  useRunNotes(conversationNotes, activeId, runState, { enabled: stage === "live" });
 
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
@@ -785,7 +899,7 @@ export function App({
       locale,
       sessionKey: activeId,
       permissionMode: permissionModeDraft,
-      composerAvailable: state.status !== "running" && !showSettings,
+      composerAvailable: !busy && !showSettings,
       empty: state.entries.length === 0,
       settled: state.status === "terminated",
       terminalReason:
@@ -807,6 +921,7 @@ export function App({
     activeId,
     activeSession?.context_name,
     attachments,
+    busy,
     locale,
     permissionModeDraft,
     showSettings,
@@ -824,6 +939,13 @@ export function App({
   // The server closed this conversation (Stop, or it was no longer live): it takes no new
   // message, so the composer waits until a new chat or another conversation is opened.
   const conversationEnded = notice === "ended";
+  // An earlier conversation is only read, or its words are not there to read yet.
+  const live = stage === "live";
+  const noWords = transcriptNote !== null && state.entries.length === 0 ? transcriptNote : null;
+  const startNewChat = () => {
+    newChat();
+    setComposerFocusToken((current) => current + 1);
+  };
 
   return (
     <AppShell
@@ -870,7 +992,7 @@ export function App({
           sessions={sessions}
           activeId={activeId}
           stateOf={(session): RunState | undefined => {
-            if (session.session_id === activeId && runState !== "idle") return runState;
+            if (live && session.session_id === activeId && runState !== "idle") return runState;
             return notes[session.session_id]?.state;
           }}
           onOpen={(id) => {
@@ -893,7 +1015,7 @@ export function App({
       }
       header={
         <ChatHeader
-          status={state.status}
+          status={live ? state.status : null}
           usage={state.usage}
           cost={sessionCostFailed ? null : sessionCost?.usd_spent ?? null}
           inspectOpen={showInspect}
@@ -906,17 +1028,14 @@ export function App({
       banner={
         state.status === "error" ? (
           <ErrorBanner onRetry={retry} />
-        ) : notice ? (
+        ) : notice && live ? (
           <SessionNotice
             kind={notice}
             onAction={
               notice === "conflict"
                 ? () => void endBusySessionAndSend()
                 : notice === "ended"
-                  ? () => {
-                      newChat();
-                      setComposerFocusToken((current) => current + 1);
-                    }
+                  ? startNewChat
                   : undefined
             }
           />
@@ -925,8 +1044,9 @@ export function App({
       panel={
         <ActivityColumn
           chat={state}
+          past={live ? undefined : stage === "loading" || noWords === "failed" || noWords === "not-stored" ? "unread" : "read"}
           model={activeModelName}
-          onAttachReference={attachArtifactReference}
+          onAttachReference={live ? attachArtifactReference : undefined}
           onRetry={regenerate}
           onFollowUp={() => setComposerFocusToken((current) => current + 1)}
           top={waitingBlock}
@@ -946,9 +1066,15 @@ export function App({
       waiting={waitingBlock}
       composerHidden={showSettings}
       bare={showSettings}
-      // An ended conversation is never the centred start: its notice stays under the header.
-      chatStage={!showSettings && !conversationEnded && state.entries.length === 0 ? "empty" : "thread"}
-      composer={
+      // Only a new conversation is the centred start: one that has ended, or has no words to show, is not.
+      chatStage={!showSettings && live && !noWords && !conversationEnded && state.entries.length === 0 ? "empty" : "thread"}
+      composer={!live ? (
+        stage === "read-only" && (noWords === null || noWords === "not-stored") ? (
+          <div className="composer-area">
+            <ReadOnlyStrip onNewChat={startNewChat} />
+          </div>
+        ) : null
+      ) : (
         <>
           <FollowUpSuggestions
             suggestions={followUpSuggestions}
@@ -963,7 +1089,7 @@ export function App({
             }
           />
           <Composer
-            disabled={state.status === "running" || conversationEnded}
+            disabled={busy || conversationEnded}
             running={state.status === "running"}
             onStop={() => void stop()}
             unavailable={conversationEnded}
@@ -999,20 +1125,28 @@ export function App({
             }
           />
         </>
-      }
+      )}
     >
       <div className="conversation-view" hidden={showSettings}>
-        <MessageList
-          entries={state.entries}
-          // Nothing more comes into an ended conversation: all of its last reply is drawn.
-          streaming={runState === "streaming" && !conversationEnded}
-          waitingCall={state.pendingApproval?.callId}
-          onRegenerate={regenerate}
-          canRegenerate={state.status !== "running"}
-          onFork={(sequence) => void forkFrom(sequence)}
-          loading={loadingHistory}
-          ended={conversationEnded}
-        />
+        {noWords ? (
+          <TranscriptNote
+            kind={noWords}
+            onRetry={noWords === "failed" && activeId ? () => void readConversation(activeId) : undefined}
+          />
+        ) : (
+          <MessageList
+            key={transcriptKey}
+            entries={state.entries}
+            // Nothing more comes into an ended conversation: all of its last reply is drawn.
+            streaming={runState === "streaming" && !conversationEnded}
+            waitingCall={state.pendingApproval?.callId}
+            onRegenerate={live ? regenerate : undefined}
+            canRegenerate={!busy}
+            onFork={live ? (sequence) => void forkFrom(sequence) : undefined}
+            loading={stage === "loading"}
+            ended={conversationEnded}
+          />
+        )}
       </div>
       {showSettings ? (
         <CapabilitySettingsView

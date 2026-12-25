@@ -8,7 +8,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
   return {
     listSessions: async () => [],
     listModels: async () => [],
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     inspectSkills: async () => ({ skills: [], problems: [] }),
     inspectTools: async () => [],
     inspectMcp: async () => [],

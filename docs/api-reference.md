@@ -408,7 +408,7 @@ The Host Application Interface that exposes the runtime to host applications.
 
 - `AllowedWorkspaceContextProvider` — optional host-owned, principal-aware source of safe read-only workspace contexts.
 - `CapabilityManagementConfig` — default-off durable capability mutation, runtime activation, MCP endpoint policy, schedule-runner, and allowed-context-provider configuration.
-- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077.
+- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077. `list_session_messages(session_id)` reads what was said in a stored conversation, or returns None when the host stores none (ADR 0029). `is_running(session_id)` says whether a run of the conversation is under way on this host.
 - `RuntimeConfig` — programmatic runtime configuration.
 - `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup.
 - `RunOutcome` — the terminal outcome of a run.
@@ -434,6 +434,15 @@ The Host Application Interface that exposes the runtime to host applications.
 - `DocumentBlock` — a document input block (069).
 - `TurnAuditEntry` — a public-safe record projected from a checkpointed turn.
 - `checkpoint_records_to_audit_entries` — project checkpoint records into audit entries.
+- `SessionMessage` — one stored message of a conversation: its record number, time, role and blocks (ADR 0029).
+- `SessionRunEnd` — how one stored run ended: its record number, time, termination reason and turn count.
+- `MessageText` — a text block of a stored message.
+- `MessageImage` — a picture in a stored message, named by format only; no bytes.
+- `MessageDocument` — a document in a stored message, named by format and name only; no bytes.
+- `MessageToolCall` — a stored tool call with a copy of its input; no provider signature.
+- `MessageToolResult` — a stored tool result with its outcome, outputs, error and artifact reference.
+- `MessageToolError` — the public-safe category and reason of a failed tool call.
+- `checkpoint_records_to_session_messages` — project checkpoint records into messages and run ends.
 - `GenerationExpectation` — expected active-generation durable state for validation.
 - `GenerationValidationResult` — public-safe active-generation validation result.
 - `validate_active_generation` — validate active-generation proof data before Host startup.
@@ -702,6 +711,7 @@ The web/API host transport over the Host Application Interface.
 - `OpenedSession` — an opened session handle.
 - `SessionAnswer` — an answer submitted to a session.
 - `SessionSummaryView` — a session summary view.
+- `SessionMessagesView` — what was said in one conversation, for its owner (ADR 0029).
 - `HistoryEntryView` — a history entry view.
 - `ArtifactContent` — a public-safe artifact content view.
 - `QuestionAnswer` — an answer to a question.

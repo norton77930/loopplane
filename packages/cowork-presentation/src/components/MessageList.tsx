@@ -1,13 +1,16 @@
-import { isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Fragment, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
+import { runsOf } from "../activity";
+import { formatMessageTime } from "../conversations";
 import { useTranslation } from "../i18n/i18n";
 import { remarkCjkEmphasis } from "../markdown/cjkEmphasis";
 import { settledMarkdown } from "../markdown/streamingTable";
-import type { ConversationEntry } from "../state/chat";
+import { isTimed, type ConversationEntry, type PastEnding, type SentFile } from "../state/chat";
 import { useShowActivity } from "./ShellFrame";
+import { StateGlyph } from "./StateMark";
 
 const BOTTOM_THRESHOLD = 40;
 
@@ -44,7 +47,7 @@ export function MessageList({
   streaming,
   waitingCall,
 }: MessageListProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
   const pinnedRef = useRef(true);
@@ -105,19 +108,57 @@ export function MessageList({
 
   // Tool calls are not part of the conversation's prose: they live in the activity column.
   // A run of them leaves one line here that says how many and opens the column.
-  const blocks: Array<{ index: number; entry: ConversationEntry } | { index: number; tools: number; waiting: boolean }> = [];
-  entries.forEach((entry, index) => {
-    if (entry.kind !== "tool") {
-      blocks.push({ index, entry });
-      return;
-    }
-    const waiting = waitingCall !== undefined && entry.callId === waitingCall;
-    const last = blocks[blocks.length - 1];
-    if (last && "tools" in last) {
-      last.tools += 1;
-      last.waiting ||= waiting;
-    } else blocks.push({ index, tools: 1, waiting });
-  });
+  // `onePerRun` gathers all of a run's calls in the line of the first one.
+  type Tools = { index: number; tools: number; waiting: boolean };
+  function blocksOf(part: ConversationEntry[], start: number, onePerRun: boolean) {
+    const blocks: Array<{ index: number; entry: ConversationEntry } | Tools> = [];
+    part.forEach((entry, offset) => {
+      const index = start + offset;
+      if (entry.kind !== "tool") {
+        blocks.push({ index, entry });
+        return;
+      }
+      const waiting = waitingCall !== undefined && entry.callId === waitingCall;
+      const last = onePerRun ? blocks.find((block) => "tools" in block) : blocks[blocks.length - 1];
+      if (last && "tools" in last) {
+        last.tools += 1;
+        last.waiting ||= waiting;
+      } else blocks.push({ index, tools: 1, waiting });
+    });
+    return blocks;
+  }
+
+  const draw = (part: ConversationEntry[], start = 0, run?: Extract<ConversationEntry, { kind: "user" }>) =>
+    blocksOf(part, start, run !== undefined).map((block) =>
+      "tools" in block ? (
+        <UsedTools key={block.index} count={block.tools} waiting={block.waiting} onOpen={showActivity ? () => showActivity(run) : null} />
+      ) : (
+        <Entry
+          key={block.index}
+          entry={block.entry}
+          onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
+          canRegenerate={canRegenerate}
+          onFork={onFork ? () => onFork(block.index + 1) : undefined}
+          streaming={streaming === true && block.index === entries.length - 1}
+        />
+      ),
+    );
+
+  // A conversation read from its records says when each of its runs started.
+  function drawRuns() {
+    let previous: number | undefined;
+    return runsOf(entries).map(({ user, start, entries: part }) => {
+      if (user?.at === undefined) return <Fragment key={start}>{draw(part, start)}</Fragment>;
+      const time = formatMessageTime(user.at, locale, previous);
+      previous = user.at;
+      return (
+        <div key={start} className="message-run">
+          <div className="message-when"><time dateTime={new Date(user.at).toISOString()}>{time}</time></div>
+          {draw(part, start, user)}
+        </div>
+      );
+    });
+  }
 
   return (
     <>
@@ -136,20 +177,7 @@ export function MessageList({
         {loading && entries.length === 0 ? <Skeleton /> : entries.length === 0 ? (
           ended ? null : <EmptyState hint={emptyHint} notice={emptyNotice} />
         ) : (
-          blocks.map((block) =>
-            "tools" in block ? (
-              <UsedTools key={block.index} count={block.tools} waiting={block.waiting} onOpen={showActivity} />
-            ) : (
-              <Entry
-                key={block.index}
-                entry={block.entry}
-                onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
-                canRegenerate={canRegenerate}
-                onFork={onFork ? () => onFork(block.index + 1) : undefined}
-                streaming={streaming === true && block.index === entries.length - 1}
-              />
-            ),
-          )
+          isTimed(entries) ? drawRuns() : draw(entries)
         )}
       </div>
       {/* A strip of its own above the composer, in the layout rather than over the text:
@@ -230,7 +258,7 @@ function Entry({
   const { t } = useTranslation();
   switch (entry.kind) {
     case "user":
-      return <article className="message message-user" data-kind="user" aria-label={t("message.you")}><div className="bubble">{entry.text}{entry.files ? <SentFiles names={entry.files} /> : null}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
+      return <article className="message message-user" data-kind="user" aria-label={t("message.you")}><div className="bubble">{entry.text}{entry.files ? <SentFiles files={entry.files} /> : null}</div><MessageActions text={entry.text} onFork={onFork} /></article>;
     case "reasoning":
       return <ReasoningBlock text={entry.text} />;
     case "assistant":
@@ -241,18 +269,38 @@ function Entry({
     case "terminated":
       // The run's ending is written once, in the activity column; repeating it here would say it twice.
       return null;
+    case "past-ending":
+      return <PastEndingLine ending={entry.ending} replied={entry.replied} />;
   }
 }
 
-/** The files that went with a message, named under its text. */
-function SentFiles({ names }: { names: readonly string[] }) {
+const PAST_ENDING_MARK = { stopped: "stopped", failed: "failed", limited: "limited", "cut-off": "stopped", "not-over": "stopped" } as const;
+
+/** How an earlier run ended, under what there is of its reply: only said when it did not end well. */
+function PastEndingLine({ ending, replied }: { ending: PastEnding; replied: boolean }) {
   const { t } = useTranslation();
   return (
+    <p className="run-ended" data-state={ending}>
+      <StateGlyph state={PAST_ENDING_MARK[ending]} size={13} />
+      {t(`past.ending.${ending}.${replied ? "reply" : "noReply"}`)}
+    </p>
+  );
+}
+
+/** The files that went with a message, named under its text. */
+function SentFiles({ files }: { files: readonly SentFile[] }) {
+  const { t } = useTranslation();
+  const nameOf = (file: SentFile) => {
+    if (typeof file === "string") return file;
+    if (file.kind === "file") return t("message.file.unnamed");
+    return t("message.file.picture").replace("{type}", file.format.replace(/^image\//, "").toUpperCase());
+  };
+  return (
     <ul className="sent-files" aria-label={t("message.files")}>
-      {names.map((name, index) => (
+      {files.map((file, index) => (
         <li key={index}>
           <svg aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m20.5 11.5-8.9 8.9a6 6 0 0 1-8.5-8.5l9.6-9.6a4 4 0 0 1 5.7 5.7l-9.6 9.6a2 2 0 1 1-2.8-2.8l8.9-8.9" /></svg>
-          <span>{name}</span>
+          <span>{nameOf(file)}</span>
         </li>
       ))}
     </ul>

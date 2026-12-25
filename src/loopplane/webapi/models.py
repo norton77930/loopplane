@@ -1,8 +1,10 @@
-"""Public-safe, metadata-only request/response models for the web/API host (011).
+"""Public-safe request/response models for the web/API host (011).
 
-Response bodies never carry conversation content: history is projected to
-``{role, block_count}`` only — never the raw ``ContentBlock`` text or tool I/O
-(FR-016, NFR-006).
+Run results and history are metadata-only: history is projected to
+``{role, block_count}`` — never the raw ``ContentBlock`` text or tool I/O (FR-016,
+NFR-006). Some answers do carry content, to the owner only: artifacts, search
+snippets and ``SessionMessagesView`` (ADR 0029 D1), which leaves out media bytes
+and provider signatures.
 """
 
 from __future__ import annotations
@@ -13,7 +15,16 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from loopplane.host import RunOutcome
+from loopplane.host import (
+    MessageDocument,
+    MessageImage,
+    MessageText,
+    MessageToolCall,
+    MessageToolResult,
+    RunOutcome,
+    SessionMessage,
+    SessionRunEnd,
+)
 from loopplane.host.agent_controls import (
     AcceptedRunPosture,
     AgentControlProjection,
@@ -39,6 +50,7 @@ from loopplane.host.inspect import (
     SkillInfo,
     ToolInfo,
 )
+from loopplane.webapi.multimodal import is_upload_handoff
 
 
 class _SummaryLike(Protocol):
@@ -193,6 +205,170 @@ class HistoryEntryView(BaseModel):
 
     role: str
     block_count: int
+
+
+class MessageTextView(BaseModel):
+    kind: Literal["text"] = "text"
+    text: str
+
+
+class MessageImageView(BaseModel):
+    kind: Literal["image"] = "image"
+    format: str
+
+
+class MessageDocumentView(BaseModel):
+    kind: Literal["document"] = "document"
+    format: str
+    name: str | None
+
+
+class AttachedFileView(BaseModel):
+    """A file the person sent along that is not an image. The stored message names
+    it only by a reference for the model, which is left out."""
+
+    kind: Literal["attached-file"] = "attached-file"
+
+
+class MessageToolCallView(BaseModel):
+    kind: Literal["tool-call"] = "tool-call"
+    call_id: str
+    tool_name: str
+    input: dict[str, object]
+
+
+class MessageToolErrorView(BaseModel):
+    category: str
+    reason: str
+
+
+class MessageToolResultView(BaseModel):
+    kind: Literal["tool-result"] = "tool-result"
+    call_id: str
+    outcome: Literal["success", "failure"]
+    outputs: list[MessageTextView | MessageImageView]
+    error: MessageToolErrorView | None
+    artifact_reference: str | None
+
+
+MessageBlockView = (
+    MessageTextView
+    | MessageImageView
+    | MessageDocumentView
+    | AttachedFileView
+    | MessageToolCallView
+    | MessageToolResultView
+)
+
+
+def _output_view(
+    output: MessageText | MessageImage,
+) -> MessageTextView | MessageImageView:
+    if isinstance(output, MessageText):
+        return MessageTextView(text=output.text)
+    return MessageImageView(format=output.format)
+
+
+def _block_view(
+    block: MessageText
+    | MessageImage
+    | MessageDocument
+    | MessageToolCall
+    | MessageToolResult,
+) -> MessageBlockView:
+    if isinstance(block, MessageDocument):
+        return MessageDocumentView(format=block.format, name=block.name)
+    if isinstance(block, MessageToolCall):
+        return MessageToolCallView(
+            call_id=block.call_id, tool_name=block.tool_name, input=block.input
+        )
+    if isinstance(block, MessageToolResult):
+        error = block.error
+        return MessageToolResultView(
+            call_id=block.call_id,
+            outcome=block.outcome,
+            outputs=[_output_view(output) for output in block.outputs],
+            error=(
+                None
+                if error is None
+                else MessageToolErrorView(category=error.category, reason=error.reason)
+            ),
+            artifact_reference=block.artifact_reference,
+        )
+    return _output_view(block)
+
+
+class SessionMessageView(BaseModel):
+    position: int
+    recorded_at: datetime
+    role: Literal["user", "assistant", "tool"]
+    blocks: list[MessageBlockView]
+
+    @classmethod
+    def from_message(cls, message: SessionMessage) -> SessionMessageView:
+        blocks = [_block_view(block) for block in message.blocks]
+        if message.role == "user":
+            # The person's words come after the references, so the last block is
+            # never read as one. The limit: a ``user_prompt_submit`` hook adds its
+            # text after the words, so there typed text that is exactly such a
+            # reference is named as a file.
+            blocks[:-1] = [
+                AttachedFileView()
+                if isinstance(block, MessageTextView) and is_upload_handoff(block.text)
+                else block
+                for block in blocks[:-1]
+            ]
+        return cls(
+            position=message.position,
+            recorded_at=message.recorded_at,
+            role=message.role,
+            blocks=blocks,
+        )
+
+
+class SessionRunEndView(BaseModel):
+    position: int
+    recorded_at: datetime
+    ended: str
+    turns_taken: int
+
+    @classmethod
+    def from_end(cls, end: SessionRunEnd) -> SessionRunEndView:
+        return cls(
+            position=end.position,
+            recorded_at=end.recorded_at,
+            ended=end.termination_reason,
+            turns_taken=end.turns_taken,
+        )
+
+
+class SessionMessagesView(BaseModel):
+    """What was said in one conversation, for its owner (ADR 0029 D1)."""
+
+    open: bool
+    running: bool
+    stored: bool
+    items: list[SessionMessageView | SessionRunEndView]
+
+    @classmethod
+    def of(
+        cls,
+        items: tuple[SessionMessage | SessionRunEnd, ...] | None,
+        *,
+        is_open: bool,
+        running: bool,
+    ) -> SessionMessagesView:
+        return cls(
+            open=is_open,
+            running=running,
+            stored=items is not None,
+            items=[
+                SessionMessageView.from_message(item)
+                if isinstance(item, SessionMessage)
+                else SessionRunEndView.from_end(item)
+                for item in items or ()
+            ],
+        )
 
 
 class SessionCostView(BaseModel):

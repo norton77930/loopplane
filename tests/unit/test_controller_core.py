@@ -13,6 +13,7 @@ import typing
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import anyio
 import pytest
 from pydantic import ValidationError
 
@@ -34,6 +35,7 @@ from loopplane.controller import (
 from loopplane.controller.controller import RuntimeController
 from loopplane.events import RunTerminatedEvent, RuntimeEvent
 from loopplane.gateway import ToolGateway
+from loopplane.hooks import HookDispatcher, HookRegistry, LifecyclePoint
 from loopplane.model import ModelIncrement, ModelRequest, TextBlock, TextIncrement
 
 
@@ -126,3 +128,82 @@ async def test_terminal_record_is_persisted_in_append_order_before_forwarding(
     ]
     assert [record.sequence for record in records] == [1, 2, 3, 4]
     assert forwarded_terminal_records == [records[-1]]
+
+
+class _FirstTurnWaits:
+    def __init__(self) -> None:
+        self.started = anyio.Event()
+        self.release = anyio.Event()
+        self._turns = 0
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(
+        self, _request: ModelRequest
+    ) -> AsyncIterator[ModelIncrement]:
+        self._turns += 1
+        if self._turns == 1:
+            self.started.set()
+            await self.release.wait()
+        yield TextIncrement(text="complete")
+
+
+async def _ignore(_event: RuntimeEvent) -> None:
+    return None
+
+
+@pytest.mark.anyio
+async def test_a_session_is_running_until_the_last_of_its_runs_ends(
+    tmp_path: Path,
+) -> None:
+    model = _FirstTurnWaits()
+    runtime = RuntimeController(
+        model=model,
+        gateway=ToolGateway(),
+        event_sink=_ignore,
+        checkpoint_store=_checkpoint_store(tmp_path),
+    )
+    session_id = runtime.create_session(working_scope=tmp_path)
+
+    async with anyio.create_task_group() as runs:
+        runs.start_soon(runtime.drive, session_id, [TextBlock(text="old")])
+        await model.started.wait()
+        await runtime.resume(session_id, working_scope=tmp_path)
+        await runtime.drive(session_id, [TextBlock(text="new")])
+
+        assert runtime.is_running(session_id)
+        model.release.set()
+
+    assert not runtime.is_running(session_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("waiting_in", ["model", "hook"])
+async def test_a_cancelled_run_is_no_longer_running(
+    tmp_path: Path, waiting_in: str
+) -> None:
+    model = _FirstTurnWaits()
+
+    async def wait_in_hook(_payload: object) -> None:
+        model.started.set()
+        await model.release.wait()
+
+    registry = HookRegistry()
+    if waiting_in == "hook":
+        registry.register(LifecyclePoint.session_start, wait_in_hook)
+    runtime = RuntimeController(
+        model=model,
+        gateway=ToolGateway(),
+        event_sink=_ignore,
+        hooks=HookDispatcher(registry),
+    )
+    session_id = runtime.create_session(working_scope=tmp_path)
+
+    async with anyio.create_task_group() as runs:
+        runs.start_soon(runtime.drive, session_id, [TextBlock(text="hi")])
+        await model.started.wait()
+        assert runtime.is_running(session_id)
+        runs.cancel_scope.cancel()
+
+    assert not runtime.is_running(session_id)

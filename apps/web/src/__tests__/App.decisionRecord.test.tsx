@@ -15,7 +15,7 @@ function clientWith(events: RawEvent[], overrides: Record<string, unknown> = {})
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: async () => undefined,
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async () => ({ reference: "r", name: "f" }),
     ...overrides,

@@ -6,17 +6,24 @@ import { createRoot } from "react-dom/client";
 
 import { driveCapture, readCaptureRequest } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/driver";
 import { seedConversationNotes } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import { OLD_CONVERSATION_TITLE, OTHER_CONVERSATION_TITLE } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
 import { ApiClient } from "../api/client";
 import { AppRoot } from "../AppRoot";
 import { ToastProvider } from "../components/Toast";
 import { I18nProvider } from "../i18n/i18n";
 import { initTheme } from "../theme/theme";
 import "../styles.css";
-import { fixtureFetch } from "./fixtureFetch";
+import { fixtureFetch, OLD_INDEX } from "./fixtureFetch";
 
 const request = readCaptureRequest("web");
+const { conversations } = request.fix;
+if (request.state.old) {
+  // The fixture has the earlier conversation's title on its third one, which gives way.
+  conversations[2]!.title = OTHER_CONVERSATION_TITLE[request.lang];
+  Object.assign(conversations[OLD_INDEX]!, { title: OLD_CONVERSATION_TITLE[request.lang], state: request.state.old === "empty" ? "" : "completed" });
+}
 seedConversationNotes(request.fix.conversations, { folders: false });
-const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix));
+const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix), { old: request.state.old, lang: request.lang });
 if (request.state.signedOut) sessionStorage.removeItem("loopplane.token");
 else sessionStorage.setItem("loopplane.token", "capture");
 initTheme();

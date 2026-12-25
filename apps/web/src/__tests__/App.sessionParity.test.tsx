@@ -24,7 +24,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: async () => undefined,
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async () => ({ reference: "r", name: "f" }),
     starSession: async () => undefined,
@@ -59,21 +59,16 @@ describe("App session parity wiring", () => {
         { id: "gpt-4o", label: "GPT-4o" },
         { id: "claude-opus", label: "Claude Opus" },
       ],
-      history: async () => [
-        {
+      streamSession: async function* () {
+        yield {
           type: "turn-completed",
           payload: {
             turn_index: 0,
             stop_reason: "end-turn",
-            usage: {
-              input_tokens: 1_000_000,
-              output_tokens: 1_000_000,
-              cached_tokens: 0,
-              reasoning_tokens: 0,
-            },
+            usage: { input_tokens: 1_000_000, output_tokens: 1_000_000, cached_tokens: 0, reasoning_tokens: 0 },
           },
-        },
-      ],
+        };
+      },
     });
 
     render(<App client={client} />);

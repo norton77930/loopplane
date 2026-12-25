@@ -65,6 +65,11 @@ from loopplane.host.inspect import (
     skills_view,
     tools_view,
 )
+from loopplane.host.messages import (
+    SessionMessage,
+    SessionRunEnd,
+    checkpoint_records_to_session_messages,
+)
 from loopplane.host.sink import DrivenRun, RunBinding, RunSink
 from loopplane.host.snapshot import (
     DesktopPortableSnapshotProvider,
@@ -583,6 +588,28 @@ class LoopPlaneHost:
             return ()
         records, _problems = checkpoint_store.load(session_id)
         return checkpoint_records_to_audit_entries(records)
+
+    def is_running(self, session_id: str) -> bool:
+        """Whether a run of this conversation is under way on this host, also one
+        that was cancelled and has not ended yet. False for an unknown id."""
+
+        return self._assembled.controller.is_running(session_id)
+
+    def list_session_messages(
+        self, session_id: str
+    ) -> tuple[SessionMessage | SessionRunEnd, ...] | None:
+        """What was said in a stored conversation and how its runs ended (ADR 0029).
+
+        ``None`` when this host stores no conversations; empty for an unknown id.
+        Only the records are read: nothing is opened or resumed. The caller
+        decides who may ask.
+        """
+
+        checkpoint_store = self._assembled.checkpoint_store
+        if checkpoint_store is None:
+            return None
+        records, _problems = checkpoint_store.load(session_id)
+        return checkpoint_records_to_session_messages(records)
 
     def export_portable_snapshot(self, destination: Path) -> PortableSnapshotResult:
         """Export a portable profile snapshot (078 T075).

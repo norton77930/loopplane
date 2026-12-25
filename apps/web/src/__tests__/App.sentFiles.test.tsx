@@ -16,7 +16,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
     answerApproval: async () => undefined,
     answerQuestion: async () => undefined,
     cancel: vi.fn(async () => undefined),
-    history: async () => [],
+    messages: async () => ({ open: true, running: false, stored: true, items: [] }),
     listModels: async () => [],
     uploadFile: async (file: File) => {
       if (file.name.startsWith("bad")) throw new ApiError(415);

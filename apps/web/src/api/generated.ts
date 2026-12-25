@@ -161,6 +161,47 @@ export interface GeneratedSessionSummary {
   context_status?: string | null;
 }
 
+export type GeneratedSessionMessageBlock =
+  | { kind: "text"; text: string }
+  | { kind: "image"; format: string }
+  | { kind: "document"; format: string; name?: string | null }
+  | { kind: "attached-file" }
+  | {
+      kind: "tool-call";
+      call_id: string;
+      tool_name: string;
+      input: Record<string, unknown>;
+    }
+  | {
+      kind: "tool-result";
+      call_id: string;
+      outcome: "success" | "failure";
+      outputs: ({ kind: "text"; text: string } | { kind: "image"; format: string })[];
+      error?: { category: string; reason: string } | null;
+      artifact_reference?: string | null;
+    };
+
+export interface GeneratedSessionMessage {
+  position: number;
+  recorded_at: string;
+  role: "user" | "assistant" | "tool";
+  blocks: GeneratedSessionMessageBlock[];
+}
+
+export interface GeneratedSessionRunEnd {
+  position: number;
+  recorded_at: string;
+  ended: string;
+  turns_taken: number;
+}
+
+export interface GeneratedSessionMessagesView {
+  open: boolean;
+  running: boolean;
+  stored: boolean;
+  items: (GeneratedSessionMessage | GeneratedSessionRunEnd)[];
+}
+
 export interface GeneratedForkSessionRequest {
   sequence: number;
   title?: string | null;
