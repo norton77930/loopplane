@@ -22,7 +22,15 @@ function withFallback<T extends object>(known: T): T {
   });
 }
 
-export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefined, unbound = false): LoopPlaneDesktopApi {
+/** `loading`: the conversation and folder lists are never answered; `failed`: reading them fails (#107). */
+export type UnreadLists = "loading" | "failed";
+
+export function fixtureDesktopApi(
+  fix: RedesignFixture,
+  run: CaptureRun | undefined,
+  unbound = false,
+  unread?: UnreadLists,
+): LoopPlaneDesktopApi {
   const handlers = new Map<string, Set<Handler>>();
   const sessions = fix.conversations.map((conversation, index) => ({
     session_id: fixtureConversationId(index),
@@ -37,6 +45,11 @@ export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefi
     actions: index === fix.folders.length - 1 ? ["relink"] : [],
   }));
   const handle = { session_id: "conversation-current", subscription_id: "subscription-1" };
+  const answer = <T>(value: T): Promise<T> => {
+    if (unread === "loading") return new Promise<never>(() => undefined);
+    if (unread === "failed") return Promise.reject(new Error("desktop.error.unavailable"));
+    return Promise.resolve(value);
+  };
   const push = (subscriptionId: string, message: unknown) =>
     handlers.get(subscriptionId)?.forEach((handler) => handler(message));
 
@@ -46,7 +59,7 @@ export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefi
       subscribeStatus: () => () => undefined,
     }),
     sessions: withFallback({
-      list: async () => ({ sessions }),
+      list: () => answer({ sessions }),
       history: async () => ({ events: [] }),
       createInteractive: async () => handle,
       resumeInteractive: async () => handle,
@@ -54,7 +67,7 @@ export function fixtureDesktopApi(fix: RedesignFixture, run: CaptureRun | undefi
     }),
     projects: withFallback({ list: async () => ({ projects: [] }) }),
     workspaces: withFallback({
-      list: async () => ({ workspaces }),
+      list: () => answer({ workspaces }),
       probe: async () => ({ workspaces: workspaces.map((w) => ({ id: w.id, present: w.availability !== "missing" })) }),
       revalidate: async () => ({ ok: true }),
     }),

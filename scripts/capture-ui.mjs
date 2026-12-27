@@ -10,7 +10,8 @@
 // PNGs land in .capture/shots/<view>__<theme>__<lang>__<surface>.png; a width other than
 // 1280 adds "@<width>" to the name. Both folders are git-ignored.
 // Options: --view --theme --lang --surface --width (comma lists), --height (800),
-// --out <dir>, --chrome <path> (or CHROME_PATH), --no-build (reuse the last build).
+// --out <dir>, --chrome <path> (or CHROME_PATH), --no-build (reuse the last build),
+// --lists loading|failed (desktop only: the lists are not answered, or fail; adds "+lists-<value>").
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -45,6 +46,7 @@ function parseArgs(argv) {
     out: resolve(args.out),
     chrome: args.chrome ?? process.env.CHROME_PATH ?? DEFAULT_CHROME.find((path) => existsSync(path)),
     build: args.build,
+    lists: args.lists,
   };
 }
 
@@ -232,9 +234,10 @@ async function main() {
           for (const width of options.widths) {
             for (const theme of options.themes) {
               for (const lang of options.langs) {
-                const name = `${state.view}__${theme}__${lang}__${surface}${width === 1280 ? "" : `@${width}`}.png`;
+                const unread = surface === "desktop" ? options.lists : undefined;
+                const name = `${state.view}__${theme}__${lang}__${surface}${width === 1280 ? "" : `@${width}`}${unread ? `+lists-${unread}` : ""}.png`;
                 const file = join(options.out, name);
-                const query = new URLSearchParams({ view: state.view, theme, lang });
+                const query = new URLSearchParams({ view: state.view, theme, lang, ...(unread ? { lists: unread } : {}) });
                 const outcome = await shoot(page, `${server.url}?${query}`, { width, height: options.height }, file);
                 if (outcome === "ok") console.log(`ok ${file}`);
                 else {

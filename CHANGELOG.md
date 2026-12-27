@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop: the list of conversations and the folder block say that they are loading until the
+  runtime answers, and say so when they could not be read. Before, they said there was
+  nothing. One list that fails no longer hides the other, and an older answer no longer
+  replaces a newer one (#107).
+
 ## [0.7.0] - 2026-12-28
 
 An earlier conversation can be read, continued and branched on the web, also after a
