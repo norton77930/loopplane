@@ -6,6 +6,24 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+An earlier conversation can be read, continued and branched on the web, also after a
+restart of the server (ADR 0029). There is no new numbered unit. The release extends
+released ones, mainly the web host (**011**), session fork on the web (**074**), the
+checkpoint stores (**021**) and resumable events (**058**).
+
+**Read this before you upgrade:**
+
+- Clients that read events: the number of an event goes on rising when a conversation is
+  opened again, and jumps to a much higher value there. Keep it in a 64-bit integer.
+- Going back to an older version: empty the event replay store first.
+- Web API clients: `sequence` in `POST /v1/sessions/{id}/fork` is now the `position` of a
+  message, and a number that names nothing gets 400.
+- Hosts with a checkpoint store of their own: add `write_new_session`, or conversations
+  in it cannot be forked.
+- Forks made by older versions stay empty.
+
 ### Added
 
 - An earlier conversation can be read again on the web, also after a restart of the server
@@ -1214,6 +1232,7 @@ quality by unit 014.
   **first-run example prompts**. With 032, the product-polish sprint (030–032) is complete; the
   backend is untouched throughout (only unit 030 was additive backend, no ADR).
 
+[0.7.0]: https://github.com/norton77930/loopplane/releases/tag/v0.7.0
 [0.6.1]: https://github.com/norton77930/loopplane/releases/tag/v0.6.1
 [0.6.0]: https://github.com/norton77930/loopplane/releases/tag/v0.6.0
 [0.5.0]: https://github.com/norton77930/loopplane/releases/tag/v0.5.0

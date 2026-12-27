@@ -15,7 +15,11 @@ LoopPlane is a **spec-first, embeddable agent-harness runtime**. It drives a
 model support, agent-capability tools, and full CLI / web / desktop host surfaces.
 
 Units 001–096 are released through **v0.6.0**, with the redesign and the fixes that
-followed. **v0.6.1** adds fixes and smaller improvements, no new unit.
+followed. **v0.6.1** adds fixes and smaller improvements, no new unit. **v0.7.0** adds
+no numbered unit either: on the web an earlier conversation can be read, continued and
+branched, also after a restart of the server, and a fork carries the conversation up to
+the chosen message on the web and the desktop
+([ADR 0029](adr/0029-web-conversations-can-be-read-and-reopened.md)).
 [`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through
