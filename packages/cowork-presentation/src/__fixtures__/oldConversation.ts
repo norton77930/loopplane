@@ -129,3 +129,19 @@ export const NEXT_REPLY: Record<FixtureLocale, [string, string]> = {
     "桌面版要求的也是 `vite` 6，而且和網頁版共用剛更新過的 lockfile，所以",
   ],
 };
+
+/** A title with no room in one line. */
+export const LONG_CONVERSATION_TITLE: Record<FixtureLocale, string> = {
+  en: "Why does the build fail on CI since yesterday although it still works on my own machine?",
+  "zh-TW": "為什麼 CI 上的建置從昨天開始一直失敗，但在我自己的電腦上重新安裝之後卻完全正常？",
+};
+
+/** What is written on in a branch of it, made at the first answer, and the reply. */
+export const BRANCH_MESSAGE: Record<FixtureLocale, string> = {
+  en: "Can we go back to vite 5 instead and leave the lockfile alone?",
+  "zh-TW": "如果不改 lockfile，把 vite 降回 5，可以嗎？",
+};
+export const BRANCH_REPLY: Record<FixtureLocale, string> = {
+  en: "Yes, the build would pass, but I'd only do it for now:\n\n- `package.json` then asks for `vite` 5 again, which matches the lockfile.\n- You lose the update to version 6 and have to do it again later.",
+  "zh-TW": "可以，建置會通過，但只適合當暫時的做法：\n\n- `package.json` 改回要求 `vite` 5，就和 lockfile 一致了。\n- 升級到 6 的部分會退回去，之後還得再做一次。",
+};

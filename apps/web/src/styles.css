@@ -43,6 +43,62 @@
   flex: 0 1000 auto;
 }
 
+/* Of a branch: a second line under the title says of which conversation, and leads there. */
+.chat-header-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.chat-header-lines > .chat-header-main {
+  flex: none;
+}
+.chat-header-lines:has(.branch-line) > .chat-header-main,
+.chat-header-lines:has(.branch-line) > .chat-header-main > * {
+  height: 24px;
+}
+.branch-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.branch-line > svg {
+  flex: none;
+}
+.branch-line > span {
+  display: inline-flex;
+  min-width: 0;
+}
+/* A long name is cut inside its quotes. */
+.branch-line span span {
+  flex: none;
+}
+.branch-line button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  line-height: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.branch-line button:hover {
+  background: none;
+  text-decoration-thickness: 2px;
+}
+
 .shell[data-chat-stage="empty"] .chat-column {
   justify-content: center;
 }
@@ -182,6 +238,31 @@
 
 .conversation-time {
   margin-left: 0;
+}
+
+/* A branch's mark stays in that line: where it has no room, its word wraps out of its own box and
+   the glyph alone is left. */
+.conversation-meta:has(.conversation-branch) {
+  flex-wrap: nowrap;
+  gap: 0 5px;
+  padding-right: 69px;
+}
+.conversation-meta:has(.conversation-branch) .conversation-time {
+  flex: none;
+}
+.conversation-branch {
+  display: flex;
+  flex: 0 1000 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 3px;
+  min-width: 12px;
+  height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+}
+.conversation-branch > svg {
+  height: 18px;
 }
 
 /* No box behind the actions: they stand in their own room. */

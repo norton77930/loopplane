@@ -42,10 +42,10 @@ describe("a stored conversation as the entries a live one draws", () => {
     ]);
 
     expect(chat.entries).toEqual([
-      { kind: "user", text: "find it\n\nin the log", at: AT, over: true },
-      { kind: "assistant", text: "Looking." },
+      { kind: "user", text: "find it\n\nin the log", at: AT, over: true, position: 2 },
+      { kind: "assistant", text: "Looking.", position: 3 },
       { kind: "tool", callId: "c1", name: "grep", input: { pattern: "x" }, outcome: "success", result: "a.py:1: x", artifactReference: "ref-1" },
-      { kind: "assistant", text: "Found it." },
+      { kind: "assistant", text: "Found it.", position: 5 },
     ]);
     expect(chat.status).toBe("idle");
   });
@@ -99,7 +99,7 @@ describe("a stored conversation as the entries a live one draws", () => {
     const chat = read([["assistant", text("Before.")], ["tool", result("gone", "orphan output")], "cancelled", ["user", text("go")], "natural-completion"]);
 
     expect(chat.entries.slice(0, 2)).toEqual([
-      { kind: "assistant", text: "Before." },
+      { kind: "assistant", text: "Before.", position: 2 },
       { kind: "tool", callId: "gone", name: "gone", outcome: "success", result: "orphan output" },
     ]);
     expect(chat.entries.at(-1)).toMatchObject({ kind: "user", text: "go" });
@@ -179,11 +179,11 @@ describe("how a stored run ended", () => {
     const items = [
       { position: 1, recorded_at: when(0), note: "new kind of item" },
       { position: 2, recorded_at: when(0), role: "user", blocks: [strange, text("one")] },
-      { position: 3, recorded_at: when(1), role: "narrator", blocks: [text("Meanwhile")] },
-      { position: 4, recorded_at: when(1), role: "assistant", blocks: [text("Yes."), strange, call("c1")] },
-      { position: 5, recorded_at: when(2), role: "tool", blocks: [{ ...result("c1", "ok"), outputs: [strange, { kind: "text", text: "ok" }] }] },
-      { position: 6, recorded_at: when(3), ended: "natural-completion", turns_taken: 1 },
-      { position: 7, recorded_at: when(4) },
+      { position: 2, recorded_at: when(1), role: "narrator", blocks: [text("Meanwhile")] },
+      { position: 3, recorded_at: when(1), role: "assistant", blocks: [text("Yes."), strange, call("c1")] },
+      { position: 4, recorded_at: when(2), role: "tool", blocks: [{ ...result("c1", "ok"), outputs: [strange, { kind: "text", text: "ok" }] }] },
+      { position: 5, recorded_at: when(3), ended: "natural-completion", turns_taken: 1 },
+      { position: 6, recorded_at: when(4) },
     ] as unknown as StoredItem[];
 
     expect(chatFromMessages({ open: false, running: false, items })).toEqual(known);

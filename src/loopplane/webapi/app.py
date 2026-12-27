@@ -315,6 +315,7 @@ def create_app(
         stored_or_404=_stored_or_404,
         agent_control_host_or_404=_agent_control_host_or_404,
         session_host_or_404=_session_host_or_404,
+        durable_host_or_404=_durable_host_of,
         session_store_hosts=tuple(session_store_hosts),
     )
 

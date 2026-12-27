@@ -7,7 +7,7 @@
 
 import type { RawEvent } from "../../state/chat";
 import { ADVANCE } from "./clock";
-import { NEXT_MESSAGE, NEXT_REPLY, OLD_CONVERSATION_TITLE } from "../oldConversation";
+import { BRANCH_MESSAGE, NEXT_MESSAGE, NEXT_REPLY, OLD_CONVERSATION_TITLE } from "../oldConversation";
 import type { FixtureLocale, RedesignFixture } from "../redesign";
 
 export type CaptureSurface = "desktop" | "web";
@@ -51,6 +51,18 @@ export type CaptureReopening =
   | { answer: "never" | "a run is already active" | "the conversation is still ending" }
   | { answer: "opened"; model?: string; cost: string; events: (lang: FixtureLocale) => RawEvent[] };
 
+export interface CaptureFork {
+  /** The server's reason for making no branch. */
+  refused?: string;
+  /** The conversation is deleted once it was forked. */
+  originDeleted?: true;
+  /** The reply to the first message in the branch is still being written. */
+  replying?: true;
+  /** The conversation's last run was cut off. */
+  cutOff?: true;
+  longTitle?: true;
+}
+
 export interface CaptureState {
   view: string;
   surfaces: CaptureSurface[];
@@ -63,6 +75,8 @@ export interface CaptureState {
   old?: "messages" | "loading" | "failed" | "empty";
   /** What the scripted host does when a message opens the earlier conversation again. */
   reopen?: CaptureReopening;
+  /** What Fork makes of the earlier conversation. */
+  fork?: CaptureFork;
   /** Steps after the run has played, such as opening a panel. */
   then?: (driver: CaptureDriver) => Promise<void>;
 }
@@ -618,6 +632,45 @@ CAPTURE_STATES.push(
       await driver.click(STOP);
     },
   },
+);
+
+// Forking it (ADR 0029, issue #152): at its first answer, or at its last one.
+const forking = (view: string, fork: CaptureFork, then?: (driver: CaptureDriver) => Promise<void>, at: "first" | "last" = "first", press = true): CaptureState => ({
+  view: `fork-${view}`,
+  surfaces: ["web"],
+  old: "messages",
+  fork,
+  then: async (driver) => {
+    await openOldConversation(driver);
+    const answers = document.querySelectorAll(".message-assistant");
+    const answer = answers[at === "first" ? 1 : answers.length - 1]!;
+    // The keyboard focus shows a message's actions, as the pointer over it does.
+    const button = [...answer.querySelectorAll<HTMLButtonElement>(".message-actions button")].pop()!;
+    button.focus({ preventScroll: true });
+    if (press) button.click();
+    await driver.settle(500);
+    await then?.(driver);
+  },
+});
+const writeOn = (driver: CaptureDriver) => driver.send(BRANCH_MESSAGE[driver.lang]);
+CAPTURE_STATES.push(
+  forking("ready", {}),
+  forking("after", {}, writeOn),
+  forking("top", {}, async (driver) => {
+    await writeOn(driver);
+    await driver.scrollToTop(".messages");
+  }),
+  forking("writing", { replying: true }, async (driver) => {
+    // Every message's actions, as a touch screen draws them.
+    document.head.append(Object.assign(document.createElement("style"), { textContent: ".message-actions { opacity: 1; }" }));
+    await writeOn(driver);
+  }),
+  forking("gone", { originDeleted: true }),
+  forking("long", { longTitle: true }),
+  forking("old", {}, undefined, "last", false),
+  forking("cut", { cutOff: true }, undefined, "last", false),
+  forking("refused", { refused: "this server cannot fork conversations" }, undefined, "last"),
+  forking("refused-unfinished", { refused: "the conversation cannot be forked there" }, undefined, "last"),
 );
 
 export function captureState(view: string): CaptureState | undefined {

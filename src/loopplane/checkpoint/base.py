@@ -7,6 +7,7 @@ operation is keyed by ``session_id``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -32,12 +33,47 @@ class SessionSummary:
     search_snippet: str | None = None
 
 
+def new_session_id(records: Sequence[CheckpointRecord]) -> str:
+    """The id of the one session that ``records`` describe, else ``ValueError``.
+
+    For the stores' ``write_new_session``.
+    """
+
+    numbers = [record.sequence for record in records]
+    if (
+        len({record.session_id for record in records}) != 1
+        or len(set(numbers)) != len(numbers)
+        or numbers != sorted(numbers)
+    ):
+        raise ValueError("expected the records of one session with rising numbers")
+    return records[0].session_id
+
+
+def session_exists_error() -> ValueError:
+    return ValueError("the session already has records")
+
+
 class CheckpointStore(Protocol):
     """Durable, append-only session records behind a storage-agnostic seam."""
 
     async def append(self, record: CheckpointRecord) -> None:
         """Durably persist one record, flushed/committed before returning;
         appends for one session are serialized (FR-080, FR-084)."""
+        ...
+
+    async def write_new_session(self, records: Sequence[CheckpointRecord]) -> None:
+        """Durably write all records of one new session in one step (ADR 0029 D14).
+
+        All or none of them: an error, or the end of the process in between, leaves
+        no session, also none in ``list_sessions``. Flushed/committed before
+        returning, as ``append`` is. ``ValueError`` and nothing written for an empty
+        list, for records of several sessions or with numbers that do not rise, and
+        for a session that already has records. A fork needs this method; a host with
+        a store that lacks it refuses to fork and works as before otherwise.
+
+        The ``session-meta`` of a fork is its last record, not record 1: a store that
+        reads it takes the latest one. These records do not go through ``append``, so
+        a store that does more there (mirror, encrypt) has to do the same here."""
         ...
 
     def load(self, session_id: str) -> tuple[list[CheckpointRecord], list[str]]:

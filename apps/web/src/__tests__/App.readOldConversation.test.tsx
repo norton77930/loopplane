@@ -151,13 +151,14 @@ describe("a conversation the server does not hold open", () => {
     expect(net.calls.filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  it("offers to copy a message but not to run or fork it, and never says it has ended or is ready", async () => {
+  it("offers to copy or fork a message but not to run it, and never says it has ended or is ready", async () => {
     start(network({ old: () => json(CLOSED) }));
     await open("Alpha");
     await screen.findByText(GOES_ON);
 
     expect(within(transcript()).getAllByRole("button", { name: "Copy" }).length).toBeGreaterThan(0);
-    expect(within(transcript()).queryByRole("button", { name: /Regenerate|Fork/ })).toBeNull();
+    expect(within(transcript()).getAllByRole("button", { name: "Fork" }).length).toBeGreaterThan(0);
+    expect(within(transcript()).queryByRole("button", { name: "Regenerate" })).toBeNull();
     expect(screen.queryByText("This conversation has ended and cannot take new messages.")).toBeNull();
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Idle")).toBeNull();

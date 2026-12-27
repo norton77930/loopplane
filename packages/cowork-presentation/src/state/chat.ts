@@ -94,9 +94,10 @@ export type PastEnding = "stopped" | "failed" | "limited" | "cut-off" | "not-ove
 /**
  * An earlier conversation was opened again for a message: `opening` while the server has not
  * answered, then when that was (ms) and what answers now. `model` null is the server's own default,
- * which has no name here; `before` is given only when another model answered until then.
+ * which has no name here; `before` is given only when another model answered until then. `start`: it
+ * is the first message of a branch, which was never open before.
  */
-export type Reopened = "opening" | { at: number; model: string | null; before?: string };
+export type Reopened = "opening" | { at: number; model: string | null; before?: string; start?: true };
 
 export type ConversationEntry =
   /**
@@ -104,10 +105,11 @@ export type ConversationEntry =
    * epoch), in a conversation read from its records and in what is added to it later.
    * `over`: its run ended without a line that says so, or never started.
    * `reopened`: the conversation was opened again for it.
+   * `position`: the number of its record, when it was read from the records.
    */
-  | { kind: "user"; text: string; files?: readonly SentFile[]; at?: number; over?: true; reopened?: Reopened }
+  | { kind: "user"; text: string; files?: readonly SentFile[]; at?: number; over?: true; reopened?: Reopened; position?: number }
   | { kind: "reasoning"; text: string }
-  | { kind: "assistant"; text: string }
+  | { kind: "assistant"; text: string; position?: number }
   | {
       kind: "tool";
       callId: string;

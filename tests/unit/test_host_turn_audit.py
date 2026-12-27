@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from loopplane.checkpoint.records import (
+    CheckpointRecord,
     SessionMetaPayload,
     SessionMetaRecord,
     TerminationRecord,
@@ -16,7 +17,12 @@ from loopplane.checkpoint.records import (
     UserInputRecord,
     UserInputRecordPayload,
 )
-from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
+from loopplane.host import (
+    LoopPlaneHost,
+    RuntimeConfig,
+    StorageConfig,
+    checkpoint_records_to_audit_entries,
+)
 from loopplane.model import ScriptedModel, ScriptedTurn, TextBlock
 
 pytestmark = pytest.mark.anyio
@@ -161,3 +167,43 @@ async def test_list_turn_audit_keeps_source_immutable_and_fork_empty_until_its_t
     assert len(fork_audit) == 1
     assert fork_audit[0].session_id == fork_id
     assert fork_audit[0].audit_id not in {entry.audit_id for entry in source_before}
+
+
+def _numbered(*kinds: str) -> list[CheckpointRecord]:
+    at = datetime(2026, 12, 26, tzinfo=UTC)
+    payloads = {
+        "entry": (SessionMetaRecord, SessionMetaPayload(created_at=at)),
+        "message": (UserInputRecord, UserInputRecordPayload(blocks=[])),
+        "end": (
+            TerminationRecord,
+            TerminationRecordPayload(reason="natural-completion", turns_taken=1),
+        ),
+    }
+    return [
+        payloads[kind][0](
+            session_id="s1", sequence=number, recorded_at=at, payload=payloads[kind][1]
+        )
+        for number, kind in enumerate(kinds, start=1)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "turns"),
+    [
+        # A fork: what stands before its own entry is the source's.
+        (("message", "end", "entry"), []),
+        (("message", "end", "message", "entry", "message", "end"), [(1, 6)]),
+        # A rename later in the conversation hides nothing.
+        (("message", "end", "entry", "message", "end", "entry"), [(1, 5)]),
+        # An ordinary conversation, and a fork from before ADR 0029.
+        (("entry", "message", "end", "entry", "message"), [(1, 3), (2, 5)]),
+        # Records without any entry.
+        (("message", "end", "message"), [(1, 2), (2, 3)]),
+    ],
+)
+def test_the_audit_begins_at_the_conversations_own_entry(
+    kinds: tuple[str, ...], turns: list[tuple[int, int]]
+) -> None:
+    entries = checkpoint_records_to_audit_entries(_numbered(*kinds))
+
+    assert [(e.turn_ordinal, e.checkpoint_sequence) for e in entries] == turns

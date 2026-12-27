@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -73,6 +73,40 @@ def record_sqlite(monkeypatch: pytest.MonkeyPatch) -> SqliteRecording:
 
     monkeypatch.setattr(sqlite3, "connect", recording_connect)
     return recording
+
+
+def stop_at_second_insert(
+    stop: Callable[[], object],
+) -> Callable[..., sqlite3.Connection]:
+    """A ``sqlite3.connect`` that calls ``stop`` once, between two inserted rows."""
+
+    connect = sqlite3.connect
+    inserts = 0
+
+    def count(sql: str) -> None:
+        nonlocal inserts
+        inserts += sql.startswith("INSERT")
+        if inserts == 2:
+            inserts += 1
+            stop()
+
+    class _Connection(sqlite3.Connection):
+        def execute(self, sql: str, *parameters: Any) -> sqlite3.Cursor:
+            count(sql)
+            return super().execute(sql, *parameters)
+
+        def executemany(self, sql: str, rows: Any) -> sqlite3.Cursor:
+            def counted() -> Iterator[Any]:
+                for row in rows:
+                    count(sql)
+                    yield row
+
+            return super().executemany(sql, counted())
+
+    def stopping_connect(*args: Any, **options: Any) -> sqlite3.Connection:
+        return connect(*args, **{**options, "factory": _Connection})
+
+    return stopping_connect
 
 
 def log_of(database: Path) -> Path:

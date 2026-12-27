@@ -46,10 +46,12 @@ import {
 import { useTranslation } from "./i18n/i18n";
 import {
   createWebPresentationHost,
+  type ForkRefusal,
   type ReopenRefusal,
   type WebPresentationHost,
   type WebPresentationHostOptions,
 } from "./presentation-host";
+import { isUntouchedBranch, newFromHere } from "./forking";
 import { noticeOfRefusal, openedAgain } from "./reopening";
 import {
   approvalDecided,
@@ -59,8 +61,11 @@ import {
   lastRunOpen,
   lastRunOver,
   questionAnswered,
+  recordedMessages,
+  recordedPosition,
   reduce,
   runSettled,
+  shownPosition,
   streamOpened,
   userPrompt,
   wasAlreadyRead,
@@ -73,6 +78,7 @@ import {
   loadPreferredModel,
   savePreferredModel,
   titleFromPrompt,
+  titleOf,
 } from "./state/sessions";
 
 // The live session this tab opened, written only while the page unloads (pagehide) and
@@ -130,6 +136,9 @@ export function App({
 }) {
   const [state, setState] = useState(initialState);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  // The list as it was last read as a whole: `sessions` holds only the matches during a search.
+  const [listed, setListed] = useState<SessionSummary[]>([]);
+  const listReads = useRef(0);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showInspect, setShowInspect] = useState(false);
   // The question the person closed with Escape without answering it (the run is still waiting).
@@ -184,6 +193,12 @@ export function App({
   const releasedOnStartup = useRef<string | null>(null);
   const pendingPrompt = useRef("");
   const [notice, setNotice] = useState<SessionNoticeKind | null>(null);
+  // Why the last Fork made no branch. It is about nothing else, so neither the run nor the composer
+  // depends on it.
+  const [forkNotice, setForkNotice] = useState<ForkRefusal | "ended" | "disconnected" | null>(null);
+  // The Fork whose branch takes the page. None once the person left the conversation, went on in it
+  // or opened the settings: what an earlier one brings then is only listed.
+  const forkingNow = useRef<object | null>(null);
   const reading = useRef(false);
   const streamUnsubscribe = useRef<(() => void) | null>(null);
   // The session whose event stream the server ended cleanly (not an error, not our own
@@ -232,6 +247,10 @@ export function App({
   // the server takes no message during a run: then nothing can be sent, and Retry is the way on.
   const readRunOpen = readUntil.current !== null && lastRunOpen(state);
   const busy = state.status === "running" || readRunOpen || opening !== null;
+  const busyNow = useRef(false);
+  useEffect(() => {
+    busyNow.current = busy;
+  }, [busy]);
   const releasedSessions = useRef(new Set<string>());
   // A new transcript for each conversation opened: it starts at its end, wherever the last one was left.
   const [transcriptKey, setTranscriptKey] = useState(0);
@@ -459,7 +478,9 @@ export function App({
   async function send(prompt: string, { afterConflict = false } = {}) {
     // One message at a time: another opening would take the place of this one, and its message with it.
     if (!prompt.trim() || openingNow.current) return;
+    forkingNow.current = null;
     setNotice(null);
+    setForkNotice(null);
     setOpeningFailed(false);
     const sent = attachments.filter((item) => item.status === "done" && item.reference);
     // The message names what goes with it.
@@ -581,6 +602,8 @@ export function App({
     openingCount.current += 1;
     stopFollowing();
     const shownModel = activeModel;
+    // The first message in a branch starts it: nobody was in there before.
+    const start = isUntouchedBranch(activeSession, state.entries);
     const answer = pendingRelease.current.then(() => {
       if (openingNow.current !== run) return null;
       openingLeft.current = id;
@@ -632,12 +655,12 @@ export function App({
     sentSinceRead.current = true;
     setSessionModel(model);
     clearSessionCost();
-    setSinceReopened(true);
+    setSinceReopened(!start);
     const at = Date.now();
     const nameOf = (modelId: string) => modelCatalog.find((each) => each.id === modelId)?.label || modelId;
     // The server's token count starts anew with the cost beside it.
     setState((current) => ({
-      ...userPrompt(current, message.prompt, at, message.files, openedAgain(at, model, shownModel, nameOf)),
+      ...userPrompt(current, message.prompt, at, message.files, openedAgain(at, model, shownModel, nameOf, start)),
       usage: initialState.usage,
     }));
     void readEvents(id);
@@ -697,6 +720,7 @@ export function App({
   async function endBusySessionAndSend() {
     const text = composerDraft.trim() || pendingPrompt.current;
     if (!text) return;
+    forkingNow.current = null;
     const shown = readCount.current;
     setNotice(null);
     setComposerDraft("");
@@ -756,6 +780,7 @@ export function App({
   }
 
   async function approve(requestId: string, decision: ApprovalDecision, callId?: string) {
+    forkingNow.current = null;
     if (sessionId.current) {
       await host.answerApproval(sessionId.current, requestId, decision);
     }
@@ -764,6 +789,7 @@ export function App({
   }
 
   async function answer(requestId: string, answers: string[], callId?: string) {
+    forkingNow.current = null;
     if (sessionId.current) {
       await host.answerQuestion(sessionId.current, requestId, answers);
     }
@@ -823,10 +849,15 @@ export function App({
   }
 
   async function refreshSessions() {
+    // An older list that comes in later would lack what was made since.
+    const read = ++listReads.current;
     try {
-      setSessions(await host.listSessions());
+      const all = await host.listSessions();
+      if (read !== listReads.current) return;
+      setSessions(all);
+      setListed(all);
     } catch {
-      setSessions([]);
+      if (read === listReads.current) setSessions([]);
     } finally {
       setLoadingSessions(false);
     }
@@ -871,7 +902,15 @@ export function App({
   async function searchSessions(query: string) {
     const trimmed = query.trim();
     try {
-      setSessions(trimmed ? await host.searchSessions(trimmed) : await host.listSessions());
+      if (trimmed) {
+        setSessions(await host.searchSessions(trimmed));
+        return;
+      }
+      const read = ++listReads.current;
+      const all = await host.listSessions();
+      if (read !== listReads.current) return;
+      setSessions(all);
+      setListed(all);
     } catch (error) {
       fail(error);
     }
@@ -895,14 +934,52 @@ export function App({
     }
   }
 
-  async function forkFrom(sequence: number) {
-    if (!sessionId.current) return;
+  // Fork at a message shown here (ADR 0029 D11): a new conversation with the records up to the end of
+  // that run, which is then selected as any other. One at a time.
+  async function forkFrom(index: number) {
+    const id = sessionId.current;
+    if (!id || forkingNow.current) return;
+    const mine = {};
+    forkingNow.current = mine;
+    setForkNotice(null);
+    const stillHere = () => forkingNow.current === mine;
+    const say = (kind: typeof forkNotice) => {
+      if (stillHere()) setForkNotice(kind);
+    };
+    const { entries } = state;
     try {
-      const forked = await host.forkSession(sessionId.current, { sequence });
-      void refreshSessions();
-      void selectSession(forked.session_id);
+      let sequence = shownPosition(entries, index);
+      if (sequence === undefined) {
+        const view = await host.readMessages(id);
+        sequence = recordedPosition(entries, index, recordedMessages(view.items));
+        if (!view.stored || sequence === undefined) {
+          say(view.stored ? "forkUnfinished" : "forkUnsupported");
+          return;
+        }
+      }
+      const forked = await host.forkSession(id, { sequence });
+      // The list first: the branch's name, mark and origin come from it.
+      await refreshSessions();
+      // Without that list, what is known of the branch stands in for its row until the next one.
+      setListed((current) => {
+        const origin = current.find((each) => each.session_id === id);
+        if (!origin || current.some((each) => each.session_id === forked.session_id)) return current;
+        const now = new Date().toISOString();
+        return [{ ...origin, session_id: forked.session_id, forked_from_session_id: id, starred: false, created_at: now, last_active_at: now }, ...current];
+      });
+      if (stillHere()) void selectSession(forked.session_id, { focus: true });
     } catch (error) {
-      fail(error);
+      if (host.isNotFound(error)) {
+        if (stillHere() && !busyNow.current) refuse("ended", { prompt: "", sent: [] }, false);
+        else {
+          say("ended");
+          void refreshSessions();
+        }
+      } else if (host.isUnauthorized(error)) {
+        if (stillHere()) fail(error);
+      } else say(host.refusalToFork(error) ?? "disconnected");
+    } finally {
+      if (stillHere()) forkingNow.current = null;
     }
   }
 
@@ -919,6 +996,8 @@ export function App({
 
   // Starting a new chat ends the previous session (owner decision, F1); the composer draft stays.
   function newChat() {
+    forkingNow.current = null;
+    setForkNotice(null);
     stopFollowing();
     leaveOpening();
     release();
@@ -945,8 +1024,11 @@ export function App({
     setState(initialState);
   }
 
-  async function selectSession(id: string) {
+  // `focus`: put the focus in the message box. A selection in the list leaves it there.
+  async function selectSession(id: string, { focus = false } = {}) {
     if (id === activeId) return;
+    forkingNow.current = null;
+    setForkNotice(null);
     stopFollowing();
     leaveOpening();
     if (ownedSession.current !== id) release();
@@ -954,7 +1036,8 @@ export function App({
     setOpeningFailed(false);
     setHeld(true);
     setSinceReopened(false);
-    setComposerFocusToken(undefined);
+    if (focus) focusComposer();
+    else setComposerFocusToken(undefined);
     sessionId.current = id;
     setAgentControls(null);
     setAgentControlsFailed(false);
@@ -1068,6 +1151,7 @@ export function App({
     window.addEventListener("pageshow", onPageShow);
     return () => {
       readCount.current += 1;
+      forkingNow.current = null;
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       leaveOpening();
@@ -1135,7 +1219,10 @@ export function App({
       onStopRun={() => void stop()}
     />
   ) : null;
-  const activeSession = sessions.find((session) => session.session_id === activeId);
+  const isActive = (session: SessionSummary) => session.session_id === activeId;
+  const activeSession = listed.find(isActive) ?? sessions.find(isActive);
+  const originId = activeSession?.forked_from_session_id;
+  const origin = listed.find((session) => session.session_id === originId);
   const activeModel = sessionModel === undefined ? activeSession?.model ?? null : sessionModel;
   const activeModelName = modelCatalog.find((model) => model.id === activeModel)?.label || activeModel;
   // The web knows the model and the cost of this conversation; the rest of the section is the
@@ -1194,6 +1281,7 @@ export function App({
     .filter((suggestion) => !dismissedSuggestions.includes(suggestion.id))
     .map((suggestion) => ({ ...suggestion, text: t(suggestion.textKey) }));
 
+  const lostConnection = state.status === "error" || openingFailed;
   // This conversation cannot be opened again: it takes no message, so the composer waits until a
   // new chat or another conversation is opened.
   const conversationEnded = notice === "ended";
@@ -1233,6 +1321,7 @@ export function App({
             const next = !showSettings;
             setShowSettings(next);
             if (next) {
+              forkingNow.current = null;
               conversationPanel.dismissIfOverlay();
               void refreshAgentControls();
               refreshCosts();
@@ -1286,22 +1375,36 @@ export function App({
           inspectButtonRef={inspectButtonRef}
           contextName={activeSession?.context_name ?? undefined}
           title={activeSession?.label ?? undefined}
+          branchOf={
+            originId
+              ? { name: origin ? titleOf(origin) : null, onOpen: () => void selectSession(originId, { focus: true }) }
+              : undefined
+          }
         />
       }
       banner={
-        state.status === "error" || openingFailed ? (
-          <ErrorBanner onRetry={retry} />
-        ) : notice ? (
-          <SessionNotice
-            kind={notice}
-            onAction={
-              notice === "conflict"
-                ? () => void endBusySessionAndSend()
-                : notice === "ended"
-                  ? startNewChat
-                  : undefined
-            }
-          />
+        lostConnection || notice || forkNotice ? (
+          <>
+            {lostConnection ? (
+              <ErrorBanner onRetry={retry} />
+            ) : notice ? (
+              <SessionNotice
+                kind={notice}
+                onAction={
+                  notice === "conflict"
+                    ? () => void endBusySessionAndSend()
+                    : notice === "ended"
+                      ? startNewChat
+                      : undefined
+                }
+              />
+            ) : null}
+            {forkNotice === "disconnected" ? (
+              lostConnection ? null : <ErrorBanner />
+            ) : forkNotice && forkNotice !== notice ? (
+              <SessionNotice kind={forkNotice} />
+            ) : null}
+          </>
         ) : undefined
       }
       panel={
@@ -1409,7 +1512,8 @@ export function App({
             waitingCall={state.pendingApproval?.callId}
             onRegenerate={live ? regenerate : undefined}
             canRegenerate={!busy}
-            onFork={live ? (sequence) => void forkFrom(sequence) : undefined}
+            onFork={(index) => void forkFrom(index)}
+            newFrom={newFromHere(activeSession, state.entries)}
             loading={stage === "loading"}
             ended={closed}
           />

@@ -105,6 +105,29 @@ message can be sent meanwhile; Retry on the card of a failed run is held too. Th
 The capture views `reopen-ready`, `reopen-opening`, `reopen-after`, `reopen-model`,
 `reopen-ending`, `reopen-busy` and `reopen-stopped` draw these states.
 
+### Forking
+
+**Fork** stands on the messages of every run that is over, in a conversation that is followed,
+stopped or only read, but not on a message that may never have arrived. It makes a new conversation
+with everything up to the end of that run, reads the list and selects the new one;
+`POST /v1/sessions/{id}/fork` takes the number of a record, not a place on the screen:
+
+- A message that was read has its number. For one sent here the page reads `/messages` and looks for
+  its text (`recordedPosition` in the shared package). When it cannot tell which record it is, it
+  forks nothing and says so.
+- A failure shows a notice under the header and changes nothing else, also not a run under way.
+- An answer that comes after the person went to another conversation, went on in this one or opened
+  the settings only brings the list up to date. A failure is then not shown.
+
+A summary with `forked_from_session_id` is a branch. It has a mark in the list, and in the header a
+line that names the first conversation and leads there. "New from here" stands before the first
+run that the copy did not bring: a copied record is older than the branch's `created_at`. The first
+message in a branch opens it as in any earlier conversation, but the page does not call that "opened
+again".
+
+The capture views `fork-ready`, `fork-top`, `fork-after`, `fork-writing`, `fork-gone`, `fork-long`,
+`fork-old`, `fork-cut`, `fork-refused` and `fork-refused-unfinished` draw these states.
+
 ## Logging in (unit 023)
 
 Against the unit-022 per-principal backend the app must send a bearer token. `AppRoot`

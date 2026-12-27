@@ -49,6 +49,7 @@ All paths omit the configurable `api_prefix` (default `/v1`). Every route is beh
 | `GET /sessions/{id}/history` | A metadata-only history snapshot. |
 | `GET /sessions/{id}/messages` | What was said, read from the stored records, for the owner only (ADR 0029). |
 | `POST /sessions/{id}/open` | Open an old conversation again, so that it takes messages → `{session_id, model}`. One that is open stays as it is (`200`). `409` / `429` as for `POST /sessions`, `404` for anybody but its owner. See below. |
+| `POST /sessions/{id}/fork` | Copy an own conversation up to a place in it into a new one → `{session_id}` of the new one. `400` when it cannot be forked there, `404` for anybody but its owner. See below. |
 | `POST /sessions/{id}/resume` | Resume a session from durable records. A session that is open in this process stays as it is (`200`). |
 | `GET /sessions/{id}/artifacts/{ref}` | Retrieve an offloaded artifact, or `404`. |
 
@@ -84,6 +85,25 @@ records: the file store then repeats record numbers, and SQLite answers one mess
     opens the conversation at once, both can still write.
   - It does not look at a rename, a star or a context. Another worker can write one while the
     conversation is open in the first.
+
+### Forking a conversation
+
+`POST /sessions/{id}/fork` with `{"sequence": <number>}` makes a new conversation that holds the
+earlier messages. The first one is not changed, and each can be deleted without the other. The fork
+is not open: `POST /sessions/{id}/open` opens it like any old conversation.
+
+- **Where:** `sequence` is a `position` from `GET /sessions/{id}/messages`. The whole run that holds
+  this message or run end is copied, and everything before it. `0` means every finished run. `title`
+  and `model` are optional; without them the fork takes those of the first conversation.
+- **Copied:** the messages, the tool calls with their results, how the runs ended, and the stored
+  results (artifacts), under the same references. An uploaded file stays readable while the upload
+  store keeps it.
+- **Not copied:** the cost and token counts, and the turn audit. Both begin anew in the fork.
+- **Two different `400`:** `the conversation cannot be forked there` means that the number belongs to
+  no record or to a run that has not ended; `this server cannot fork conversations` means that the
+  host stores no records, or that its own store cannot write a whole conversation at once.
+- A refusal writes nothing. After an error (`500`) the server erases the fork again, in one attempt.
+  When that fails too, a fork without all its stored results stays in the list and can be deleted.
 
 ## The event stream (Constitution VI)
 

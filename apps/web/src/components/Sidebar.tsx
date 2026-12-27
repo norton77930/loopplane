@@ -13,9 +13,10 @@ import {
 
 import type { SessionSummary } from "../api/types";
 import { useTranslation } from "../i18n/i18n";
+import { titleOf } from "../state/sessions";
 import { Modal } from "./Modal";
 import { Skeleton } from "./Skeleton";
-import { MoreHorizontalIcon, PlusIcon, StarIcon } from "./icons/Icons";
+import { BranchIcon, MoreHorizontalIcon, PlusIcon, StarIcon } from "./icons/Icons";
 
 // The conversation panel (FR-008; 030; #73): new conversation and search on top, then the
 // conversations by a human title (label, with a short-id fallback): the starred ones first, then
@@ -40,8 +41,6 @@ type PendingDelete =
   | { kind: "one"; id: string; title: string }
   /** `title` is set when exactly one conversation is selected, so the dialog can name it. */
   | { kind: "many"; ids: string[]; title?: string };
-
-const titleOf = (session: SessionSummary) => session.label ?? session.session_id.slice(0, 8);
 
 export function Sidebar({
   sessions,
@@ -356,6 +355,7 @@ function SessionRow({
   }
 
   const stateWord = state ? t(runStateKey(state)) : null;
+  const branchWord = session.forked_from_session_id ? t("sidebar.branch") : null;
   const time = formatConversationTime(new Date(session.last_active_at), locale);
 
   return (
@@ -388,7 +388,7 @@ function SessionRow({
           type="button"
           className="session-open conversation-open"
           aria-current={active}
-          aria-label={stateWord ? `${title} — ${stateWord}` : title}
+          aria-label={[title, stateWord, branchWord].filter(Boolean).join(" — ")}
           onClick={() => onOpen(session.session_id)}
         >
           {state ? <StateMark state={state} size="sm" /> : <span className="conversation-mark-empty" aria-hidden="true" />}
@@ -396,6 +396,12 @@ function SessionRow({
           <span className="conversation-meta">
             {stateWord ? <span className="conversation-state">{stateWord}</span> : null}
             {time ? <span className="conversation-time">{time}</span> : null}
+            {branchWord ? (
+              <span className="conversation-branch" title={branchWord}>
+                <BranchIcon width={12} height={12} />
+                <span>{branchWord}</span>
+              </span>
+            ) : null}
           </span>
         </button>
       )}

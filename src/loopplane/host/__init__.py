@@ -12,7 +12,11 @@ Typical use::
     outcome = await host.run("please echo hello", on_event=my_sink)
 """
 
-from loopplane.controller.controller import RunActiveError
+from loopplane.controller.controller import (
+    ForkRefusedError,
+    ForkUnsupportedError,
+    RunActiveError,
+)
 from loopplane.fairness import (
     PlatformFairness,
     PlatformFairnessPolicy,
@@ -84,6 +88,8 @@ __all__ = [
     "DesktopRuntimeStorageInitializer",
     "DesktopStorageAuthorityFactory",
     "DocumentBlock",
+    "ForkRefusedError",
+    "ForkUnsupportedError",
     "GenerationExpectation",
     "GenerationValidationResult",
     "ImageBlock",

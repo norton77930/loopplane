@@ -121,6 +121,8 @@ export type {
 } from "./state/chat";
 export { chatFromMessages, wasAlreadyRead } from "./state/storedMessages";
 export type { StoredConversation, StoredItem } from "./state/storedMessages";
+export { recordedMessages, recordedPosition, shownPosition } from "./state/forking";
+export type { RecordedMessage } from "./state/forking";
 export { TranscriptNote, ReadOnlyStrip } from "./components/PastConversation";
 export {
   ActivityMark,

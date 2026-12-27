@@ -8,13 +8,21 @@ result (FR-085). Implements the ``CheckpointStore`` Protocol (``base.py``).
 
 from __future__ import annotations
 
+import os
 import shutil
+import time
+from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
 import anyio
 
-from loopplane.checkpoint.base import SessionSummary
+from loopplane.checkpoint.base import (
+    SessionSummary,
+    new_session_id,
+    session_exists_error,
+)
 from loopplane.checkpoint.records import (
     CheckpointRecord,
     SessionMetaPayload,
@@ -24,6 +32,21 @@ from loopplane.checkpoint.records import (
 )
 
 _RECORD_FILE = "records.jsonl"
+_REPLACE_ATTEMPTS = 6
+
+
+def _replace(source: Path, target: Path) -> None:
+    """``os.replace`` that rides out a transient Windows sharing violation: a
+    scanner or indexer holding the file open makes the rename fail with
+    ``PermissionError`` for a few milliseconds."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.01 * (attempt + 1))
 
 
 class FileCheckpointStore:
@@ -46,6 +69,42 @@ class FileCheckpointStore:
             with path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(line + "\n")
                 handle.flush()
+
+    async def write_new_session(self, records: Sequence[CheckpointRecord]) -> None:
+        """Write a whole new session and rename it into place (ADR 0029 D14).
+
+        The temporary file is in the base directory and not in the session's own:
+        there the deletion of a session refuses files it does not know. A process that
+        ends in between, or a program that holds the file open, can leave it behind.
+        Nothing reads it, and it stays until somebody removes it: the id of a fork is
+        never used again.
+        """
+        session_id = new_session_id(records)
+        text = "".join(serialize_record(record) + "\n" for record in records)
+        async with self._lock(session_id):
+            path = self._record_file(session_id)
+            if path.is_file() and path.stat().st_size > 0:
+                raise session_exists_error()
+            self._base.mkdir(parents=True, exist_ok=True)
+            temp = self._base / f".{session_id}.tmp"
+            made_directory = False
+            try:
+                with temp.open("w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(text)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                if not path.parent.is_dir():
+                    path.parent.mkdir()
+                    made_directory = True
+                _replace(temp, path)
+            except BaseException:
+                # What stopped the rename can also stop this; the first error counts.
+                with suppress(OSError):
+                    temp.unlink(missing_ok=True)
+                if made_directory:
+                    with suppress(OSError):
+                        path.parent.rmdir()
+                raise
 
     def load(self, session_id: str) -> tuple[list[CheckpointRecord], list[str]]:
         """Read the record stream in order; corrupt lines are skipped and

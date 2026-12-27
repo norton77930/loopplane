@@ -47,6 +47,10 @@ export interface StoredConversation {
   items: StoredItem[];
 }
 
+/** The words of a message, without its files. */
+export const textOf = (blocks: readonly StoredBlock[]): string =>
+  blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n");
+
 function fileOf(block: StoredBlock): SentFile[] {
   switch (block.kind) {
     case "image":
@@ -92,9 +96,10 @@ export function chatFromMessages({ open, running, items }: Omit<StoredConversati
       const files = item.blocks.flatMap(fileOf);
       entries.push({
         kind: "user",
-        text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n"),
+        text: textOf(item.blocks),
         ...(files.length > 0 ? { files } : {}),
         ...(Number.isFinite(at) ? { at } : {}),
+        position: item.position,
       });
       underWay = true;
       replied = false;
@@ -104,7 +109,7 @@ export function chatFromMessages({ open, running, items }: Omit<StoredConversati
     if (item.role === "assistant") underWay = true;
     for (const block of item.blocks) {
       if (block.kind === "text" && block.text) {
-        entries.push({ kind: "assistant", text: block.text });
+        entries.push({ kind: "assistant", text: block.text, position: item.position });
         replied = true;
       } else if (block.kind === "tool-call") {
         entries.push({ kind: "tool", callId: block.call_id, name: block.tool_name, input: block.input });

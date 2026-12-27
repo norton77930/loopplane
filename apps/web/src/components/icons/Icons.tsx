@@ -23,6 +23,17 @@ export function MenuIcon(props: IconProps) {
   );
 }
 
+export function BranchIcon(props: IconProps) {
+  return (
+    <svg {...shared} strokeWidth={1.9} {...props}>
+      <circle cx="6" cy="5" r="2.5" />
+      <circle cx="6" cy="19" r="2.5" />
+      <circle cx="18" cy="8" r="2.5" />
+      <path d="M6 7.5v9M18 10.5c0 3.5-3 4-6 4.2-3 .2-6 .8-6 1.8" />
+    </svg>
+  );
+}
+
 export function PlusIcon(props: IconProps) {
   return (
     <svg {...shared} {...props}>

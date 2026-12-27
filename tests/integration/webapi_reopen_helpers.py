@@ -3,6 +3,7 @@ one person's requests, a model that can be kept waiting, and a store that can.""
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
@@ -47,7 +48,7 @@ def auth() -> object:
 
 class TalkingModel:
     """Answers every message with its name. "slow" waits for ``release`` first, and
-    "use x" calls the tool ``x``."""
+    "use x" calls the tool ``x``, with the JSON that may follow the name."""
 
     def __init__(self, name: str = "ok") -> None:
         self.name = name
@@ -69,8 +70,9 @@ class TalkingModel:
             await self.release.wait()
         if said and said[0].startswith("use "):
             call_id = f"c{len(self.requests)}"
-            tool = said[0].removeprefix("use ")
-            yield ToolCallRequest(call_id=call_id, tool_name=tool, input={})
+            tool, _, given = said[0].removeprefix("use ").partition(" ")
+            call_input = json.loads(given or "{}")
+            yield ToolCallRequest(call_id=call_id, tool_name=tool, input=call_input)
             yield TurnEnd(stop_reason="tool-use", usage=usage)
             return
         yield TextIncrement(text=self.name)
@@ -114,6 +116,7 @@ def make_host(
     *,
     backend: str = "file",
     store: Path | None = None,
+    replacement_budget: int | None = None,
     **config: Any,
 ) -> LoopPlaneHost:
     """A host that works in ``root`` and keeps its records in ``store``."""
@@ -123,7 +126,11 @@ def make_host(
     return LoopPlaneHost(
         RuntimeConfig(
             model=model,
-            storage=StorageConfig(root=storage, checkpoint_backend=backend),  # type: ignore[arg-type]
+            storage=StorageConfig(
+                root=storage,
+                checkpoint_backend=backend,  # type: ignore[arg-type]
+                replacement_budget_bytes=replacement_budget,
+            ),
             **config,
         ),
         working_scope=root,

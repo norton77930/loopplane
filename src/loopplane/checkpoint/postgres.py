@@ -9,7 +9,8 @@ backends share one record format and one corrupt-record story (FR-083 parity), a
 mirrors ``SqliteCheckpointStore``'s contract exactly.
 
 Per **ADR 0008** (the *sync thread-bridge*): the sync ``CheckpointStore`` Protocol
-is **unchanged** — the async methods (``append`` / ``set_title``) off-load the
+is **unchanged** — the async methods (``append`` / ``write_new_session`` /
+``set_title``) off-load the
 (sync) psycopg work to a worker thread via ``anyio.to_thread``; the sync methods
 (``load`` / ``list_sessions`` / ``delete_session``) call psycopg directly, like the
 SQLite backend. The DSN/credential is held but never logged or echoed. Implements
@@ -18,6 +19,8 @@ the ``CheckpointStore`` Protocol (``base.py``).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import groupby
 from operator import itemgetter
@@ -25,7 +28,11 @@ from typing import Any
 
 import anyio
 
-from loopplane.checkpoint.base import SessionSummary
+from loopplane.checkpoint.base import (
+    SessionSummary,
+    new_session_id,
+    session_exists_error,
+)
 from loopplane.checkpoint.records import (
     CheckpointRecord,
     SessionMetaPayload,
@@ -93,6 +100,48 @@ class PostgresCheckpointStore:
         line = serialize_record(record)
         async with self._lock(record.session_id):
             await anyio.to_thread.run_sync(self._append_sync, record, line)
+
+    def _write_new_session_sync(
+        self, session_id: str, rows: list[tuple[str, int, str, str]]
+    ) -> None:
+        connection = self._connect()
+        try:
+            if connection.execute(
+                "SELECT 1 FROM records WHERE session_id = %s LIMIT 1", (session_id,)
+            ).fetchone():
+                raise session_exists_error()
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO records(session_id, sequence, recorded_at, data) "
+                    "VALUES (%s, %s, %s, %s)",
+                    rows,
+                )
+            connection.commit()
+        except BaseException:
+            # A lost connection cannot roll back; the first error says more.
+            with suppress(Exception):
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    async def write_new_session(self, records: Sequence[CheckpointRecord]) -> None:
+        """Insert a whole new session in one transaction (ADR 0029 D14). Of two
+        writers of the same new session the primary key stops the second."""
+        session_id = new_session_id(records)
+        rows = [
+            (
+                session_id,
+                record.sequence,
+                record.recorded_at.isoformat(),
+                serialize_record(record),
+            )
+            for record in records
+        ]
+        async with self._lock(session_id):
+            await anyio.to_thread.run_sync(
+                self._write_new_session_sync, session_id, rows
+            )
 
     def load(self, session_id: str) -> tuple[list[CheckpointRecord], list[str]]:
         """The session's records ordered by sequence; corrupt rows are skipped and

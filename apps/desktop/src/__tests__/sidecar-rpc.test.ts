@@ -455,6 +455,39 @@ describe("SidecarRpcClient", () => {
     });
   });
 
+  it("passes on that a conversation cannot be forked there", async () => {
+    const child = createChildProcessDouble();
+    const client = new SidecarRpcClient({ child });
+    const startP = client.start();
+    await Promise.resolve();
+    respondInitialize(child);
+    await startP;
+
+    const requestP = client.request("session.fork", {
+      session_id: "s1",
+      confirmation: true,
+      source_sequence: 3,
+    });
+    await Promise.resolve();
+    const request = JSON.parse(child.written.at(-1)!.trim()) as { id: string };
+    const data = {
+      category: "fork_refused",
+      retryable: false,
+      messageKey: "desktop.error.fork_refused",
+    };
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32013, message: "Fork refused", data },
+      }),
+    );
+
+    await expect(requestP).rejects.toMatchObject({
+      public: { code: -32013, message: "Fork refused", ...data },
+    });
+  });
+
   it("accepts valid non-BMP UTF-8 content in runtime events", async () => {
     const child = createChildProcessDouble();
     const notes: Array<{ method: string; params: Record<string, unknown> }> = [];
