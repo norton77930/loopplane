@@ -69,6 +69,10 @@ Semantic Versioning.
   the model knew nothing of the first one. This applies to the web, the desktop app and
   `fork_session` in Python. The copy stands alone: either conversation can be deleted without
   the other. Its cost starts from zero. Forks made by older versions stay empty.
+- A message or a title with one of the characters U+2028, U+2029 or U+0085, which come along
+  when text is pasted from some documents, is no longer lost when a conversation kept in
+  files is read again. It was in the file all the time, so older conversations show it
+  again too. A live channel of the web that is connected again no longer fails on it (#164).
 - Fork on the web and on the desktop opens the new conversation, and says why when none was
   made.
 
