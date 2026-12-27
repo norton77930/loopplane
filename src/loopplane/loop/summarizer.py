@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import anyio
 
+from loopplane.loop._stream import read_until_stopped
 from loopplane.loop.compaction import MODEL_SUMMARY_PREFIX, split_model_summary
 from loopplane.loop.history import HistoryEntry
 from loopplane.model.boundary import (
     Message,
     ModelBoundary,
+    ModelIncrement,
     ModelRequest,
     TextIncrement,
 )
@@ -49,12 +51,18 @@ def _summarize_request(dropped: tuple[HistoryEntry, ...]) -> ModelRequest:
     return ModelRequest(context=messages, tools=[])
 
 
-async def _collect_summary(summarizer: ModelBoundary, request: ModelRequest) -> str:
+async def _collect_summary(
+    summarizer: ModelBoundary, request: ModelRequest, cancellation: anyio.Event
+) -> str:
+    """The summary; empty when the run was stopped before it was complete."""
     parts: list[str] = []
-    async for increment in summarizer.stream_turn(request):
+
+    async def keep(increment: ModelIncrement) -> None:
         if isinstance(increment, TextIncrement):
             parts.append(increment.text)
-    return "".join(parts)
+
+    await read_until_stopped(summarizer.stream_turn(request), cancellation, keep)
+    return "" if cancellation.is_set() else "".join(parts)
 
 
 async def summarize_compaction(
@@ -63,6 +71,7 @@ async def summarize_compaction(
     dropped: tuple[HistoryEntry, ...],
     marker: SummaryMarkerBlock,
     timeout_seconds: float | None = None,
+    cancellation: anyio.Event | None = None,
 ) -> SummaryMarkerBlock:
     """Return a marker carrying the MODEL's summary in its digest, or the
     unchanged mechanical ``marker`` on ANY failure (FAIL-SAFE).
@@ -72,13 +81,17 @@ async def summarize_compaction(
     mechanical. The summarizer turn advertises no tools and
     uses no assembler, so it cannot recurse into compaction. ``timeout_seconds``
     defaults to :data:`DEFAULT_SUMMARIZER_TIMEOUT_SECONDS` (resolved at call time).
+    ``cancellation`` is the run's: once it is set, the wait ends and the mechanical
+    marker stands.
     """
     if timeout_seconds is None:
         timeout_seconds = DEFAULT_SUMMARIZER_TIMEOUT_SECONDS
     request = _summarize_request(dropped)
     try:
         with anyio.fail_after(timeout_seconds):
-            summary = await _collect_summary(summarizer, request)
+            summary = await _collect_summary(
+                summarizer, request, cancellation or anyio.Event()
+            )
     except Exception:
         # Any failure — exception, ContextOverflowError, or TimeoutError — keeps
         # the mechanical digest. The overlay must never break a run.

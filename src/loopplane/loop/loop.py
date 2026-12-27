@@ -15,8 +15,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import get_args
 
-import anyio.lowlevel
-
 from loopplane.budget import BudgetChecker, BudgetPostureSnapshot
 from loopplane.context import RunContext
 from loopplane.events.emitter import EventEmitter
@@ -29,6 +27,7 @@ from loopplane.hooks.points import (
     ModelStopPayload,
     UserPromptSubmitPayload,
 )
+from loopplane.loop._stream import read_until_stopped
 from loopplane.loop.assembly import PromptAssembler, estimate_request_tokens
 from loopplane.loop.compaction import compact_history
 from loopplane.loop.history import HistoryEntry, SessionHistory
@@ -39,6 +38,7 @@ from loopplane.model.boundary import (
     ModelBoundary,
     ModelFailure,
     ModelFailureCause,
+    ModelIncrement,
     ModelRequest,
     ReasoningIncrement,
     TextIncrement,
@@ -200,7 +200,7 @@ class AgentLoop:
                     self._assembler is not None
                     and (tokens_before := self._assembler.take_compacted()) is not None
                 ):
-                    summarized = await self._summarize_compaction(before)
+                    summarized = await self._summarize_compaction(before, context)
                     if self._summarizer is not None:
                         # The first assembly repeated what the model still needs;
                         # this one replaces it, so it has to repeat it again.
@@ -230,6 +230,10 @@ class AgentLoop:
                         "budget-exceeded", turns_completed
                     )
                     return
+                if context.cancellation.is_set():
+                    # Stopped while a summary was written: do not ask the model.
+                    await self._terminate_cancelled(run_input, turns_completed)
+                    return
                 try:
                     outcome = await self._stream_model_turn(
                         request, turn_index, context
@@ -255,7 +259,9 @@ class AgentLoop:
                     self._assembler.mark_compacted()
                     # Augment the fresh marker with a model summary before the
                     # retry recomposes (spec 042; FAIL-SAFE overlay).
-                    summarized = await self._summarize_compaction(before_overflow)
+                    summarized = await self._summarize_compaction(
+                        before_overflow, context
+                    )
                     await self._announce_compaction(len(before_overflow), summarized)
                 except Exception as exc:
                     await self._emitter.run_terminated(
@@ -367,7 +373,9 @@ class AgentLoop:
             text += f"; the summary model {outcome}"
         await self._emitter.diagnostic("info", "compaction", text)
 
-    async def _summarize_compaction(self, before: tuple[HistoryEntry, ...]) -> bool:
+    async def _summarize_compaction(
+        self, before: tuple[HistoryEntry, ...], context: RunContext
+    ) -> bool:
         """FAIL-SAFE overlay (spec 042): augment the just-produced mechanical
         summary marker with a model-written summary of the dropped span. The
         marker is the first in-memory entry's first block (compaction placed it
@@ -387,7 +395,10 @@ class AgentLoop:
         kept = {id(entry) for entry in after}
         dropped = tuple(entry for entry in before if id(entry) not in kept)
         augmented = await summarize_compaction(
-            summarizer=self._summarizer, dropped=dropped, marker=marker_block
+            summarizer=self._summarizer,
+            dropped=dropped,
+            marker=marker_block,
+            cancellation=context.cancellation,
         )
         if augmented is marker_block:
             return False  # the summarizer failed; the mechanical marker stands
@@ -413,7 +424,8 @@ class AgentLoop:
         self, request: ModelRequest, turn_index: int, context: RunContext
     ) -> _TurnOutcome:
         outcome = _TurnOutcome(text_parts=[], calls=[], turn_ended=False)
-        async for increment in self._model.stream_turn(request):
+
+        async def handle(increment: ModelIncrement) -> None:
             if isinstance(increment, TextIncrement):
                 outcome.text_parts.append(increment.text)
                 await self._emitter.output_increment(increment.text, turn_index)
@@ -450,9 +462,10 @@ class AgentLoop:
                             "the usage ledger is unavailable; the per-user monthly "
                             "cap is not enforced for this turn",
                         )
-            await anyio.lowlevel.checkpoint()
-            if context.cancellation.is_set():
-                break
+
+        await read_until_stopped(
+            self._model.stream_turn(request), context.cancellation, handle
+        )
         return outcome
 
     async def _execute_calls(
