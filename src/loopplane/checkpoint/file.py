@@ -35,6 +35,14 @@ _RECORD_FILE = "records.jsonl"
 _REPLACE_ATTEMPTS = 6
 
 
+def _lines(path: Path) -> list[str]:
+    """The lines of a record file. A record ends with ``\\n`` only: ``str.splitlines``
+    also splits on U+2028, U+2029 and U+0085, which JSON leaves as they are, so it would
+    cut a record whose text holds one.
+    """
+    return path.read_text("utf-8").split("\n")
+
+
 def _replace(source: Path, target: Path) -> None:
     """``os.replace`` that rides out a transient Windows sharing violation: a
     scanner or indexer holding the file open makes the rename fail with
@@ -115,9 +123,7 @@ class FileCheckpointStore:
             return [], []
         records: list[CheckpointRecord] = []
         problems: list[str] = []
-        for line_number, line in enumerate(
-            path.read_text("utf-8").splitlines(), start=1
-        ):
+        for line_number, line in enumerate(_lines(path), start=1):
             if not line.strip():
                 continue
             record = deserialize_record(line)
@@ -270,7 +276,7 @@ class FileCheckpointStore:
         # The LATEST session-meta wins, so a rename (an appended meta) shows in
         # the listing (030); rebuild already applies the same last-wins rule.
         found: SessionMetaRecord | None = None
-        for line in path.read_text("utf-8").splitlines():
+        for line in _lines(path):
             record = deserialize_record(line)
             if isinstance(record, SessionMetaRecord):
                 found = record

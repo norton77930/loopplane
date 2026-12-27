@@ -86,9 +86,11 @@ def replay_event_messages(
 
 
 def _payload_from_sse_frame(frame: str) -> dict[str, object] | None:
+    # Not splitlines(): it also splits on U+2028, U+2029 and U+0085, which are no line
+    # ends in SSE, and would cut the JSON of an event whose text holds one.
     data = "\n".join(
         line.removeprefix("data:").strip()
-        for line in frame.splitlines()
+        for line in frame.split("\n")
         if line.startswith("data:")
     )
     if not data:
