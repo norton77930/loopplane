@@ -79,6 +79,11 @@ available and no network listener.
   is the one path that rebuilds both without a partial teardown. No in-place model swap and no proxy
   `ModelBoundary` is introduced.
 
+  *Note, 2026-12-28 (#94):* the model of an in-app setting is now a small `ModelBoundary`
+  (`apps/desktop/sidecar/provider_model.py`) that stands before the adapter while its SDK loads in
+  the background. It holds one adapter for one setting, or the placeholder reply when that cannot be
+  built. A provider change still takes effect only by relaunching.
+
 - **D8 — The key is write-only from the renderer's side.** `providers.get` answers with
   `{provider, modelId, hasKey, keyHint}` where `keyHint` is at most the last four characters. Save
   failures are a fixed enumeration (`encryption_unavailable`, `invalid_provider`, `invalid_model_id`,

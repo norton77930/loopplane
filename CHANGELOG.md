@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- With a provider set, the desktop app shows your conversations at once. It waited until the
+  provider's SDK had loaded, often 10 to 30 seconds after each start. The SDK now loads in the
+  background, and only a message sent before that waits for it. With OpenAI, OpenRouter and
+  Ollama the first message no longer holds up the rest of the app either (#94).
+
 ## [0.7.0] - 2026-12-28
 
 An earlier conversation can be read, continued and branched on the web, also after a
