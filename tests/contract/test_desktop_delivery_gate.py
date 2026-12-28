@@ -1,13 +1,8 @@
-"""078 Desktop Stage-B/C delivery gate contract (T003 RED).
+"""Desktop delivery gate contract (unit 078, ADR 0030).
 
-Normative source:
-``specs/078-desktop-cowork-parity/contracts/delivery-and-human-gate.md``
-and tasks T003–T005 / T090.
-
-T003 writes these tests and observes RED before T004 implements
-``scripts/verify-desktop-stage-b.ps1``. Pure policy oracles live in
-``tests/helpers/desktop_stage_b_policy.py``; PowerShell entrypoint cases use
-``-SelfTest <case>`` and must fail closed without token/header/raw-body leakage.
+Pure policy oracles live in ``tests/helpers/desktop_stage_b_policy.py``.
+PowerShell entrypoint cases use ``-SelfTest <case>``: they call the functions of
+the live run with made-up GitHub answers, without network and without a token.
 """
 
 from __future__ import annotations
@@ -22,20 +17,19 @@ import pytest
 
 from tests.helpers.desktop_stage_b_policy import (
     C2_SELF_APPROVAL_ENV,
+    DEPENDENCY_PATHS,
     DESKTOP_PACKAGED_EXTRAS,
-    FINAL_TREE_DIFF_ALLOW_ADD_OR_MODIFY,
-    FINAL_TREE_DIFF_ALLOW_DELETE,
+    FORBIDDEN_APP_LOCKS,
+    REQUIRED_LOCATOR_KEYS,
     REQUIRED_VERIFIER_TOKEN_ENV,
     TOKEN_ENV_NAMES,
     TreeEntry,
     author_association_allowed,
     c2_self_approval_enabled,
+    dependency_files_accepted,
     forbidden_child_token_env_names,
-    pairwise_distinct_ids,
-    required_locator_keys,
     review_actor_allowed,
     reviewer_login_allowed,
-    validate_t002_to_t005_tree_diff,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -49,49 +43,45 @@ DESKTOP_WORKFLOW_YML = REPO_ROOT / ".github" / "workflows" / "desktop.yml"
 # not a terminating PowerShell error.
 _NATIVE_GATE = re.compile(r"^\s*(uv|npm|node|python)\s")
 
-# Cases T004/T085/T086 SelfTest harnesses must implement (name → expect success).
-SELFTEST_CASES: dict[str, bool] = {
-    "modes-declared": True,
-    "bootstrap-locators-required": True,
-    "final-locators-required": True,
-    "delivery-locators-required": True,
-    "reject-missing-token": True,
-    "reject-empty-token": True,
-    "reject-ambient-gh-token-fallback": True,
-    "reject-ambient-github-token-fallback": True,
-    "reject-bot-reviewer": True,
-    "reject-non-collaborator-association": True,
-    "reject-expected-approver-mismatch": True,
-    "reject-self-approval-when-c2-off": True,
-    "allow-self-approval-when-c2-true": True,
-    "reject-comment-as-authority": True,
-    "reject-pending-review": True,
-    "reject-dismissed-review": True,
-    "reject-truncated-tree": True,
-    "reject-stale-commit-id": True,
-    "reject-reused-review-ids": True,
-    "tree-diff-allowlist-accepts-t003-t004-only": True,
-    "tree-diff-rejects-product-src": True,
-    "tree-diff-rejects-workflow-edit": True,
-    "tree-diff-rejects-symlink": True,
-    "tree-diff-rejects-app-lock-reappearance": True,
-    "reject-locator-from-evidence-file": True,
-    "reject-token-leak-in-stdout": True,
-    "reject-token-leak-in-stderr": True,
-    "delivery-child-env-must-scrub-tokens": True,
-    "reject-freeze-before-delivery-review": True,
-    "delivery-cat-file-binds-git-blob": True,
-    "delivery-entries-remain-flat": True,
-    "delivery-descriptor-binds-t002-t005-t090": True,
-    "delivery-materializes-reviewed-snapshots": True,
-    "delivery-rejects-preexisting-materialization-root": True,
-    "delivery-rejects-linked-materialization-entry": True,
-    "delivery-reassert-rejects-mutated-input": True,
-}
+# Cases the verifier's -SelfTest harness must implement.
+SELFTEST_CASES: tuple[str, ...] = (
+    "delivery-locators-required",
+    "reject-missing-token",
+    "reject-empty-token",
+    "reject-ambient-gh-token-fallback",
+    "reject-ambient-github-token-fallback",
+    "accept-one-approval",
+    "reject-comment-as-authority",
+    "reject-pending-review",
+    "reject-dismissed-review",
+    "reject-review-without-submission-time",
+    "reject-stale-commit-id",
+    "reject-empty-commit-id",
+    "reject-bot-reviewer",
+    "reject-non-collaborator-association",
+    "reject-expected-approver-mismatch",
+    "reject-self-approval-when-c2-off",
+    "allow-self-approval-when-c2-true",
+    "reject-truncated-tree",
+    "accept-dependency-files-of-approved-tree",
+    "reject-missing-dependency-file",
+    "reject-dependency-file-that-is-not-plain",
+    "reject-app-lock-file",
+    "delivery-child-env-must-scrub-tokens",
+    "delivery-cat-file-binds-git-blob",
+    "delivery-entries-remain-flat",
+    "delivery-descriptor-names-one-approval",
+    "delivery-descriptor-rejects-missing-approval",
+    "delivery-materializes-reviewed-snapshots",
+    "delivery-rejects-preexisting-materialization-root",
+    "delivery-rejects-linked-materialization-entry",
+    "delivery-reassert-rejects-mutated-input",
+)
 
 PACKAGE_WRAPPER_SELFTEST_CASES: tuple[str, ...] = (
     "reject-missing-descriptor",
-    "reject-before-distinct-delivery-review",
+    "reject-old-descriptor-schema",
+    "reject-descriptor-without-approval",
     "reject-future-descriptor",
     "reject-stage-b-token",
     "reject-gh-token",
@@ -104,7 +94,8 @@ PACKAGE_WRAPPER_SELFTEST_CASES: tuple[str, ...] = (
 
 SIDECAR_WRAPPER_SELFTEST_CASES: tuple[str, ...] = (
     "reject-missing-descriptor",
-    "reject-before-distinct-delivery-review",
+    "reject-old-descriptor-schema",
+    "reject-descriptor-without-approval",
     "reject-future-descriptor",
     "reject-stage-b-token",
     "reject-gh-token",
@@ -117,16 +108,15 @@ SIDECAR_WRAPPER_SELFTEST_CASES: tuple[str, ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Pure policy oracle (documents the contract; stable independently of T004)
+# Pure policy oracle (documents the contract)
 # ---------------------------------------------------------------------------
 
 
-def test_policy_mode_locator_keys() -> None:
-    assert "bootstrap_review_id" in required_locator_keys("bootstrap")
-    assert "final_review_id" in required_locator_keys("final")
-    assert "delivery_review_id" in required_locator_keys("delivery")
-    assert "bootstrap_review_id" in required_locator_keys("final")
-    assert "final_review_id" not in required_locator_keys("bootstrap")
+def test_policy_needs_one_review_only() -> None:
+    assert [key for key in REQUIRED_LOCATOR_KEYS if "review" in key] == [
+        "delivery_review_id"
+    ]
+    assert "delivery_commit_sha" in REQUIRED_LOCATOR_KEYS
 
 
 def test_policy_c2_self_approval_exact_true_only() -> None:
@@ -172,87 +162,34 @@ def test_policy_actor_and_association() -> None:
     assert not author_association_allowed("NONE")
 
 
-def test_policy_pairwise_distinct_review_ids() -> None:
-    assert pairwise_distinct_ids(1, 2, 3)
-    assert not pairwise_distinct_ids(1, 1, 2)
-    assert not pairwise_distinct_ids("a", "a")
+def _approved_tree() -> dict[str, TreeEntry]:
+    return {path: TreeEntry(path, "100644", "blob", "sha") for path in DEPENDENCY_PATHS}
 
 
-def test_policy_t002_to_t005_tree_diff_allowlist() -> None:
-    t002 = {
-        "docs/adr/0015-desktop-cowork-boundary.md": TreeEntry(
-            "docs/adr/0015-desktop-cowork-boundary.md", "100644", "blob", "aaa"
-        ),
-        "apps/web/package-lock.json": TreeEntry(
-            "apps/web/package-lock.json", "100644", "blob", "weblock"
-        ),
-        "apps/desktop/package-lock.json": TreeEntry(
-            "apps/desktop/package-lock.json", "100644", "blob", "desklock"
-        ),
-        "src/loopplane/host/host.py": TreeEntry(
-            "src/loopplane/host/host.py", "100644", "blob", "host1"
-        ),
-    }
-    t005_ok = {
-        "docs/adr/0015-desktop-cowork-boundary.md": TreeEntry(
-            "docs/adr/0015-desktop-cowork-boundary.md", "100644", "blob", "aaa"
-        ),
-        "src/loopplane/host/host.py": TreeEntry(
-            "src/loopplane/host/host.py", "100644", "blob", "host1"
-        ),
-        "tests/contract/test_desktop_delivery_gate.py": TreeEntry(
-            "tests/contract/test_desktop_delivery_gate.py", "100644", "blob", "t003"
-        ),
-        "scripts/verify-desktop-stage-b.ps1": TreeEntry(
-            "scripts/verify-desktop-stage-b.ps1", "100644", "blob", "t004"
-        ),
-        "package.json": TreeEntry("package.json", "100644", "blob", "rootpkg"),
-        "package-lock.json": TreeEntry(
-            "package-lock.json", "100644", "blob", "rootlock"
-        ),
-        "apps/web/package.json": TreeEntry(
-            "apps/web/package.json", "100644", "blob", "webpkg"
-        ),
-        "apps/desktop/package.json": TreeEntry(
-            "apps/desktop/package.json", "100644", "blob", "despkg"
-        ),
-        "packages/cowork-presentation/package.json": TreeEntry(
-            "packages/cowork-presentation/package.json", "100644", "blob", "shared"
-        ),
-        "specs/078-desktop-cowork-parity/implementation-evidence.md": TreeEntry(
-            "specs/078-desktop-cowork-parity/implementation-evidence.md",
-            "100644",
-            "blob",
-            "ev",
-        ),
-    }
-    assert validate_t002_to_t005_tree_diff(before=t002, after=t005_ok) == []
+def test_policy_dependency_files_of_the_approved_tree() -> None:
+    assert len(DEPENDENCY_PATHS) == 8
+    assert dependency_files_accepted(_approved_tree())
 
-    t005_bad_src = dict(t005_ok)
-    t005_bad_src["src/loopplane/host/host.py"] = TreeEntry(
-        "src/loopplane/host/host.py", "100644", "blob", "host2"
-    )
-    viol = validate_t002_to_t005_tree_diff(before=t002, after=t005_bad_src)
-    assert any(v.path.endswith("host.py") for v in viol)
+    for path in DEPENDENCY_PATHS:
+        missing = _approved_tree()
+        del missing[path]
+        assert not dependency_files_accepted(missing)
+        for mode, entry_type in (
+            ("100755", "blob"),
+            ("120000", "blob"),
+            ("160000", "commit"),
+        ):
+            not_plain = _approved_tree()
+            not_plain[path] = TreeEntry(path, mode, entry_type, "sha")
+            assert not dependency_files_accepted(not_plain)
 
-    t005_bad_add = dict(t005_ok)
-    t005_bad_add["src/loopplane/host/audit.py"] = TreeEntry(
-        "src/loopplane/host/audit.py", "100644", "blob", "new"
-    )
-    viol2 = validate_t002_to_t005_tree_diff(before=t002, after=t005_bad_add)
-    assert any(v.reason == "disallowed_addition" for v in viol2)
-
-    t005_symlink = dict(t005_ok)
-    t005_symlink["scripts/verify-desktop-stage-b.ps1"] = TreeEntry(
-        "scripts/verify-desktop-stage-b.ps1", "120000", "blob", "link"
-    )
-    viol3 = validate_t002_to_t005_tree_diff(before=t002, after=t005_symlink)
-    assert viol3
+    for path in FORBIDDEN_APP_LOCKS:
+        with_app_lock = _approved_tree()
+        with_app_lock[path] = TreeEntry(path, "100644", "blob", "sha")
+        assert not dependency_files_accepted(with_app_lock)
 
 
-def test_policy_allowlists_and_extras_are_frozen() -> None:
-    assert "scripts/verify-desktop-stage-b.ps1" in FINAL_TREE_DIFF_ALLOW_ADD_OR_MODIFY
-    assert "apps/web/package-lock.json" in FINAL_TREE_DIFF_ALLOW_DELETE
+def test_policy_extras_and_names_are_frozen() -> None:
     assert DESKTOP_PACKAGED_EXTRAS == {
         "anthropic",
         "gemini",
@@ -267,17 +204,12 @@ def test_policy_allowlists_and_extras_are_frozen() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Verifier entrypoint (RED until T004 materializes the script + -SelfTest)
+# Verifier entrypoint
 # ---------------------------------------------------------------------------
 
 
 def test_verifier_script_exists_at_canonical_path() -> None:
-    """T004 must create scripts/verify-desktop-stage-b.ps1 — RED until then."""
-
-    assert VERIFIER_PS1.is_file(), (
-        "missing scripts/verify-desktop-stage-b.ps1 "
-        "(T004 implements bootstrap/final/delivery modes here)"
-    )
+    assert VERIFIER_PS1.is_file(), "missing scripts/verify-desktop-stage-b.ps1"
 
 
 def test_fresh_checkout_test_and_web_workflows_use_tracked_authorities() -> None:
@@ -396,10 +328,6 @@ def test_powershell_gate_guard_actually_inspects_the_exit_code() -> None:
 def _run_selftest(
     case: str, *, extra_env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
-    if not VERIFIER_PS1.is_file():
-        pytest.fail(
-            f"T004 missing {VERIFIER_PS1.as_posix()}; cannot run SelfTest case {case!r}"
-        )
     env = os.environ.copy()
     # Scrub ambient GitHub tokens so cases control the credential seam.
     for name in TOKEN_ENV_NAMES:
@@ -440,19 +368,14 @@ def _assert_no_secret_leak(result: subprocess.CompletedProcess[str]) -> None:
     assert "TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK" not in blob
 
 
-@pytest.mark.parametrize("case,expect_ok", sorted(SELFTEST_CASES.items()))
-def test_verifier_selftest_case(case: str, expect_ok: bool) -> None:
-    """Each named SelfTest case must pass (exit 0) under T004 — RED while missing."""
-
+@pytest.mark.parametrize("case", SELFTEST_CASES)
+def test_verifier_selftest_case(case: str) -> None:
     result = _run_selftest(case)
     _assert_no_secret_leak(result)
-    if expect_ok:
-        assert result.returncode == 0, (
-            f"SelfTest {case!r} expected success, got {result.returncode}\n"
-            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-        )
-    else:
-        assert result.returncode != 0
+    assert result.returncode == 0, (
+        f"SelfTest {case!r} expected success, got {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -568,11 +491,10 @@ def test_build_wrapper_rejects_forbidden_token_before_descriptor_access(
     )
 
 
-def test_verifier_live_invocation_rejects_missing_token() -> None:
-    """Live (non-SelfTest) entry without LOOPPLANE_STAGE_B_GITHUB_TOKEN fails closed."""
+@pytest.mark.parametrize("mode", ["delivery", "bootstrap", "final"])
+def test_verifier_live_invocation_without_token_fails_closed(mode: str) -> None:
+    """``delivery`` stops at the missing token; the two old modes do not exist."""
 
-    if not VERIFIER_PS1.is_file():
-        pytest.fail(f"T004 missing {VERIFIER_PS1.as_posix()}")
     env = os.environ.copy()
     for name in TOKEN_ENV_NAMES:
         env.pop(name, None)
@@ -585,7 +507,7 @@ def test_verifier_live_invocation_rejects_missing_token() -> None:
             "-File",
             str(VERIFIER_PS1),
             "-Mode",
-            "bootstrap",
+            mode,
             "-Owner",
             "norton77930",
             "-Repository",
@@ -594,10 +516,10 @@ def test_verifier_live_invocation_rejects_missing_token() -> None:
             "3",
             "-ExpectedApprover",
             "norton777930",
-            "-BootstrapReviewId",
-            "4864730949",
-            "-BootstrapCommitSha",
-            "5319634a7e5c77b21ffa5355595fae18f9d82083",
+            "-DeliveryReviewId",
+            "1",
+            "-DeliveryCommitSha",
+            "a" * 40,
         ],
         cwd=REPO_ROOT,
         capture_output=True,
@@ -609,44 +531,15 @@ def test_verifier_live_invocation_rejects_missing_token() -> None:
     )
     _assert_no_secret_leak(result)
     assert result.returncode != 0
+    assert ("FAIL missing_token" in result.stderr) is (mode == "delivery")
 
 
 def test_verifier_does_not_accept_gh_token_as_credential_seam() -> None:
     """Only LOOPPLANE_STAGE_B_GITHUB_TOKEN is accepted — GH_TOKEN alone is not."""
 
-    if not VERIFIER_PS1.is_file():
-        pytest.fail(f"T004 missing {VERIFIER_PS1.as_posix()}")
     result = _run_selftest(
         "reject-ambient-gh-token-fallback",
         extra_env={"GH_TOKEN": "TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK"},
     )
     _assert_no_secret_leak(result)
     assert result.returncode == 0
-
-
-def test_t006_plus_must_not_mutate_accepted_manifest_paths_in_tasks() -> None:
-    """Guardrail: post-T005 tasks must not rewrite accepted package manifests/locks.
-
-    T003 documents the immutability rule; full enforcement is T004/T005 + later
-    static review. This test fails if tasks.md lists manifest edits after T005
-    outside an explicit return-to-T004 note.
-    """
-
-    tasks = (REPO_ROOT / "specs/078-desktop-cowork-parity/tasks.md").read_text(
-        encoding="utf-8"
-    )
-    # Split at T006 so only later product tasks are scanned for forbidden rewrite
-    # of the accepted root lock without returning to T004/T005.
-    marker = "- [ ] T006"
-    if marker not in tasks:
-        marker = "- [x] T006"
-    assert "T006" in tasks
-    after = tasks.split("T006", 1)[1]
-    forbidden = [
-        "regenerate package-lock.json",
-        "edit accepted package-lock.json",
-        "mutate the sole root lock",
-        "rewrite apps/web/package.json dependencies",
-    ]
-    hits = [f for f in forbidden if f in after.lower()]
-    assert not hits, f"T006+ tasks appear to mutate accepted locks: {hits}"

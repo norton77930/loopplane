@@ -175,11 +175,15 @@ describe("Windows delivery workflow", () => {
     expect(workflow).toContain("contents: read");
     expect(workflow).toContain("pull-requests: read");
     expect(workflow).toContain("persist-credentials: false");
-    expect(workflow).toContain("LOOPPLANE_DESKTOP_BOOTSTRAP_REVIEW_ID");
-    expect(workflow).toContain("LOOPPLANE_DESKTOP_BOOTSTRAP_COMMIT_SHA");
-    expect(workflow).toContain("LOOPPLANE_DESKTOP_FINAL_REVIEW_ID");
-    expect(workflow).toContain("LOOPPLANE_DESKTOP_FINAL_COMMIT_SHA");
     expect(workflow).toContain("LOOPPLANE_DESKTOP_EXPECTED_APPROVER");
+    for (const retired of [
+      "LOOPPLANE_DESKTOP_BOOTSTRAP_REVIEW_ID",
+      "LOOPPLANE_DESKTOP_BOOTSTRAP_COMMIT_SHA",
+      "LOOPPLANE_DESKTOP_FINAL_REVIEW_ID",
+      "LOOPPLANE_DESKTOP_FINAL_COMMIT_SHA",
+    ]) {
+      expect(workflow).not.toContain(retired);
+    }
     expect(workflow).toContain("github.event.review.id");
     expect(workflow).toContain("github.event.review.commit_id");
     expect(workflow).toContain("-MaterializeAcceptedInputs");
@@ -210,6 +214,7 @@ describe("Windows delivery workflow", () => {
       "scripts/build-desktop-package.ps1",
       "scripts/smoke-desktop-artifact.ps1",
       "docs/adr/0015-desktop-cowork-boundary.md",
+      "docs/adr/0030-packaging-needs-one-approval.md",
       "specs/078-desktop-cowork-parity/**",
     ]) {
       expect(workflow).toContain(determinant);

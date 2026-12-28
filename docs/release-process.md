@@ -90,15 +90,27 @@ and the ADR references of the changelog section — stay in the human preflight 
    uvx twine check --strict dist/*
    ```
 
-5. **Commit** the bump + promotion as one release commit, and push it to `main`.
-6. **Tag and push the tag:**
+5. **Commit** the bump + promotion as one release commit on a branch, and open a pull
+   request to `main`.
+6. **Get the approval, then merge.** When the release changes a path that
+   `.github/workflows/desktop.yml` watches (nearly every release does, because the package
+   holds `src/`), the reviewer account approves this pull request. The approval starts the
+   `delivery` job, which packages the desktop app and tries it out. It has to be green for
+   the last commit of the pull request; after another commit, approve again. Look at the
+   dependency changes first, with the command in [`desktop-gui.md`](desktop-gui.md) (Delivery).
+   The branch has to contain the current `main` when it is approved, and nothing else is
+   merged until the tag is made. Otherwise the tag names content that was never packaged.
+7. **Tag the merge commit on `main` and push the tag.** The second command compares it with
+   the approved commit. If it reports a difference, do not tag: start again at step 5.
 
    ```sh
-   git tag vX.Y.Z
+   git fetch origin
+   git diff --exit-code <approved commit> origin/main
+   git tag vX.Y.Z origin/main
    git push origin vX.Y.Z
    ```
 
-7. **Watch the run.** Confirm in the run summary that the dry-run line says what you
+8. **Watch the Release run.** Confirm in the run summary that the dry-run line says what you
    expect, that `validate` and `build` are green, and that `publish` either ran (dry run
    off) or was skipped (dry run on).
 
@@ -115,6 +127,8 @@ python -m venv .release-check
 GitHub Release for `vX.Y.Z` exists and carries the changelog section as its notes.
 
 ## Failure modes
+
+A fix to the tree goes through steps 5 to 7 again.
 
 | Symptom | Meaning | Action |
 | --- | --- | --- |

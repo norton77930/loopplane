@@ -120,20 +120,12 @@ function Clear-BuildEnvironment {
     }
 }
 
-function Test-ReviewIdsDistinct {
+function Test-DeliveryAuthority {
     param($Authority)
-    if ($null -eq $Authority) {
-        return $false
-    }
-    $ids = @(
-        [string]$Authority.bootstrap_review_id,
-        [string]$Authority.final_review_id,
-        [string]$Authority.delivery_review_id
-    )
-    if ($ids -contains '') {
-        return $false
-    }
-    return (($ids | Select-Object -Unique).Count -eq 3)
+    return $null -ne $Authority -and
+        -not [string]::IsNullOrWhiteSpace([string]$Authority.delivery_review_id) -and
+        [string]$Authority.delivery_commit_sha -match '^[0-9a-f]{40}$' -and
+        [string]$Authority.delivery_tree_sha -match '^[0-9a-f]{40}$'
 }
 
 function Assert-DescriptorShape {
@@ -142,12 +134,12 @@ function Assert-DescriptorShape {
         [switch] $RequireFiles
     )
     if ($null -eq $Descriptor -or
-        [int]$Descriptor.schema_version -ne 1 -or
+        [int]$Descriptor.schema_version -ne 2 -or
         [string]$Descriptor.mode -cne 'delivery') {
         throw 'descriptor_schema_invalid'
     }
-    if (-not (Test-ReviewIdsDistinct $Descriptor.authority)) {
-        throw 'delivery_review_chain_invalid'
+    if (-not (Test-DeliveryAuthority $Descriptor.authority)) {
+        throw 'delivery_authority_invalid'
     }
     $created = [datetime]::MinValue
     if (-not [datetime]::TryParse(
@@ -391,15 +383,15 @@ function Invoke-SelfTest {
     )
     $sourceRoot = Join-Path $acceptedRoot 'reviewed-source'
     $descriptor = [pscustomobject]@{
-        schema_version = 1
+        schema_version = 2
         mode = 'delivery'
         created_at_utc = [datetime]::UtcNow.ToString('o')
         materialization_root = $acceptedRoot
         reviewedSourceRoot = $sourceRoot
         authority = [pscustomobject]@{
-            bootstrap_review_id = '1'
-            final_review_id = '2'
-            delivery_review_id = '3'
+            delivery_review_id = '1'
+            delivery_commit_sha = ('a' * 40)
+            delivery_tree_sha = ('b' * 40)
         }
         pyprojectPath = Join-Path $acceptedRoot 'dependencies/pyproject.toml'
         uvLockPath = Join-Path $acceptedRoot 'dependencies/uv.lock'
@@ -411,10 +403,28 @@ function Invoke-SelfTest {
             try { Assert-DescriptorShape $null; $ok = $false }
             catch { $ok = ($_.Exception.Message -ceq 'descriptor_schema_invalid') }
         }
-        'reject-before-distinct-delivery-review' {
-            $descriptor.authority.delivery_review_id = '2'
+        'reject-old-descriptor-schema' {
+            $descriptor.schema_version = 1
             try { Assert-DescriptorShape $descriptor; $ok = $false }
-            catch { $ok = ($_.Exception.Message -ceq 'delivery_review_chain_invalid') }
+            catch { $ok = ($_.Exception.Message -ceq 'descriptor_schema_invalid') }
+        }
+        'reject-descriptor-without-approval' {
+            $ok = $true
+            foreach ($broken in @(
+                @('delivery_review_id', ''),
+                @('delivery_commit_sha', ''),
+                @('delivery_commit_sha', ('a' * 39)),
+                @('delivery_tree_sha', ('z' * 40))
+            )) {
+                $name, $value = $broken
+                $valid = $descriptor.authority.$name
+                $descriptor.authority.$name = $value
+                try { Assert-DescriptorShape $descriptor; $ok = $false }
+                catch {
+                    $ok = $ok -and ($_.Exception.Message -ceq 'delivery_authority_invalid')
+                }
+                $descriptor.authority.$name = $valid
+            }
         }
         'reject-future-descriptor' {
             $descriptor.created_at_utc = [datetime]::UtcNow.AddMinutes(1).ToString('o')

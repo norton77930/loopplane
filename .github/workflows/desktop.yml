@@ -17,6 +17,7 @@ on:
       - "scripts/build-desktop-package.ps1"
       - "scripts/smoke-desktop-artifact.ps1"
       - "docs/adr/0015-desktop-cowork-boundary.md"
+      - "docs/adr/0030-packaging-needs-one-approval.md"
       - "specs/078-desktop-cowork-parity/**"
       - ".github/workflows/desktop.yml"
   pull_request:
@@ -35,6 +36,7 @@ on:
       - "scripts/build-desktop-package.ps1"
       - "scripts/smoke-desktop-artifact.ps1"
       - "docs/adr/0015-desktop-cowork-boundary.md"
+      - "docs/adr/0030-packaging-needs-one-approval.md"
       - "specs/078-desktop-cowork-parity/**"
       - ".github/workflows/desktop.yml"
   pull_request_review:
@@ -163,10 +165,6 @@ jobs:
         shell: powershell
         env:
           LOOPPLANE_STAGE_B_GITHUB_TOKEN: ${{ github.token }}
-          LOOPPLANE_DESKTOP_BOOTSTRAP_REVIEW_ID: ${{ vars.LOOPPLANE_DESKTOP_BOOTSTRAP_REVIEW_ID }}
-          LOOPPLANE_DESKTOP_BOOTSTRAP_COMMIT_SHA: ${{ vars.LOOPPLANE_DESKTOP_BOOTSTRAP_COMMIT_SHA }}
-          LOOPPLANE_DESKTOP_FINAL_REVIEW_ID: ${{ vars.LOOPPLANE_DESKTOP_FINAL_REVIEW_ID }}
-          LOOPPLANE_DESKTOP_FINAL_COMMIT_SHA: ${{ vars.LOOPPLANE_DESKTOP_FINAL_COMMIT_SHA }}
           LOOPPLANE_DESKTOP_EXPECTED_APPROVER: ${{ vars.LOOPPLANE_DESKTOP_EXPECTED_APPROVER }}
           LOOPPLANE_DESKTOP_ALLOW_SELF_APPROVAL: ${{ vars.LOOPPLANE_DESKTOP_ALLOW_SELF_APPROVAL }}
         run: |
@@ -183,10 +181,6 @@ jobs:
             -PullNumber '${{ github.event.pull_request.number }}' `
             -ExpectedApprover $env:LOOPPLANE_DESKTOP_EXPECTED_APPROVER `
             -AllowSelfApproval $env:LOOPPLANE_DESKTOP_ALLOW_SELF_APPROVAL `
-            -BootstrapReviewId $env:LOOPPLANE_DESKTOP_BOOTSTRAP_REVIEW_ID `
-            -BootstrapCommitSha $env:LOOPPLANE_DESKTOP_BOOTSTRAP_COMMIT_SHA `
-            -FinalReviewId $env:LOOPPLANE_DESKTOP_FINAL_REVIEW_ID `
-            -FinalCommitSha $env:LOOPPLANE_DESKTOP_FINAL_COMMIT_SHA `
             -DeliveryReviewId '${{ github.event.review.id }}' `
             -DeliveryCommitSha '${{ github.event.review.commit_id }}' `
             -MaterializeAcceptedInputs `
