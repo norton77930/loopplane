@@ -61,7 +61,14 @@ def _reply(model: object) -> str:
     return asyncio.run(collect())
 
 
-def _explode(model_id: str, api_key: str | None) -> object:
+def _loaded(model: object) -> object:
+    """The adapter that a selected provider's model loads (#94)."""
+
+    model.start()  # type: ignore[attr-defined]
+    return model._loaded.result(timeout=50)  # type: ignore[attr-defined]  # noqa: SLF001
+
+
+def _explode(model_id: str, api_key: str | None, client: object = None) -> object:
     """A builder that fails with the credential in its message."""
 
     raise RuntimeError(f"boom: {api_key}")
@@ -144,9 +151,11 @@ class TestSelectDesktopModel:
         assert _is_demo(select_desktop_model({}))
 
     def test_a_configured_provider_is_used(self) -> None:
-        model = select_desktop_model(_env("anthropic", "claude-x", FAKE_KEY))
+        model = _loaded(select_desktop_model(_env("anthropic", "claude-x", FAKE_KEY)))
 
         assert type(model).__name__ == "AnthropicModel"
+        assert model._config.model == "claude-x"  # type: ignore[attr-defined]  # noqa: SLF001
+        assert model._config.api_key == FAKE_KEY  # type: ignore[attr-defined]  # noqa: SLF001
 
     def test_an_unusable_provider_configuration_falls_back_to_demo(self) -> None:
         assert _is_demo(select_desktop_model(_env("not-a-provider", "m", FAKE_KEY)))
@@ -209,7 +218,7 @@ class TestSelectDesktopModel:
         env = _env("anthropic", "claude-x", FAKE_KEY)
         env["LOOPPLANE_MODEL"] = "tests.unit.test_desktop_provider_selection:_builder"
 
-        model = select_desktop_model(env)
+        model = _loaded(select_desktop_model(env))
 
         assert type(model).__name__ == "AnthropicModel"
 
@@ -233,8 +242,9 @@ def test_the_launch_path_drops_the_key_from_the_environment() -> None:
 
     assert select_at < pop_at
     # The scrub happens before the Host exists, so nothing the runtime later
-    # launches can have inherited it.
+    # launches can have inherited it; nor can the thread that loads the SDK (#94).
     assert pop_at < source.index("bootstrap_desktop_owner(profile)")
+    assert pop_at < source.index("model.start()")
 
 
 def _builder() -> object:

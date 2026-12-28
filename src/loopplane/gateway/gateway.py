@@ -12,12 +12,14 @@ the run.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from functools import partial
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 
 from loopplane.approval.decisions import (
     PolicyAllow,
@@ -100,15 +102,20 @@ def _normalized(output: ErrorOutput) -> NormalizedError:
 
 @asynccontextmanager
 async def _stop_on_cancel(
-    cancellation: anyio.Event,
+    cancellation: anyio.Event, when: Callable[[], bool] = lambda: True
 ) -> AsyncIterator[anyio.CancelScope]:
     """A cancel scope that is cancelled once the run's cancellation is set, so
-    the work inside it stops instead of running to its end."""
+    the work inside it stops instead of running to its end. ``when`` is asked at
+    that moment; if it says no, the work goes on and looks at the event itself."""
+    task = asyncio.current_task()
+    assert task is not None
+    cancelled_before = task.cancelling()
     stop = anyio.CancelScope()
 
     async def watch() -> None:
         await cancellation.wait()
-        stop.cancel()
+        if when():
+            stop.cancel()
 
     async with anyio.create_task_group() as watcher:
         watcher.start_soon(watch)
@@ -116,6 +123,11 @@ async def _stop_on_cancel(
             yield stop
         finally:
             watcher.cancel_scope.cancel()
+    # Someone else may have cancelled this task just when a scope above did. asyncio
+    # makes one cancellation of the two, and the scope takes it for its own.
+    await anyio.lowlevel.checkpoint_if_cancelled()
+    if task.cancelling() > cancelled_before:
+        raise asyncio.CancelledError
 
 
 async def allow_all(

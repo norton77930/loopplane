@@ -30,8 +30,8 @@ the agent carries earlier turns forward. `quit`, `exit`, or end of input closes 
 
 While a turn is running, `Ctrl-C` **cancels that turn** and returns you to the prompt
 with the conversation intact. No more of the reply is shown from then on; the prompt
-returns once the runtime has stopped the turn, which can take until the model sends its
-next piece. A tool call that was stopped shows as `cancelled`. At an idle prompt, `Ctrl-C` ends the conversation, as it
+returns once the runtime has stopped the turn, which does not wait for the model to send
+more. A tool call that was stopped shows as `cancelled`. At an idle prompt, `Ctrl-C` ends the conversation, as it
 always has.
 
 ### Approvals and questions
