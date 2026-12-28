@@ -16,6 +16,7 @@ from loopplane.adapters._model_errors import (
     classify_error,
     error_text,
 )
+from loopplane.adapters._streams import close_reply
 from loopplane.adapters._tool_names import ToolNameMap
 from loopplane.adapters.openai.config import OpenAIConfig
 from loopplane.adapters.openai.mapping import (
@@ -113,6 +114,8 @@ class OpenAIModel:
                     yield increment
         except Exception as exc:
             raise _translate_error(exc) from exc
+        finally:
+            await close_reply(stream)
 
         for increment in decoder.finish():
             yield increment

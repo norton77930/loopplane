@@ -14,7 +14,14 @@ import { fixtureDesktopApi } from "./fixtureDesktopApi";
 
 const request = readCaptureRequest("desktop");
 seedConversationNotes(request.fix.conversations, { folders: true });
-window.loopplaneDesktop = fixtureDesktopApi(request.fix, request.state.run?.(request.fix), request.state.unbound === true);
+// `lists=loading|failed` in the address captures the lists before they were read (#107).
+const lists = new URLSearchParams(location.search).get("lists");
+window.loopplaneDesktop = fixtureDesktopApi(
+  request.fix,
+  request.state.run?.(request.fix),
+  request.state.unbound === true,
+  lists === "loading" || lists === "failed" ? lists : undefined,
+);
 
 const root = document.getElementById("root");
 const transport = createTransportFromWindow();
@@ -26,5 +33,6 @@ if (root) {
       </DesktopI18nProvider>
     </StrictMode>,
   );
-  void driveCapture("desktop", request);
+  // The panel stays as it opens: the step of the `empty` state closes it, and the lists are in it.
+  void driveCapture("desktop", lists ? { ...request, state: { ...request.state, then: undefined } } : request);
 }
