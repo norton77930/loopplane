@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Maintainers: packaging the desktop app (**078**) needs one approval, on the pull request at
+  hand (ADR 0030). Before, the `delivery` job failed on every new pull request. The repository
+  variables `LOOPPLANE_DESKTOP_BOOTSTRAP_*` and `LOOPPLANE_DESKTOP_FINAL_*` are no longer
+  read, and a release now goes through a pull request with a green `delivery` run.
+
 ## [0.8.0] - 2026-12-29
 
 Stop ends a run at once, the desktop app shows your conversations without waiting for the

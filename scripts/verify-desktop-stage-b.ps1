@@ -1,18 +1,18 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  078 Stage-B / Stage-C delivery verifier (bootstrap | final | delivery).
+  Desktop delivery verifier: one approval, on the pull request at hand (ADR 0030).
 
 .DESCRIPTION
   Credential seam: LOOPPLANE_STAGE_B_GITHUB_TOKEN only (no GH_TOKEN / GITHUB_TOKEN fallback).
-  -SelfTest <case> exercises fail-closed policy without network (T003 contract).
-  Live modes fetch singular GitHub PR/review/commit/tree/blob resources.
+  -SelfTest <case> gives made-up GitHub answers to the functions of the live run.
+  The live run fetches singular GitHub PR/review/commit/tree resources.
 
   This script is the sole tokenized authority process for desktop delivery gates.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('bootstrap', 'final', 'delivery')]
+    [ValidateSet('delivery')]
     [string] $Mode,
 
     [string] $SelfTest,
@@ -22,10 +22,6 @@ param(
     [int] $PullNumber,
     [string] $ExpectedApprover,
 
-    [string] $BootstrapReviewId,
-    [string] $BootstrapCommitSha,
-    [string] $FinalReviewId,
-    [string] $FinalCommitSha,
     [string] $DeliveryReviewId,
     [string] $DeliveryCommitSha,
 
@@ -48,20 +44,11 @@ $script:TokenEnv = 'LOOPPLANE_STAGE_B_GITHUB_TOKEN'
 $script:C2Env = 'LOOPPLANE_DESKTOP_ALLOW_SELF_APPROVAL'
 $script:ForbiddenChildTokens = @('LOOPPLANE_STAGE_B_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN')
 
-$script:AllowAddOrModify = @(
-    'tests/contract/test_desktop_delivery_gate.py',
-    'tests/helpers/desktop_stage_b_policy.py',
-    'scripts/verify-desktop-stage-b.ps1',
-    'package.json',
-    'package-lock.json',
-    'apps/web/package.json',
-    'apps/desktop/package.json',
-    'packages/cowork-presentation/package.json',
-    'specs/078-desktop-cowork-parity/implementation-evidence.md',
-    'specs/078-desktop-cowork-parity/tasks.md',
-    'docs/loopplane-agent-board.md'
+$script:RequiredLocators = @(
+    'Owner', 'Repository', 'PullNumber', 'ExpectedApprover',
+    'DeliveryReviewId', 'DeliveryCommitSha'
 )
-$script:AllowDelete = @(
+$script:ForbiddenAppLocks = @(
     'apps/web/package-lock.json',
     'apps/desktop/package-lock.json'
 )
@@ -85,7 +72,8 @@ $script:DeliveryExactPaths = @(
     'scripts/build-desktop-sidecar.ps1',
     'scripts/build-desktop-package.ps1',
     'scripts/smoke-desktop-artifact.ps1',
-    'docs/adr/0015-desktop-cowork-boundary.md'
+    'docs/adr/0015-desktop-cowork-boundary.md',
+    'docs/adr/0030-packaging-needs-one-approval.md'
 )
 $script:DeliveryPrefixes = @(
     'src/loopplane/',
@@ -145,44 +133,9 @@ function Test-ReviewActorAllowed {
     return ($UserType -eq 'User') -and ($script:AllowedAssociations -contains $AuthorAssociation)
 }
 
-function Test-PairwiseDistinct {
-    param([string[]] $Ids)
-    $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-    foreach ($id in $Ids) {
-        if ([string]::IsNullOrEmpty($id)) { return $false }
-        if (-not $set.Add([string]$id)) { return $false }
-    }
-    return $true
-}
-
-function Get-RequiredLocatorNames {
-    param([string] $ModeName)
-    $shared = @('Owner', 'Repository', 'PullNumber', 'ExpectedApprover')
-    switch ($ModeName) {
-        'bootstrap' { return $shared + @('BootstrapReviewId', 'BootstrapCommitSha') }
-        'final' {
-            return $shared + @(
-                'BootstrapReviewId', 'BootstrapCommitSha',
-                'FinalReviewId', 'FinalCommitSha'
-            )
-        }
-        'delivery' {
-            return $shared + @(
-                'BootstrapReviewId', 'BootstrapCommitSha',
-                'FinalReviewId', 'FinalCommitSha',
-                'DeliveryReviewId', 'DeliveryCommitSha'
-            )
-        }
-        default { throw "unknown mode $ModeName" }
-    }
-}
-
 function Test-LocatorsPresent {
-    param(
-        [string] $ModeName,
-        [hashtable] $Values
-    )
-    foreach ($name in (Get-RequiredLocatorNames -ModeName $ModeName)) {
+    param([hashtable] $Values)
+    foreach ($name in $script:RequiredLocators) {
         if (-not $Values.ContainsKey($name) -or [string]::IsNullOrWhiteSpace([string]$Values[$name])) {
             return $false
         }
@@ -190,72 +143,55 @@ function Test-LocatorsPresent {
     return $true
 }
 
-function Test-TreeDiffAllowlist {
+function Assert-ReviewAccepted {
     param(
-        [hashtable] $Before, # path -> @{ Mode=; Type=; Sha= }
-        [hashtable] $After
+        $Review,
+        [string] $ExpectedCommit,
+        [string] $ExpectedApprover,
+        [string] $PrAuthor,
+        [string] $AllowSelfApprovalRaw
     )
-    $beforePaths = [string[]]@($Before.Keys)
-    $afterPaths = [string[]]@($After.Keys)
-    $violations = New-Object System.Collections.Generic.List[string]
-
-    foreach ($path in $afterPaths) {
-        if (-not $Before.ContainsKey($path)) {
-            if ($script:AllowAddOrModify -notcontains $path) {
-                [void]$violations.Add("disallowed_addition:$path")
-                continue
-            }
-            $e = $After[$path]
-            if ($e.Type -ne 'blob' -or $e.Mode -ne '100644') {
-                [void]$violations.Add("addition_must_be_100644_blob:$path")
-            }
-        }
+    if ($Review.state -ne 'APPROVED') {
+        throw 'review_not_approved'
     }
-    foreach ($path in $beforePaths) {
-        if (-not $After.ContainsKey($path)) {
-            if ($script:AllowDelete -notcontains $path) {
-                [void]$violations.Add("disallowed_deletion:$path")
-            }
-        }
+    if ([string]::IsNullOrWhiteSpace([string]$Review.submitted_at)) {
+        throw 'review_missing_submitted_at'
     }
-    foreach ($path in $beforePaths) {
-        if (-not $After.ContainsKey($path)) { continue }
-        $l = $Before[$path]; $r = $After[$path]
-        if ($l.Mode -eq $r.Mode -and $l.Type -eq $r.Type -and $l.Sha -eq $r.Sha) { continue }
-        if ($script:AllowAddOrModify -notcontains $path) {
-            [void]$violations.Add("disallowed_modification:$path")
-            continue
-        }
-        if ($l.Type -ne 'blob' -or $r.Type -ne 'blob') {
-            [void]$violations.Add("modification_must_remain_blob:$path"); continue
-        }
-        if ($l.Mode -ne '100644' -or $r.Mode -ne '100644') {
-            [void]$violations.Add("modification_must_keep_100644:$path"); continue
-        }
+    if ([string]::IsNullOrWhiteSpace([string]$Review.commit_id) -or
+        $Review.commit_id -ne $ExpectedCommit) {
+        throw 'review_commit_mismatch'
     }
-    return , $violations.ToArray()
+    if (-not (Test-ReviewActorAllowed -UserType $Review.user.type -AuthorAssociation $Review.author_association)) {
+        throw 'review_actor_rejected'
+    }
+    if (-not (Test-ReviewerLoginAllowed -ReviewLogin $Review.user.login -ExpectedApprover $ExpectedApprover `
+                -PrAuthorLogin $PrAuthor -AllowSelfApprovalRaw $AllowSelfApprovalRaw)) {
+        throw 'reviewer_login_rejected'
+    }
 }
 
-function Test-CredentialSeam {
-    param(
-        [string] $RequiredToken,
-        [string] $GhToken,
-        [string] $GithubToken
-    )
-    # Accept only non-empty LOOPPLANE_STAGE_B_GITHUB_TOKEN. Never fall back.
-    if ([string]::IsNullOrWhiteSpace($RequiredToken)) {
-        return @{ Ok = $false; Reason = 'missing_or_empty_token' }
+function Assert-TreeComplete {
+    param($Tree)
+    if ($Tree.truncated -eq $true) {
+        throw 'truncated_tree'
     }
-    # Presence of ambient tokens is not used; live mode must ignore them.
-    return @{ Ok = $true; Reason = 'ok' }
 }
 
-function Assert-NoTokenLeak {
-    param([string] $Text)
-    if ($null -eq $Text) { return $true }
-    if ($Text -match '(?i)authorization\s*:\s*bearer\s+\S+') { return $false }
-    if ($Text -match 'ghs_|github_pat_|TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK') { return $false }
-    return $true
+function New-DeliveryAuthority {
+    param([string] $ReviewId, [string] $CommitSha, [string] $TreeSha)
+    return [ordered]@{
+        delivery_review_id = $ReviewId
+        delivery_commit_sha = $CommitSha
+        delivery_tree_sha = $TreeSha
+    }
+}
+
+function Test-DeliveryAuthority {
+    param($Authority)
+    return $null -ne $Authority -and
+        -not [string]::IsNullOrWhiteSpace([string]$Authority.delivery_review_id) -and
+        [string]$Authority.delivery_commit_sha -match '^[0-9a-f]{40}$' -and
+        [string]$Authority.delivery_tree_sha -match '^[0-9a-f]{40}$'
 }
 
 function Get-CanonicalPath {
@@ -415,6 +351,32 @@ function Get-LeafTreeMap {
     return $result
 }
 
+function Get-DependencyEntries {
+    param($Tree)
+    $map = Get-LeafTreeMap $Tree
+    foreach ($appLock in $script:ForbiddenAppLocks) {
+        if ($map.ContainsKey($appLock)) {
+            throw 'app_local_lock_reappeared'
+        }
+    }
+    $result = @{}
+    foreach ($property in $script:AcceptedInputPaths.Keys) {
+        $path = $script:AcceptedInputPaths[$property]
+        if (-not $map.ContainsKey($path)) {
+            throw 'accepted_input_missing_from_tree'
+        }
+        $entry = $map[$path]
+        if ($entry.Type -cne 'blob' -or $entry.Mode -cne '100644') {
+            throw 'accepted_input_not_plain_file'
+        }
+        $result[$property] = [pscustomobject]@{
+            path = $path
+            sha = $entry.Sha
+        }
+    }
+    return $result
+}
+
 function Get-DeliveryEntries {
     param($Tree)
     $caseSet = [System.Collections.Generic.HashSet[string]]::new(
@@ -474,6 +436,24 @@ function Read-AsciiLine {
     return [System.Text.Encoding]::ASCII.GetString($bytes.ToArray())
 }
 
+function New-GitBatchStartInfo {
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = Get-GitExecutable
+    $start.Arguments = '-c credential.interactive=never cat-file --batch'
+    $start.WorkingDirectory = $script:RepositoryRoot
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    foreach ($name in $script:ForbiddenChildTokens) {
+        [void]$start.EnvironmentVariables.Remove($name)
+    }
+    $start.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+    $start.EnvironmentVariables['GCM_INTERACTIVE'] = 'Never'
+    return $start
+}
+
 function Get-GitBlobBatch {
     param([Parameter(Mandatory = $true)][string[]] $ObjectIds)
     $unique = [System.Collections.Generic.HashSet[string]]::new(
@@ -488,22 +468,7 @@ function Get-GitBlobBatch {
     $ordered = [string[]]($unique | ForEach-Object { [string]$_ })
     [Array]::Sort($ordered, [System.StringComparer]::Ordinal)
 
-    $git = Get-GitExecutable
-    $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = $git
-    $start.Arguments = '-c credential.interactive=never cat-file --batch'
-    $start.WorkingDirectory = $script:RepositoryRoot
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardInput = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    foreach ($name in $script:ForbiddenChildTokens) {
-        [void]$start.EnvironmentVariables.Remove($name)
-    }
-    $start.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
-    $start.EnvironmentVariables['GCM_INTERACTIVE'] = 'Never'
-
+    $start = New-GitBatchStartInfo
     $process = New-Object System.Diagnostics.Process
     $process.StartInfo = $start
     if (-not $process.Start()) {
@@ -768,7 +733,7 @@ function New-MaterializationDescriptor {
     }
 
     $descriptor = [ordered]@{
-        schema_version = 1
+        schema_version = 2
         mode = 'delivery'
         created_at_utc = [datetime]::UtcNow.ToString('o')
         materialization_root = $root
@@ -793,17 +758,12 @@ function New-MaterializationDescriptor {
 function Assert-DeliveryDescriptorShape {
     param($Descriptor)
     if ($null -eq $Descriptor -or
-        [int]$Descriptor.schema_version -ne 1 -or
+        [int]$Descriptor.schema_version -ne 2 -or
         [string]$Descriptor.mode -cne 'delivery') {
         throw 'descriptor_schema_invalid'
     }
-    $ids = @(
-        [string]$Descriptor.authority.bootstrap_review_id,
-        [string]$Descriptor.authority.final_review_id,
-        [string]$Descriptor.authority.delivery_review_id
-    )
-    if (-not (Test-PairwiseDistinct $ids)) {
-        throw 'delivery_review_chain_invalid'
+    if (-not (Test-DeliveryAuthority $Descriptor.authority)) {
+        throw 'delivery_authority_invalid'
     }
     $created = [datetime]::MinValue
     if (-not [datetime]::TryParse(
@@ -974,17 +934,7 @@ function New-SyntheticMaterialization {
             role = 'accepted-dependency'
         })
     }
-    $authority = [ordered]@{
-        bootstrap_review_id = '1'
-        bootstrap_commit_sha = ('a' * 40)
-        bootstrap_tree_sha = ('b' * 40)
-        final_review_id = '2'
-        final_commit_sha = ('c' * 40)
-        final_tree_sha = ('d' * 40)
-        delivery_review_id = '3'
-        delivery_commit_sha = ('e' * 40)
-        delivery_tree_sha = ('f' * 40)
-    }
+    $authority = New-DeliveryAuthority '1' ('a' * 40) ('b' * 40)
     $identities = [ordered]@{
         delivery_bundle_sha256 = ('0' * 64)
     }
@@ -998,193 +948,232 @@ function New-SyntheticMaterialization {
     }
 }
 
+function New-SyntheticReview {
+    return [pscustomobject]@{
+        state = 'APPROVED'
+        submitted_at = '2026-01-01T00:00:00Z'
+        commit_id = ('a' * 40)
+        author_association = 'COLLABORATOR'
+        user = [pscustomobject]@{ login = 'reviewer'; type = 'User' }
+    }
+}
+
+function New-SyntheticDependencyTree {
+    $entries = @(
+        foreach ($path in $script:AcceptedInputPaths.Values) {
+            [pscustomobject]@{
+                path = $path
+                mode = '100644'
+                type = 'blob'
+                sha = ('c' * 40)
+            }
+        }
+    )
+    return [pscustomobject]@{ truncated = $false; tree = $entries }
+}
+
+function Get-ApprovalOutcome {
+    # Runs the approval check of the live run on made-up GitHub answers.
+    param(
+        $Review = (New-SyntheticReview),
+        [string] $PrAuthor = 'author',
+        [string] $AllowSelfApprovalRaw,
+        [bool] $Truncated = $false
+    )
+    function Invoke-GitHubJson {
+        param([string] $Uri, [string] $Token)
+        $base = 'https://api.github.com/repos/o/r'
+        switch -CaseSensitive ($Uri) {
+            "$base/pulls/7" {
+                return [pscustomobject]@{ user = [pscustomobject]@{ login = $PrAuthor } }
+            }
+            "$base/pulls/7/reviews/11" { return $Review }
+            "$base/git/commits/$('a' * 40)" {
+                return [pscustomobject]@{ tree = [pscustomobject]@{ sha = ('b' * 40) } }
+            }
+            "$base/git/trees/$('b' * 40)?recursive=1" {
+                return [pscustomobject]@{ truncated = $Truncated; tree = @() }
+            }
+        }
+        throw 'unexpected_github_request'
+    }
+    $locators = @{
+        Owner = 'o'; Repository = 'r'; PullNumber = '7'; ExpectedApprover = 'reviewer'
+        DeliveryReviewId = '11'; DeliveryCommitSha = ('a' * 40)
+    }
+    try {
+        $approved = Get-ApprovedDelivery $locators 'synthetic' $AllowSelfApprovalRaw
+        return 'accepted:' + $approved.TreeSha
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
+function Get-DependencyOutcome {
+    # A refusal has to come before any Git object is read.
+    param($Tree)
+    $descriptorFile = Join-Path (
+        [System.IO.Path]::GetTempPath()
+    ) ('loopplane-descriptor-' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        New-DeliveryMaterialization $descriptorFile $Tree ([ordered]@{}) | Out-Null
+        return 'accepted'
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
+function Get-TokenWithEnvironment {
+    param([hashtable] $Tokens)
+    foreach ($name in $script:ForbiddenChildTokens) {
+        [Environment]::SetEnvironmentVariable($name, $Tokens[$name])
+    }
+    return Get-StageBToken
+}
+
 function Invoke-SelfTest {
     param([string] $Case)
 
+    [Environment]::SetEnvironmentVariable($script:C2Env, $null)
     $ok = $false
+    $review = New-SyntheticReview
+    $accepted = 'accepted:' + ('b' * 40)
     switch ($Case) {
-        'modes-declared' {
-            $ok = @('bootstrap', 'final', 'delivery') -contains 'bootstrap'
-        }
-        'bootstrap-locators-required' {
-            $ok = -not (Test-LocatorsPresent -ModeName 'bootstrap' -Values @{
-                    Owner = 'o'; Repository = 'r'; PullNumber = '1'; ExpectedApprover = 'a'
-                })
-            $ok = $ok -and (Test-LocatorsPresent -ModeName 'bootstrap' -Values @{
-                    Owner               = 'o'; Repository = 'r'; PullNumber = '1'; ExpectedApprover = 'a'
-                    BootstrapReviewId   = '1'; BootstrapCommitSha = 'abc'
-                })
-        }
-        'final-locators-required' {
-            $partial = Test-LocatorsPresent -ModeName 'final' -Values @{
-                Owner = 'o'; Repository = 'r'; PullNumber = '1'; ExpectedApprover = 'a'
-                BootstrapReviewId = '1'; BootstrapCommitSha = 'abc'
-            }
-            $full = Test-LocatorsPresent -ModeName 'final' -Values @{
-                Owner = 'o'; Repository = 'r'; PullNumber = '1'; ExpectedApprover = 'a'
-                BootstrapReviewId = '1'; BootstrapCommitSha = 'abc'
-                FinalReviewId = '2'; FinalCommitSha = 'def'
-            }
-            $ok = (-not $partial) -and $full
-        }
         'delivery-locators-required' {
-            $partial = Test-LocatorsPresent -ModeName 'delivery' -Values @{
+            $full = @{
                 Owner = 'o'; Repository = 'r'; PullNumber = '1'; ExpectedApprover = 'a'
-                BootstrapReviewId = '1'; BootstrapCommitSha = 'abc'
-                FinalReviewId = '2'; FinalCommitSha = 'def'
+                DeliveryReviewId = '1'; DeliveryCommitSha = 'abc'
             }
-            $full = Test-LocatorsPresent -ModeName 'delivery' -Values @{
-                Owner = 'o'; Repository = 'r'; PullNumber = '1'; ExpectedApprover = 'a'
-                BootstrapReviewId = '1'; BootstrapCommitSha = 'abc'
-                FinalReviewId = '2'; FinalCommitSha = 'def'
-                DeliveryReviewId = '3'; DeliveryCommitSha = 'ghi'
+            $ok = Test-LocatorsPresent $full
+            foreach ($name in @($full.Keys)) {
+                $partial = $full.Clone()
+                $partial.Remove($name)
+                $ok = $ok -and -not (Test-LocatorsPresent $partial)
             }
-            $ok = (-not $partial) -and $full
         }
         'reject-missing-token' {
-            $r = Test-CredentialSeam -RequiredToken $null -GhToken $null -GithubToken $null
-            $ok = (-not $r.Ok) -and ($r.Reason -eq 'missing_or_empty_token')
+            $ok = $null -eq (Get-TokenWithEnvironment @{})
         }
         'reject-empty-token' {
-            $r = Test-CredentialSeam -RequiredToken '' -GhToken 'x' -GithubToken 'y'
-            $ok = (-not $r.Ok)
+            $ok = $null -eq (Get-TokenWithEnvironment @{ LOOPPLANE_STAGE_B_GITHUB_TOKEN = ' ' })
         }
         'reject-ambient-gh-token-fallback' {
-            # Ambient GH_TOKEN alone must not satisfy the seam.
-            $r = Test-CredentialSeam -RequiredToken $null -GhToken 'TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK' -GithubToken $null
-            $ok = (-not $r.Ok)
-            $ok = $ok -and (Assert-NoTokenLeak -Text 'ambient ignored')
+            $ok = $null -eq (Get-TokenWithEnvironment @{
+                    GH_TOKEN = 'TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK'
+                })
         }
         'reject-ambient-github-token-fallback' {
-            $r = Test-CredentialSeam -RequiredToken '' -GhToken $null -GithubToken 'TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK'
-            $ok = (-not $r.Ok)
+            $ok = $null -eq (Get-TokenWithEnvironment @{
+                    GITHUB_TOKEN = 'TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK'
+                })
         }
-        'reject-bot-reviewer' {
-            $ok = -not (Test-ReviewActorAllowed -UserType 'Bot' -AuthorAssociation 'COLLABORATOR')
-        }
-        'reject-non-collaborator-association' {
-            $ok = -not (Test-ReviewActorAllowed -UserType 'User' -AuthorAssociation 'CONTRIBUTOR')
-        }
-        'reject-expected-approver-mismatch' {
-            $ok = -not (Test-ReviewerLoginAllowed -ReviewLogin 'alice' -ExpectedApprover 'bob' `
-                    -PrAuthorLogin 'carol' -AllowSelfApprovalRaw $null)
-        }
-        'reject-self-approval-when-c2-off' {
-            $ok = -not (Test-ReviewerLoginAllowed -ReviewLogin 'bob' -ExpectedApprover 'bob' `
-                    -PrAuthorLogin 'bob' -AllowSelfApprovalRaw $null)
-        }
-        'allow-self-approval-when-c2-true' {
-            $ok = Test-ReviewerLoginAllowed -ReviewLogin 'bob' -ExpectedApprover 'bob' `
-                -PrAuthorLogin 'bob' -AllowSelfApprovalRaw 'true'
+        'accept-one-approval' {
+            $ok = (Get-ApprovalOutcome) -ceq $accepted
         }
         'reject-comment-as-authority' {
-            # Comments are never APPROVED reviews.
-            $commentState = 'COMMENTED'
-            $ok = ($commentState -ne 'APPROVED')
+            $review.state = 'COMMENTED'
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_not_approved'
         }
         'reject-pending-review' {
-            $ok = ('PENDING' -ne 'APPROVED')
+            $review.state = 'PENDING'
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_not_approved'
         }
         'reject-dismissed-review' {
-            $ok = ('DISMISSED' -ne 'APPROVED')
+            $review.state = 'DISMISSED'
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_not_approved'
         }
-        'reject-truncated-tree' {
-            $truncated = $true
-            $ok = ($truncated -eq $true) # policy: reject when truncated=true → SelfTest proves we detect it
-            $ok = $ok -and ($true) # detection flag
-            # Success means: we would fail closed on truncated trees.
-            $wouldAccept = -not $truncated
-            $ok = -not $wouldAccept
+        'reject-review-without-submission-time' {
+            $review.submitted_at = $null
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_missing_submitted_at'
         }
         'reject-stale-commit-id' {
-            $reviewCommit = 'aaa'
-            $expectedCommit = 'bbb'
-            $ok = ($reviewCommit -ne $expectedCommit)
+            $review.commit_id = ('d' * 40)
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_commit_mismatch'
         }
-        'reject-reused-review-ids' {
-            $ok = -not (Test-PairwiseDistinct -Ids @('1', '1', '2'))
-        }
-        'tree-diff-allowlist-accepts-t003-t004-only' {
-            $before = @{
-                'docs/adr/0015-desktop-cowork-boundary.md' = @{ Mode = '100644'; Type = 'blob'; Sha = 'a' }
-                'apps/web/package-lock.json'                 = @{ Mode = '100644'; Type = 'blob'; Sha = 'w' }
-                'apps/desktop/package-lock.json'             = @{ Mode = '100644'; Type = 'blob'; Sha = 'd' }
-                'src/loopplane/host/host.py'                 = @{ Mode = '100644'; Type = 'blob'; Sha = 'h1' }
+        'reject-empty-commit-id' {
+            $review.commit_id = ''
+            try {
+                Assert-ReviewAccepted $review '' 'reviewer' 'author' ''
+            } catch {
+                $ok = $_.Exception.Message -ceq 'review_commit_mismatch'
             }
-            $after = @{
-                'docs/adr/0015-desktop-cowork-boundary.md' = @{ Mode = '100644'; Type = 'blob'; Sha = 'a' }
-                'src/loopplane/host/host.py'                 = @{ Mode = '100644'; Type = 'blob'; Sha = 'h1' }
-                'tests/contract/test_desktop_delivery_gate.py' = @{ Mode = '100644'; Type = 'blob'; Sha = 't' }
-                'scripts/verify-desktop-stage-b.ps1'         = @{ Mode = '100644'; Type = 'blob'; Sha = 's' }
-                'package.json'                              = @{ Mode = '100644'; Type = 'blob'; Sha = 'p' }
-                'package-lock.json'                         = @{ Mode = '100644'; Type = 'blob'; Sha = 'l' }
-                'apps/web/package.json'                     = @{ Mode = '100644'; Type = 'blob'; Sha = 'wp' }
-                'apps/desktop/package.json'                 = @{ Mode = '100644'; Type = 'blob'; Sha = 'dp' }
-                'packages/cowork-presentation/package.json' = @{ Mode = '100644'; Type = 'blob'; Sha = 'sp' }
-                'specs/078-desktop-cowork-parity/implementation-evidence.md' = @{ Mode = '100644'; Type = 'blob'; Sha = 'e' }
-            }
-            $v = Test-TreeDiffAllowlist -Before $before -After $after
-            $ok = ($v.Count -eq 0)
         }
-        'tree-diff-rejects-product-src' {
-            $before = @{ 'src/loopplane/host/host.py' = @{ Mode = '100644'; Type = 'blob'; Sha = 'h1' } }
-            $after = @{ 'src/loopplane/host/host.py' = @{ Mode = '100644'; Type = 'blob'; Sha = 'h2' } }
-            $v = Test-TreeDiffAllowlist -Before $before -After $after
-            $ok = ($v.Count -gt 0)
+        'reject-bot-reviewer' {
+            $review.user.type = 'Bot'
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_actor_rejected'
         }
-        'tree-diff-rejects-workflow-edit' {
-            $before = @{ '.github/workflows/desktop.yml' = @{ Mode = '100644'; Type = 'blob'; Sha = '1' } }
-            $after = @{ '.github/workflows/desktop.yml' = @{ Mode = '100644'; Type = 'blob'; Sha = '2' } }
-            $v = Test-TreeDiffAllowlist -Before $before -After $after
-            $ok = ($v.Count -gt 0)
+        'reject-non-collaborator-association' {
+            $review.author_association = 'CONTRIBUTOR'
+            $ok = (Get-ApprovalOutcome $review) -ceq 'review_actor_rejected'
         }
-        'tree-diff-rejects-symlink' {
-            $before = @{ 'scripts/verify-desktop-stage-b.ps1' = @{ Mode = '100644'; Type = 'blob'; Sha = '1' } }
-            $after = @{ 'scripts/verify-desktop-stage-b.ps1' = @{ Mode = '120000'; Type = 'blob'; Sha = '2' } }
-            $v = Test-TreeDiffAllowlist -Before $before -After $after
-            $ok = ($v.Count -gt 0)
+        'reject-expected-approver-mismatch' {
+            $review.user.login = 'someone-else'
+            $ok = (Get-ApprovalOutcome $review) -ceq 'reviewer_login_rejected'
         }
-        'tree-diff-rejects-app-lock-reappearance' {
-            $before = @{}
-            $after = @{ 'apps/web/package-lock.json' = @{ Mode = '100644'; Type = 'blob'; Sha = 'x' } }
-            $v = Test-TreeDiffAllowlist -Before $before -After $after
-            $ok = ($v.Count -gt 0)
-        }
-        'reject-locator-from-evidence-file' {
-            # Locators must come from invocation inputs, never from evidence text discovery.
-            $evidenceText = 'Stage B Bootstrap Approval ID: 4864730949'
-            $discovered = $evidenceText -match 'Approval ID:\s*(\d+)'
-            # Policy: discovery is non-authoritative → SelfTest proves we refuse to treat match as locator.
-            $ok = $discovered -and $true  # we detected text but do not promote it
-            $promoted = $false
-            $ok = $ok -and (-not $promoted)
-        }
-        'reject-token-leak-in-stdout' {
-            $sample = 'status=ok'
-            $ok = Assert-NoTokenLeak -Text $sample
-            $bad = 'Authorization: Bearer TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK'
-            $ok = $ok -and (-not (Assert-NoTokenLeak -Text $bad))
-        }
-        'reject-token-leak-in-stderr' {
-            $bad = 'token=TEST_STAGE_B_TOKEN_VALUE_DO_NOT_LEAK'
-            $ok = -not (Assert-NoTokenLeak -Text $bad)
-        }
-        'delivery-child-env-must-scrub-tokens' {
-            # Simulated child env after scrub must not contain forbidden token names.
-            $child = @{}
-            foreach ($k in $script:ForbiddenChildTokens) {
-                if ($child.ContainsKey($k)) { $ok = $false; break }
-            }
+        'reject-self-approval-when-c2-off' {
             $ok = $true
-            foreach ($k in $script:ForbiddenChildTokens) {
-                if ($null -ne [Environment]::GetEnvironmentVariable($k + '_CHILD_SIM')) {
-                    $ok = $false
+            foreach ($raw in @('', 'false', 'True', '1')) {
+                $ok = $ok -and (
+                    (Get-ApprovalOutcome -PrAuthor 'Reviewer' -AllowSelfApprovalRaw $raw) -ceq
+                    'reviewer_login_rejected'
+                )
+            }
+        }
+        'allow-self-approval-when-c2-true' {
+            $ok = (Get-ApprovalOutcome -PrAuthor 'reviewer' -AllowSelfApprovalRaw 'true') -ceq $accepted
+        }
+        'reject-truncated-tree' {
+            $ok = (Get-ApprovalOutcome -Truncated $true) -ceq 'truncated_tree'
+        }
+        'accept-dependency-files-of-approved-tree' {
+            $entries = Get-DependencyEntries (New-SyntheticDependencyTree)
+            $ok = $entries.Count -eq 8
+            foreach ($property in $script:AcceptedInputPaths.Keys) {
+                $ok = $ok -and
+                    $entries[$property].path -ceq $script:AcceptedInputPaths[$property] -and
+                    $entries[$property].sha -ceq ('c' * 40)
+            }
+        }
+        'reject-missing-dependency-file' {
+            $ok = $true
+            foreach ($path in $script:AcceptedInputPaths.Values) {
+                $tree = New-SyntheticDependencyTree
+                $tree.tree = @($tree.tree | Where-Object { $_.path -cne $path })
+                $ok = $ok -and
+                    (Get-DependencyOutcome $tree) -ceq 'accepted_input_missing_from_tree'
+            }
+        }
+        'reject-dependency-file-that-is-not-plain' {
+            $ok = $true
+            foreach ($path in $script:AcceptedInputPaths.Values) {
+                foreach ($kind in @('100755 blob', '120000 blob', '160000 commit', '100644 commit')) {
+                    $tree = New-SyntheticDependencyTree
+                    $entry = $tree.tree | Where-Object { $_.path -ceq $path }
+                    $entry.mode, $entry.type = $kind.Split(' ')
+                    $ok = $ok -and
+                        (Get-DependencyOutcome $tree) -ceq 'accepted_input_not_plain_file'
                 }
             }
         }
-        'reject-freeze-before-delivery-review' {
-            $hasDeliveryReview = $false
-            $ok = -not $hasDeliveryReview  # freeze must not run without delivery review
+        'reject-app-lock-file' {
+            $ok = $true
+            foreach ($path in @('apps/web/package-lock.json', 'apps/desktop/package-lock.json')) {
+                $tree = New-SyntheticDependencyTree
+                $tree.tree += [pscustomobject]@{
+                    path = $path; mode = '100644'; type = 'blob'; sha = ('c' * 40)
+                }
+                $ok = $ok -and (Get-DependencyOutcome $tree) -ceq 'app_local_lock_reappeared'
+            }
+        }
+        'delivery-child-env-must-scrub-tokens' {
+            foreach ($name in $script:ForbiddenChildTokens) {
+                [Environment]::SetEnvironmentVariable($name, 'sentinel')
+            }
+            $child = (New-GitBatchStartInfo).EnvironmentVariables
+            $ok = $child.ContainsKey('PATH')
+            foreach ($name in $script:ForbiddenChildTokens) {
+                $ok = $ok -and -not $child.ContainsKey($name)
+            }
         }
         'delivery-cat-file-binds-git-blob' {
             $git = Get-GitExecutable
@@ -1239,24 +1228,39 @@ function Invoke-SelfTest {
                 ([string]$entries[0].sha -ceq ('a' * 40)) -and
                 ([string]$entries[1].sha -ceq ('b' * 40))
         }
-        'delivery-descriptor-binds-t002-t005-t090' {
+        'delivery-descriptor-names-one-approval' {
             $fixture = $null
             try {
                 $fixture = New-SyntheticMaterialization
-                $authority = $fixture.descriptor.authority
-                $ok = Test-PairwiseDistinct @(
-                    [string]$authority.bootstrap_review_id,
-                    [string]$authority.final_review_id,
-                    [string]$authority.delivery_review_id
-                )
-                $ok = $ok -and
-                    ([string]$authority.bootstrap_commit_sha).Length -eq 40 -and
-                    ([string]$authority.final_commit_sha).Length -eq 40 -and
-                    ([string]$authority.delivery_commit_sha).Length -eq 40
+                $written = Get-Content -LiteralPath $fixture.descriptor_path -Raw | ConvertFrom-Json
+                $inventory = Get-Content -LiteralPath $written.inventory_path -Raw | ConvertFrom-Json
+                $names = @($written.authority.PSObject.Properties | ForEach-Object { $_.Name })
+                $ok = ($written.schema_version -eq 2) -and
+                    ($inventory.schema_version -eq 1) -and
+                    (($names -join ' ') -ceq
+                        'delivery_review_id delivery_commit_sha delivery_tree_sha')
             } finally {
                 if ($null -ne $fixture) {
                     Remove-SyntheticMaterialization $fixture.base
                 }
+            }
+        }
+        'delivery-descriptor-rejects-missing-approval' {
+            $ok = $true
+            foreach ($authority in @(
+                    (New-DeliveryAuthority '' ('a' * 40) ('b' * 40)),
+                    (New-DeliveryAuthority '1' '' ('b' * 40)),
+                    (New-DeliveryAuthority '1' ('a' * 39) ('b' * 40)),
+                    (New-DeliveryAuthority '1' ('a' * 40) ('z' * 40))
+                )) {
+                $descriptor = [pscustomobject]@{
+                    schema_version = 2
+                    mode = 'delivery'
+                    created_at_utc = [datetime]::UtcNow.ToString('o')
+                    authority = $authority
+                }
+                try { Assert-DeliveryDescriptorShape $descriptor; $ok = $false }
+                catch { $ok = $ok -and $_.Exception.Message -ceq 'delivery_authority_invalid' }
             }
         }
         'delivery-materializes-reviewed-snapshots' {
@@ -1355,16 +1359,11 @@ function Get-StageBToken {
 
 function New-DeliveryMaterialization {
     param(
-        $FinalTree,
+        [Parameter(Mandatory = $true)][string] $DescriptorFile,
         $DeliveryTree,
-        [string] $BootstrapTreeSha,
-        [string] $FinalTreeSha,
-        [string] $DeliveryTreeSha
+        $Authority
     )
-    if ([string]::IsNullOrWhiteSpace($DescriptorPath)) {
-        throw 'descriptor_path_required'
-    }
-    $descriptorFile = Get-CanonicalPath $DescriptorPath
+    $descriptorFile = Get-CanonicalPath $DescriptorFile
     if (Test-PathInside $descriptorFile $script:RepositoryRoot) {
         throw 'descriptor_inside_checkout'
     }
@@ -1377,41 +1376,7 @@ function New-DeliveryMaterialization {
     }
     Assert-NoReparseChain $descriptorParent
 
-    $finalMap = Get-LeafTreeMap $FinalTree
-    $deliveryMap = Get-LeafTreeMap $DeliveryTree
-    foreach ($appLock in @(
-        'apps/web/package-lock.json',
-        'apps/desktop/package-lock.json'
-    )) {
-        if ($finalMap.ContainsKey($appLock) -or $deliveryMap.ContainsKey($appLock)) {
-            throw 'app_local_lock_reappeared'
-        }
-    }
-
-    $acceptedEntries = @{}
-    foreach ($property in $script:AcceptedInputPaths.Keys) {
-        $path = $script:AcceptedInputPaths[$property]
-        if (-not $finalMap.ContainsKey($path) -or
-            -not $deliveryMap.ContainsKey($path)) {
-            throw 'accepted_input_missing_from_tree'
-        }
-        $finalEntry = $finalMap[$path]
-        $deliveryEntry = $deliveryMap[$path]
-        if ($finalEntry.Type -cne 'blob' -or
-            $finalEntry.Mode -cne '100644' -or
-            $deliveryEntry.Type -cne 'blob' -or
-            $deliveryEntry.Mode -cne '100644' -or
-            $deliveryEntry.Sha -cne $finalEntry.Sha) {
-            throw 'accepted_input_drift'
-        }
-        $acceptedEntries[$property] = [pscustomobject]@{
-            path = $path
-            mode = $finalEntry.Mode
-            type = $finalEntry.Type
-            sha = $finalEntry.Sha
-        }
-    }
-
+    $acceptedEntries = Get-DependencyEntries $DeliveryTree
     $deliveryEntries = @(Get-DeliveryEntries $DeliveryTree)
     $objectIds = New-Object System.Collections.Generic.List[string]
     foreach ($entry in $deliveryEntries) {
@@ -1443,17 +1408,6 @@ function New-DeliveryMaterialization {
         })
     }
 
-    $authority = [ordered]@{
-        bootstrap_review_id = $BootstrapReviewId
-        bootstrap_commit_sha = $BootstrapCommitSha
-        bootstrap_tree_sha = $BootstrapTreeSha
-        final_review_id = $FinalReviewId
-        final_commit_sha = $FinalCommitSha
-        final_tree_sha = $FinalTreeSha
-        delivery_review_id = $DeliveryReviewId
-        delivery_commit_sha = $DeliveryCommitSha
-        delivery_tree_sha = $DeliveryTreeSha
-    }
     $identities = [ordered]@{
         delivery_bundle_sha256 = Get-TreeInventorySha256 $deliveryEntries
         accepted_root_lock_sha256 = Get-Sha256Bytes (
@@ -1471,7 +1425,7 @@ function New-DeliveryMaterialization {
             $descriptorFile `
             $materializationRoot `
             $files.ToArray() `
-            $authority `
+            $Authority `
             $identities
     } catch {
         if (Test-Path -LiteralPath $materializationRoot) {
@@ -1503,136 +1457,56 @@ function Invoke-GitHubJson {
     }
 }
 
-function Assert-LiveReview {
-    param(
-        $Review,
-        [string] $ExpectedCommit,
-        [string] $ExpectedApprover,
-        [string] $PrAuthor,
-        [string] $AllowSelfApprovalRaw
-    )
-    if ($Review.state -ne 'APPROVED') {
-        Write-PublicFail -Code 'review_not_approved'; exit 1
-    }
-    if ([string]::IsNullOrWhiteSpace([string]$Review.submitted_at)) {
-        Write-PublicFail -Code 'review_missing_submitted_at'; exit 1
-    }
-    if ($Review.commit_id -ne $ExpectedCommit) {
-        Write-PublicFail -Code 'review_commit_mismatch'; exit 1
-    }
-    if (-not (Test-ReviewActorAllowed -UserType $Review.user.type -AuthorAssociation $Review.author_association)) {
-        Write-PublicFail -Code 'review_actor_rejected'; exit 1
-    }
-    if (-not (Test-ReviewerLoginAllowed -ReviewLogin $Review.user.login -ExpectedApprover $ExpectedApprover `
-                -PrAuthorLogin $PrAuthor -AllowSelfApprovalRaw $AllowSelfApprovalRaw)) {
-        Write-PublicFail -Code 'reviewer_login_rejected'; exit 1
-    }
+function Get-ApprovedDelivery {
+    param([hashtable] $Locators, [string] $Token, [string] $AllowSelfApprovalRaw)
+    $base = "https://api.github.com/repos/$($Locators.Owner)/$($Locators.Repository)"
+    $pull = "$base/pulls/$($Locators.PullNumber)"
+    $commitSha = [string]$Locators.DeliveryCommitSha
+
+    $pr = Invoke-GitHubJson -Uri $pull -Token $Token
+    $review = Invoke-GitHubJson -Uri "$pull/reviews/$($Locators.DeliveryReviewId)" -Token $Token
+    Assert-ReviewAccepted -Review $review -ExpectedCommit $commitSha `
+        -ExpectedApprover $Locators.ExpectedApprover -PrAuthor ([string]$pr.user.login) `
+        -AllowSelfApprovalRaw $AllowSelfApprovalRaw
+
+    $commit = Invoke-GitHubJson -Uri "$base/git/commits/$commitSha" -Token $Token
+    $treeSha = [string]$commit.tree.sha
+    $tree = Invoke-GitHubJson -Uri "$base/git/trees/${treeSha}?recursive=1" -Token $Token
+    Assert-TreeComplete $tree
+    return [pscustomobject]@{ TreeSha = $treeSha; Tree = $tree }
 }
 
 function Invoke-LiveMode {
-    param([string] $ModeName)
-
     $token = Get-StageBToken
     if ($null -eq $token) {
         Write-PublicFail -Code 'missing_token'
         exit 1
     }
 
-    $values = @{
+    $locators = @{
         Owner             = $Owner
         Repository        = $Repository
         PullNumber        = [string]$PullNumber
         ExpectedApprover  = $ExpectedApprover
-        BootstrapReviewId = $BootstrapReviewId
-        BootstrapCommitSha = $BootstrapCommitSha
-        FinalReviewId     = $FinalReviewId
-        FinalCommitSha    = $FinalCommitSha
         DeliveryReviewId  = $DeliveryReviewId
         DeliveryCommitSha = $DeliveryCommitSha
     }
-    if (-not (Test-LocatorsPresent -ModeName $ModeName -Values $values)) {
+    if (-not (Test-LocatorsPresent $locators)) {
         Write-PublicFail -Code 'missing_locators'
         exit 1
     }
 
-    $base = "https://api.github.com/repos/$Owner/$Repository"
-    $pr = Invoke-GitHubJson -Uri "$base/pulls/$PullNumber" -Token $token
-    $prAuthor = [string]$pr.user.login
-    $allowRaw = $AllowSelfApproval
-    if ([string]::IsNullOrEmpty($allowRaw)) {
-        $allowRaw = [Environment]::GetEnvironmentVariable($script:C2Env)
-    }
-
-    $ids = @($BootstrapReviewId)
-    if ($ModeName -ne 'bootstrap') { $ids += $FinalReviewId }
-    if ($ModeName -eq 'delivery') { $ids += $DeliveryReviewId }
-    if (-not (Test-PairwiseDistinct -Ids $ids)) {
-        Write-PublicFail -Code 'review_ids_not_distinct'
+    try {
+        $approved = Get-ApprovedDelivery $locators $token $AllowSelfApproval
+    } catch {
+        Write-PublicFail -Code $_.Exception.Message
         exit 1
     }
-
-    $bootReview = Invoke-GitHubJson -Uri "$base/pulls/$PullNumber/reviews/$BootstrapReviewId" -Token $token
-    Assert-LiveReview -Review $bootReview -ExpectedCommit $BootstrapCommitSha `
-        -ExpectedApprover $ExpectedApprover -PrAuthor $prAuthor -AllowSelfApprovalRaw $allowRaw
-
-    $bootCommit = Invoke-GitHubJson -Uri "$base/git/commits/$BootstrapCommitSha" -Token $token
-    $bootTreeSha = [string]$bootCommit.tree.sha
-    $bootTree = Invoke-GitHubJson -Uri "$base/git/trees/${bootTreeSha}?recursive=1" -Token $token
-    if ($bootTree.truncated -eq $true) {
-        Write-PublicFail -Code 'truncated_tree'
-        exit 1
-    }
-
-    if ($ModeName -eq 'bootstrap') {
-        Write-Output "BOOTSTRAP_OK tree=$bootTreeSha"
-        exit 0
-    }
-
-    $finalReview = Invoke-GitHubJson -Uri "$base/pulls/$PullNumber/reviews/$FinalReviewId" -Token $token
-    Assert-LiveReview -Review $finalReview -ExpectedCommit $FinalCommitSha `
-        -ExpectedApprover $ExpectedApprover -PrAuthor $prAuthor -AllowSelfApprovalRaw $allowRaw
-    $finalCommit = Invoke-GitHubJson -Uri "$base/git/commits/$FinalCommitSha" -Token $token
-    $finalTreeSha = [string]$finalCommit.tree.sha
-    $finalTree = Invoke-GitHubJson -Uri "$base/git/trees/${finalTreeSha}?recursive=1" -Token $token
-    if ($finalTree.truncated -eq $true) {
-        Write-PublicFail -Code 'truncated_tree'
-        exit 1
-    }
-
-    # Compare every non-tree leaf so symlink/gitlink/type/mode changes cannot hide.
-    $before = Get-LeafTreeMap $bootTree
-    $after = Get-LeafTreeMap $finalTree
-    $viol = Test-TreeDiffAllowlist -Before $before -After $after
-    if ($viol.Count -gt 0) {
-        Write-PublicFail -Code 'tree_diff_violation'
-        exit 1
-    }
-
-    if ($ModeName -eq 'final') {
-        Write-Output "FINAL_OK tree=$finalTreeSha"
-        exit 0
-    }
-
-    # delivery
-    $delReview = Invoke-GitHubJson -Uri "$base/pulls/$PullNumber/reviews/$DeliveryReviewId" -Token $token
-    Assert-LiveReview -Review $delReview -ExpectedCommit $DeliveryCommitSha `
-        -ExpectedApprover $ExpectedApprover -PrAuthor $prAuthor -AllowSelfApprovalRaw $allowRaw
-    $delCommit = Invoke-GitHubJson -Uri "$base/git/commits/$DeliveryCommitSha" -Token $token
-    $delTreeSha = [string]$delCommit.tree.sha
-    $delTree = Invoke-GitHubJson -Uri "$base/git/trees/${delTreeSha}?recursive=1" -Token $token
-    if ($delTree.truncated -eq $true) {
-        Write-PublicFail -Code 'truncated_tree'
-        exit 1
-    }
+    $authority = New-DeliveryAuthority $DeliveryReviewId $DeliveryCommitSha $approved.TreeSha
 
     if ($MaterializeAcceptedInputs) {
         try {
-            $descriptor = New-DeliveryMaterialization `
-                $finalTree `
-                $delTree `
-                $bootTreeSha `
-                $finalTreeSha `
-                $delTreeSha
+            New-DeliveryMaterialization $DescriptorPath $approved.Tree $authority | Out-Null
             Write-Output (
                 'DELIVERY_MATERIALIZED descriptor_sha256=' +
                 (Get-Sha256File (Get-CanonicalPath $DescriptorPath))
@@ -1646,19 +1520,9 @@ function Invoke-LiveMode {
 
     # Identity-only output is comparison data and cannot authorize a build.
     $descriptor = [ordered]@{
-        schema_version = 1
+        schema_version = 2
         mode = 'delivery-identity-only'
-        authority = [ordered]@{
-            bootstrap_review_id = $BootstrapReviewId
-            bootstrap_commit_sha = $BootstrapCommitSha
-            bootstrap_tree_sha = $bootTreeSha
-            final_review_id = $FinalReviewId
-            final_commit_sha = $FinalCommitSha
-            final_tree_sha = $finalTreeSha
-            delivery_review_id = $DeliveryReviewId
-            delivery_commit_sha = $DeliveryCommitSha
-            delivery_tree_sha = $delTreeSha
-        }
+        authority = $authority
     }
     $descriptor | ConvertTo-Json -Depth 4 -Compress | Write-Output
     exit 0
@@ -1684,10 +1548,9 @@ if (-not $Mode) {
     Write-PublicFail -Code 'mode_required'
     exit 2
 }
-if ($MaterializeAcceptedInputs -and
-    ($Mode -ne 'delivery' -or [string]::IsNullOrWhiteSpace($DescriptorPath))) {
+if ($MaterializeAcceptedInputs -and [string]::IsNullOrWhiteSpace($DescriptorPath)) {
     Write-PublicFail -Code 'materialization_requires_delivery_descriptor'
     exit 2
 }
 
-Invoke-LiveMode -ModeName $Mode
+Invoke-LiveMode

@@ -1,13 +1,13 @@
 # ADR 0030: Packaging the desktop needs one approval, on the pull request at hand
 
-- **Status**: **Proposed** (2026-12-29). No code changes until the maintainer accepts it.
+- **Status**: **Accepted** (2026-12-29) by the maintainer, with D6.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: none. It replaces two rules of **ADR 0015**: three
   reviews on one pull request (D15, and the delivery job in D14), and dependency files that
   stay as the second review accepted them (D14). The same rules in
   `delivery-and-human-gate.md` of unit 078 (§1, §6, §9 and §10) no longer hold. Verified
-  units are not edited (issue #35), so this ADR is the record. When it is accepted, the
-  Status of ADR 0015 gets one line that points here.
+  units are not edited (issue #35), so this ADR is the record. The
+  "Amended by" line of ADR 0015 points here.
 - **Related**: `docs/desktop-gui.md` (Delivery), `docs/release-process.md`.
 
 ## Context

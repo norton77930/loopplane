@@ -228,7 +228,7 @@ they are the only route:
 
 | Script | Role | Credentials |
 |--------|------|-------------|
-| `scripts/verify-desktop-stage-b.ps1` | The sole tokenized authority process. Refetches the bootstrap, final, and delivery reviews, proves pairwise-distinct IDs on one pull request, reruns the full-tree allowlist, and emits a bounded non-secret descriptor. | `LOOPPLANE_STAGE_B_GITHUB_TOKEN` only, and only here |
+| `scripts/verify-desktop-stage-b.ps1` | The sole tokenized authority process. Fetches one review, the approval that started the job, and accepts it only for that pull request and that exact commit (ADR 0030). Checks that the dependency files of the commit are plain files, and emits a bounded non-secret descriptor. | `LOOPPLANE_STAGE_B_GITHUB_TOKEN` only, and only here |
 | `scripts/build-desktop-package.ps1` | The sole complete-artifact route. Builds only from the descriptor's read-only reviewed-source and accepted-dependency snapshots. | Refuses to run if any GitHub token is present |
 | `scripts/build-desktop-sidecar.ps1` | The sole freeze route. Exports a hashed production requirements snapshot and runs PyInstaller from it. | Refuses to run if any GitHub token is present |
 | `scripts/smoke-desktop-artifact.ps1` | The packaged UI-Automation smoke over a copy outside the checkout. | None |
@@ -237,16 +237,28 @@ Do not install or invoke PyInstaller directly. It is a **build-only** dependency
 `apps/desktop/sidecar/pyinstaller-build.in`, deliberately absent from `pyproject.toml` and
 `uv.lock`, and `tests/contract/test_packaging.py` asserts that absence.
 
+The approval covers the dependency files too, and no other step stops a change to them. The
+page of a release pull request does not show changes that were merged earlier. Before you
+approve one, look at what changed since the last release:
+
+```sh
+git diff <last release> HEAD -- package.json package-lock.json pyproject.toml uv.lock "apps/*/package.json" "packages/*/package.json" apps/desktop/sidecar/pyinstaller-build-windows-py312.txt
+```
+
 ## Required Windows CI
 
 `.github/workflows/desktop.yml` has two jobs:
 
 - **source-gates** — runs on push and pull request over the delivery determinants: root npm
   and Python authorities, Desktop, Web, shared presentation, `src/`, `tests/`, all four
-  delivery scripts, ADR 0015, and the 078 spec tree. It never freezes, packages, or smokes.
-- **delivery** — runs only on a `pull_request_review` whose state is approved. It checks out
-  the reviewed commit, rechecks source, runs the tokenized verifier, then removes every
-  token before invoking the token-free wrappers and the external-CWD smoke.
+  delivery scripts, ADR 0015, ADR 0030, and the 078 spec tree. It never freezes, packages, or smokes.
+- **delivery** — runs only on a `pull_request_review` whose state is approved. That one
+  approval is enough. The approver is the account in the repository variable
+  `LOOPPLANE_DESKTOP_EXPECTED_APPROVER`; the author of the pull request cannot approve it,
+  unless `LOOPPLANE_DESKTOP_ALLOW_SELF_APPROVAL` is exactly `true`. The job checks out the
+  reviewed commit, rechecks source, runs the tokenized verifier, then removes every token
+  before invoking the token-free wrappers and the external-CWD smoke. Without an approval the
+  job is skipped, not failed.
 
 ## External-CWD package validation
 
