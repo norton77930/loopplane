@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApprovalDock } from "../components/ApprovalDock";
 import { QuestionDock } from "../components/QuestionDock";
@@ -153,6 +153,80 @@ describe("ApprovalDock tool input", () => {
 
 describe("ApprovalDock: the file and the change, before any press", () => {
   const edit = { path: "apps/desktop/sidecar/restore.py", old_string: "os.replace(tmp, target)", new_string: "for attempt in range(5):\n    os.replace(tmp, target)" };
+
+  it("keeps the whole path in reading order, to hand when a narrow window shortens it", () => {
+    render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
+
+    const path = screen.getByText("apps/desktop/sidecar/restore.py");
+    expect(path.tagName).toBe("BDI");
+    expect(path).toHaveAttribute("dir", "ltr");
+    expect(path.parentElement).toHaveAttribute("title", "apps/desktop/sidecar/restore.py");
+  });
+
+  describe("a path cut short in a short, narrow window", () => {
+    const path = "apps/desktop/sidecar/restore.py";
+
+    // jsdom lays nothing out, so the window and the two widths of the path are set here.
+    function room({ short, width, needs }: { short: boolean; width: number; needs: number }) {
+      window.matchMedia = ((query: string) => ({
+        matches: short && query === "(max-width: 899px) and (max-height: 720px)",
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      })) as unknown as typeof window.matchMedia;
+      const size = (value: number) => ({
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.classList.contains("dock-path-text") ? value : 0;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", size(width));
+      Object.defineProperty(HTMLElement.prototype, "scrollWidth", size(needs));
+    }
+
+    afterEach(() => {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    });
+
+    const button = () => screen.queryByRole("button", { name: path });
+
+    it("is a button that shows the whole path, and the short one again", () => {
+      room({ short: true, width: 200, needs: 400 });
+      render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
+
+      expect(button()).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(button()!);
+      expect(button()).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(button()!);
+      expect(button()).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("starts closed for each new request", () => {
+      room({ short: true, width: 200, needs: 400 });
+      const view = render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
+      fireEvent.click(button()!);
+
+      view.rerender(<ApprovalDock toolName="edit_file" input={{ ...edit }} onDecide={vi.fn()} />);
+
+      expect(button()).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("stays plain text when it fits", () => {
+      room({ short: true, width: 400, needs: 400 });
+      render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
+
+      expect(screen.getByText(path)).toBeInTheDocument();
+      expect(button()).not.toBeInTheDocument();
+    });
+
+    it("stays plain text in any other window, where it wraps", () => {
+      room({ short: false, width: 200, needs: 400 });
+      render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
+
+      expect(button()).not.toBeInTheDocument();
+    });
+  });
 
   it("shows the tool, what it does, the file and the change as a diff with its size", () => {
     render(<ApprovalDock toolName="edit_file" input={edit} onDecide={vi.fn()} />);
@@ -571,6 +645,18 @@ describe("QuestionDock", () => {
     expect(send()).toBeEnabled();
     fireEvent.click(send());
     expect(onAnswer).toHaveBeenCalledWith(["Weekly"]);
+  });
+
+  it("lets the keyboard reach a question only when it is too long for its place", () => {
+    const { unmount } = render(<QuestionDock prompt="Pick" options={["A"]} onAnswer={vi.fn()} />);
+    expect(screen.getByText("Pick")).not.toHaveAttribute("tabindex");
+    unmount();
+
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(400);
+    render(<QuestionDock prompt="Pick a long one" options={["A"]} onAnswer={vi.fn()} />);
+
+    expect(screen.getByText("Pick a long one", { selector: "p" })).toHaveAttribute("tabindex", "0");
+    vi.restoreAllMocks();
   });
 
   it("reads in Chinese", () => {

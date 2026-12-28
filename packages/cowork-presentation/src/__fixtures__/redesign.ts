@@ -150,6 +150,27 @@ const en = {
         "result": ""
       }
     ],
+    "question": {
+      "prompt": "Which fix should I make for the locked temporary file?",
+      "options": [
+        "Retry the rename with a short back-off",
+        "Write under a new name, then swap",
+        "Leave the code and document the failure"
+      ],
+      "open": "How many times should the rename be tried before the restore fails?",
+      "long": "Before I change the sidecar I need your decision. The rename fails when the antivirus scanner still holds the temporary file, and the same path is used by the backup, the restore and the move of a bound folder. The rename fails when the antivirus scanner still holds the temporary file, and the same path is used by the backup, the restore and the move of a bound folder. The rename fails when the antivirus scanner still holds the temporary file, and the same path is used by the backup, the restore and the move of a bound folder. The rename fails when the antivirus scanner still holds the temporary file, and the same path is used by the backup, the restore and the move of a bound folder. Which of these should the fix cover?"
+    },
+    "longFile": "apps/desktop/sidecar/storage/conversation_records/recovery/windows/atomic_replace_with_retry_and_backoff_for_locked_temporary_files.py",
+    "earlier": [
+      {
+        "prompt": "What does the restore step do before it replaces a file?",
+        "reply": "It writes the new content to a temporary file next to the target, checks its size and digest, and only then renames it over the target. A reader sees the old file or the new one, never half of one."
+      },
+      {
+        "prompt": "Which tests cover that rename?",
+        "reply": "`tests/desktop/test_restore.py` covers the normal path and a missing target. Nothing in it holds the temporary file open while the rename runs, which is the case that fails on Windows."
+      }
+    ],
     "approval": {
       "tool": "write_file",
       "summary": "Creates or overwrites a file in the folder.",
@@ -425,6 +446,27 @@ const zhTW: RedesignFixture = {
         "ms": 47000,
         "limitMs": 120000,
         "result": ""
+      }
+    ],
+    "question": {
+      "prompt": "鎖住的暫存檔要用哪一種修法？",
+      "options": [
+        "改名失敗時短暫退避後重試",
+        "先寫成新檔名再交換",
+        "保留程式，只在文件記下這個失敗"
+      ],
+      "open": "改名最多要嘗試幾次，還原才算失敗？",
+      "long": "修改 sidecar 之前需要你決定。防毒軟體還握著暫存檔時改名會失敗，而備份、還原與搬移綁定資料夾走的是同一條路徑。防毒軟體還握著暫存檔時改名會失敗，而備份、還原與搬移綁定資料夾走的是同一條路徑。防毒軟體還握著暫存檔時改名會失敗，而備份、還原與搬移綁定資料夾走的是同一條路徑。防毒軟體還握著暫存檔時改名會失敗，而備份、還原與搬移綁定資料夾走的是同一條路徑。防毒軟體還握著暫存檔時改名會失敗，而備份、還原與搬移綁定資料夾走的是同一條路徑。這次的修法要涵蓋哪幾個？"
+    },
+    "longFile": "apps/desktop/sidecar/storage/conversation_records/recovery/windows/atomic_replace_with_retry_and_backoff_for_locked_temporary_files.py",
+    "earlier": [
+      {
+        "prompt": "還原步驟在取代檔案之前會做什麼?",
+        "reply": "先把新內容寫到目標旁邊的暫存檔,核對大小與摘要,確認無誤後才改名蓋過目標。讀的人只會看到舊檔或新檔,不會看到寫到一半的內容。"
+      },
+      {
+        "prompt": "有哪些測試涵蓋這個改名?",
+        "reply": "`tests/desktop/test_restore.py` 涵蓋一般路徑,以及目標不存在的情況。裡面沒有任何一個測試在改名時讓暫存檔保持開啟,而 Windows 上失敗的正是這種情況。"
       }
     ],
     "approval": {

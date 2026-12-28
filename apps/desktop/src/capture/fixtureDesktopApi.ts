@@ -3,7 +3,7 @@
 // Methods the captured states do not need answer an empty object.
 
 import type { RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
-import { fixtureConversationId, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import { fixtureConversationId, playRun, turnPlayer } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
 import type { CaptureRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
 import type { LoopPlaneDesktopApi } from "../global";
@@ -52,6 +52,18 @@ export function fixtureDesktopApi(
   };
   const push = (subscriptionId: string, message: unknown) =>
     handlers.get(subscriptionId)?.forEach((handler) => handler(message));
+
+  /** What the run does once an approval or a question is answered. */
+  const answered = (subscriptionId: string) => {
+    if (run?.afterAnswer) {
+      void playRun({ prompt: "", events: run.afterAnswer }, (event) =>
+        push(subscriptionId, { method: "runtime.event", params: { event } }),
+      );
+    }
+    return {};
+  };
+
+  const play = run ? turnPlayer(run) : undefined;
 
   const api = {
     app: withFallback({
@@ -133,13 +145,15 @@ export function fixtureDesktopApi(
         return () => set.delete(handler);
       },
       submit: async (subscriptionId: string) => {
-        if (!run) return { accepted: true };
-        const end = await playRun(run, (event) =>
+        if (!play) return { accepted: true };
+        const end = await play((event) =>
           push(subscriptionId, { method: "runtime.event", params: { event } }),
         );
         push(subscriptionId, { method: "runtime.outcome", params: {} });
         return { accepted: true, ...end };
       },
+      answerApproval: async (subscriptionId: string) => answered(subscriptionId),
+      answerQuestion: async (subscriptionId: string) => answered(subscriptionId),
     }),
   };
   return withFallback(api) as unknown as LoopPlaneDesktopApi;

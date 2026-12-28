@@ -5,6 +5,8 @@ import remarkGfm from "remark-gfm";
 
 import { runsOf } from "../activity";
 import { formatMessageTime, formatReopenedAt } from "../conversations";
+import { FOLD_QUERY } from "../hooks/useConversationPanel";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useTranslation } from "../i18n/i18n";
 import { remarkCjkEmphasis } from "../markdown/cjkEmphasis";
 import { settledMarkdown } from "../markdown/streamingTable";
@@ -14,6 +16,8 @@ import { useShowActivity } from "./ShellFrame";
 import { StateGlyph } from "./StateMark";
 
 const BOTTOM_THRESHOLD = 40;
+/** The room left above what the person asked, while the view is held there. */
+const ASKED_GAP = 8;
 
 /** How far the view is from the end of the transcript. */
 const gapBelow = (element: HTMLElement) => element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -37,6 +41,11 @@ export interface MessageListProps {
   streaming?: boolean;
   /** The call an approval is waiting on: the line for its run of calls says so. */
   waitingCall?: string;
+  /**
+   * The request an approval or a question is waiting on. In a narrow window, where the waiting
+   * block takes much of the height, the view goes to what the person asked, once per request.
+   */
+  waitingFor?: string;
 }
 
 export function MessageList({
@@ -51,6 +60,7 @@ export function MessageList({
   emptyNotice,
   streaming,
   waitingCall,
+  waitingFor,
 }: MessageListProps) {
   const { t, locale } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -62,6 +72,11 @@ export function MessageList({
   // Read before this render changes anything: shorter content may have pulled the position up
   // since it was seen, and a position at the very end is nobody's scrolling.
   if (ref.current && gapBelow(ref.current) <= 1) seenTop.current = ref.current.scrollTop;
+  const narrow = useMediaQuery(FOLD_QUERY);
+  // Set while the view is held at what the person asked, until the request is answered or the
+  // reader scrolls. `following` is what to go back to; `placed` that the view was moved there.
+  const held = useRef<{ following: boolean; placed: boolean } | null>(null);
+  const shownFor = useRef<string>();
   const showActivity = useShowActivity();
   const canFork = useMemo(() => forkable(entries), [entries]);
   let lastAssistant = -1;
@@ -69,12 +84,30 @@ export function MessageList({
     if (entry.kind === "assistant") lastAssistant = index;
   });
 
+  /**
+   * Whether the reader moved a held view since it was last seen. Down is always theirs; up is
+   * too, unless the view is at the very end, where shorter content pulls it.
+   */
+  function movedByReader(element: HTMLElement) {
+    const moved = element.scrollTop - seenTop.current;
+    return moved > 1 || (moved < -1 && gapBelow(element) > 1);
+  }
+
   // A position that went up, short of the very end, is the reader leaving, by however little;
   // coming back near the end follows again. New content alone moves neither, however late the
   // scroll event that sees it comes.
   function onScroll() {
     const element = ref.current;
     if (!element) return;
+    const hold = held.current;
+    if (hold) {
+      if (!hold.placed) return;
+      if (!movedByReader(element)) {
+        seenTop.current = element.scrollTop;
+        return;
+      }
+      held.current = null;
+    }
     const up = element.scrollTop < seenTop.current - 1;
     seenTop.current = element.scrollTop;
     const gap = gapBelow(element);
@@ -88,10 +121,41 @@ export function MessageList({
     seenTop.current = element.scrollTop;
   }
 
+  /** Put the top of the last message the person sent just under the top of the view. */
+  function showAsked(element: HTMLElement) {
+    const asked = [...element.querySelectorAll(".message-user")].pop();
+    if (!asked) return toEnd(element);
+    element.scrollTop += asked.getBoundingClientRect().top - element.getBoundingClientRect().top - ASKED_GAP;
+    seenTop.current = element.scrollTop;
+    setPinned(gapBelow(element) <= 1);
+  }
+
   function follow(element: HTMLElement) {
+    const hold = held.current;
+    if (hold) {
+      // A list that is not drawn has no positions: it is placed when it is drawn again.
+      if (element.clientHeight === 0) hold.placed = false;
+      else if (hold.placed && movedByReader(element)) onScroll();
+      else {
+        showAsked(element);
+        hold.placed = true;
+      }
+      return;
+    }
     // The reader may have moved up with their scroll event still on the way: do not pull them back.
     if (element.scrollTop < seenTop.current - 1 && gapBelow(element) > 1) onScroll();
     else toEnd(element);
+  }
+
+  /** Stop holding the view; a reader who was following before, and did not scroll, follows again. */
+  function letGo(element: HTMLElement) {
+    const hold = held.current;
+    if (!hold) return;
+    if (hold.placed && movedByReader(element)) return onScroll();
+    held.current = null;
+    if (!hold.following) return;
+    toEnd(element);
+    setPinned(true);
   }
 
   // Before the paint and before any scroll event: nothing new is ever on screen unfollowed. The
@@ -100,13 +164,25 @@ export function MessageList({
     if (pinned && ref.current) follow(ref.current);
   }, [entries, pinned, streaming]);
 
+  // Only a request that starts waiting in a narrow window moves the view, and only the first time.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    if (waitingFor === undefined || !narrow) letGo(element);
+    if (waitingFor === undefined || shownFor.current === waitingFor) return;
+    shownFor.current = waitingFor;
+    if (!narrow) return;
+    held.current = { following: held.current?.following ?? pinnedRef.current, placed: false };
+    follow(element);
+  }, [waitingFor, narrow]);
+
   // The room can change under a transcript that is following the newest line (the activity column
   // folds open below it): follow it down again, or its last lines end up behind the edge.
   useEffect(() => {
     const element = ref.current;
     if (!element || typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(() => {
-      if (pinnedRef.current) follow(element);
+      if (pinnedRef.current || held.current) follow(element);
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -202,6 +278,7 @@ export function MessageList({
               className="jump-latest"
               onClick={() => {
                 if (!ref.current) return;
+                held.current = null;
                 toEnd(ref.current);
                 setPinned(true);
               }}

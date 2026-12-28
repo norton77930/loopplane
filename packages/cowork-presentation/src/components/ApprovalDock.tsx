@@ -1,11 +1,15 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { describeChange } from "../approvalChange";
 import { useAnnouncement, useDockFocus } from "../hooks/useDockFocus";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useTranslation } from "../i18n/i18n";
 import { describeToolInput } from "../toolInput";
 import { toolConsequence } from "../vocabulary";
 import { StateGlyph } from "./StateMark";
+
+/** Where a long file path is one line cut at its start. Keep in step with the stylesheet. */
+const SHORT_PATH_QUERY = "(max-width: 899px) and (max-height: 720px)";
 
 export type ApprovalDecision =
   | { allow: false }
@@ -46,6 +50,53 @@ function OmittedNote({ count }: { count: number }) {
   return (
     <span className="cowork-approval-input-omitted">
       {t("toolInput.omitted").replace("{count}", String(count))}
+    </span>
+  );
+}
+
+/**
+ * The file a change is for. Where the window cuts the path short it is a button that shows the
+ * whole of it, closed again for each new request; a path that fits is plain text.
+ */
+function FilePath({ path, request }: { path: string; request: unknown }) {
+  const short = useMediaQuery(SHORT_PATH_QUERY);
+  const ref = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  // The request whose path was opened: another request's input is another object.
+  const [openedFor, setOpenedFor] = useState<{ request: unknown } | null>(null);
+  const open = openedFor !== null && openedFor.request === request;
+
+  useLayoutEffect(() => {
+    const box = ref.current;
+    // Open, it is wrapped and there is nothing to measure: it stays a button.
+    if (!box || open) return undefined;
+    const measure = () => {
+      const text = box.querySelector(".dock-path-text");
+      if (text) setCut(text.scrollWidth > text.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [path, short, open]);
+
+  // Left to right inside, so a narrow window can shorten the path from its start.
+  const text = (
+    <span className="dock-path-text" title={path}>
+      <bdi dir="ltr">{path}</bdi>
+    </span>
+  );
+  return (
+    <span className="dock-v" ref={ref}>
+      {short && (cut || open) ? (
+        <button type="button" className="dock-path" aria-expanded={open} onClick={() => setOpenedFor(open ? null : { request })}>
+          <span className="caret" aria-hidden="true">▸</span>
+          {text}
+        </button>
+      ) : (
+        text
+      )}
     </span>
   );
 }
@@ -115,7 +166,7 @@ export function ApprovalDock({
           <>
             <div className="dock-file">
               <span className="dock-k">{t("approval.file")}</span>
-              <span className="dock-v">{change.path}</span>
+              <FilePath path={change.path} request={input} />
               <span className="dock-chg">
                 {t("approval.change")
                   .replace("{added}", String(change.added))

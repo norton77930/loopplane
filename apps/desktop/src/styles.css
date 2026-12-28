@@ -152,6 +152,16 @@
   .shell[data-activity-open="true"] .runtime-unavailable:not([data-active="true"]) {
     padding-block: 0;
   }
+
+  /* While something waits (#153), a long title is cut short and does not push the run's status to
+     a second line: the last message needs that room. */
+  .shell[data-attention="true"] .desktop-topbar {
+    flex-wrap: nowrap;
+  }
+
+  .shell[data-attention="true"] .runtime-status {
+    flex: none;
+  }
 }
 
 .app > .messages,

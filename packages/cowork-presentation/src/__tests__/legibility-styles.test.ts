@@ -64,3 +64,67 @@ describe("the folded activity column", () => {
     expect(narrow).toMatch(/\.run-state-model\s*\{[^}]*flex-basis:\s*auto/);
   });
 });
+
+/** What a narrow window does to `selector` while something waits (#153). */
+const narrowRules = [...styles.matchAll(/@media \(max-width: 899px\) \{([\s\S]*?)\n\}/g)]
+  .map(([, body]) => body)
+  .join("\n")
+  .replace(/\/\*[\s\S]*?\*\//g, "");
+const waiting = (selector: string): string =>
+  [...narrowRules.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter(([, list]) => list!.split(",").some((one) => one.trim() === `.shell[data-attention="true"] ${selector}`))
+    .map(([, , body]) => body)
+    .join(";");
+
+describe("something waiting in a narrow window", () => {
+  it("keeps the column under half of the window, so the conversation is readable", () => {
+    expect(waiting(".activity-column")).toMatch(/max-height:\s*min\(48dvh,\s*400px\)/);
+  });
+
+  it("leaves out the earlier tools, the touched files, the cost foot and the composer's options", () => {
+    for (const selector of [".tool-run", ".activity-body > .timeline", ".files-touched", ".inspection-foot", ".composer-extras"]) {
+      expect(waiting(selector), selector).toMatch(/display:\s*none/);
+    }
+  });
+
+  it("gives up the change before anything else, down to three of its lines", () => {
+    expect(waiting(".activity-column .dock-diff")).toMatch(/flex:\s*0 \d+ auto/);
+    expect(waiting(".activity-column .dock-diff")).toMatch(/min-height:\s*58px/);
+  });
+
+  it("never shrinks the buttons or lets them scroll out of the block", () => {
+    expect(waiting(".activity-column .dock-actions")).toMatch(/flex:\s*none/);
+    expect(waiting(".activity-column .dock-actions")).toMatch(/position:\s*sticky/);
+    expect(waiting(".activity-column .dock-body")).toMatch(/overflow-y:\s*auto/);
+  });
+
+  it("lets a long question scroll in its own place", () => {
+    expect(waiting(".activity-column .dock-prompt")).toMatch(/overflow-y:\s*auto/);
+  });
+
+  // Shrinking them in step leaves the choices a fraction of a pixel short, which draws a scrollbar.
+  it("takes the room from a long question, and next to none of it from the choices", () => {
+    const shrink = (selector: string) => Number(/flex:\s*0 (\d+) auto/.exec(waiting(selector))?.[1]);
+    expect(shrink(".activity-column .dock-prompt") / shrink(".activity-column .dock-options")).toBeGreaterThanOrEqual(100000);
+  });
+
+  it("uses smaller words for the run's state in English, so its head stays one line", () => {
+    expect(waiting(".run-state-word:lang(en)")).toMatch(/font-size:\s*14px/);
+  });
+
+  it("gives the conversation room from around the message", () => {
+    expect(waiting(".jump-strip")).toMatch(/height:\s*24px/);
+    expect(waiting(".message-user .bubble")).toMatch(/padding-block:\s*7px/);
+  });
+
+  it("shortens a long file path from its start in a short window, so the file name stays", () => {
+    const short = /@media \(max-width: 899px\) and \(max-height: 720px\) \{([\s\S]*?)\n\}/.exec(styles)?.[1] ?? "";
+    const path = /\.dock-path-text\s*\{([^}]*)\}/.exec(short)?.[1] ?? "";
+    expect(path).toMatch(/white-space:\s*nowrap/);
+    expect(path).toMatch(/text-overflow:\s*ellipsis/);
+    expect(path).toMatch(/direction:\s*rtl/);
+    // Cut, it is a button: big enough to touch, and open it wraps.
+    expect(/\.dock-path\s*\{([^}]*)\}/.exec(short)?.[1] ?? "").toMatch(/min-height:\s*24px/);
+    expect(/\[aria-expanded="true"\] \.dock-path-text\s*\{([^}]*)\}/.exec(short)?.[1] ?? "").toMatch(/white-space:\s*normal/);
+  });
+});

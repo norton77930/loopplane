@@ -19,6 +19,12 @@ export interface CaptureRun {
   /** The open conversation's title when it is not the fixture's first one (a conversation about other things). */
   title?: string;
   events: RawEvent[];
+  /** What the run does once the waiting approval or question is answered. */
+  afterAnswer?: RawEvent[];
+  /** Finished turns sent before this one, so the conversation has something to scroll back to. */
+  earlier?: { prompt: string; events: RawEvent[] }[];
+  /** What arrives while the run waits, when the capture script asks for it (`window.captureLater()`). */
+  later?: RawEvent[];
   /** How the run ends. Absent while it is still going: a running tool, a waiting approval. */
   end?: { reason: string; turns: number; cause?: string };
 }
@@ -248,6 +254,38 @@ function editOf(diff: readonly string[]): { old_string: string; new_string: stri
   return { old_string: side("-"), new_string: side("+") };
 }
 
+/** An edit of `file` waiting for the person. */
+const approvalRun = (fix: RedesignFixture, file: string): CaptureRun => ({
+  afterAnswer: [text(fix.current.replyDone)],
+  ...conversation(fix, [
+    text(fix.current.replyStart + "\n\n"),
+    ...lookups(fix),
+    ...finishedTest(fix, 52),
+    advance(2_000),
+    text(fix.current.replyMore + "\n\n"),
+    {
+      type: "tool-call-started",
+      payload: { call_id: "call-4", tool_name: EDIT_TOOL, input: { path: file, ...editOf(fix.current.approval.diff) } },
+    },
+    {
+      type: "approval-requested",
+      payload: { request_id: "approval-1", tool_name: EDIT_TOOL, call_id: "call-4", input_summary: file },
+    },
+  ]),
+});
+
+/** The agent asks and the run waits for the answer. */
+const questionRun = (fix: RedesignFixture, prompt: string, options: readonly string[]): CaptureRun =>
+  conversation(fix, [
+    text(fix.current.replyStart + "\n\n"),
+    ...lookups(fix),
+    ...finishedTest(fix, 52),
+    advance(2_000),
+    text(fix.current.replyMore + "\n\n"),
+    { type: "tool-call-started", payload: { call_id: "call-4", tool_name: "ask_question", input: { question: prompt } } },
+    { type: "question-asked", payload: { request_id: "question-1", questions: [{ text: prompt, options }] } },
+  ]);
+
 const openOldConversation = (driver: CaptureDriver): Promise<void> => driver.openConversation(OLD_CONVERSATION_TITLE[driver.lang]);
 
 export const CAPTURE_STATES: CaptureState[] = [
@@ -295,35 +333,32 @@ export const CAPTURE_STATES: CaptureState[] = [
       await driver.scrollToTop(".messages");
     },
   },
+  { view: "approval", surfaces: BOTH, run: (fix) => approvalRun(fix, fix.current.approval.file) },
   {
-    view: "approval",
+    // The same after two finished turns, with more of the reply to come (#153).
+    view: "approval-history",
     surfaces: BOTH,
-    run: (fix) =>
-      conversation(fix, [
-        text(fix.current.replyStart + "\n\n"),
-        ...lookups(fix),
-        ...finishedTest(fix, 52),
-        advance(2_000),
-        text(fix.current.replyMore + "\n\n"),
-        {
-          type: "tool-call-started",
-          payload: {
-            call_id: "call-4",
-            tool_name: EDIT_TOOL,
-            input: { path: fix.current.approval.file, ...editOf(fix.current.approval.diff) },
-          },
-        },
-        {
-          type: "approval-requested",
-          payload: {
-            request_id: "approval-1",
-            tool_name: EDIT_TOOL,
-            call_id: "call-4",
-            input_summary: fix.current.approval.file,
-          },
-        },
-      ]),
+    run: (fix) => ({
+      ...approvalRun(fix, fix.current.approval.file),
+      earlier: fix.current.earlier.map(({ prompt, reply }) => ({ prompt, events: [text(reply)] })),
+      later: [text(fix.current.replyDone)],
+    }),
   },
+  // A path long enough to wrap over several lines of a narrow window (#153).
+  { view: "long-path", surfaces: BOTH, run: (fix) => approvalRun(fix, fix.current.longFile) },
+  {
+    // The same with a runtime warning in the column, as every run of a model without a price has.
+    view: "approval-warned",
+    surfaces: BOTH,
+    run: (fix) => {
+      const run = approvalRun(fix, fix.current.approval.file);
+      return { ...run, events: [NO_PRICE, ...run.events] };
+    },
+  },
+  // An agent question waiting (#153): with options, free text, and one too long for its block.
+  { view: "question", surfaces: BOTH, run: (fix) => questionRun(fix, fix.current.question.prompt, fix.current.question.options) },
+  { view: "question-text", surfaces: BOTH, run: (fix) => questionRun(fix, fix.current.question.open, []) },
+  { view: "question-long", surfaces: BOTH, run: (fix) => questionRun(fix, fix.current.question.long, fix.current.question.options) },
   {
     view: "end-completed",
     surfaces: BOTH,

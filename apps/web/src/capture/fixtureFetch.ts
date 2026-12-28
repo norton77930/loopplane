@@ -3,7 +3,7 @@
 // states do not need answer 404, which the app already handles.
 
 import { ADVANCE } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/clock";
-import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
+import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun, turnPlayer } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
 import type { CaptureRun, CaptureState } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
 import { BRANCH_REPLY, oldConversation } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
@@ -67,6 +67,8 @@ export function fixtureFetch(
     stream.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
   };
 
+  const play = run ? turnPlayer(run) : undefined;
+
   return async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
     const method = (init?.method ?? "GET").toUpperCase();
@@ -94,8 +96,8 @@ export function fixtureFetch(
       return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
     }
     if (path === `/v1/sessions/${CURRENT}/submit`) {
-      if (!run) return json({ accepted: true });
-      return json({ accepted: true, ...(await playRun(run, emit)) });
+      if (!play) return json({ accepted: true });
+      return json({ accepted: true, ...(await play(emit)) });
     }
     if (path === `/v1/sessions/${OLD}/fork`) {
       if (!fork || fork.refused) return json({ detail: fork?.refused }, 400);
@@ -126,7 +128,10 @@ export function fixtureFetch(
     if (path === `/v1/sessions/${OLD}/messages`) return oldMessages(old, lang);
     if (path.endsWith("/messages")) return json({ open: false, running: false, stored: true, items: [] });
     // An approval or question answered from the capture route (the keyboard script drives it).
-    if (method === "POST" && /\/v1\/sessions\/[^/]+\/(approvals|questions)\//.test(path)) return json({});
+    if (method === "POST" && /\/v1\/sessions\/[^/]+\/(approvals|questions)\//.test(path)) {
+      if (run?.afterAnswer) void playRun({ prompt: "", events: run.afterAnswer }, emit);
+      return json({});
+    }
     // The settings sections: a few rows each, all editable.
     if (path === `/v1/sessions/${CURRENT}/cost`) return json({ session_id: CURRENT, usd_spent: "0.042" });
     if (path === "/v1/capabilities/settings") return json(settings.SETTINGS_STATUS);
