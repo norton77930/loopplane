@@ -6,6 +6,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- A session now refuses an output schema as a run does: `submit` raises `ValueError` before
+  the turn when the model does not take a schema or the schema is not valid (#65). A host
+  that passed a schema to a session with such a model, the Anthropic and Gemini adapters
+  among them, now gets the error. On the web this also holds when the web was told that
+  the model takes a schema and the host's model does not say so.
+
+### Fixed
+
+- Web: a refused output schema on the live channel is answered with an `error` message;
+  before, it ended the connection (#65).
+- Web: when only the host's model lacks schema support, the answer says so instead of
+  "permission mode unavailable" (#65).
+
 ## [0.7.0] - 2026-12-28
 
 An earlier conversation can be read, continued and branched on the web, also after a

@@ -141,10 +141,33 @@ adapters. It slots into `RuntimeConfig(model=...)` unchanged.
 
 ### Structured output (045)
 
-Structured output is negotiated as a **model-boundary capability**, not a gateway tool: the
-adapter advertises whether it supports a response schema, and the loop asks for one when
-it can. It is available on the OpenAI-family adapters (`response_format` / JSON schema).
-Adapters without support say so rather than approximating.
+Structured output is negotiated as a **model-boundary capability**, not a gateway tool: a
+model says it takes a response schema through `supports_structured_output()`.
+
+Only the OpenAI-family adapters send the schema to the provider, as a `response_format`
+JSON schema: `OpenAIModel` and `openrouter_model(...)` by default, `ollama_model(...)` only
+with `supports_structured_output=True`. The Anthropic and Gemini adapters do not take a
+schema.
+
+A schema for a model that does not say it takes one, or a schema that is not valid JSON
+Schema, is refused before the run. `run` and a session's `submit` raise `ValueError`:
+
+```python
+try:
+    outcome = await session.submit(prompt, output_schema=schema)
+except ValueError as exc:  # no turn ran, and the session can go on
+    print(f"refused: {exc}")
+```
+
+The web/API answers HTTP 400. It goes first by what `create_app` was told about the model
+(`default_supports_structured_output`, or `supports_structured_output` on a `ModelHost`).
+When that says yes and the host's model does not, the request is still refused, but the
+event stream has begun by then and sends an `error` event. The live channel always answers
+with an `error` message.
+
+After a run with a schema, LoopPlane checks itself that the final answer is JSON and matches
+the schema. It reports `pass` or `fail` as a `diagnostic` event of category
+`structured-output`; a `fail` does not change the run's outcome.
 
 ### Gemini thought signatures (070)
 
