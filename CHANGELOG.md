@@ -16,6 +16,11 @@ Semantic Versioning.
 
 ### Fixed
 
+- In a window narrower than 900 px, a waiting approval or question leaves the conversation
+  readable and keeps every button in view (#153). The conversation goes to your last message.
+  Until you answer, earlier tools, touched files, the cost line and the options under the
+  message box are not shown. In a short window a long file path is shortened from its start, so
+  the file name stays; press the path to read all of it.
 - Stop ends a run at once, also while the model is quiet (#161). The run went on until the
   model sent its next part, which could take minutes. On the web, the stopped conversation
   could not be opened again until then. What was received before Stop is kept as before, and

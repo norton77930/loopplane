@@ -29,6 +29,20 @@ export async function playRun(run: CaptureRun, emit: (event: RawEvent) => void):
   return { termination_reason: run.end.reason, turns_taken: run.end.turns };
 }
 
+/**
+ * One play for each send of a capture run: its earlier turns, which complete, then the run.
+ * It also gives the capture script `window.captureLater()`, for what arrives while the run waits.
+ */
+export function turnPlayer(run: CaptureRun): (emit: (event: RawEvent) => void) => Promise<PlayedEnd> {
+  let sent = 0;
+  return (emit) => {
+    const { later } = run;
+    if (later) Object.assign(globalThis, { captureLater: () => void playRun({ prompt: "", events: later }, emit) });
+    const turn = run.earlier?.[sent++];
+    return playRun(turn ? { ...turn, end: { reason: "natural-completion", turns: 1 } } : run, emit);
+  };
+}
+
 /** Timestamps for the fixture's day groups, counted back from now so the app's own grouping agrees. */
 export function fixtureTime(group: string, index: number): string {
   const minute = 60_000;

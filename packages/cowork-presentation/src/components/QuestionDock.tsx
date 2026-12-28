@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useAnnouncement, useDockFocus } from "../hooks/useDockFocus";
 import { useTranslation } from "../i18n/i18n";
@@ -42,6 +42,19 @@ export function QuestionDock({
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  const promptRef = useRef<HTMLParagraphElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  // A question too long for its place scrolls inside it, and then has to be reachable by keyboard.
+  useLayoutEffect(() => {
+    const element = promptRef.current;
+    if (!element) return undefined;
+    const measure = () => setScrolls(element.scrollHeight > element.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [prompt]);
   const hintId = useId();
   const answerId = useId();
   const hasOptions = options.length > 0;
@@ -99,7 +112,7 @@ export function QuestionDock({
         <span className="dock-label">{t("question.label")}</span>
       </div>
       <div className="dock-body">
-        <p className="dock-prompt">{prompt}</p>
+        <p className="dock-prompt" ref={promptRef} tabIndex={scrolls ? 0 : undefined}>{prompt}</p>
         {hasOptions ? (
           <>
             <p className="cowork-question-hint" id={hintId}>

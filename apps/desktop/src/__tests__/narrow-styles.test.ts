@@ -9,4 +9,9 @@ describe("the desktop conversation pane in a narrow window", () => {
   it("gives the context strip's line back to the transcript while the activity column is open", () => {
     expect(narrow).toMatch(/\[data-activity-open="true"\]\s+\.session-context\s*\{[^}]*display:\s*none/);
   });
+
+  it("keeps the header on one line while something waits, so the message has that room", () => {
+    expect(narrow).toMatch(/\[data-attention="true"\]\s+\.desktop-topbar\s*\{[^}]*flex-wrap:\s*nowrap/);
+    expect(narrow).toMatch(/\[data-attention="true"\]\s+\.runtime-status\s*\{[^}]*flex:\s*none/);
+  });
 });

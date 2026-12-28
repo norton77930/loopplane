@@ -1860,6 +1860,7 @@ export function App({
           entries={state.entries}
           streaming={runState === "streaming"}
           waitingCall={pendingApproval?.callId}
+          waitingFor={(pendingApproval ?? pendingQuestion)?.requestId}
           loading={phase === "running" || phase === "starting"}
           emptyNotice={emptyStage ? noFolderLine : null}
           emptyHint={

@@ -138,7 +138,10 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
   try {
     await wait(400);
     const run = state.run?.(fix);
-    if (run) await driver.send(run.prompt);
+    if (run) {
+      for (const turn of run.earlier ?? []) await driver.send(turn.prompt);
+      await driver.send(run.prompt);
+    }
     await state.then?.(driver);
     await wait(500);
   } catch (error) {

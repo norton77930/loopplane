@@ -1510,6 +1510,7 @@ export function App({
             // Nothing more comes into a closed conversation: all of its last reply is drawn.
             streaming={runState === "streaming" && !closed}
             waitingCall={state.pendingApproval?.callId}
+            waitingFor={(pendingApproval ?? pendingQuestion)?.requestId}
             onRegenerate={live ? regenerate : undefined}
             canRegenerate={!busy}
             onFork={(index) => void forkFrom(index)}
