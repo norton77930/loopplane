@@ -88,7 +88,7 @@ import {
   type ProviderSettingsPort,
 } from "./components/ProviderSettings";
 import { RailPrefs } from "./components/RailPrefs";
-import { SessionSidebar } from "./components/SessionSidebar";
+import { SessionSidebar, type ListState } from "./components/SessionSidebar";
 import type { ProviderView } from "./global";
 import type {
   SessionSummaryView,
@@ -161,6 +161,36 @@ export function monthlyCostLineText(
   if (part.status === "available" && part.usd !== null)
     return `${t("cost.monthly")}: $${part.usd}`;
   return t("cost.monthlyUnavailable");
+}
+
+/** The requests for one list, numbered so an older answer never replaces a newer one. */
+type ListReads = { sent: number; answered: number; failed: number };
+
+const noReads = (): ListReads => ({ sent: 0, answered: 0, failed: 0 });
+
+/**
+ * Ask for a list and report the answer (#107). A failure counts only for the newest
+ * request, and only a request sent after it clears it.
+ */
+async function readList<T>(
+  reads: ListReads,
+  ask: () => Promise<T>,
+  show: (rows: T) => void,
+  setState: (state: ListState) => void,
+  mounted: { current: boolean },
+): Promise<void> {
+  const request = ++reads.sent;
+  try {
+    const rows = await ask();
+    if (!mounted.current || request <= reads.answered) return;
+    reads.answered = request;
+    show(rows);
+    if (request > reads.failed) setState("read");
+  } catch {
+    if (!mounted.current || request !== reads.sent) return;
+    reads.failed = request;
+    setState("failed");
+  }
 }
 
 /**
@@ -332,6 +362,9 @@ export function App({
   const [paneNotice, setPaneNotice] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummaryView[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
+  const [sessionsState, setSessionsState] = useState<ListState>("loading");
+  const [workspacesState, setWorkspacesState] = useState<ListState>("loading");
+  const listReads = useRef({ sessions: noReads(), workspaces: noReads() });
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
     resumeSessionId,
   );
@@ -450,24 +483,39 @@ export function App({
     sessionDisplayTitle(sessions.find((session) => session.session_id === sessionId)?.title, t);
   const paneTitleFor = titleOf;
 
+  // Each list is shown as soon as it answers, and one that fails keeps what it showed.
   const refreshLists = useCallback(async () => {
     if (!transport) return;
-    try {
-      const [s, w] = await Promise.all([
-        transport.listSessions(),
-        transport.listWorkspaces(),
-      ]);
-      if (!mounted.current) return;
-      setSessions(s);
-      setWorkspaces(w);
-      const available = w.find((x) => x.availability === "available");
-      if (available && !keepNoFolder.current) {
-        setSelectedWorkspaceId((current) => current ?? available.id);
-      }
-    } catch {
-      /* lists are best-effort */
-    }
+    await Promise.all([
+      readList(
+        listReads.current.sessions,
+        () => transport.listSessions(),
+        setSessions,
+        setSessionsState,
+        mounted,
+      ),
+      readList(
+        listReads.current.workspaces,
+        () => transport.listWorkspaces(),
+        (listed) => {
+          setWorkspaces(listed);
+          const available = listed.find((x) => x.availability === "available");
+          if (available && !keepNoFolder.current) {
+            setSelectedWorkspaceId((current) => current ?? available.id);
+          }
+        },
+        setWorkspacesState,
+        mounted,
+      ),
+    ]);
   }, [transport]);
+
+  /** Nothing is going to answer a list that is still loading, so it says it was not read. */
+  const giveUpLoadingLists = useCallback(() => {
+    const failed = (current: ListState) => (current === "loading" ? "failed" : current);
+    setSessionsState(failed);
+    setWorkspacesState(failed);
+  }, []);
 
   /**
    * Whether the bound folder can still be used, and remember the answer.
@@ -590,6 +638,7 @@ export function App({
     if (!api?.app?.subscribeStatus) {
       if (!transport) {
         setRuntimeDiagnostic({ key: "runtime.unavailable" });
+        giveUpLoadingLists();
       }
       return;
     }
@@ -607,6 +656,10 @@ export function App({
         if (runtimeDown.current) {
           transport?.resetConnection?.();
           forgetCapabilities();
+          // The new runtime has not answered yet, whatever happened with the old one.
+          const again = (current: ListState) => (current === "failed" ? "loading" : current);
+          setSessionsState(again);
+          setWorkspacesState(again);
         }
         runtimeDown.current = false;
         setRuntimeReadies((count) => count + 1);
@@ -622,6 +675,7 @@ export function App({
       }
       runtimeDown.current = true;
       forgetCapabilities();
+      giveUpLoadingLists();
       endRunForLostRuntime();
       setRestartingRuntime(false);
       const recovery = (value.params as { recovery?: unknown }).recovery;
@@ -640,7 +694,7 @@ export function App({
         diagnostic ? { text: diagnostic } : { key: "runtime.unavailableRestart" },
       );
     });
-  }, [transport, refreshLists, endRunForLostRuntime, forgetCapabilities]);
+  }, [transport, refreshLists, endRunForLostRuntime, forgetCapabilities, giveUpLoadingLists]);
 
   useEffect(() => {
     if (
@@ -664,13 +718,16 @@ export function App({
         setRuntimeReadies((count) => count + 1);
         await refreshLists();
       } catch {
-        if (!cancelled && mounted.current) setPhase("unavailable");
+        if (!cancelled && mounted.current) {
+          setPhase("unavailable");
+          giveUpLoadingLists();
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [initialPhase, transport, refreshLists]);
+  }, [initialPhase, transport, refreshLists, giveUpLoadingLists]);
 
   // Keep renderer draft pane-local and on transport only (never durable).
   useEffect(() => {
@@ -1435,6 +1492,8 @@ export function App({
   const leftSidebar = (
     <SessionSidebar
       sessions={listedSessions}
+      sessionsState={sessionsState}
+      workspacesState={workspacesState}
       notes={conversationNotes.notes}
       activeRunState={runState}
       startingRunState={conversationStarting ? runState : undefined}
