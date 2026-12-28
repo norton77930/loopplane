@@ -60,6 +60,9 @@ class TalkingModel:
     def context_capacity(self) -> int:
         return 100_000
 
+    def supports_structured_output(self) -> bool:
+        return True
+
     async def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
         self.requests.append(tuple(request.context))
         said = _texts(request.context[-1])

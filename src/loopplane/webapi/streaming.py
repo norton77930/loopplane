@@ -18,6 +18,7 @@ import anyio
 
 from loopplane.events import RuntimeEvent, serialize_event
 from loopplane.host import LoopPlaneHost, PlatformFairnessRejected, Prompt
+from loopplane.host.host import NO_STRUCTURED_OUTPUT
 from loopplane.webapi.admission import AdmissionRejected
 from loopplane.webapi.models import ErrorResponse, RunResult
 
@@ -27,6 +28,14 @@ _STREAM_CLOSED = (anyio.BrokenResourceError, anyio.ClosedResourceError)
 def _frame(data_json: str, *, event: str | None = None) -> str:
     prefix = f"event: {event}\n" if event else ""
     return f"{prefix}data: {data_json}\n\n"
+
+
+def refused_run_detail(exc: ValueError) -> str:
+    """The public detail for a run that the host refused. A schema gets this far
+    when the web was told that the model takes one and the host's model does not."""
+    if str(exc) == NO_STRUCTURED_OUTPUT:
+        return NO_STRUCTURED_OUTPUT
+    return "permission mode unavailable"
 
 
 async def run_event_stream(
@@ -69,11 +78,9 @@ async def run_event_stream(
                 final = _frame(
                     RunResult.from_outcome(outcome).model_dump_json(), event="outcome"
                 )
-            except ValueError:
+            except ValueError as exc:
                 final = _frame(
-                    ErrorResponse(
-                        detail="permission mode unavailable"
-                    ).model_dump_json(),
+                    ErrorResponse(detail=refused_run_detail(exc)).model_dump_json(),
                     event="error",
                 )
             except AdmissionRejected as exc:

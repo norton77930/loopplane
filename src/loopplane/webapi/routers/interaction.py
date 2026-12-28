@@ -53,7 +53,7 @@ from loopplane.webapi.sessions import (
     run_session,
     start_contained,
 )
-from loopplane.webapi.streaming import run_event_stream
+from loopplane.webapi.streaming import refused_run_detail, run_event_stream
 
 _log = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 )
         except ValueError as exc:
             raise HTTPException(
-                status_code=400, detail="permission mode unavailable"
+                status_code=400, detail=refused_run_detail(exc)
             ) from exc
         except AdmissionRejected as exc:
             status, detail = admission_http(exc.kind)
@@ -409,6 +409,9 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 await send_error("not found")
                 return
             try:
+                _check_output_schema(
+                    body.output_schema, entry.supports_structured_output
+                )
                 blocks = _build_blocks(
                     body,
                     record.principal_id,
@@ -422,8 +425,8 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 )
             except HTTPException as exc:
                 await send_error(str(exc.detail))
-            except ValueError:
-                await send_error("permission mode unavailable")
+            except ValueError as exc:
+                await send_error(refused_run_detail(exc))
             except PlatformFairnessRejected:
                 await send_error("capacity exceeded")
             except RunActiveError:
@@ -498,9 +501,6 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                         )
                         continue
                     body = RunRequest.model_validate(message.payload)
-                    _check_output_schema(
-                        body.output_schema, entry.supports_structured_output
-                    )
                     start_contained(app.state.session_tg, drive_live, body)
             except WebSocketDisconnect:
                 return
@@ -533,7 +533,7 @@ def build_router(state: RouterState, app: FastAPI) -> APIRouter:
                 )
         except ValueError as exc:
             raise HTTPException(
-                status_code=400, detail="permission mode unavailable"
+                status_code=400, detail=refused_run_detail(exc)
             ) from exc
         except PlatformFairnessRejected as exc:
             raise HTTPException(status_code=429, detail="capacity exceeded") from exc
