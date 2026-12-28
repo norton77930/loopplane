@@ -145,14 +145,14 @@ already covered it.
 
 ## Recommended next release
 
-`v0.7.0` (web conversations can be read, continued and branched, ADR 0029; no new
-numbered unit) is the latest release. No next release is planned yet: use PATCH for fixes
-and MINOR for new capabilities.
+`v0.8.0` (fixes after `v0.7.0`, no new numbered unit) is the latest release. It is a MINOR
+because a session now refuses an output schema that its model cannot use. No next release
+is planned yet: use PATCH for fixes and MINOR for new capabilities or changed behavior.
 
-`LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2026-12-28, which means dry run: a tag
+`LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2026-12-29, which means dry run: a tag
 validates and builds, but publishes nothing to PyPI and creates no GitHub Release. For
-`v0.6.0` and `v0.6.1` the maintainer chose a GitHub-only release, so each GitHub Release
-is created by hand from the changelog section after the tag's run passes. Do the one-time
+`v0.6.0`, `v0.6.1` and `v0.7.0` the maintainer chose a GitHub-only release, so each GitHub
+Release is created by hand from the changelog section after the tag's run passes. Do the one-time
 setup above first if the intent is a real publish.
 
 Give each unit its own `- **NNN**` changelog entry. `release_sync_check.py` does not read
