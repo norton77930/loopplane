@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- A session now refuses an output schema as a run does: `submit` raises `ValueError` before
+  the turn when the model does not take a schema or the schema is not valid (#65). A host
+  that passed a schema to a session with such a model, the Anthropic and Gemini adapters
+  among them, now gets the error. On the web this also holds when the web was told that
+  the model takes a schema and the host's model does not say so.
+
 ### Fixed
 
 - Stop ends a run at once, also while the model is quiet (#161). The run went on until the
@@ -21,16 +29,6 @@ Semantic Versioning.
   provider's SDK had loaded, often 10 to 30 seconds after each start. The SDK now loads in the
   background, and only a message sent before that waits for it. With OpenAI, OpenRouter and
   Ollama the first message no longer holds up the rest of the app either (#94).
-### Changed
-
-- A session now refuses an output schema as a run does: `submit` raises `ValueError` before
-  the turn when the model does not take a schema or the schema is not valid (#65). A host
-  that passed a schema to a session with such a model, the Anthropic and Gemini adapters
-  among them, now gets the error. On the web this also holds when the web was told that
-  the model takes a schema and the host's model does not say so.
-
-### Fixed
-
 - Web: a refused output schema on the live channel is answered with an `error` message;
   before, it ended the connection (#65).
 - Web: when only the host's model lacks schema support, the answer says so instead of
