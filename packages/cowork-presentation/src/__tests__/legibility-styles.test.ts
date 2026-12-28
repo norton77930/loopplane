@@ -128,3 +128,12 @@ describe("something waiting in a narrow window", () => {
     expect(/\[aria-expanded="true"\] \.dock-path-text\s*\{([^}]*)\}/.exec(short)?.[1] ?? "").toMatch(/white-space:\s*normal/);
   });
 });
+
+describe("the web's Activity button in a narrow window", () => {
+  it("is set off from the transcript under it, so a line cut at the edge does not look covered", () => {
+    const at = (selector: string) => new RegExp(`\\n  ${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(narrow)?.[1] ?? "";
+
+    expect(at(".chat-column > .activity-toggle")).toMatch(/margin-bottom:\s*[1-9]\d*px/);
+    expect(at(".chat-column > .activity-toggle + .chat-content")).toMatch(/border-top:\s*1px solid var\(--border\)/);
+  });
+});
