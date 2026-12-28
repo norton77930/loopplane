@@ -16,8 +16,18 @@ output (**045**), the web (**011**, **025**), the desktop app (**078**) and the 
 **Read this before you upgrade:**
 
 - Hosts that pass an output schema to a session: `submit` now raises `ValueError` when the
-  model does not take a schema, or when the schema is not valid. The Anthropic and Gemini
-  adapters do not take one. Leave the schema out for such a model, or handle the error.
+  model does not say that it takes a schema, or when the schema is not valid. What to do:
+  - Anthropic and Gemini do not take one: leave the schema out, or handle the error.
+  - Ollama: if your model takes a schema, create it with
+    `ollama_model(..., supports_structured_output=True)`. Before, the schema was sent
+    without this.
+  - A model adapter of your own that uses the schema: add a method
+    `supports_structured_output()` that returns `True`.
+- Web API clients: a message with a schema can now get 400, or an `error` message on the
+  live channel, when the web was told that the model takes a schema and the host's model
+  does not say so.
+- Model adapters of your own: Stop now cancels `stream_turn` while it waits for the
+  provider. Close your connection in a `finally` block.
 
 ### Changed
 
