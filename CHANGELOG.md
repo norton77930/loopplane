@@ -6,6 +6,19 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+Stop ends a run at once, the desktop app shows your conversations without waiting for the
+provider's SDK, and a waiting approval no longer hides the conversation in a narrow window.
+There is no new numbered unit. The release corrects released ones, mainly structured
+output (**045**), the web (**011**, **025**), the desktop app (**078**) and the CLI (**079**).
+
+**Read this before you upgrade:**
+
+- Hosts that pass an output schema to a session: `submit` now raises `ValueError` when the
+  model does not take a schema, or when the schema is not valid. The Anthropic and Gemini
+  adapters do not take one. Leave the schema out for such a model, or handle the error.
+
 ### Changed
 
 - A session now refuses an output schema as a run does: `submit` raises `ValueError` before
@@ -1272,6 +1285,7 @@ quality by unit 014.
   **first-run example prompts**. With 032, the product-polish sprint (030–032) is complete; the
   backend is untouched throughout (only unit 030 was additive backend, no ADR).
 
+[0.8.0]: https://github.com/norton77930/loopplane/releases/tag/v0.8.0
 [0.7.0]: https://github.com/norton77930/loopplane/releases/tag/v0.7.0
 [0.6.1]: https://github.com/norton77930/loopplane/releases/tag/v0.6.1
 [0.6.0]: https://github.com/norton77930/loopplane/releases/tag/v0.6.0

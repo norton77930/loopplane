@@ -19,7 +19,8 @@ followed. **v0.6.1** adds fixes and smaller improvements, no new unit. **v0.7.0*
 no numbered unit either: on the web an earlier conversation can be read, continued and
 branched, also after a restart of the server, and a fork carries the conversation up to
 the chosen message on the web and the desktop
-([ADR 0029](adr/0029-web-conversations-can-be-read-and-reopened.md)).
+([ADR 0029](adr/0029-web-conversations-can-be-read-and-reopened.md)). **v0.8.0** adds
+fixes, no new unit; a session now refuses an output schema that its model cannot use.
 [`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through
