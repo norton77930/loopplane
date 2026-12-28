@@ -15,7 +15,15 @@ def test_sessions_without_a_store_shows_a_message() -> None:
     out = io.StringIO()
     code = dispatch(["sessions"], out)
     assert code == 0
-    assert "no durable sessions" in out.getvalue()
+    assert out.getvalue() == "no durable sessions (configure --store)\n"
+
+
+def test_an_empty_store_is_not_reported_as_unconfigured(tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = dispatch(["--store", str(tmp_path / "store"), "sessions"], out)
+    assert code == 0
+    # The whole output, so the folder's path is not in it either.
+    assert out.getvalue() == "no durable sessions in this store\n"
 
 
 @pytest.mark.anyio

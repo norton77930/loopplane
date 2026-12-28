@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- The terminal says what to do next (#55). `sessions` with an empty `--store` no longer
+  says to configure one. An unknown command points to `/help`, and `/quit` and `/exit`
+  say to type `quit`. The first permission request of a conversation explains the
+  answers, and a question without options says to type one. `python -m loopplane.cli`
+  now runs.
+
 ## [0.7.0] - 2026-12-28
 
 An earlier conversation can be read, continued and branched on the web, also after a

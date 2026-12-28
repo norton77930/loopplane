@@ -159,6 +159,66 @@ async def test_renders_a_question_with_its_options() -> None:
     assert "r2" not in text
 
 
+async def test_the_first_approval_says_what_the_answers_cover() -> None:
+    from loopplane.events.envelope import (
+        ApprovalRequestedEvent,
+        ApprovalRequestedPayload,
+    )
+
+    out = io.StringIO()
+    render = EventRenderer(out)  # one renderer is one conversation
+    request = ApprovalRequestedEvent(
+        session_id="s",
+        sequence=1,
+        occurred_at=_T,
+        payload=ApprovalRequestedPayload(
+            request_id="r1",
+            call_id="c1",
+            tool_name="read_file",
+            input_summary="",
+        ),
+    )
+    await render(request)
+    await render(request)
+    assert out.getvalue() == (
+        "\n[approve] read_file  [y/n/a/never]\n"
+        "  y = yes, n = no, a = always, never = never;"
+        " a and never last until this conversation ends\n"
+        "\n[approve] read_file  [y/n/a/never]\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "below"),
+    [
+        ([], "  (type your answer and press Enter)\n"),
+        (["left", "right"], "  - left\n  - right\n"),
+    ],
+)
+async def test_a_question_without_options_says_to_type_an_answer(
+    options: list[str], below: str
+) -> None:
+    from loopplane.events.envelope import (
+        Question,
+        QuestionAskedEvent,
+        QuestionAskedPayload,
+    )
+
+    out = io.StringIO()
+    await EventRenderer(out)(
+        QuestionAskedEvent(
+            session_id="s",
+            sequence=1,
+            occurred_at=_T,
+            payload=QuestionAskedPayload(
+                request_id="r2",
+                questions=[Question(text="what name?", options=options)],
+            ),
+        )
+    )
+    assert out.getvalue() == f"\n[question] what name?\n{below}"
+
+
 _SENTENCES = {
     "auth-rejected": "The model provider rejected the API key. "
     "Check the key and its permissions.",

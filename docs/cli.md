@@ -17,6 +17,9 @@ loopplane remote --url https://host       # drive an agent on a remote server
 loopplane --help
 ```
 
+`python -m loopplane.cli` is the same command, for a shell where `loopplane` is
+not on the path.
+
 `run` exits 0 when the run completed, 1 when it did not (it ended for any reason
 other than natural completion, or its reply was cut off or declined), 2 on a usage
 error, and 130 when `Ctrl-C` stopped it. `resume` and `remote` exit 1 when they cannot do their work (no store,
@@ -41,7 +44,10 @@ your next line answers it:
 
 ```
 [approve] read_file  [y/n/a/never]
+  y = yes, n = no, a = always, never = never; a and never last until this conversation ends
 ```
+
+The second line is shown with the first request of a conversation only.
 
 | Answer | Meaning |
 | --- | --- |
@@ -52,6 +58,7 @@ your next line answers it:
 | anything else | deny this request (the safe default) |
 
 A question from the agent shows its text and options; your next line is the answer.
+A question without options says `(type your answer and press Enter)`.
 Leaving with a request pending never strands the run — pending approvals deny and
 pending questions cancel.
 
@@ -60,6 +67,11 @@ pending questions cancel.
 A line starting with `/` is answered by the host, never sent to the model. The same
 commands behave identically here, in the web/API host, and in the desktop composer,
 because all three share one definition.
+
+In the terminal, an unknown command also says what to do next:
+`unknown command: /xyz (/help lists the commands)`. `/quit` and `/exit` are not
+commands; type `quit` or `exit` to leave:
+`unknown command: /quit (type quit to leave, /help for the commands)`.
 
 | Command | What it shows | Available remotely |
 | --- | --- | --- |

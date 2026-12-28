@@ -253,6 +253,26 @@ async def test_a_remote_safe_command_is_forwarded() -> None:
     assert "remote answer" in out.getvalue()
 
 
+@pytest.mark.parametrize(
+    ("line", "answer"),
+    [
+        ("/quit", "/quit (type quit to leave, /help for the commands)"),
+        ("/Exit", "/exit (type quit to leave, /help for the commands)"),
+        ("/xyz", "/xyz (/help lists the commands)"),
+    ],
+)
+async def test_an_unknown_remote_command_says_how_to_go_on(
+    line: str, answer: str
+) -> None:
+    server = _Server()
+    out = io.StringIO()
+    await remote_loop(
+        _endpoint("s1"), [line, "quit"], out, transport=server.transport()
+    )
+    assert out.getvalue() == f"unknown command: {answer}\n"
+    assert ("POST", "/v1/commands") not in server.requests
+
+
 async def test_a_non_remote_safe_command_never_reaches_the_server() -> None:
     server = _Server([])
     out = io.StringIO()
@@ -679,14 +699,25 @@ async def test_an_id_less_stream_still_renders_and_does_not_replay_from_zero() -
     assert server.last_event_ids[:2] == [None, None]
 
 
-async def test_reconnection_actually_waits_between_attempts() -> None:
+async def test_reconnection_actually_waits_between_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Without a delay the retry loop is a busy spin: it burns every attempt in
     milliseconds — too fast to survive a one-second server restart — and starves
     the prompt on the same event loop."""
 
+    # What the client asks to wait for, not the time it took: a timer may fire
+    # one clock step early (about 15.6 ms on Windows).
+    waits: list[float] = []
+    real_sleep = anyio.sleep
+
+    async def record(delay: float) -> None:
+        waits.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr("loopplane.cli.remote.anyio.sleep", record)
     server = _Server(drop_forever=True)  # every stream drops immediately
     out = io.StringIO()
-    started = time.monotonic()
     await remote_loop(
         _endpoint("s1"),
         ["hello"],
@@ -694,8 +725,7 @@ async def test_reconnection_actually_waits_between_attempts() -> None:
         transport=server.transport(),
         reconnect_delay=0.05,
     )
-    elapsed = time.monotonic() - started
-    assert elapsed >= 0.05 * MAX_RECONNECT_ATTEMPTS
+    assert waits == [0.05] * MAX_RECONNECT_ATTEMPTS
     assert RECONNECT_EXHAUSTED_NOTICE.strip() in out.getvalue()
 
 
@@ -761,13 +791,23 @@ class _DyingServer(httpx.AsyncBaseTransport):
         return httpx.Response(200, json={"resolved": True})
 
 
-async def test_a_stream_lost_mid_turn_makes_the_bounded_spaced_attempts() -> None:
+async def test_a_stream_lost_mid_turn_makes_the_bounded_spaced_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """#67 case 2: the failed submit must not end the conversation on its own
     while the stream is still making its bounded, spaced attempts."""
 
+    # The waits asked for, not the time they took: see the test above on waits.
+    waits: list[float] = []
+    real_sleep = anyio.sleep
+
+    async def record(delay: float) -> None:
+        waits.append(delay)
+        await real_sleep(delay)
+
+    monkeypatch.setattr("loopplane.cli.remote.anyio.sleep", record)
     server = _DyingServer()
     out = io.StringIO()
-    started = time.monotonic()
     with anyio.fail_after(10):
         code = await remote_loop(
             _endpoint("s1"),
@@ -776,13 +816,12 @@ async def test_a_stream_lost_mid_turn_makes_the_bounded_spaced_attempts() -> Non
             transport=server,
             reconnect_delay=0.05,
         )
-    elapsed = time.monotonic() - started
     text = out.getvalue()
     assert "half a sentence" in text
     assert text.count(RECONNECTING_NOTICE.strip()) == MAX_RECONNECT_ATTEMPTS
     assert RECONNECT_EXHAUSTED_NOTICE.strip() in text
     assert server.streams == 1 + MAX_RECONNECT_ATTEMPTS
-    assert elapsed >= 0.05 * MAX_RECONNECT_ATTEMPTS
+    assert waits.count(0.05) == MAX_RECONNECT_ATTEMPTS  # the server sleeps too
     assert code == 1
 
 

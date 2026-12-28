@@ -101,7 +101,11 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
     if args.command == "sessions":
         summaries = build_host(args.store).list_sessions()
         if not summaries:
-            out.write("no durable sessions (configure --store)\n")
+            out.write(
+                "no durable sessions in this store\n"
+                if args.store
+                else "no durable sessions (configure --store)\n"
+            )
         for summary in summaries:
             out.write(f"{summary.session_id}  {summary.last_active_at.isoformat()}\n")
         return 0
