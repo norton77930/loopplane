@@ -331,6 +331,10 @@ button.danger { color: var(--danger); border-color: var(--danger); }
   .run-state { margin-top: 6px; }
   .run-state-model { flex-basis: auto; }
   .activity-toggle { display: inline-flex; }
+  /* On the web the transcript scrolls right under the toggle: room and a line between them, or a line
+     of text cut at the edge looks covered by it. On the desktop the conversation's header is between. */
+  .chat-column > .activity-toggle { margin-bottom: 6px; }
+  .chat-column > .activity-toggle + .chat-content { border-top: 1px solid var(--border); }
 }
 
 .chat-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
@@ -1334,6 +1338,7 @@ body {
   .shell[data-attention="true"] .composer-area { padding-block: 6px 8px; }
   /* A little from around the last message, so that more of its words fit. */
   .shell[data-attention="true"] .pane-tabs { padding-block: 4px; }
+  .shell[data-attention="true"] .chat-column > .activity-toggle { margin-block: 3px; }
   .shell[data-attention="true"] .message-user .bubble { padding-block: 7px; }
   .shell[data-attention="true"] .jump-strip { height: 24px; }
   /* The head is one line: the run's state, and its time at the end. */

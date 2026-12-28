@@ -21,6 +21,8 @@ Semantic Versioning.
   Until you answer, earlier tools, touched files, the cost line and the options under the
   message box are not shown. In a short window a long file path is shortened from its start, so
   the file name stays; press the path to read all of it.
+- Web: in a window narrower than 900 px, a line now separates the Activity button from the
+  conversation under it. Text cut at that edge looked as if the button covered it.
 - Stop ends a run at once, also while the model is quiet (#161). The run went on until the
   model sent its next part, which could take minutes. On the web, the stopped conversation
   could not be opened again until then. What was received before Stop is kept as before, and
