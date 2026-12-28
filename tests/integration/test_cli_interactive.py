@@ -92,6 +92,20 @@ async def test_resume_without_a_store_raises_for_the_caller_to_render() -> None:
         await resume_loop(host, "no-such-session", ["hello", "quit"], out)
 
 
+@pytest.mark.parametrize(
+    ("line", "answer"),
+    [
+        ("/quit", "/quit (type quit to leave, /help for the commands)"),
+        ("/EXIT", "/EXIT (type quit to leave, /help for the commands)"),
+        ("/xyz", "/xyz (/help lists the commands)"),
+    ],
+)
+async def test_an_unknown_command_says_how_to_go_on(line: str, answer: str) -> None:
+    out = io.StringIO()
+    await chat_loop(scripted_host("unused"), [line, "quit"], out)
+    assert out.getvalue() == f"unknown command: {answer}\n"
+
+
 # --- US2: approvals and questions --------------------------------------------
 
 

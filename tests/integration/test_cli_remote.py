@@ -22,7 +22,8 @@ import io
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ import httpx  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 
 from loopplane.cli.remote import (  # noqa: E402
+    REMOTE_ENDED_NOTICE,
     RemoteClient,
     RemoteEndpoint,
     RemoteGone,
@@ -276,6 +278,35 @@ async def test_a_second_client_is_told_a_run_is_already_active(
     assert code == 1
     assert "a run is already active" in out.getvalue()
     assert ALICE_TOKEN not in out.getvalue()
+
+
+async def test_an_unknown_conversation_ends_without_waiting_for_input(
+    tmp_path: Path,
+) -> None:
+    """``--session`` with an id the server does not know: say so and return, with
+    no line typed (#55)."""
+
+    app, _host = _app(tmp_path, model=multi_text_model("unused"))
+    out = io.StringIO()
+    release = threading.Event()
+
+    def nobody_types() -> Iterator[str]:
+        release.wait(30)
+        yield from ()
+
+    async with _Lifespan(app) as transport:
+        try:
+            with anyio.fail_after(10):
+                code = await remote_loop(
+                    _endpoint(session_id="no-such-session"),
+                    nobody_types(),
+                    out,
+                    transport=transport,
+                )
+        finally:
+            release.set()
+    assert code == 1
+    assert out.getvalue() == REMOTE_ENDED_NOTICE
 
 
 _IDLE_GIVE_UP_CHILD = """

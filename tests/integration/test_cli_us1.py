@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,3 +43,15 @@ async def test_run_once_still_performs_exactly_one_run(tmp_path: Path) -> None:
     assert text.count("[run ") == 1
     assert outcome.turns_taken == 1
     assert len(host.list_sessions()) == 1
+
+
+@pytest.mark.parametrize(("args", "code"), [(["--help"], 0), ([], 2)])
+def test_the_package_runs_as_a_module(args: list[str], code: int) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "loopplane.cli", *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == code, result.stderr
+    assert "usage: loopplane" in result.stdout

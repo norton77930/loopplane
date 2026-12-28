@@ -30,7 +30,7 @@ from loopplane.cli.prompts import (
     parse_approval_answer,
     question_answer,
 )
-from loopplane.cli.render import EventRenderer
+from loopplane.cli.render import EventRenderer, command_reply
 from loopplane.commands import CommandContext, CommandRegistry, default_registry
 from loopplane.events.envelope import (
     ApprovalRequestedPayload,
@@ -163,7 +163,7 @@ async def _converse(
                         session_id=session.session_id,
                     ),
                 )
-                out.write(result.text + "\n")
+                out.write(command_reply(result, text) + "\n")
                 continue
             # The watch is installed for the TURN, not for the conversation.
             # Mid-turn, Ctrl-C means "stop this turn"; at an idle prompt it has

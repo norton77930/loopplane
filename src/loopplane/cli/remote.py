@@ -46,7 +46,7 @@ from loopplane.cli.prompts import (
     parse_approval_answer,
     question_answer,
 )
-from loopplane.cli.render import EventRenderer
+from loopplane.cli.render import EventRenderer, command_reply
 from loopplane.commands import (
     REMOTE_REFUSAL,
     CommandRegistry,
@@ -650,7 +650,7 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
         if remote.registry.is_command(text):
             answered = _local_command(remote, text)
             if answered is not None:
-                remote.out.write(answered.text + "\n")
+                remote.out.write(command_reply(answered, text) + "\n")
                 continue
             try:
                 result = await remote.client.run_command(text, remote.session_id)

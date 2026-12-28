@@ -33,6 +33,11 @@ Semantic Versioning.
   before, it ended the connection (#65).
 - Web: when only the host's model lacks schema support, the answer says so instead of
   "permission mode unavailable" (#65).
+- The terminal says what to do next (#55). `sessions` with an empty `--store` no longer
+  says to configure one. An unknown command points to `/help`, and `/quit` and `/exit`
+  say to type `quit`. The first permission request of a conversation explains the
+  answers, and a question without options says to type one. `python -m loopplane.cli`
+  now runs.
 
 ## [0.7.0] - 2026-12-28
 

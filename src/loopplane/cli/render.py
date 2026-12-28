@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import TextIO
 
 from loopplane.cli.tool_outcome import Refusal, outcome_note, was_cancelled
+from loopplane.commands import CommandResult
 from loopplane.events.envelope import (
     ApprovalRequestedEvent,
     ApprovalResolvedEvent,
@@ -37,6 +38,12 @@ from loopplane.events.envelope import (
 
 APPROVAL_ANSWERS = "y/n/a/never"
 """The answer legend shown with every permission request."""
+
+_APPROVAL_HELP = (
+    "  y = yes, n = no, a = always, never = never;"
+    " a and never last until this conversation ends"
+)
+_ANSWER_HINT = "  (type your answer and press Enter)"
 
 _CAUSE_SENTENCES: dict[RunEndCause, str] = {
     "auth-rejected": "The model provider rejected the API key. "
@@ -68,6 +75,21 @@ _TURN_BUDGET_SENTENCE = (
 )
 
 
+def command_reply(result: CommandResult, line: str) -> str:
+    """What a conversation shows for the command ``line``.
+
+    The shared registry only says that a command is unknown. The terminal adds
+    what to do next, for the local and the remote conversation alike.
+    """
+
+    if result.kind != "unknown":
+        return result.text
+    name = line.strip()[1:].strip().split(" ", 1)[0].lower()
+    if name in ("quit", "exit"):
+        return f"{result.text} (type quit to leave, /help for the commands)"
+    return f"{result.text} (/help lists the commands)"
+
+
 class EventRenderer:
     """An ``EventSink`` writing metadata-safe terminal output to ``out``.
 
@@ -82,6 +104,7 @@ class EventRenderer:
         self._asked: dict[str, str] = {}  # request id -> call id
         self._refused: dict[str, Refusal] = {}  # by call id
         self._text_stopped = False
+        self._approval_help_shown = False  # once per conversation
 
     def stop_text(self) -> None:
         """Show no more assistant text: the operator interrupted this turn."""
@@ -103,6 +126,9 @@ class EventRenderer:
             request = event.payload
             self._asked[request.request_id] = request.call_id
             self._out.write(f"\n[approve] {request.tool_name}  [{APPROVAL_ANSWERS}]\n")
+            if not self._approval_help_shown:
+                self._approval_help_shown = True
+                self._out.write(f"{_APPROVAL_HELP}\n")
         elif isinstance(event, ApprovalResolvedEvent):
             self._note_refusal(event)
         elif isinstance(event, QuestionAskedEvent):
@@ -110,6 +136,8 @@ class EventRenderer:
                 self._out.write(f"\n[question] {question.text}\n")
                 for option in question.options:
                     self._out.write(f"  - {option}\n")
+                if not question.options:
+                    self._out.write(f"{_ANSWER_HINT}\n")
         elif isinstance(event, RunTerminatedEvent):
             payload = event.payload
             self._out.write(
