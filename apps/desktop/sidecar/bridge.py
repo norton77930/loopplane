@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -860,36 +862,58 @@ _UNUSABLE_DEMO_TEXT = (
 # functions also keeps them off the module-load path: `main()` answers
 # `initialize` from a lightweight dispatcher before composing anything
 # expensive, and a cold packaged start has a fixed handshake deadline.
+#
+# Without a ``client`` the adapter imports its SDK to make one, which is slow
+# (#94). With one it imports nothing more; see ``_NO_CLIENT``.
 
 
-def _build_anthropic(model_id: str, api_key: str | None) -> Any:
+def _build_anthropic(model_id: str, api_key: str | None, client: Any = None) -> Any:
     from loopplane.adapters.anthropic import AnthropicConfig, AnthropicModel
 
-    return AnthropicModel(AnthropicConfig(model=model_id, api_key=api_key))
+    return AnthropicModel(
+        AnthropicConfig(model=model_id, api_key=api_key, client=client)
+    )
 
 
-def _build_openai(model_id: str, api_key: str | None) -> Any:
+def _load_openai_chat() -> None:
+    """Import what the OpenAI SDK leaves until the first message.
+
+    Its client imports the chat part, hundreds of modules, when it is first used:
+    that would be on the event loop, which would stop for as long (#94).
+    """
+
+    with suppress(ImportError):
+        import openai.resources.chat  # noqa: F401
+
+
+def _build_openai(model_id: str, api_key: str | None, client: Any = None) -> Any:
     from loopplane.adapters.openai import OpenAIConfig, OpenAIModel
 
-    return OpenAIModel(OpenAIConfig(model=model_id, api_key=api_key))
+    if client is None:
+        _load_openai_chat()
+    return OpenAIModel(OpenAIConfig(model=model_id, api_key=api_key, client=client))
 
 
-def _build_gemini(model_id: str, api_key: str | None) -> Any:
+def _build_gemini(model_id: str, api_key: str | None, client: Any = None) -> Any:
     from loopplane.adapters.gemini import GeminiConfig, GeminiModel
 
-    return GeminiModel(GeminiConfig(model=model_id, api_key=api_key))
+    return GeminiModel(GeminiConfig(model=model_id, api_key=api_key, client=client))
 
 
-def _build_openrouter(model_id: str, api_key: str | None) -> Any:
+def _build_openrouter(model_id: str, api_key: str | None, client: Any = None) -> Any:
     from loopplane.adapters.openai_compat import openrouter_model
 
-    return openrouter_model(model_id, api_key=api_key)
+    if client is None:
+        _load_openai_chat()
+    return openrouter_model(model_id, api_key=api_key, client=client)
 
 
-def _build_ollama(model_id: str, _api_key: str | None) -> Any:
+def _build_ollama(model_id: str, _api_key: str | None, client: Any = None) -> Any:
     from loopplane.adapters.openai_compat import ollama_model
 
-    return ollama_model(model_id)
+    if client is None:
+        _load_openai_chat()
+    return ollama_model(model_id, client=client)
 
 
 class DesktopProvider:
@@ -902,9 +926,7 @@ class DesktopProvider:
 
     __slots__ = ("build", "requires_key")
 
-    def __init__(
-        self, build: Callable[[str, str | None], Any], requires_key: bool
-    ) -> None:
+    def __init__(self, build: Callable[..., Any], requires_key: bool) -> None:
         self.build = build
         self.requires_key = requires_key
 
@@ -918,8 +940,17 @@ DESKTOP_PROVIDERS: Mapping[str, DesktopProvider] = {
 }
 
 
+# Stands for the client of an adapter that is only asked about its settings, so
+# that building it loads no SDK. It cannot send anything.
+_NO_CLIENT = object()
+
+
 def build_desktop_provider_model(
-    provider: str | None, model_id: str | None, api_key: str | None
+    provider: str | None,
+    model_id: str | None,
+    api_key: str | None,
+    *,
+    client: Any = None,
 ) -> Any:
     """Build the adapter for an in-app provider setting, or ``None``.
 
@@ -942,14 +973,18 @@ def build_desktop_provider_model(
         return None
 
     try:
-        model = spec.build(model_id, api_key)
+        model = spec.build(model_id, api_key, client)
     except Exception:
         return None
     return model if isinstance(model, ModelBoundary) else None
 
 
 def select_desktop_model(env: Mapping[str, str]) -> Any:
-    """Use a bounded scripted model only for an accepted packaged-smoke scenario."""
+    """Use a bounded scripted model only for an accepted packaged-smoke scenario.
+
+    An in-app provider setting gives a ``LoadingModel`` that is not started: its
+    SDK loads once ``main`` starts it (#94).
+    """
 
     smoke_scenario = env.get("LOOPPLANE_PACKAGED_SMOKE_SCENARIO")
     if smoke_scenario is None:
@@ -972,13 +1007,20 @@ def select_desktop_model(env: Mapping[str, str]) -> Any:
         # reference; the packaged smoke scenario above outranks both.
         provider = env.get(DESKTOP_PROVIDER_ENV)
         if (provider or "").strip():
-            configured = build_desktop_provider_model(
+            from provider_model import LoadingModel
+
+            unusable_provider = DemoModel(_UNUSABLE_DEMO_TEXT)
+            build = partial(
+                build_desktop_provider_model,
                 provider,
                 env.get(DESKTOP_MODEL_ID_ENV),
                 env.get(DESKTOP_API_KEY_ENV),
             )
-            return (
-                configured if configured is not None else DemoModel(_UNUSABLE_DEMO_TEXT)
+            stand_in = build(client=_NO_CLIENT)
+            if stand_in is None:
+                return unusable_provider
+            return LoadingModel(
+                stand_in=stand_in, build=build, unusable=unusable_provider
             )
 
         reference = (env.get("LOOPPLANE_MODEL") or "").strip()
@@ -1049,9 +1091,10 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
     except ValueError:
         sys.stderr.write("sidecar smoke configuration failed\n")
         sys.exit(2)
-    # The adapter holds the credential as a constructor argument and never reads
-    # the environment again, so drop it here: anything this process later spawns
-    # — a shell tool, a git worktree command — would otherwise inherit the key.
+    # The model has its own copy of the credential and never reads the environment
+    # again, so drop it here: anything this process later spawns — a shell tool, a
+    # git worktree command — would otherwise inherit the key. No thread that loads
+    # an SDK runs yet either.
     os.environ.pop(DESKTOP_API_KEY_ENV, None)
 
     profile = Path(
@@ -1138,6 +1181,12 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
             release=owner.release,
         )
 
+    # Started last, so that composing the Host does not compete with the import,
+    # and a start that failed above leaves no thread behind.
+    from provider_model import LoadingModel
+
+    if isinstance(model, LoadingModel):
+        model.start()
     failures = anyio.run(_run_rpc)
     if parent_gone["value"]:
         # A parent that stopped reading ends the connection the way closing

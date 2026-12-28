@@ -13,6 +13,7 @@ import os
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -4400,3 +4401,124 @@ async def test_the_request_loop_outlives_its_mcp_connections(
         ("disconnected", 0) if breaks else ("connected", 3)
     )
     _result(frames, "sessions")
+
+
+# --- #94: the provider SDK loads beside the requests ---
+
+
+def test_requests_are_answered_and_the_process_ends_while_the_sdk_still_loads(
+    tmp_path: Path,
+) -> None:
+    """The real process with an SDK whose import never returns: the conversation
+    list is answered, and closing input still ends it cleanly."""
+
+    sdk = tmp_path / "sdk" / "anthropic"
+    sdk.mkdir(parents=True)
+    importing = sdk / "importing.json"
+    (sdk / "__init__.py").write_text(
+        "import json, os, pathlib, threading\n"
+        "pathlib.Path(__file__).with_name('importing.tmp').write_text(\n"
+        "    json.dumps('LOOPPLANE_DESKTOP_API_KEY' in os.environ))\n"
+        "os.replace(pathlib.Path(__file__).with_name('importing.tmp'),\n"
+        "    pathlib.Path(__file__).with_name('importing.json'))\n"
+        "threading.Event().wait()\n",
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(
+            filter(None, [str(sdk.parent), os.environ.get("PYTHONPATH")])
+        ),
+        "LOOPPLANE_PROFILE_ROOT": str(tmp_path / "profile"),
+        "LOOPPLANE_DESKTOP_PROVIDER": "anthropic",
+        "LOOPPLANE_DESKTOP_MODEL_ID": "m",
+        "LOOPPLANE_DESKTOP_API_KEY": "sk-sidecar-sample-key",
+    }
+    env.pop("LOOPPLANE_PACKAGED_SMOKE_SCENARIO", None)
+    process = subprocess.Popen(
+        [sys.executable, str(_BRIDGE_PATH.with_name("__main__.py"))],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    watchdog = threading.Timer(45, process.kill)
+    watchdog.start()
+    try:
+        assert process.stdin is not None and process.stdout is not None
+        for req_id, method, params in (
+            ("init", "initialize", _initialize_params()),
+            ("list", "session.list", {}),
+        ):
+            frame = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
+            process.stdin.write(json.dumps(frame) + "\n")
+            process.stdin.flush()
+            answer = process.stdout.readline()
+            assert answer, f"{method} was not answered while the SDK loads"
+            assert "result" in json.loads(answer), answer
+        while not importing.exists():
+            assert process.poll() is None, "the SDK was never loaded"
+            time.sleep(0.01)
+        # The key left the environment before the load could start anything.
+        assert json.loads(importing.read_text()) is False
+
+        _out, err = process.communicate()
+    finally:
+        watchdog.cancel()
+        process.kill()
+        process.wait()
+    assert (process.returncode, err) == (0, "")
+
+
+async def test_a_message_sent_while_the_sdk_loads_is_answered_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run waits for the load, and the request loop does not."""
+
+    sys.path.insert(0, str(_BRIDGE_PATH.parent))
+    ready = threading.Event()
+
+    def build(_model_id: str, _api_key: str | None, client: object = None) -> object:
+        if client is None and not ready.wait(10):
+            raise TimeoutError("the load held up what should have ended it")
+        return _ByPromptModel({"hello": "from the provider"})
+
+    monkeypatch.setattr(bridge.DESKTOP_PROVIDERS["anthropic"], "build", build)
+    model = bridge.select_desktop_model(
+        {
+            bridge.DESKTOP_PROVIDER_ENV: "anthropic",
+            bridge.DESKTOP_MODEL_ID_ENV: "m",
+            bridge.DESKTOP_API_KEY_ENV: "sk-sidecar-sample-key",
+        }
+    )
+    rig = _desktop_rig(tmp_path, model=model)
+    frames = rig.frames
+
+    def load_ends_after_the_probe(frames: list[dict]) -> bool:
+        if _answered("probe")(frames):
+            ready.set()
+        return _answered("run")(frames)
+
+    await _drive(
+        rig,
+        [
+            ("init", "initialize", _initialize_params()),
+            ("open", "session.createInteractive", {"mutation_id": "m1"}),
+            (
+                "run",
+                "interaction.submit",
+                lambda: {
+                    "mutation_id": "m2",
+                    "subscription_id": _sub(frames)(),
+                    "prompt": "hello",
+                },
+            ),
+            ("probe", "workspace.probe", {}, lambda _frames: bool(rig.model.requests)),
+        ],
+        eof_when=load_ends_after_the_probe,
+    )
+
+    assert _answered_before(frames, "probe", "run")
+    assert _result(frames, "run")["termination_reason"] == "natural-completion"
+    assert _reply_text(frames) == "from the provider"

@@ -17,6 +17,10 @@ Semantic Versioning.
   runtime answers, and say so when they could not be read. Before, they said there was
   nothing. One list that fails no longer hides the other, and an older answer no longer
   replaces a newer one (#107).
+- With a provider set, the desktop app shows your conversations at once. It waited until the
+  provider's SDK had loaded, often 10 to 30 seconds after each start. The SDK now loads in the
+  background, and only a message sent before that waits for it. With OpenAI, OpenRouter and
+  Ollama the first message no longer holds up the rest of the app either (#94).
 
 ## [0.7.0] - 2026-12-28
 
