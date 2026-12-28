@@ -16,6 +16,7 @@ from loopplane.adapters._model_errors import (
     classify_error,
     error_text,
 )
+from loopplane.adapters._streams import close_reply
 from loopplane.adapters._tool_names import ToolNameMap
 from loopplane.adapters.anthropic.config import AnthropicConfig
 from loopplane.adapters.anthropic.mapping import (
@@ -96,6 +97,8 @@ class AnthropicModel:
                     yield increment
         except Exception as exc:
             raise _translate_error(exc) from exc
+        finally:
+            await close_reply(stream)
 
         if not decoder.ended:
             for increment in decoder.finish():

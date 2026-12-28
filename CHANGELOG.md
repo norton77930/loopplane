@@ -6,6 +6,14 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop ends a run at once, also while the model is quiet (#161). The run went on until the
+  model sent its next part, which could take minutes. On the web, the stopped conversation
+  could not be opened again until then. What was received before Stop is kept as before, and
+  the connection to the provider is closed. The model that writes the summary when older
+  messages are shortened is stopped in the same way.
+
 ## [0.7.0] - 2026-12-28
 
 An earlier conversation can be read, continued and branched on the web, also after a
