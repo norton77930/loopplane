@@ -625,10 +625,16 @@ async def test_a_stop_before_any_answer_drops_the_message_after_a_compaction(
     run = _Run(tmp_path, old_chars=3_000, stop_at_compaction=True)
     history = await run.drive()
 
-    assert run.reasons[-1] == "cancelled"
+    # The third message is the first that needs a compaction. The model is not asked
+    # after the stop, so the message leaves no answer behind either.
+    assert run.reasons == ["natural-completion"] * 2 + [
+        "cancelled",
+        "natural-completion",
+    ]
     assert isinstance(history[0].blocks[0], SummaryMarkerBlock)
-    assert _TASK not in _texts(history)
-    assert history[-1].role == "assistant"
+    assert not any(text.startswith("old 2") for text in _texts(history))
+    assert [entry.role for entry in history[-3:]] == ["assistant", "user", "assistant"]
+    assert _texts(history[-2:-1]) == [_TASK]
 
 
 # --- config wiring: round-trip, validation, no-secret (Contracts C7, C8) -----

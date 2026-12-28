@@ -8,6 +8,11 @@ Semantic Versioning.
 
 ### Fixed
 
+- Stop ends a run at once, also while the model is quiet (#161). The run went on until the
+  model sent its next part, which could take minutes. On the web, the stopped conversation
+  could not be opened again until then. What was received before Stop is kept as before, and
+  the connection to the provider is closed. The model that writes the summary when older
+  messages are shortened is stopped in the same way.
 - Desktop: the list of conversations and the folder block say that they are loading until the
   runtime answers, and say so when they could not be read. Before, they said there was
   nothing. One list that fails no longer hides the other, and an older answer no longer

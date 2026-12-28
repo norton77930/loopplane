@@ -16,6 +16,7 @@ from loopplane.adapters._model_errors import (
     classify_error,
     error_text,
 )
+from loopplane.adapters._streams import close_reply
 from loopplane.adapters.gemini.config import GeminiConfig
 from loopplane.adapters.gemini.mapping import (
     GeminiStreamDecoder,
@@ -94,6 +95,8 @@ class GeminiModel:
                     yield increment
         except Exception as exc:
             raise _translate_error(exc) from exc
+        finally:
+            await close_reply(stream)
 
         for increment in decoder.finish():
             yield increment
