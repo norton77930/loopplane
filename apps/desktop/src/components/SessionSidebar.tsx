@@ -35,9 +35,15 @@ import { WorkspaceName, workspaceDisplayName } from "../workspaceName";
 
 import type { SessionSummaryView, WorkspaceView } from "../sidecar";
 
+/** Where the reading of a list stands: no answer yet, the last read failed, or read (#107). */
+export type ListState = "loading" | "failed" | "read";
+
 export type SessionSidebarProps = {
   sessions: SessionSummaryView[];
   workspaces: WorkspaceView[];
+  /** An empty list says there is nothing only once it was read; hosts that omit these read first. */
+  sessionsState?: ListState;
+  workspacesState?: ListState;
   /** What this device last saw of each conversation: time, how its run ended, its folder. */
   notes?: ConversationNotes;
   activeSessionId?: string | null;
@@ -73,6 +79,8 @@ const AVAILABILITY_KEY: Record<string, string> = {
 export function SessionSidebar({
   sessions,
   workspaces,
+  sessionsState = "read",
+  workspacesState = "read",
   notes = {},
   activeSessionId,
   activeRunState,
@@ -117,6 +125,8 @@ export function SessionSidebar({
     // The titles depend on the language too.
   }, [sessions, notes, starting, query, locale]);
   const none = groups.length === 0;
+  // With nothing held from an earlier read, "none" and "no match" would both be a guess.
+  const sessionsUnread = sessions.length === 0 && sessionsState !== "read";
 
   function renderStarting(state: RunState) {
     return (
@@ -246,9 +256,19 @@ export function SessionSidebar({
               : startingRunState && renderStarting(startingRunState),
           ),
         ])}
-        {none && (
+        {sessionsState === "failed" && (
+          <li className="conversation-empty">
+            <span role="status">{t("sidebar.sessionsUnread")}</span>
+          </li>
+        )}
+        {none && !sessionsUnread && (
           <li className="conversation-empty">
             {query.trim() ? t("sidebar.noMatches") : t("sidebar.noSessions")}
+          </li>
+        )}
+        {none && sessionsUnread && sessionsState === "loading" && (
+          <li className="conversation-empty">
+            <span role="status">{t("sidebar.loadingSessions")}</span>
           </li>
         )}
       </ul>
@@ -312,8 +332,18 @@ export function SessionSidebar({
               </li>
             );
           })}
-          {workspaces.length === 0 && (
+          {workspacesState === "failed" && (
+            <li className="folder-empty">
+              <span role="status">{t("sidebar.foldersUnread")}</span>
+            </li>
+          )}
+          {workspaces.length === 0 && workspacesState === "read" && (
             <li className="folder-empty">{t("sidebar.noWorkspaces")}</li>
+          )}
+          {workspaces.length === 0 && workspacesState === "loading" && (
+            <li className="folder-empty">
+              <span role="status">{t("sidebar.loadingWorkspaces")}</span>
+            </li>
           )}
         </ul>
         <button

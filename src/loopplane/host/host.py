@@ -118,6 +118,9 @@ def _coerce_blocks(prompt: Prompt) -> list[ContentBlock]:
     return list(prompt)
 
 
+NO_STRUCTURED_OUTPUT = "model does not support structured output"
+
+
 def output_schema_request_error(
     output_schema: dict[str, object] | None, *, supports: bool
 ) -> str | None:
@@ -138,8 +141,19 @@ def output_schema_request_error(
     except jsonschema.SchemaError:
         return "malformed output_schema"
     if not supports:
-        return "model does not support structured output"
+        return NO_STRUCTURED_OUTPUT
     return None
+
+
+def _require_usable_output_schema(
+    output_schema: dict[str, object] | None, model: object
+) -> None:
+    """Raise ``ValueError`` for a schema that a run on ``model`` cannot use."""
+    detail = output_schema_request_error(
+        output_schema, supports=supports_structured_output(model)
+    )
+    if detail is not None:
+        raise ValueError(detail)
 
 
 def _build_outcome(controller: RuntimeController, run: DrivenRun) -> RunOutcome:
@@ -269,13 +283,7 @@ class LoopPlaneHost:
         per-run JSON schema for structured output (spec 045; default None =
         unconstrained)."""
 
-        if output_schema is not None:
-            detail = output_schema_request_error(
-                output_schema,
-                supports=supports_structured_output(self._config.model),
-            )
-            if detail is not None:
-                raise ValueError(detail)
+        _require_usable_output_schema(output_schema, self._config.model)
         permission_mode = validate_browser_permission_mode(
             self._config, permission_mode
         )
@@ -1164,6 +1172,9 @@ class Session:
         output_schema: dict[str, object] | None = None,
         permission_mode: str | None = None,
     ) -> RunOutcome:
+        """Run one turn and return its outcome. A schema that the model cannot
+        use is refused with ``ValueError`` before the turn, as in ``run``."""
+        _require_usable_output_schema(output_schema, self._config.model)
         permission_mode = validate_browser_permission_mode(
             self._config, permission_mode
         )

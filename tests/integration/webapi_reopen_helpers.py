@@ -47,7 +47,8 @@ def auth() -> object:
 
 
 class TalkingModel:
-    """Answers every message with its name. "slow" waits for ``release`` first, and
+    """Answers every message with its name. "slow" waits for ``release`` first, also
+    after a Stop, as a provider's client does that cannot be interrupted (#161).
     "use x" calls the tool ``x``, with the JSON that may follow the name."""
 
     def __init__(self, name: str = "ok") -> None:
@@ -59,15 +60,18 @@ class TalkingModel:
     def context_capacity(self) -> int:
         return 100_000
 
+    def supports_structured_output(self) -> bool:
+        return True
+
     async def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
         self.requests.append(tuple(request.context))
         said = _texts(request.context[-1])
         usage = TokenUsage(input_tokens=1000, output_tokens=1000)
         if said == ["slow"]:
             yield TextIncrement(text="partial")
-            # Only now: a Stop is seen between two parts, not while it waits here.
             self.started.set()
-            await self.release.wait()
+            with anyio.CancelScope(shield=True):
+                await self.release.wait()
         if said and said[0].startswith("use "):
             call_id = f"c{len(self.requests)}"
             tool, _, given = said[0].removeprefix("use ").partition(" ")

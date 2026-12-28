@@ -12,10 +12,13 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 pytest.importorskip("fastapi")
+
+from fastapi import FastAPI  # noqa: E402
 
 from loopplane.adapters.openai import OpenAIConfig, OpenAIModel  # noqa: E402
 from loopplane.adapters.openai_compat import (  # noqa: E402
@@ -373,6 +376,151 @@ async def test_empty_schema_accepts_any_json_instance(tmp_path: Path) -> None:
 
     assert outcome.termination_reason == "natural-completion"
     assert _structured_validation_status(events) == "pass"
+
+
+# --- a session refuses what a run refuses (#65) -------------------------------
+
+_REFUSALS = [
+    pytest.param(_SCHEMA, False, "model does not support structured output", id="no"),
+    pytest.param({"type": "nope"}, True, "malformed output_schema", id="malformed"),
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("resumed", [False, True], ids=["new", "resumed"])
+@pytest.mark.parametrize(("schema", "supports", "detail"), _REFUSALS)
+async def test_session_refuses_a_schema_before_the_turn(
+    tmp_path: Path,
+    schema: dict[str, object],
+    supports: bool,
+    detail: str,
+    resumed: bool,
+) -> None:
+    model = RecordingModel(supports_structured_output=supports)
+    host = _host(tmp_path / "store", model)
+    events: list[RuntimeEvent] = []
+
+    async def collect(event: RuntimeEvent) -> None:
+        events.append(event)
+
+    if resumed:
+        async with host.session(_discard) as first:
+            await first.submit("earlier")
+        opening = host.resume_session(first.session_id, collect)
+    else:
+        opening = host.session(collect)
+    model.last_request = None
+
+    async with opening as session:
+        with pytest.raises(ValueError, match=detail):
+            await session.submit("hi", output_schema=schema)
+        assert model.last_request is None
+        assert events == []
+        # The schema is checked before the permission mode, as in ``run``.
+        with pytest.raises(ValueError, match=detail):
+            await session.submit("hi", output_schema=schema, permission_mode="nope")
+        outcome = await session.submit("again")
+
+    assert outcome.termination_reason == "natural-completion"
+    said = [
+        block.text
+        for entry in outcome.history
+        for block in entry.blocks
+        if isinstance(block, TextBlock)
+    ]
+    assert said == (["earlier", "ok"] if resumed else []) + ["again", "ok"]
+
+
+# --- the web/API says the same on every path (#65) ----------------------------
+
+_NO_SUPPORT = "model does not support structured output"
+_ASK: dict[str, object] = {"prompt": "hi", "output_schema": _SCHEMA}
+
+
+def _refusing_app(root: Path, model: RecordingModel, declared: bool) -> FastAPI:
+    """The model takes no schema; ``declared`` is what the web was told of it."""
+    return create_app(
+        _host(root / "store", model),
+        authenticator=allow_all,
+        default_supports_structured_output=declared,
+        sse_replay_buffer=20,
+    )
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_web_run_refuses_an_unsupported_schema(tmp_path: Path, declared: bool) -> None:
+    model = RecordingModel(supports_structured_output=False)
+    client = make_client(_refusing_app(tmp_path, model, declared))
+
+    run = client.post("/v1/runs", json=_ASK)
+
+    assert (run.status_code, run.json()) == (400, {"detail": _NO_SUPPORT})
+    assert model.last_request is None
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_web_stream_refuses_an_unsupported_schema(
+    tmp_path: Path, declared: bool
+) -> None:
+    model = RecordingModel(supports_structured_output=False)
+    client = make_client(_refusing_app(tmp_path, model, declared))
+
+    stream = client.post("/v1/runs/events", json=_ASK)
+
+    if declared:
+        # Only the host knows, and by then the stream has begun.
+        assert stream.status_code == 200
+        assert stream.text == f'event: error\ndata: {{"detail":"{_NO_SUPPORT}"}}\n\n'
+    else:
+        assert (stream.status_code, stream.json()) == (400, {"detail": _NO_SUPPORT})
+    assert model.last_request is None
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_web_submit_refuses_an_unsupported_schema(
+    tmp_path: Path, declared: bool
+) -> None:
+    model = RecordingModel(supports_structured_output=False)
+
+    with make_client(_refusing_app(tmp_path, model, declared)) as client:
+        session_id = client.post("/v1/sessions").json()["session_id"]
+        refused = client.post(f"/v1/sessions/{session_id}/submit", json=_ASK)
+        assert model.last_request is None
+        after = client.post(f"/v1/sessions/{session_id}/submit", json={"prompt": "go"})
+
+    assert (refused.status_code, refused.json()) == (400, {"detail": _NO_SUPPORT})
+    assert after.status_code == 200
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_web_live_channel_refuses_an_unsupported_schema(
+    tmp_path: Path, declared: bool
+) -> None:
+    model = RecordingModel(supports_structured_output=False)
+
+    with make_client(_refusing_app(tmp_path, model, declared)) as client:
+        session_id = client.post("/v1/sessions").json()["session_id"]
+        ticket = client.post(f"/v1/sessions/{session_id}/live-ticket").json()["ticket"]
+        with client.websocket_connect(
+            f"/v1/sessions/{session_id}/live?ticket={ticket}"
+        ) as ws:
+            assert ws.receive_json()["type"] == "ready"
+
+            def answer_to(payload: dict[str, object]) -> dict[str, Any]:
+                """The error, or the event that ends the run."""
+                ws.send_json({"type": "submit", "payload": payload})
+                while True:
+                    message = ws.receive_json()
+                    if message["type"] == "error":
+                        return message
+                    if message["payload"].get("type") == "run-terminated":
+                        return message
+
+            refused = answer_to(_ASK)
+            assert refused == {"type": "error", "payload": {"detail": _NO_SUPPORT}}
+            assert model.last_request is None
+            # The channel and the conversation go on.
+            assert answer_to({"prompt": "go"})["type"] == "event"
 
 
 def test_structured_output_verifiable_via_packs_validator() -> None:

@@ -45,6 +45,9 @@ class PromptNamesTools:
     def context_capacity(self) -> int:
         return 1_000_000
 
+    def supports_structured_output(self) -> bool:
+        return True
+
     async def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
         done = 0
         names: list[str] = []

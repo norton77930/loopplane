@@ -83,8 +83,8 @@ class _InteractiveSink:
         self._renderer.resume_text()
 
     def interrupt(self) -> None:
-        """Stop the running turn, and show none of the text it still sends: the
-        runtime sees the request only when the model sends its next piece (#88)."""
+        """Stop the running turn, and show none of the text it still sends: a
+        piece that has already arrived is handled to its end (#88)."""
         self._renderer.stop_text()
         self._interrupted = True
         for scope in self._waiting:

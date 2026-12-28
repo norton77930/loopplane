@@ -8,6 +8,33 @@ Semantic Versioning.
 
 ### Fixed
 
+- Stop ends a run at once, also while the model is quiet (#161). The run went on until the
+  model sent its next part, which could take minutes. On the web, the stopped conversation
+  could not be opened again until then. What was received before Stop is kept as before, and
+  the connection to the provider is closed. The model that writes the summary when older
+  messages are shortened is stopped in the same way.
+- Desktop: the list of conversations and the folder block say that they are loading until the
+  runtime answers, and say so when they could not be read. Before, they said there was
+  nothing. One list that fails no longer hides the other, and an older answer no longer
+  replaces a newer one (#107).
+- With a provider set, the desktop app shows your conversations at once. It waited until the
+  provider's SDK had loaded, often 10 to 30 seconds after each start. The SDK now loads in the
+  background, and only a message sent before that waits for it. With OpenAI, OpenRouter and
+  Ollama the first message no longer holds up the rest of the app either (#94).
+### Changed
+
+- A session now refuses an output schema as a run does: `submit` raises `ValueError` before
+  the turn when the model does not take a schema or the schema is not valid (#65). A host
+  that passed a schema to a session with such a model, the Anthropic and Gemini adapters
+  among them, now gets the error. On the web this also holds when the web was told that
+  the model takes a schema and the host's model does not say so.
+
+### Fixed
+
+- Web: a refused output schema on the live channel is answered with an `error` message;
+  before, it ended the connection (#65).
+- Web: when only the host's model lacks schema support, the answer says so instead of
+  "permission mode unavailable" (#65).
 - The terminal says what to do next (#55). `sessions` with an empty `--store` no longer
   says to configure one. An unknown command points to `/help`, and `/quit` and `/exit`
   say to type `quit`. The first permission request of a conversation explains the

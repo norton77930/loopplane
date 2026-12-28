@@ -87,6 +87,9 @@ case. A prototype on the real web host also showed what goes wrong around it:
   conversations. `LoopPlaneHost` gets a small public method for this wait, because the
   web layer cannot see today whether a run is still ending. The runtime itself does not
   refuse: three existing tests need a resume during a run.
+  *Update 2026-12-28 (#161): Stop now ends the wait for the model at once. Before, a
+  stopped run went on until the model sent its next part, so with a quiet model the route
+  answered 409. The wait of five seconds stays, for a run that takes longer to end.*
 - **D5 — Event numbers go on rising.** The runtime starts the events of a resumed
   conversation at *next record number × 1,000,000*. The store only adds records, so the
   numbers rise with or without a replay store and after a restart, as long as an
