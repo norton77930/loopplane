@@ -6,6 +6,11 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Maintainers: the packaged smoke (**078**) refuses a package whose sidecar cannot load the
+  SDK of a provider.
+
 ### Changed
 
 - Maintainers: packaging the desktop app (**078**) needs one approval, on the pull request at

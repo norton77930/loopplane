@@ -74,6 +74,17 @@ FAILURE_SELFTEST_CASES: tuple[str, ...] = (
     "continuous-observation-survives-root-dispose",
 )
 
+# The provider SDK check (078): the judge the real run calls, and its bounded process.
+PROVIDER_SDK_SELFTEST_CASES: tuple[str, ...] = (
+    "provider-sdks-complete-answer-accepted",
+    "provider-sdks-missing-provider-refused",
+    "provider-sdks-nonzero-exit-refused",
+    "provider-sdks-no-answer-refused",
+    "provider-sdks-timeout-refused",
+    "provider-sdks-silent-program-refused",
+    "provider-sdks-slow-program-times-out",
+)
+
 
 # The driver is a Windows UI-Automation tool, and most of its self-tests are portable
 # enough to run under pwsh on Linux. These three are not: they exercise NTFS
@@ -155,7 +166,10 @@ def test_driver_uses_only_builtin_uia_and_normal_window_patterns() -> None:
     assert not re.search(r"(?i)\b(?:ipc|rpc)\b", source)
 
 
-@pytest.mark.parametrize("case", PATH_SELFTEST_CASES + FAILURE_SELFTEST_CASES)
+@pytest.mark.parametrize(
+    "case",
+    PATH_SELFTEST_CASES + FAILURE_SELFTEST_CASES + PROVIDER_SDK_SELFTEST_CASES,
+)
 def test_driver_path_environment_and_failure_selftest(case: str) -> None:
     if case in WINDOWS_ONLY_SELFTEST_CASES and sys.platform != "win32":
         pytest.skip(f"{case} exercises a Windows-only mechanism")
@@ -202,6 +216,18 @@ def test_driver_declares_bounded_failure_scenario_matrix() -> None:
     assert not re.search(r"listener\s*=\s*\$false", source)
     assert "raw_error" not in source
     assert "exception_message" not in source
+
+
+def test_driver_checks_provider_sdks_after_the_scenarios() -> None:
+    """Before them, it would load the files and hide a slow cold start."""
+
+    source = SMOKE_SCRIPT.read_text(encoding="utf-8")
+
+    scenarios = source.index("$results += Invoke-SmokeScenario")
+    check = source.index("Assert-PackagedProviderSdks `")
+    evidence = source.index("Write-BoundedEvidence -Path $evidenceFile")
+    assert scenarios < check < evidence
+    assert "if ($scenarios -ccontains 'happy') {" in source[scenarios:check]
 
 
 def test_sidecar_entrypoint_defers_model_import_until_after_initialize() -> None:
