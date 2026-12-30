@@ -94,6 +94,10 @@ export async function driveCapture(surface: CaptureSurface, request: CaptureRequ
       button.click();
       await wait(300);
     },
+    async press(selector: string) {
+      (await waitFor(() => document.querySelector<HTMLElement>(selector), selector)).click();
+      await wait(300);
+    },
     async fill(selector: string, value: string) {
       const field = await waitFor(() => document.querySelector<HTMLInputElement>(selector), selector);
       setFieldValue(field, value);

@@ -25,8 +25,9 @@ def all_of(*policies: PolicyDecider) -> PolicyDecider:
     deny (returning its reason). A policy that asks does not stop the evaluation,
     so a later deny still wins before a person is asked; with no deny, any ask
     asks once, with the first asker's reasons, and the answer is remembered if any
-    asker remembers it. All must allow to allow. An empty ``all_of()`` denies (safe
-    by default) (FR-060; ADR 0024 D2, D3)."""
+    asker remembers it. It may give the file-change grant only if every asker says so
+    (ADR 0031 D5). All must allow to allow. An empty ``all_of()`` denies (safe by
+    default) (FR-060; ADR 0024 D2, D3)."""
 
     async def decider(
         call: ToolCallRequest,
@@ -42,8 +43,18 @@ def all_of(*policies: PolicyDecider) -> PolicyDecider:
             if isinstance(verdict, PolicyAsk):
                 if ask is None:
                     ask = verdict
-                elif verdict.remember:
-                    ask = replace(ask, remember=True)
+                else:
+                    ask = replace(
+                        ask,
+                        remember=ask.remember or verdict.remember,
+                        # Askers that differ make it a no; None stays None.
+                        offers_file_change_grant=(
+                            ask.offers_file_change_grant
+                            if ask.offers_file_change_grant
+                            == verdict.offers_file_change_grant
+                            else False
+                        ),
+                    )
             elif isinstance(verdict, PolicyDeny):
                 return verdict
         return ask if ask is not None else allow()

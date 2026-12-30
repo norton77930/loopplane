@@ -88,6 +88,7 @@ like the bare runtime loop.
 | `tools` | Internal tools (`ToolSpec(descriptor, handler)`) registered into the Tool Gateway. |
 | `tool_adapters` | Pre-built adapters (e.g. an MCP adapter) registered into the gateway. |
 | `approval` | `ApprovalPolicy(allow=…, deny=…, ask=…)` per tool; enforcement stays in the Phase-1 Human Approval boundary. |
+| `workspace_tools` | `WorkspaceToolsConfig()` from `loopplane.host.config` — a fixed set of file tools for a session opened with `workspace_bound=True`, confined to its `working_scope`. Reading does not ask; write and edit do (off by default). |
 | `storage` | `StorageConfig(root=…)` — durable checkpoints **and** artifact offload, wired together automatically. |
 | `memory`, `skills` | Optional memory entries and skill packages (off by default). |
 | `observability` | The metadata-only telemetry overlay (off by default; requires the `otel` extra). |
@@ -166,6 +167,41 @@ async with host.session(on_event) as session:
     # session.answer_approval(request_id, allow=True)
     # session.answer_question(request_id, ["yes"])
 ```
+
+### Let a session change files without asking each time
+
+With `workspace_tools`, every write and edit asks. If your users find that too often, turn on
+one option (ADR 0031):
+
+```python
+from loopplane.host.config import WorkspaceToolsConfig
+
+config = RuntimeConfig(model=model,
+                       workspace_tools=WorkspaceToolsConfig(file_change_grant=True))
+```
+
+The option gives nothing by itself. A person gives the permission by allowing a write or an
+edit with `session.answer_approval(request_id, allow=True, scope="session")`. Later writes and
+edits of that open session then run without a request.
+
+- Offer that choice only when the `approval-requested` event has `session_grant_offered` set to
+  true. It is false for a file that may run by itself (a dot folder such as `.git`,
+  `package.json`, `Jenkinsfile`, `azure-pipelines.yml`): such a file asks every time, and an
+  answer for it covers that one request.
+- `file_changes_granted` on `approval-resolved` says whether the permission is on. Show that,
+  and do not work it out from the answer.
+- `session.revoke_file_change_grant()` takes it back, also during a run. The next change that
+  is decided asks again.
+- It is kept in memory and ends when the session is closed or resumed. To resume an open
+  session for its next message and keep the permission, name the session it follows on from:
+  `host.resume_session(session_id, on_event, working_scope=folder, workspace_bound=True,
+  continues=session)`. This closes `session`, and the new one takes its place. The permission
+  goes along only if both are bound to the same folder on disk; `file_changes_granted` on the
+  new session says whether it did. The call raises `ValueError` when `session` is not the open
+  session of that conversation, and `RunActiveError` during a run. It then changes nothing.
+
+With the option off, both event fields are null and every change asks, whatever `scope` an
+answer has.
 
 ## Phase boundary
 

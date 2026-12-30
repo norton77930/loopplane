@@ -82,3 +82,36 @@ async def test_all_of_merges_asks_into_the_first_one() -> None:
     assert await decide(policy, call("x"), descriptor()) == PolicyAsk(
         reason="first", denied_reason="first said no", remember=True
     )
+
+
+@pytest.mark.parametrize(
+    ("says", "merged"),
+    [
+        ((True,), True),
+        ((True, True), True),
+        ((True, None), False),
+        ((None, True), False),
+        ((True, False), False),
+        ((False, None), False),
+        ((True, None, True), False),
+        ((None, None), None),
+    ],
+)
+async def test_all_of_keeps_the_file_change_grant_only_if_every_asker_offers_it(
+    says: tuple[bool | None, ...], merged: bool | None
+) -> None:
+    """ADR 0031 D5."""
+    policy = all_of(
+        as_decider(lambda _c, _d: allow()),
+        *(
+            as_decider(
+                lambda _c, _d, s=say: PolicyAsk("ask", offers_file_change_grant=s)
+            )
+            for say in says
+        ),
+    )
+
+    verdict = await decide(policy, call("x"), descriptor())
+
+    assert isinstance(verdict, PolicyAsk)
+    assert verdict.offers_file_change_grant is merged

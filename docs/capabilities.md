@@ -113,12 +113,30 @@ restart.
 
 - **Approval.** `write_file` and `edit_file` ask every time, except for a call the tool
   would refuse anyway (outside the folder, or a file unread or changed since it was read),
-  which is refused without asking; one approval never covers a later call,
-  and the `session` scope of an answer remembers nothing for these tools.
+  which is refused without asking. One approval covers one call, unless the person allows
+  file changes for the conversation (next point).
   Reading and searching do not ask. The dialog names the tool, the path relative to the
   folder and the change, bounds a long change and states how much is hidden, and opens
   with focus on Deny. The decision is enforced in the runtime, so a window that never
   shows the dialog cannot cause a change.
+- **Changing files without asking (ADR 0031).** The person can allow a write or an edit for
+  the whole conversation: an answer with the scope `session`. Later writes and edits then go
+  through without a request, also in later runs, until the person takes it back or the
+  conversation is closed. It is kept in memory only, so a reopened conversation asks again.
+  - The desktop window reopens the conversation for each message, so that changed skills,
+    memory and folders count at once. That does not end it, as long as the folder is the same
+    one on disk. Linking the folder to another place ends it, and so does reloading the window.
+  - It covers no other tool, folder or conversation. The folder check and the check for a
+    file that changed since it was read still apply, and a deny from another rule still wins.
+  - Files that may run by themselves ask every time: any path with a part that starts with a
+    dot below the folder (`.git`, `.github`, `.env`), and `package.json`, `Jenkinsfile` and
+    `azure-pipelines.yml` in any folder. So does a name that Windows would store under
+    another name, such as `package.json.`.
+  - It can be taken back during a run. The next change that is decided asks again; one that
+    was already decided may still finish.
+  - It does not protect against text in a file that tells the assistant to change other
+    files, or against a changed script that somebody runs later. The desktop tools have no
+    undo, so use it in a folder with version control.
 - **Answers during a run.** An approval decision or a question answer is processed while
   the run is in flight, under the lease that run already holds, and is accepted only for
   the pending request of the pane that owns the run. Repeats, stale and foreign answers
@@ -141,7 +159,10 @@ restart.
 - **Opt-in and boundaries.** The runtime side is `RuntimeConfig.workspace_tools`
   (default `None`) plus `workspace_bound` on `host.session` / `host.resume_session`; other
   hosts are unchanged. The desktop sidecar still imports no tool or gateway module and
-  executes no tool. No event, checkpoint field or gateway stage order changes (ADR 0023).
+  executes no tool. No checkpoint field or gateway stage order changes (ADR 0023).
+  `WorkspaceToolsConfig.file_change_grant` (default `False`) makes the point above possible;
+  only the desktop turns it on, and with it off every change asks, whatever scope an answer
+  carries.
 
 This unit also tightened the built-in file tools for every host: search and glob do not
 follow directory links out of the scope, failures report a fixed reason with no host

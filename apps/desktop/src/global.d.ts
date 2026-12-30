@@ -13,6 +13,8 @@ export type InteractionHandle = {
   session_id: string;
   subscription_id: string;
   pane_id?: string | null;
+  /** On a resume that follows on from an open one: whether the file-change grant went along (ADR 0031). */
+  file_changes_granted?: boolean;
 };
 
 export type AcceptedRun = {
@@ -108,6 +110,8 @@ export type LoopPlaneDesktopApi = {
       paneId?: string;
       workspaceId?: string;
       workspace_id?: string;
+      /** The open subscription whose place the new one takes, for the next message. */
+      continuesSubscriptionId?: string;
     }): Promise<InteractionHandle>;
     releaseInteractive(subscriptionId: string): Promise<{ released?: boolean }>;
   };
@@ -259,8 +263,12 @@ export type LoopPlaneDesktopApi = {
     answerApproval(
       subscriptionId: string,
       requestId: string,
-      decision: { allow: boolean },
+      decision: { allow: boolean; scope?: "once" | "session" },
     ): Promise<unknown>;
+    /** Take back the conversation's file-change grant (ADR 0031 D6). */
+    revokeFileChangeGrant(
+      subscriptionId: string,
+    ): Promise<{ subscription_id: string; file_changes_granted: boolean }>;
     answerQuestion(
       subscriptionId: string,
       requestId: string,

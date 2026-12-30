@@ -110,8 +110,21 @@ def test_workspace_tools_alone_is_valid() -> None:
 
 
 def test_workspace_tools_config_selects_no_tools() -> None:
-    """ADR 0023 D2: the set is fixed by the host, not by the setting."""
-    assert dataclasses.fields(WorkspaceToolsConfig) == ()
+    """ADR 0023 D2: the set is fixed by the host, not by the setting. The one field
+    is the file-change grant, off by default (ADR 0031 D8)."""
+    [field] = dataclasses.fields(WorkspaceToolsConfig)
+    assert (field.name, field.default) == ("file_change_grant", False)
+
+
+@pytest.mark.parametrize("value", ["no", 1, None])
+def test_a_file_change_grant_that_is_not_a_bool_is_refused(value: object) -> None:
+    setting = WorkspaceToolsConfig(file_change_grant=value)  # type: ignore[arg-type]
+    message = _refusal(RuntimeConfig(model=_model(), workspace_tools=setting))
+    assert "file_change_grant" in message
+    with pytest.raises(ConfigError, match="file_change_grant"):
+        RuntimeConfig.from_mapping(
+            {"model": _model(), "workspace_tools": {"file_change_grant": value}}
+        )
 
 
 def test_workspace_tools_with_permission_rules_is_a_config_error() -> None:
@@ -236,6 +249,14 @@ def test_from_mapping_accepts_an_empty_workspace_tools_mapping() -> None:
     assert config.workspace_tools == WorkspaceToolsConfig()
 
 
+@pytest.mark.parametrize("value", [True, False])
+def test_from_mapping_accepts_the_file_change_grant(value: bool) -> None:
+    config = RuntimeConfig.from_mapping(
+        {"model": _model(), "workspace_tools": {"file_change_grant": value}}
+    )
+    assert config.workspace_tools == WorkspaceToolsConfig(file_change_grant=value)
+
+
 def test_from_mapping_passes_a_workspace_tools_config_through() -> None:
     setting = WorkspaceToolsConfig()
     config = RuntimeConfig.from_mapping({"model": _model(), "workspace_tools": setting})
@@ -246,7 +267,16 @@ def test_from_mapping_without_workspace_tools_leaves_it_unset() -> None:
     assert RuntimeConfig.from_mapping({"model": _model()}).workspace_tools is None
 
 
-@pytest.mark.parametrize("value", [{"tools": ["run_command"]}, True, "on"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"tools": ["run_command"]},
+        {"file_change_grant": True, "tools": []},
+        {1: True},
+        True,
+        "on",
+    ],
+)
 def test_from_mapping_refuses_a_workspace_tools_value_that_selects_anything(
     value: object,
 ) -> None:

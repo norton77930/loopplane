@@ -46,6 +46,15 @@ export interface GeneratedApprovalPayload {
   tool_name: string;
   input_summary: string;
   effective_input?: Record<string, unknown> | null;
+  session_grant_offered?: boolean | null;
+}
+
+export interface GeneratedApprovalResolvedPayload {
+  request_id: string;
+  decision: "allow" | "deny";
+  scope: "once" | "session";
+  resolution_source: "reviewer" | "rule" | "session-memory" | "disconnect";
+  file_changes_granted?: boolean | null;
 }
 
 export interface GeneratedQuestion {
@@ -556,6 +565,17 @@ export const generatedSessionEventFixtures = {
       tool_name: "lookup",
       input_summary: "metadata only",
       effective_input: null,
+      session_grant_offered: null,
+    },
+  },
+  approval_resolved: {
+    type: "approval-resolved",
+    payload: {
+      request_id: "approval-1",
+      decision: "allow",
+      scope: "once",
+      resolution_source: "reviewer",
+      file_changes_granted: null,
     },
   },
   question_asked: {

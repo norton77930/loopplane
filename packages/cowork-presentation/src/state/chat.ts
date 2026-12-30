@@ -26,7 +26,11 @@ type ApprovalPayload = {
   input_summary?: unknown;
   /** The input that will run, sent only when a before-tool hook changed it (ADR 0024). */
   effective_input?: Record<string, unknown> | null;
+  /** Whether a `session` answer may stop the asking for file changes (ADR 0031). */
+  session_grant_offered?: boolean | null;
 };
+/** Present only where the host can grant file changes: whether that grant is on now. */
+type ApprovalResolvedPayload = { file_changes_granted?: boolean | null };
 type QuestionPayload = { request_id: string; questions: Array<{ text: string; options: string[] }> };
 type TurnCompletedPayload = { usage: TokenUsage };
 type DiagnosticPayload = { severity: "info" | "warning" | "error"; category: string; message: string };
@@ -136,6 +140,10 @@ export type ConversationEntry =
       outOfScope?: true;
       /** What the user answered when this call asked a question. */
       answer?: string[];
+      /** An approval request that spoke of the file-change grant was made for this call. */
+      askedFirst?: true;
+      /** A file change made without asking, because the grant was on (ADR 0031 D7). */
+      notAsked?: true;
     }
   | {
       kind: "terminated";
@@ -191,6 +199,8 @@ export interface ChatState {
      * event's one-line summary (which the runtime cuts).
      */
     inputSummary?: unknown;
+    /** Absent when the runtime says nothing of the grant: no choice is offered then. */
+    sessionGrantOffered?: boolean;
   };
   pendingQuestion?: {
     requestId: string;
@@ -204,6 +214,11 @@ export interface ChatState {
   timing?: RunTiming;
   /** The current run's warnings, one of each; absent when there are none. */
   notices?: RunNotice[];
+  /**
+   * Whether file changes go through without asking, as the runtime last said it. Absent
+   * until it says; never worked out here (ADR 0031 D7).
+   */
+  fileChangesGranted?: boolean;
 }
 
 export const ZERO_USAGE: TokenUsage = {
@@ -379,6 +394,8 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
             callId: payload.call_id,
             name: payload.tool_name,
             ...(payload.input ? { input: payload.input } : {}),
+            // An approval request that follows takes the mark off again.
+            ...(state.fileChangesGranted && FILE_CHANGE_TOOLS.has(payload.tool_name) ? { notAsked: true as const } : {}),
           },
         ]),
         (timing) => ({ ...timing, calls: { ...timing.calls, [payload.call_id]: { startedAt: now } } }),
@@ -418,16 +435,23 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
       const changedInput = isInput(payload.effective_input) ? payload.effective_input : undefined;
       const startedInput = callId ? toolInputOf(state, callId) : undefined;
       const summary = changedInput ?? startedInput ?? payload.input_summary;
+      const offered = payload.session_grant_offered;
+      const inputs = changedInput && callId ? withToolInput(state.entries, callId, changedInput) : state.entries;
       return {
         ...state,
-        ...(changedInput && callId ? { entries: withToolInput(state.entries, callId, changedInput) } : {}),
+        entries: callId ? withAsked(inputs, callId, typeof offered === "boolean") : inputs,
         pendingApproval: {
           requestId: payload.request_id,
           toolName: payload.tool_name,
           ...(callId ? { callId } : {}),
           ...(summary !== undefined && summary !== "" ? { inputSummary: summary } : {}),
+          ...(typeof offered === "boolean" ? { sessionGrantOffered: offered } : {}),
         },
       };
+    }
+    case "approval-resolved": {
+      const granted = (event.payload as ApprovalResolvedPayload).file_changes_granted;
+      return typeof granted === "boolean" ? fileChangeGrantChanged(state, granted) : state;
     }
     case "question-asked": {
       const payload = event.payload as QuestionPayload;
@@ -487,6 +511,40 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
     default:
       return state;
   }
+}
+
+const FILE_CHANGE_TOOLS = new Set(["write_file", "edit_file"]);
+
+/**
+ * The grant is on, or off, from now: what the runtime said in `approval-resolved` or in the
+ * reply to a take-back, or what a host knows when the conversation it belongs to is gone.
+ */
+export function fileChangeGrantChanged(state: ChatState, granted: boolean): ChatState {
+  if ((state.fileChangesGranted ?? false) === granted) return state;
+  if (!granted) return { ...state, fileChangesGranted: false };
+  // A call that had started and was not asked about goes through under the grant just given.
+  return {
+    ...state,
+    fileChangesGranted: true,
+    entries: state.entries.map((entry) =>
+      entry.kind === "tool" && entry.outcome === undefined && !entry.askedFirst && FILE_CHANGE_TOOLS.has(entry.name)
+        ? { ...entry, notAsked: true as const }
+        : entry,
+    ),
+  };
+}
+
+/** `entries` with the latest row of this call marked as asked about. */
+function withAsked(entries: ConversationEntry[], callId: string, spokeOfGrant: boolean): ConversationEntry[] {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (entry?.kind !== "tool" || entry.callId !== callId) continue;
+    if (!spokeOfGrant && !entry.notAsked) return entries;
+    const { notAsked: _notAsked, ...row } = entry;
+    const asked = spokeOfGrant ? { ...row, askedFirst: true as const } : row;
+    return [...entries.slice(0, index), asked, ...entries.slice(index + 1)];
+  }
+  return entries;
 }
 
 /** `state` with this warning added, unless it is not one for the person or is already there. */

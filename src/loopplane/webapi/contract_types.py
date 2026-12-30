@@ -139,6 +139,17 @@ _SESSION_EVENT_FIXTURES: dict[str, dict[str, object]] = {
             "tool_name": "lookup",
             "input_summary": "metadata only",
             "effective_input": None,
+            "session_grant_offered": None,
+        },
+    },
+    "approval_resolved": {
+        "type": "approval-resolved",
+        "payload": {
+            "request_id": "approval-1",
+            "decision": "allow",
+            "scope": "once",
+            "resolution_source": "reviewer",
+            "file_changes_granted": None,
         },
     },
     "question_asked": {
@@ -189,6 +200,14 @@ _SESSION_EVENT_PAYLOAD_FIELDS: dict[str, set[str]] = {
         "tool_name",
         "input_summary",
         "effective_input",
+        "session_grant_offered",
+    },
+    "approval_resolved": {
+        "request_id",
+        "decision",
+        "scope",
+        "resolution_source",
+        "file_changes_granted",
     },
     "question_asked": {"request_id", "questions"},
     "turn_completed": {"turn_index", "stop_reason", "usage"},
@@ -473,6 +492,15 @@ export interface GeneratedApprovalPayload {
   tool_name: string;
   input_summary: string;
   effective_input?: Record<string, unknown> | null;
+  session_grant_offered?: boolean | null;
+}
+
+export interface GeneratedApprovalResolvedPayload {
+  request_id: string;
+  decision: "allow" | "deny";
+  scope: "once" | "session";
+  resolution_source: "reviewer" | "rule" | "session-memory" | "disconnect";
+  file_changes_granted?: boolean | null;
 }
 
 export interface GeneratedQuestion {
@@ -983,6 +1011,17 @@ export const generatedSessionEventFixtures = {
       tool_name: "lookup",
       input_summary: "metadata only",
       effective_input: null,
+      session_grant_offered: null,
+    },
+  },
+  approval_resolved: {
+    type: "approval-resolved",
+    payload: {
+      request_id: "approval-1",
+      decision: "allow",
+      scope: "once",
+      resolution_source: "reviewer",
+      file_changes_granted: null,
     },
   },
   question_asked: {

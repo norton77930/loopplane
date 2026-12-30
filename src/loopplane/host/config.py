@@ -127,9 +127,13 @@ class CapabilityManagementConfig:
 class WorkspaceToolsConfig:
     """Opt-in file tools for runs with a bound workspace folder (095; ADR 0023).
 
-    Declarative and deliberately empty: the tool set and its permission rules
-    are fixed by host assembly (D2, D5), so nothing here can select a tool.
+    Declarative: the tool set and its permission rules are fixed by host assembly
+    (D2, D5), so nothing here can select a tool. ``file_change_grant`` (ADR 0031 D8)
+    makes it possible that a person lets one conversation write and edit without
+    asking each time; it gives nothing by itself. Off, every change asks.
     """
+
+    file_change_grant: bool = False
 
 
 # 095 (ADR 0023 D2, D5): the fixed workspace tool set and the decision for each.
@@ -152,6 +156,12 @@ _WORKSPACE_TOOL_RULES = PermissionRuleSet(
     default="allow",
 )
 _WORKSPACE_TOOL_NAMES = frozenset(rule.tool for rule in _WORKSPACE_TOOL_RULES.rules)
+# ADR 0031 D4: files that tools run by themselves, casefolded. With the file-change
+# grant on they still ask, like everything in a folder or file whose name starts with
+# a dot.
+_FILES_THAT_ALWAYS_ASK = frozenset(
+    {"package.json", "jenkinsfile", "azure-pipelines.yml"}
+)
 
 
 @dataclass(frozen=True)
@@ -352,14 +362,27 @@ class RuntimeConfig:
 
 
 def _coerce_workspace_tools(value: Any) -> WorkspaceToolsConfig | None:
-    """``None`` stays unset; an instance passes through; an empty mapping turns
-    the tools on. Anything else is refused: the setting carries no selection."""
+    """``None`` stays unset; an instance passes through; a mapping turns the tools
+    on and may hold ``file_change_grant`` (ADR 0031 D8), a bool. Anything else is
+    refused: the setting carries no selection of tools."""
 
     if value is None or isinstance(value, WorkspaceToolsConfig):
         return value
-    if isinstance(value, Mapping) and not value:
-        return WorkspaceToolsConfig()
-    raise ConfigError("workspace_tools takes no settings; pass an empty mapping")
+    if not isinstance(value, Mapping) or set(value) - {"file_change_grant"}:
+        raise ConfigError(
+            "workspace_tools takes a mapping that is empty or holds only "
+            "file_change_grant"
+        )
+    config = WorkspaceToolsConfig(**value)
+    _require_grant_flag(config)
+    return config
+
+
+def _require_grant_flag(config: WorkspaceToolsConfig) -> None:
+    # Nothing holds a caller to the declared type, and any text ("no" as well) would
+    # count as a yes.
+    if not isinstance(config.file_change_grant, bool):
+        raise ConfigError("workspace_tools.file_change_grant must be True or False")
 
 
 def _coerce_usd(value: Any) -> Decimal | None:
@@ -657,6 +680,7 @@ def _validate_workspace_tools(config: RuntimeConfig) -> None:
 
     if not isinstance(config.workspace_tools, WorkspaceToolsConfig):
         raise ConfigError("workspace_tools must be a WorkspaceToolsConfig or None")
+    _require_grant_flag(config.workspace_tools)
     if config.permission_rules is not None:
         raise ConfigError(
             "workspace_tools cannot be combined with permission_rules; "

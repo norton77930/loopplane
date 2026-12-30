@@ -57,6 +57,62 @@ def test_requests_answered_beside_a_running_backup_are_exactly_these() -> None:
     assert bridge._BESIDE_BACKUP <= set(bridge._DESKTOP_METHOD_NAMES)
 
 
+def test_requests_answered_as_soon_as_they_are_read_are_exactly_these() -> None:
+    """ADR 0031 D6: these never wait, not for a run and not for what is queued."""
+
+    bridge = _load_bridge()
+
+    assert frozenset({"interaction.revokeFileChangeGrant"}) == bridge._AT_ONCE
+    assert bridge._AT_ONCE <= set(bridge._DESKTOP_METHOD_NAMES)
+    assert not bridge._AT_ONCE & (bridge._BESIDE_SUBMIT | bridge._BESIDE_BACKUP)
+
+
+@pytest.mark.parametrize(
+    "ahead",
+    [
+        ("interaction.submit",),
+        # The submit has been read, and the lane has not started it.
+        ("session.fork", "interaction.submit"),
+        ("backup.create", "interaction.submit"),
+        ("restore.commit",),
+    ],
+)
+def test_taking_back_the_file_change_grant_waits_for_nothing(
+    ahead: tuple[str, ...],
+) -> None:
+    """Everything ahead of it goes on only after it has been answered; the limit is
+    what lets a take-back that queues fail the test."""
+
+    bridge = _load_bridge()
+    answered: list[str] = []
+
+    async def main() -> None:
+        taken_back = anyio.Event()
+
+        class Dispatcher:
+            async def handle_frame(self, raw: str) -> list[dict[str, object]]:
+                method = json.loads(raw)["method"]
+                if method == "interaction.revokeFileChangeGrant":
+                    taken_back.set()
+                else:
+                    with anyio.move_on_after(2):
+                        await taken_back.wait()
+                answered.append(method)
+                return []
+
+        frames = (*ahead, "interaction.revokeFileChangeGrant")
+        lines = iter([json.dumps({"method": m}) for m in frames])
+
+        async def read_line() -> str | None:
+            return next(lines, None)
+
+        await bridge.serve_rpc(Dispatcher(), read_line, write_frame=lambda _: None)
+
+    anyio.run(main)
+
+    assert answered == ["interaction.revokeFileChangeGrant", *ahead]
+
+
 def test_a_read_added_to_beside_submit_alone_does_not_queue_behind_the_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

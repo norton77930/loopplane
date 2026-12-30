@@ -8,6 +8,19 @@ Semantic Versioning.
 
 ### Added
 
+- Desktop app (**078**, **095**): you can let one conversation change files without asking
+  each time (ADR 0031, #60). Allow a write or an edit for the conversation, and later ones go
+  through, also in later messages, until you take it back or close the conversation. Linking
+  the folder to another place or reloading the window ends it too. Files that may run by
+  themselves still ask every time: everything in a folder or file whose name starts with a
+  dot, `package.json`, `Jenkinsfile` and `azure-pipelines.yml`.
+- Hosts that use `workspace_tools` (**095**): `WorkspaceToolsConfig(file_change_grant=True)`
+  makes the same possible, and `Session.revoke_file_change_grant()` takes it back. It is off by
+  default, and then every change asks as before. Two event fields come with it:
+  `session_grant_offered` on `approval-requested` and `file_changes_granted` on
+  `approval-resolved`. Both are null when the option is off. A resumed session asks again,
+  unless `resume_session(..., continues=session)` names the open session that it follows on
+  from; `Session.file_changes_granted` says whether the permission is on.
 - Maintainers: the packaged smoke (**078**) refuses a package whose sidecar cannot load the
   SDK of a provider.
 
@@ -17,6 +30,12 @@ Semantic Versioning.
   hand (ADR 0030). Before, the `delivery` job failed on every new pull request. The repository
   variables `LOOPPLANE_DESKTOP_BOOTSTRAP_*` and `LOOPPLANE_DESKTOP_FINAL_*` are no longer
   read, and a release now goes through a pull request with a green `delivery` run.
+
+### Fixed
+
+- Web and desktop app (**025**, **078**): an approval that arrives late in a run is shown from
+  its top. Before, the activity column could stay further down, with the buttons in view and
+  the file and its changes above the edge.
 
 ## [0.8.0] - 2026-12-29
 

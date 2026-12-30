@@ -656,9 +656,11 @@ function createWindow(
     let rendererLoaded = false;
     window.webContents.on("did-start-navigation", () => {
       if (!rendererLoaded) return;
-      // Local bindings only — no new durable sidecar work during reload.
+      // No new durable sidecar work during reload: local bindings, and the file-change
+      // grant, which the new page would not show (ADR 0031 D7). The reload does not wait.
       runtime.disposeHandlers?.();
       runtime.disposeHandlers = null;
+      void runtime.rpc.revokeFileChangeGrants();
     });
     window.webContents.on("did-finish-load", () => {
       if (runtime.shuttingDown || window.isDestroyed()) return;

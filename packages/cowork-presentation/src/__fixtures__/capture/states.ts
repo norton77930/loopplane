@@ -38,6 +38,8 @@ export interface CaptureDriver {
   fix: RedesignFixture;
   /** Click the button whose accessible name or text is this control's name. */
   click(name: ControlName): Promise<void>;
+  /** Click the element the selector names, for a control that is not a button (a checkbox). */
+  press(selector: string): Promise<void>;
   /** Scroll the element to its top, as a person reading earlier text does. */
   scrollToTop(selector: string): Promise<void>;
   /** Click it only when it reports itself expanded (`aria-expanded="true"`): a panel that is open is closed, one that is closed is left. */
@@ -274,6 +276,67 @@ const approvalRun = (fix: RedesignFixture, file: string): CaptureRun => ({
   ]),
 });
 
+// ---- The file-change grant (ADR 0031), desktop only ------------------------
+
+/** One edit of `file` asking for approval, saying whether a `session` answer may give the grant. */
+const editAsking = (callId: string, file: string, change: { old_string: string; new_string: string }, offered: boolean): RawEvent[] => [
+  { type: "tool-call-started", payload: { call_id: callId, tool_name: EDIT_TOOL, input: { path: file, ...change } } },
+  {
+    type: "approval-requested",
+    payload: { request_id: `approval-${callId}`, tool_name: EDIT_TOOL, call_id: callId, input_summary: file, session_grant_offered: offered },
+  },
+];
+
+/** A finished edit that ran without asking. */
+const edited = (callId: string, path: string): RawEvent[] => [
+  { type: "tool-call-started", payload: { call_id: callId, tool_name: EDIT_TOOL, input: { path, old_string: "a", new_string: "b" } } },
+  advance(300),
+  {
+    type: "tool-call-completed",
+    payload: { call_id: callId, outcome: "success", duration_seconds: 0.3, outputs: [{ kind: "text", text: "ok" }] },
+  },
+];
+
+/** The approval of `approvalRun`, offering to stop asking. */
+const offeringRun = (fix: RedesignFixture): CaptureRun => {
+  const run = approvalRun(fix, fix.current.approval.file);
+  return {
+    ...run,
+    events: run.events.map((event) =>
+      event.type === "approval-requested" ? { ...event, payload: { ...(event.payload as object), session_grant_offered: true } } : event,
+    ),
+  };
+};
+
+/**
+ * The person ticks the box on a first edit and allows it; `next` is what the run does under
+ * the grant. The first edit asked, so only what follows is marked.
+ */
+const grantedRun = (fix: RedesignFixture, next: RawEvent[]): CaptureRun => ({
+  ...conversation(fix, [
+    text(fix.current.replyStart + "\n\n"),
+    ...lookups(fix),
+    advance(2_000),
+    ...editAsking("call-10", "apps/desktop/sidecar/bridge.py", editOf(fix.current.approval.diff), true),
+  ]),
+  afterAnswer: [
+    { type: "approval-resolved", payload: { request_id: "approval-call-10", decision: "allow", scope: "session", file_changes_granted: true } },
+    advance(300),
+    { type: "tool-call-completed", payload: { call_id: "call-10", outcome: "success", duration_seconds: 0.3, outputs: [{ kind: "text", text: "ok" }] } },
+    ...next,
+  ],
+});
+
+const STOP_ASKING = ".dock-session-grant input";
+const ALLOW_AND_STOP: ControlName = { desktop: { en: "Allow, and stop asking", "zh-TW": "允許，之後不再問" } };
+
+const giveTheGrant = async (driver: CaptureDriver): Promise<void> => {
+  await driver.press(STOP_ASKING);
+  await driver.click(ALLOW_AND_STOP);
+  // The run plays on after the answer, one event at a time.
+  await driver.settle(800);
+};
+
 /** The agent asks and the run waits for the answer. */
 const questionRun = (fix: RedesignFixture, prompt: string, options: readonly string[]): CaptureRun =>
   conversation(fix, [
@@ -343,6 +406,37 @@ export const CAPTURE_STATES: CaptureState[] = [
       earlier: fix.current.earlier.map(({ prompt, reply }) => ({ prompt, events: [text(reply)] })),
       later: [text(fix.current.replyDone)],
     }),
+  },
+  // The file-change grant (ADR 0031): the offer, the box ticked, the grant on, and a
+  // file that asks all the same while it is on.
+  { view: "file-grant-ask", surfaces: ["desktop"], run: offeringRun },
+  { view: "file-grant-ticked", surfaces: ["desktop"], run: offeringRun, then: (driver) => driver.press(STOP_ASKING) },
+  {
+    view: "file-grant-on",
+    surfaces: ["desktop"],
+    run: (fix) =>
+      grantedRun(fix, [
+        ...edited("call-11", fix.current.approval.file),
+        ...edited("call-12", "tests/unit/test_bridge.py"),
+        text(fix.current.replyMore + "\n\n"),
+        ...runningTest(fix),
+      ]),
+    // A narrow window opened the column for the approval; closed again, the line and the
+    // status strip are what still says the grant is on.
+    then: async (driver) => {
+      await giveTheGrant(driver);
+      await driver.clickIfExpanded(ACTIVITY);
+    },
+  },
+  {
+    view: "file-grant-guard",
+    surfaces: ["desktop"],
+    run: (fix) =>
+      grantedRun(fix, [
+        ...edited("call-11", fix.current.approval.file),
+        ...editAsking("call-4", ".github/workflows/ci.yml", { old_string: "run: pytest -q", new_string: "run: pytest -q -x" }, false),
+      ]),
+    then: giveTheGrant,
   },
   // A path long enough to wrap over several lines of a narrow window (#153).
   { view: "long-path", surfaces: BOTH, run: (fix) => approvalRun(fix, fix.current.longFile) },

@@ -23,7 +23,7 @@ from loopplane.approval.escalation import APPROVAL_RAISED_REASON
 from loopplane.artifacts import ArtifactsInUseError as ArtifactsInUseError
 from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.checkpoint.base import SessionSummary
-from loopplane.context import SubagentFanout
+from loopplane.context import FileChangeGrant, SubagentFanout
 from loopplane.controller.controller import RunActiveError, RuntimeController
 from loopplane.events.emitter import EventSink
 from loopplane.events.envelope import (
@@ -449,6 +449,7 @@ class LoopPlaneHost:
         working_scope: Path | None = None,
         principal_id: str | None = None,
         workspace_bound: bool = False,
+        continues: Session | None = None,
     ) -> AsyncIterator[Session]:
         """Resume a durable session into an interactive ``Session`` handle (078 T022).
 
@@ -459,9 +460,20 @@ class LoopPlaneHost:
         restored from the checkpoint: omitted, the resumed runs are unbound.
         ``True`` needs an explicit ``working_scope`` (the fallback never grants
         tools).
+
+        ``continues`` names the open ``Session`` of the same conversation that this
+        one follows on from. It is closed here and the new one takes its place, with
+        its file-change grant if both are bound to the same folder on disk (ADR 0031
+        D3). Refused, with that session left as it was: ``ValueError`` when it is not
+        open on this host or is of another conversation, ``RunActiveError`` while a
+        run is under way. A resume that fails after that ends the grant. Omitted, the
+        new session starts without a grant.
         """
 
         _require_bound_scope(workspace_bound, working_scope)
+        grant: FileChangeGrant | None = None
+        if continues is not None:
+            grant = self._end_for_follow_up(continues, session_id)
         self._enter_run()
         try:
             summary = next(
@@ -489,6 +501,7 @@ class LoopPlaneHost:
                 session_id,
                 working_scope=working_scope,
                 workspace_bound=workspace_bound,
+                file_change_grant=grant,
             )
             controller.attach_reviewer(session_id)
             binding = self._bind(sink, controller, session_id, on_event, on_approval)
@@ -499,6 +512,8 @@ class LoopPlaneHost:
             if "session" in locals():
                 await session.aclose()
             else:
+                if grant is not None:
+                    grant.active = False
                 self._assembled.sink.unbind()
                 self._active = False
 
@@ -1068,6 +1083,26 @@ class LoopPlaneHost:
             )
         self._active = True
 
+    def _end_for_follow_up(
+        self, session: Session, session_id: str
+    ) -> FileChangeGrant | None:
+        """Close the open ``session`` for the one that follows on from it, and return
+        its file-change grant as it is. Raises before anything has changed."""
+        controller = self._assembled.controller
+        if (
+            session.session_id != session_id
+            or self._assembled.sink.current is not session._binding
+            or not controller.has_session(session_id)
+        ):
+            raise ValueError("continues must be the open session of this conversation")
+        # Also a run that a session replaced earlier had started: it may still hold
+        # the grant.
+        if controller.is_running(session_id):
+            raise RunActiveError("the session to follow on from has a run under way")
+        grant = controller.hand_over_file_change_grant(session_id)
+        self._release(session._binding)
+        return grant
+
     def _release(self, binding: RunBinding) -> None:
         """Free the host from ``binding``. A late or repeated call does nothing:
         the host then belongs to whichever binding is current."""
@@ -1221,6 +1256,19 @@ class Session:
             scope=answer.scope,
             reason=answer.reason,
         )
+
+    @property
+    def file_changes_granted(self) -> bool | None:
+        """Whether write and edit go through without asking now (ADR 0031); ``None``
+        where they cannot: the host option is off, or no folder is bound."""
+        return self._controller.file_changes_granted(self._session_id)
+
+    def revoke_file_change_grant(self) -> bool:
+        """Make write and edit ask again (ADR 0031 D6), also while a run is under
+        way: it takes effect at the next decision, and a change already decided may
+        still finish. Returns whether the grant is on afterwards: ``False``. Can be
+        repeated, and does nothing when no grant was given."""
+        return self._controller.revoke_file_change_grant(self._session_id)
 
     def answer_question(self, request_id: str, answers: Sequence[str]) -> bool:
         return self._controller.answer_question(self._session_id, request_id, answers)

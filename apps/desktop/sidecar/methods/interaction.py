@@ -270,6 +270,7 @@ class InteractionMethods:
             "session.releaseInteractive": self.release_interactive,
             "interaction.submit": self.submit,
             "interaction.cancel": self.cancel,
+            "interaction.revokeFileChangeGrant": self.revoke_file_change_grant,
             "interaction.answerApproval": self.answer_approval,
             "interaction.answerQuestion": self.answer_question,
         }
@@ -303,14 +304,42 @@ class InteractionMethods:
         finally:
             self._release_mutation(mutation_id)
 
+    def _followed(
+        self, params: Mapping[str, Any], session_id: str, pane_id: str | None
+    ) -> LiveSubscription:
+        """The open subscription that a resume follows on from (ADR 0031 D3). Raises,
+        and leaves it as it is, unless the same pane has it open for the same
+        conversation and no run is under way on it."""
+
+        subscription_id = _require_str(params, "continues_subscription_id")
+        try:
+            sub = self._lease.require_owner(subscription_id)
+        except KeyError as exc:
+            raise _NOT_FOUND from exc
+        except InteractionBusy as exc:
+            raise _busy_error(
+                owner_pane_id=getattr(exc, "owner_pane_id", None),
+                owner_session_id=getattr(exc, "owner_session_id", None),
+            ) from exc
+        if sub.session_id != session_id or sub.pane_id != pane_id:
+            raise _busy_error(
+                owner_pane_id=sub.pane_id, owner_session_id=sub.session_id
+            )
+        if sub.run_active or subscription_id in self._submit_ended:
+            raise _STATE
+        return sub
+
     async def resume_interactive(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation_id(params)
         session_id = _require_str(params, "session_id")
         pane_id = params.get("pane_id")
         if pane_id is not None and not isinstance(pane_id, str):
             raise _INVALID
+        previous: LiveSubscription | None = None
         self._acquire_mutation(mutation_id)
         try:
+            if params.get("continues_subscription_id") is not None:
+                previous = self._followed(params, session_id, pane_id)
             scope, bound = self._resolve_scope(params, mutation_id)
             try:
                 sub = await self._lease.resume_interactive(
@@ -320,6 +349,7 @@ class InteractionMethods:
                     working_scope=scope,
                     principal_id=self._principal(params),
                     workspace_bound=bound,
+                    continues=previous,
                 )
             except InteractionBusy as exc:
                 raise _busy_error(
@@ -331,12 +361,21 @@ class InteractionMethods:
             except Exception as exc:
                 # Unknown session / resume fault: public-safe not_found, no traceback.
                 raise _NOT_FOUND from exc
-            return {
+            reply = {
                 "session_id": sub.session_id,
                 "subscription_id": sub.subscription_id,
                 "pane_id": sub.pane_id,
                 "replay_boundary": "attached",
             }
+            granted = sub.session.file_changes_granted
+            if previous is not None and granted is not None:
+                reply["file_changes_granted"] = granted
+            return reply
+        except BaseException:
+            # As a release and then a failed resume: nothing stays open.
+            if previous is not None:
+                await self._lease.release(previous.subscription_id)
+            raise
         finally:
             self._release_mutation(mutation_id)
 
@@ -457,6 +496,36 @@ class InteractionMethods:
             "cancelled": True,
             "subscription_id": subscription_id,
             "session_id": sub.session_id,
+        }
+
+    async def revoke_file_change_grant(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Make the conversation ask again before it changes a file (ADR 0031 D6).
+
+        Takes no lease, because it is answered beside whatever holds one, and has no
+        await: a run cannot decide a change between the owner check and the clearing.
+        A follow-up may have taken the subscription's place while this was sent: the
+        grant went with it, so it is taken back there.
+        """
+
+        _require_mutation_id(params)
+        subscription_id = _require_str(params, "subscription_id")
+        owner = self._lease.active
+        try:
+            sub = (
+                owner
+                if owner is not None and owner.follows == subscription_id
+                else self._lease.require_owner(subscription_id)
+            )
+        except KeyError as exc:
+            raise _NOT_FOUND from exc
+        except InteractionBusy as exc:
+            raise _busy_error(
+                owner_pane_id=getattr(exc, "owner_pane_id", None),
+                owner_session_id=getattr(exc, "owner_session_id", None),
+            ) from exc
+        return {
+            "subscription_id": subscription_id,
+            "file_changes_granted": sub.session.revoke_file_change_grant(),
         }
 
     async def answer_approval(self, params: dict[str, Any]) -> dict[str, Any]:

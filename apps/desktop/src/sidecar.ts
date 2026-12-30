@@ -98,6 +98,9 @@ export class SidecarTransport {
    */
   private subscriptionStored = false;
   private unsubscribePush: (() => void) | null = null;
+  private readonly subscriptionListeners = new Set<(fileChangesGranted: boolean) => void>();
+  /** The subscription this opening of the conversation began with; a follow-up run keeps it. */
+  private openedAs: string | null = null;
   private disposed = false;
   /** Renderer-only unsent composer text — never persisted via API. */
   private transientDraft = "";
@@ -110,6 +113,36 @@ export class SidecarTransport {
 
   get activeSessionId(): string | null {
     return this.sessionId;
+  }
+
+  /** The folder the current subscription was opened with, when it was opened with one. */
+  get activeWorkspaceId(): string | null {
+    return this.subscriptionWorkspaceId;
+  }
+
+  /**
+   * Stays the same while this transport speaks to one opening of a conversation, whatever
+   * subscriptions its follow-up runs move to.
+   */
+  get activeOpening(): string | null {
+    return this.openedAs;
+  }
+
+  /**
+   * Told each time the subscription this transport speaks to changes, with what the runtime
+   * says of the file-change grant on the new one (ADR 0031). It is off unless a follow-up's
+   * reply says that it was handed over.
+   */
+  onSubscriptionChange(listener: (fileChangesGranted: boolean) => void): () => void {
+    this.subscriptionListeners.add(listener);
+    return () => this.subscriptionListeners.delete(listener);
+  }
+
+  private moveTo(subscriptionId: string | null, followUp?: { fileChangesGranted: boolean }): void {
+    if (subscriptionId === this.subscriptionId) return;
+    this.subscriptionId = subscriptionId;
+    if (!followUp) this.openedAs = subscriptionId;
+    for (const listener of this.subscriptionListeners) listener(followUp?.fileChangesGranted ?? false);
   }
 
   get draft(): string {
@@ -237,11 +270,36 @@ export class SidecarTransport {
       sessionId,
       workspaceId,
     });
-    this.subscriptionId = handle.subscription_id;
     this.sessionId = handle.session_id;
     this.subscriptionSettled = false;
     this.subscriptionWorkspaceId = workspaceId ?? null;
     this.subscriptionStored = true;
+    this.moveTo(handle.subscription_id);
+  }
+
+  /**
+   * Reopen the open conversation for its next run. The runtime opens the new subscription in
+   * place of the current one, and decides whether the file-change grant goes along (ADR 0031
+   * D3). When it cannot, the current one is let go: a refusal leaves it open there, and it
+   * would block the next opening.
+   */
+  private async followUp(subscriptionId: string, sessionId: string, workspaceId?: string): Promise<void> {
+    let handle: Awaited<ReturnType<DesktopApi["sessions"]["resumeInteractive"]>>;
+    try {
+      handle = await this.api.sessions.resumeInteractive({
+        sessionId,
+        workspaceId,
+        continuesSubscriptionId: subscriptionId,
+      });
+    } catch (error) {
+      await this.release();
+      throw error;
+    }
+    this.sessionId = handle.session_id;
+    this.subscriptionSettled = false;
+    this.subscriptionWorkspaceId = workspaceId ?? null;
+    this.subscriptionStored = true;
+    this.moveTo(handle.subscription_id, { fileChangesGranted: handle.file_changes_granted === true });
   }
 
   async *run(
@@ -262,7 +320,7 @@ export class SidecarTransport {
       // so it is reopened with the folder this run asks for (#87). A
       // conversation that never ran is not stored: it is opened anew instead.
       if (this.subscriptionStored) {
-        await this.resume(this.sessionId, options.workspaceId);
+        await this.followUp(this.subscriptionId, this.sessionId, options.workspaceId);
       } else {
         await this.release();
       }
@@ -271,11 +329,11 @@ export class SidecarTransport {
       const handle = await this.api.sessions.createInteractive({
         workspaceId: options.workspaceId,
       });
-      this.subscriptionId = handle.subscription_id;
       this.sessionId = handle.session_id;
       this.subscriptionSettled = false;
       this.subscriptionWorkspaceId = options.workspaceId ?? null;
       this.subscriptionStored = false;
+      this.moveTo(handle.subscription_id);
     }
 
     const queue: RawEvent[] = [];
@@ -288,9 +346,10 @@ export class SidecarTransport {
       wake = null;
     };
 
+    const subscriptionId = this.subscriptionId!;
     this.unsubscribePush?.();
     this.unsubscribePush = this.api.interaction.subscribe(
-      this.subscriptionId,
+      subscriptionId,
       (payload: unknown) => {
         const push = payload as InteractionPush;
         if (push?.method === "runtime.event") {
@@ -314,7 +373,7 @@ export class SidecarTransport {
 
     try {
       this.clearDraft();
-      const submitResult = this.api.interaction.submit(this.subscriptionId, {
+      const submitResult = this.api.interaction.submit(subscriptionId, {
         prompt,
         ...(options.permissionMode === undefined
           ? {}
@@ -356,17 +415,20 @@ export class SidecarTransport {
         },
       );
 
+      // Word on the grant of a subscription that has been let go is not passed on.
+      const current = (event: RawEvent) => event.type !== "approval-resolved" || this.subscriptionId === subscriptionId;
+
       for (;;) {
         while (queue.length > 0) {
           const event = queue.shift();
-          if (event) yield event;
+          if (event && current(event)) yield event;
         }
         if (done && queue.length === 0) {
           await submitDone;
           if ("error" in submitFailure) throw submitFailure.error;
           while (queue.length > 0) {
             const event = queue.shift();
-            if (event) yield event;
+            if (event && current(event)) yield event;
           }
           return;
         }
@@ -386,25 +448,25 @@ export class SidecarTransport {
    * release; the next run reopens the conversation on the new runtime.
    */
   resetConnection(): void {
-    this.subscriptionId = null;
     this.sessionId = null;
     this.subscriptionSettled = false;
     this.subscriptionWorkspaceId = null;
     this.subscriptionStored = false;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
+    this.moveTo(null);
   }
 
   async release(): Promise<void> {
     if (!this.subscriptionId) return;
     const id = this.subscriptionId;
-    this.subscriptionId = null;
     this.sessionId = null;
     this.subscriptionSettled = false;
     this.subscriptionWorkspaceId = null;
     this.subscriptionStored = false;
     this.unsubscribePush?.();
     this.unsubscribePush = null;
+    this.moveTo(null);
     try {
       await this.api.sessions.releaseInteractive(id);
     } catch {
@@ -421,11 +483,22 @@ export class SidecarTransport {
     await this.release();
   }
 
-  answerApproval(requestId: string, allow: boolean): void {
+  /** `session` on a file change gives the conversation's file-change grant (ADR 0031 D2). */
+  answerApproval(requestId: string, allow: boolean, scope: "once" | "session" = "once"): void {
     if (this.disposed || !this.subscriptionId) return;
     void this.api.interaction.answerApproval(this.subscriptionId, requestId, {
       allow,
+      scope,
     });
+  }
+
+  /** Take the file-change grant back. Resolves only when the runtime says it is off. */
+  async revokeFileChangeGrant(): Promise<void> {
+    if (this.disposed || !this.subscriptionId) throw new Error("no open conversation");
+    const reply = await this.api.interaction.revokeFileChangeGrant(this.subscriptionId);
+    if ((reply as { file_changes_granted?: unknown } | null)?.file_changes_granted !== false) {
+      throw new Error("the file-change grant was not confirmed off");
+    }
   }
 
   answerQuestion(requestId: string, answers: string[]): void {

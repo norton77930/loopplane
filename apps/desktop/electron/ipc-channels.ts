@@ -29,6 +29,7 @@ export const IPC = {
   workspaceProbe: "lp:workspace:probe",
   interactionSubmit: "lp:interaction:submit",
   interactionCancel: "lp:interaction:cancel",
+  interactionRevokeFileChangeGrant: "lp:interaction:revokeFileChangeGrant",
   interactionAnswerApproval: "lp:interaction:answerApproval",
   interactionAnswerQuestion: "lp:interaction:answerQuestion",
   inspectionGet: "lp:inspection:get",

@@ -495,6 +495,28 @@ describe("keeping the current entry in view", () => {
     expect(body.scrollTop).toBe(0);
   });
 
+  it("goes back to the top when an approval arrives late in a run, and follows again after the answer", () => {
+    const view = show(chatOf(running.slice(0, 2)));
+    const body = document.querySelector<HTMLElement>(".activity-body")!;
+    measured(body, 900);
+    const draw = (part: Parameters<typeof chatOf>[0], top?: JSX.Element) =>
+      view.rerender(
+        <PresentationI18nProvider messages={{ en: {}, "zh-TW": {} }} defaultLocale="en">
+          <ActivityColumn chat={chatOf(part)} now={SENT + 49_000} top={top} />
+        </PresentationI18nProvider>,
+      );
+    draw(running);
+    expect(body.scrollTop).toBe(900);
+
+    draw(running, <p>approval</p>);
+    expect(body.scrollTop).toBe(0);
+
+    // The browser reports that move as a scroll; the person did not scroll.
+    fireEvent.scroll(body);
+    draw([...running, done("c2", GREP)]);
+    expect(body.scrollTop).toBe(900);
+  });
+
   it("follows the entry again when the column is resized, as when the folded column is opened", () => {
     const observers: Array<() => void> = [];
     vi.stubGlobal(

@@ -31,11 +31,14 @@ class PolicyAsk(PolicyDeny):
     refuses the call. ``reason`` is the sentence for a run with no reviewer,
     ``denied_reason`` the one for a reviewer who says no without a reason of
     their own. ``remember`` lets a session-scoped answer be kept for later calls
-    of the tool.
+    of the tool. ``offers_file_change_grant`` is set by a policy that knows the
+    file-change grant (ADR 0031 D5): whether a session-scoped yes may give it.
+    ``None``, the default, is a no from a policy that does not know it.
     """
 
     denied_reason: str = "denied by reviewer"
     remember: bool = False
+    offers_file_change_grant: bool | None = None
 
 
 PolicyVerdict = PolicyAllow | PolicyDeny | PolicyAsk

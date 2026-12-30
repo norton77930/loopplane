@@ -150,6 +150,17 @@ _BESIDE_SUBMIT = _OF_THE_RUN | {"workspace.probe", "workspace.remove"}
 # nothing the backup writes.
 _BESIDE_BACKUP = frozenset({"workspace.probe"})
 
+# Requests answered as soon as they are read, whatever runs or is queued ahead of
+# them (ADR 0031 D6). ``interaction.revokeFileChangeGrant`` makes the conversation
+# ask again before it changes a file. In order, it would wait until the run has
+# changed everything it wanted to; behind a submit that has been read and not yet
+# started, the run could change a file first. It belongs to no run, so it is not in
+# ``_OF_THE_RUN``. It may skip the line because it only takes a permission away,
+# takes no lease, touches memory only (no Host storage, no file), and checks the
+# owner and clears the grant with no await in between. Any later request added here
+# must meet all of that.
+_AT_ONCE = frozenset({"interaction.revokeFileChangeGrant"})
+
 
 class _ReadSubmit:
     """An ``interaction.submit`` the reader has read and not yet seen answered.
@@ -222,6 +233,8 @@ async def serve_rpc(
     # While the lane is inside a ``backup.create`` a probe answers beside it at
     # once (#25): the backup writes off the event loop, so frames keep being
     # read, and ``_BESIDE_BACKUP`` lists what may run beside it.
+    # A request in ``_AT_ONCE`` skips all of this: it waits for no submit, backup or
+    # restore, and is answered as soon as it is read (ADR 0031 D6).
     stops_run = frozenset({"interaction.cancel", "session.releaseInteractive"})
     waits_for_submit = _BESIDE_SUBMIT - _OF_THE_RUN
     backup_running = False
@@ -309,6 +322,9 @@ async def serve_rpc(
                     method, target = _frame_route(raw)
                     if method == "system.shutdown":
                         stop()
+                    if method in _AT_ONCE:
+                        tasks.start_soon(answer_beside, raw)
+                        continue
                     if method == "interaction.submit":
                         read_submits.append(_ReadSubmit(target, anyio.Event()))
                     elif method in stops_run and (pending := submit_for(target)):
@@ -458,7 +474,9 @@ def desktop_runtime_config(
         ),
         # 095 (ADR 0023 D1, D3): the fixed file tools, offered only to runs whose
         # session the interaction methods opened with a resolved workspace.
-        workspace_tools=WorkspaceToolsConfig(),
+        # A person may let one conversation change files without asking each time
+        # (ADR 0031 D8); only this host turns that on.
+        workspace_tools=WorkspaceToolsConfig(file_change_grant=True),
     )
 
 
@@ -756,6 +774,7 @@ _DESKTOP_METHOD_NAMES = (
     "interaction.answerApproval",
     "interaction.answerQuestion",
     "interaction.cancel",
+    "interaction.revokeFileChangeGrant",
     "interaction.submit",
     "mcp.authorize",
     "mcp.authorize_complete",

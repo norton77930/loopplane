@@ -218,6 +218,38 @@
   border-color: var(--accent);
 }
 
+/* The file-change grant (ADR 0031 D7): while it is on, one quiet line under the message box
+   says so and holds the button that takes it back. */
+.app > .file-grant-line {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  margin: -6px 0 0;
+  padding: 0 var(--shell-gutter) 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.app > .file-grant-line b {
+  color: var(--text);
+}
+
+.app > .file-grant-line button {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.app > .file-grant-line .file-grant-problem {
+  flex-basis: 100%;
+  text-align: center;
+  color: var(--text);
+}
+
 /* The no-folder line (095 FR-018): one strip directly above the composer, at the
    composer's width, saying why file tools are off. Tinted with the accent tokens
    so both themes follow; the action reads as a link. */

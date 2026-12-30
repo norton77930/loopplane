@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 
 import { describeChange } from "../approvalChange";
 import { useAnnouncement, useDockFocus } from "../hooks/useDockFocus";
@@ -29,6 +29,13 @@ export type ApprovalDockProps = {
    * answer is never remembered, so the block offers allow and deny only.
    */
   offerSessionScope?: boolean;
+  /**
+   * The request can speak of no longer asking for file changes (ADR 0031). `offered`: an
+   * unticked box that turns allowing into allowing for the conversation; not offered: the line
+   * that says this file asks every time. Absent: neither. `request` names the request, so the
+   * box starts unticked on each one.
+   */
+  sessionGrant?: { request: string; offered: boolean; folder?: string };
   /**
    * What holds focus when the block appears. Default "block": the block itself, so a key still
    * being typed into the composer (Space, Enter) cannot press a button. A host may name the
@@ -110,6 +117,7 @@ export function ApprovalDock({
   input,
   onDecide,
   offerSessionScope = true,
+  sessionGrant,
   initialFocus = "block",
   onStopRun,
   returnFocus,
@@ -124,6 +132,9 @@ export function ApprovalDock({
     firstFocus: () =>
       initialFocus === "deny" ? denyRef.current : initialFocus === "allow" ? allowRef.current : null,
   });
+  // The request the box was ticked for: another request starts unticked.
+  const [tickedFor, setTickedFor] = useState<string | null>(null);
+  const ticked = sessionGrant?.offered === true && tickedFor === sessionGrant.request;
   const consequenceKey = toolConsequence(toolName);
   const change = describeChange(input);
   const inputView = change ? null : describeToolInput(input);
@@ -204,9 +215,36 @@ export function ApprovalDock({
             )}
           </div>
         ) : null}
+        {sessionGrant?.offered === false ? (
+          <p className="dock-guard">
+            <b>{t("approval.fileAlwaysAsks")}</b>
+            {/* English sentences are spaced; Chinese ones are not. */}
+            {t("approval.fileAlwaysAsks").endsWith(".") ? " " : ""}
+            {t("approval.fileAlwaysAsksWhy")}
+          </p>
+        ) : null}
+        {sessionGrant?.offered ? (
+          <label className="dock-session-grant">
+            <input type="checkbox" checked={ticked} onChange={(event) => setTickedFor(event.target.checked ? sessionGrant.request : null)} />
+            <span>
+              {sessionGrant.folder
+                ? // The folder's name stands out: it is how far the answer reaches.
+                  t("approval.sessionFiles")
+                    .split("{folder}")
+                    .map((words, index) => (
+                      <Fragment key={index}>
+                        {index > 0 ? <b>{sessionGrant.folder}</b> : null}
+                        {words}
+                      </Fragment>
+                    ))
+                : t("approval.sessionFilesNoFolder")}
+              <small>{t("approval.sessionFilesNote")}</small>
+            </span>
+          </label>
+        ) : null}
         <div className="dock-actions">
-          <button ref={allowRef} type="button" className="dock-allow" onClick={() => decide({ allow: true, scope: "once" })}>
-            {t("approval.allow")}
+          <button ref={allowRef} type="button" className="dock-allow" onClick={() => decide({ allow: true, scope: ticked ? "session" : "once" })}>
+            {t(ticked ? "approval.allowAndStopAsking" : "approval.allow")}
           </button>
           {offerSessionScope && (
             <button type="button" className="dock-allow-session" onClick={() => decide({ allow: true, scope: "session" })}>
