@@ -44,6 +44,7 @@ $script:SupportedScenarios = @(
     'corrupt-sidecar',
     'incompatible-sidecar'
 )
+$script:SmokePrompt = 'loopplane packaged smoke'
 # What a packaged sidecar has to be able to load (078).
 $script:ExpectedProviders = @(
     'anthropic',
@@ -604,13 +605,48 @@ function Test-RuntimeDiagnosticText {
     )
 }
 
+# The list has to hold the conversation of the first start, which is named after its first
+# message. Any other text, such as "Loading conversations", is no history.
 function Test-RestartHistoryText {
     param([string] $Text)
 
-    return (
-        -not [string]::IsNullOrWhiteSpace($Text) -and
-        $Text -notmatch '(?i)no sessions yet'
+    return $Text -cmatch [regex]::Escape($script:SmokePrompt)
+}
+
+# Says why a run failed in what may be printed: this script's own code, or only the type
+# of any other error, whose message can hold a private path. The line numbers tell which
+# call failed, innermost first.
+function Get-SmokeFailureReason {
+    param([Parameter(Mandatory = $true)] $ErrorRecord)
+
+    $thrown = $ErrorRecord.TargetObject
+    $reason = if ($thrown -is [string] -and $thrown -cmatch '^[a-z][a-z0-9_]*$') {
+        $thrown
+    } else {
+        $ErrorRecord.Exception.GetBaseException().GetType().Name
+    }
+    $lines = @(
+        $ErrorRecord.ScriptStackTrace -split "`n" |
+            ForEach-Object { if ($_ -match '(\d+)\s*$') { $Matches[1] } }
     )
+    return 'reason=' + $reason + ' lines=' + ($lines -join ',')
+}
+
+function Assert-SmokeFailureReason {
+    param(
+        [Parameter(Mandatory = $true)][scriptblock] $Action,
+        [Parameter(Mandatory = $true)][string] $Expected
+    )
+
+    $said = ''
+    try {
+        & $Action
+    } catch {
+        $said = Get-SmokeFailureReason $_
+    }
+    if ($said -cnotmatch ('^reason=' + $Expected + ' lines=\d+(,\d+)+$')) {
+        throw 'failure_reason_wrong'
+    }
 }
 
 function Assert-ProviderSdkRefusal {
@@ -801,13 +837,30 @@ function Invoke-PathSelfTest {
             }
         }
         'restart-history-placeholder-rejected' {
-            if (Test-RestartHistoryText 'No sessions yet') {
-                throw 'restart_history_placeholder_accepted'
+            foreach ($placeholder in @('', 'Loading conversations', 'No conversations yet')) {
+                if (Test-RestartHistoryText $placeholder) {
+                    throw 'restart_history_placeholder_accepted'
+                }
             }
         }
         'restart-history-session-accepted' {
-            if (-not (Test-RestartHistoryText 'Untitled session')) {
+            if (-not (Test-RestartHistoryText "Today`nloopplane packaged smoke")) {
                 throw 'restart_history_session_rejected'
+            }
+        }
+        'failure-reason-names-own-code' {
+            Assert-SmokeFailureReason -Expected 'path_required' -Action {
+                throw 'path_required'
+            }
+        }
+        'failure-reason-hides-other-messages' {
+            Assert-SmokeFailureReason -Expected 'FileNotFoundException' -Action {
+                [void][System.IO.File]::ReadAllText(
+                    (Join-Path $externalRoot 'loopplane-smoke-missing.txt')
+                )
+            }
+            Assert-SmokeFailureReason -Expected 'RuntimeException' -Action {
+                throw 'refused: C:\private\folder'
             }
         }
         'profile-inventory-detects-mutation' {
@@ -1348,7 +1401,7 @@ function Invoke-SmokeScenario {
             $prompt = $elements['LoopPlane smoke prompt'].GetCurrentPattern(
                 [System.Windows.Automation.ValuePattern]::Pattern
             )
-            $prompt.SetValue('loopplane packaged smoke')
+            $prompt.SetValue($script:SmokePrompt)
             $submit = $elements['LoopPlane smoke submit'].GetCurrentPattern(
                 [System.Windows.Automation.InvokePattern]::Pattern
             )
@@ -1700,6 +1753,7 @@ if ($env:OS -ne 'Windows_NT') {
     exit 2
 }
 
+$running = 'none'
 try {
     if (-not (Test-Path -LiteralPath $AppExecutable -PathType Leaf)) {
         throw 'packaged_executable_missing'
@@ -1734,12 +1788,14 @@ try {
     $started = [datetime]::UtcNow
     $results = @()
     foreach ($smokeScenario in $scenarios) {
+        $running = $smokeScenario
         $results += Invoke-SmokeScenario `
             -Executable $appPath `
             -Scratch $scratchPath `
             -SmokeScenario $smokeScenario `
             -WorkingDirectory $currentDirectory
     }
+    $running = 'after'
     foreach ($result in $results) {
         $result.copied_sidecar_restored = $true
     }
@@ -1765,6 +1821,9 @@ try {
     Write-BoundedEvidence -Path $evidenceFile -Value $evidence
     exit 0
 } catch {
-    [Console]::Error.WriteLine('FAIL packaged_smoke_failed')
+    [Console]::Error.WriteLine(
+        'FAIL packaged_smoke_failed scenario=' + $running + ' ' +
+        (Get-SmokeFailureReason $_)
+    )
     exit 2
 }
