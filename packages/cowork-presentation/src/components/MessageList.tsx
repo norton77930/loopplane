@@ -46,6 +46,8 @@ export interface MessageListProps {
    * block takes much of the height, the view goes to what the person asked, once per request.
    */
   waitingFor?: string;
+  /** Said after the last message, as part of the transcript; following the end keeps it in view. */
+  endNote?: ReactNode;
 }
 
 export function MessageList({
@@ -61,6 +63,7 @@ export function MessageList({
   streaming,
   waitingCall,
   waitingFor,
+  endNote,
 }: MessageListProps) {
   const { t, locale } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -162,7 +165,7 @@ export function MessageList({
   // end of a reply draws what was held back of it, so that is followed too.
   useLayoutEffect(() => {
     if (pinned && ref.current) follow(ref.current);
-  }, [entries, pinned, streaming]);
+  }, [entries, pinned, streaming, Boolean(endNote)]);
 
   // Only a request that starts waiting in a narrow window moves the view, and only the first time.
   useLayoutEffect(() => {
@@ -267,6 +270,7 @@ export function MessageList({
         ) : (
           isTimed(entries) ? drawRuns() : draw(entries)
         )}
+        {endNote}
       </div>
       {/* A strip of its own above the composer, in the layout rather than over the text:
           the control is only ever drawn where no transcript line is. */}

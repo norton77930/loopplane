@@ -78,6 +78,8 @@ const loopplaneDesktop = Object.freeze({
       ipcRenderer.invoke(IPC.sessionReleaseInteractive, {
         subscriptionId,
       }),
+    takeStoppedByReload: (): Promise<unknown> =>
+      ipcRenderer.invoke(IPC.sessionTakeStoppedByReload),
   }),
   projects: Object.freeze({
     list: (): Promise<unknown> => ipcRenderer.invoke(IPC.projectList),
