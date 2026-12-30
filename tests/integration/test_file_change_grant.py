@@ -671,7 +671,8 @@ async def test_an_ordinary_file_does_not_ask_with_the_grant_on(
 
     assert person.asked == ["c1"]
     assert person.completed("c2").outcome == "success"
-    assert (scope / path).read_text("utf-8") == "x"
+    # Resolved first: POSIX does not open `src/../a.txt` when there is no `src`.
+    assert (scope / path).resolve().read_text("utf-8") == "x"
 
 
 async def test_an_absolute_path_is_judged_below_the_folder(
