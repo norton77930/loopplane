@@ -475,6 +475,8 @@ button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
 .tool-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-result { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; }
 .tool-result::before { content: "·"; margin-right: 6px; color: var(--muted); }
+/* A change made without asking (ADR 0031 D7): a word at the end of the line, not colour alone. */
+.tool-not-asked { flex: none; margin-left: auto; padding: 0 6px; border: 1px solid var(--edge); border-radius: 5px; font-size: 11.5px; color: var(--muted); }
 .tool-status[data-state="success"], .tool-status[data-state="answered"] { color: var(--ok); }
 .tool-status[data-state="failure"] { color: var(--err); }
 .tool-status[data-state="denied"] { color: var(--denied); }
@@ -1307,6 +1309,11 @@ body {
 .dock-field { display: flex; flex-direction: column; gap: 4px; }
 .dock-field label { color: var(--muted); font-size: 13px; }
 .dock-field input { width: 100%; }
+/* The file-change grant (ADR 0031): the offer to stop asking, or why a file still asks. */
+.dock-guard { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+.dock-session-grant { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.dock-session-grant input { flex: none; margin-top: 4px; }
+.dock-session-grant small { display: block; font-size: 12.5px; color: var(--muted); }
 /* The actions side by side: two to a row; a last one on its own row spans it. */
 .dock-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .dock-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }

@@ -58,6 +58,7 @@ async def resolve_ask[Refusal](
         tool_name=call.tool_name,
         input_summary=_summarize_input(call),
         effective_input=call.input if input_changed else None,
+        session_grant_offered=ask.offers_file_change_grant,
     )
     if ask.remember and resolution.scope == "session":
         context.session_approval_memory[call.tool_name] = resolution.decision

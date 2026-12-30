@@ -32,6 +32,8 @@ class LiveSubscription:
     stack: AsyncExitStack
     run_active: bool = False
     released: bool = False
+    # The subscription this one took the place of, which its window may still name.
+    follows: str | None = None
 
 
 @dataclass
@@ -172,8 +174,15 @@ class InteractionLease:
         working_scope: Path | None = None,
         principal_id: str | None = None,
         workspace_bound: bool = False,
+        continues: LiveSubscription | None = None,
     ) -> LiveSubscription:
-        self._reject_if_held()
+        """Open a stored conversation. ``continues`` is the owner that this one
+        follows on from: it keeps the lease until the new one takes its place, so a
+        take-back meanwhile reaches the grant (ADR 0031 D6), and then ends as
+        :meth:`release` ends it. The caller releases it if this fails."""
+
+        if continues is None:
+            self._reject_if_held()
 
         subscription_id = str(uuid.uuid4())
         holder: dict[str, LiveSubscription] = {}
@@ -202,8 +211,11 @@ class InteractionLease:
                 working_scope=working_scope,
                 principal_id=principal_id,
                 workspace_bound=workspace_bound,
+                continues=None if continues is None else continues.session,
             )
             session = await stack.enter_async_context(session_cm)
+            if continues is not None:
+                await self._end(continues)
         except BaseException:
             await stack.__aexit__(None, None, None)
             raise
@@ -214,10 +226,13 @@ class InteractionLease:
             pane_id=pane_id,
             session=session,
             stack=stack,
+            follows=None if continues is None else continues.subscription_id,
         )
         holder["sub"] = sub
         self._owner = sub
         self._pending[sub.subscription_id] = sub
+        if continues is not None:
+            await self._emit_ended(continues, "released")
         await self.emit_state("opened")
         return sub
 
@@ -227,12 +242,21 @@ class InteractionLease:
             return False
         if sub.released:
             return True
+        await self._end(sub)
+        await self._emit_ended(sub, reason)
+        return True
+
+    async def _end(self, sub: LiveSubscription) -> None:
+        """Close its Host session and give up the lease."""
+
         await sub.session.aclose()
         await sub.stack.__aexit__(None, None, None)
         sub.released = True
         if self._owner is sub:
             self._owner = None
-        self._pending.pop(subscription_id, None)
+        self._pending.pop(sub.subscription_id, None)
+
+    async def _emit_ended(self, sub: LiveSubscription, reason: str) -> None:
         await self._emit(
             self._emit_closed,
             {
@@ -242,7 +266,6 @@ class InteractionLease:
                 "history_readable": True,
             },
         )
-        return True
 
     async def shutdown(self) -> None:
         """Release every interactive Host context; no new durable work after."""

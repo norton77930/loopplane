@@ -121,6 +121,10 @@ class ApprovalRequestedPayload(_EventModel):
     # The input that will run, set only when a before-tool hook changed the one on
     # tool-call-started (ADR 0024 D7); input_summary is built from the same input.
     effective_input: dict[str, object] | None = None
+    # Only for a file change that a conversation may let through without asking (ADR
+    # 0031 D7): whether a session-scoped yes gives that; false for a file that asks
+    # every time.
+    session_grant_offered: bool | None = None
 
 
 class ApprovalRequestedEvent(_Envelope):
@@ -133,6 +137,9 @@ class ApprovalResolvedPayload(_EventModel):
     decision: Literal["allow", "deny"]
     scope: Literal["once", "session"]
     resolution_source: Literal["reviewer", "rule", "session-memory", "disconnect"]
+    # Whether file changes go through without asking after this answer (ADR 0031 D7);
+    # null where the conversation cannot have that.
+    file_changes_granted: bool | None = None
 
 
 class ApprovalResolvedEvent(_Envelope):

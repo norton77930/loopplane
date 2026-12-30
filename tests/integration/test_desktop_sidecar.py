@@ -570,6 +570,7 @@ def test_entrypoint_negotiates_before_profile_bootstrap(tmp_path: Path) -> None:
         "interaction.answerApproval",
         "interaction.answerQuestion",
         "interaction.cancel",
+        "interaction.revokeFileChangeGrant",
         "interaction.submit",
         "mcp.authorize",
         "mcp.authorize_complete",
@@ -739,6 +740,7 @@ async def test_rpc_session_list_star_and_project_workspace(tmp_path: Path) -> No
         "interaction.answerApproval",
         "interaction.answerQuestion",
         "interaction.cancel",
+        "interaction.revokeFileChangeGrant",
         "interaction.submit",
         "mcp.authorize",
         "mcp.authorize_complete",
@@ -4522,3 +4524,264 @@ async def test_a_message_sent_while_the_sdk_loads_is_answered_after_it(
     assert _answered_before(frames, "probe", "run")
     assert _result(frames, "run")["termination_reason"] == "natural-completion"
     assert _reply_text(frames) == "from the provider"
+
+
+async def test_one_answer_covers_later_changes_until_it_is_taken_back(
+    tmp_path: Path,
+) -> None:
+    """ADR 0031 over the desktop's own frames: the yes covers the next write, a
+    protected file still asks, the grant is taken back while that dialog is open, and
+    the write after it asks again."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "one.txt", "content": "1"}),
+        ("c2", "write_file", {"path": "two.txt", "content": "2"}),
+        ("c3", "write_file", {"path": "package.json", "content": "{}"}),
+        ("c4", "write_file", {"path": "four.txt", "content": "4"}),
+        "done",
+    )
+    frames = rig.frames
+    sub = _sub(frames)
+
+    def asked(count: int) -> Callable[[list[dict]], bool]:
+        return lambda f: len(_events(f, "approval-requested")) == count
+
+    def answer(number: int, *, allow: bool, scope: str) -> tuple:
+        return (
+            f"answer{number}",
+            "interaction.answerApproval",
+            lambda: {
+                "mutation_id": f"a{number}",
+                "subscription_id": sub(),
+                "request_id": _events(frames, "approval-requested")[number - 1][
+                    "payload"
+                ]["request_id"],
+                "allow": allow,
+                "scope": scope,
+            },
+            asked(number),
+        )
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write four files"),
+            answer(1, allow=True, scope="session"),
+            (
+                "take-back",
+                "interaction.revokeFileChangeGrant",
+                lambda: {"mutation_id": "m9", "subscription_id": sub()},
+                asked(2),
+            ),
+            answer(2, allow=True, scope="once"),
+            answer(3, allow=False, scope="once"),
+        ],
+        deadline=10,
+    )
+
+    requested = [e["payload"] for e in _events(frames, "approval-requested")]
+    resolved = [e["payload"] for e in _events(frames, "approval-resolved")]
+    assert [p["call_id"] for p in requested] == ["c1", "c3", "c4"]
+    assert [p["session_grant_offered"] for p in requested] == [True, False, True]
+    assert [p["file_changes_granted"] for p in resolved] == [True, False, False]
+    assert _result(frames, "take-back") == {
+        "subscription_id": sub(),
+        "file_changes_granted": False,
+    }
+    assert _answered_before(frames, "take-back", "run")
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "one.txt",
+        "package.json",
+        "two.txt",
+    ]
+
+
+def _say(frames: list[dict], req_id: str, opened: str) -> tuple:
+    return (
+        req_id,
+        "interaction.submit",
+        lambda: {
+            "mutation_id": f"m-{req_id}",
+            "subscription_id": _sub(frames, opened)(),
+            "prompt": f"Go on with {req_id}",
+        },
+    )
+
+
+def _follow_up(frames: list[dict], req_id: str, after: str) -> tuple:
+    """Reopen the conversation for the next message, as the window does."""
+
+    return (
+        req_id,
+        "session.resumeInteractive",
+        lambda: {
+            "mutation_id": f"m-{req_id}",
+            "session_id": _result(frames, "open")["session_id"],
+            "workspace_id": _result(frames, "bind")["workspace"]["id"],
+            "continues_subscription_id": _sub(frames, after)(),
+        },
+    )
+
+
+def _answer_for_the_session(
+    frames: list[dict], number: int, opened: str, *, allow: bool = True
+) -> tuple:
+    return (
+        f"answer{number}",
+        "interaction.answerApproval",
+        lambda: {
+            "mutation_id": f"a{number}",
+            "subscription_id": _sub(frames, opened)(),
+            "request_id": _request_id(frames, "approval-requested"),
+            "allow": allow,
+            "scope": "session",
+        },
+        lambda f: len(_events(f, "approval-requested")) == number,
+    )
+
+
+async def test_the_grant_holds_over_follow_up_messages_until_the_conversation_closes(
+    tmp_path: Path,
+) -> None:
+    """ADR 0031 D3: each message reopens the conversation, so a skill and a memory
+    saved in between count at once, and the grant goes along; released and reopened,
+    the conversation asks again."""
+
+    folder = tmp_path / "ws"
+    folder.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "one.txt", "content": "1"}),
+        "first done",
+        ("c2", "write_file", {"path": "two.txt", "content": "2"}),
+        "second done",
+        ("c3", "write_file", {"path": "three.txt", "content": "3"}),
+        "third done",
+        ("c4", "write_file", {"path": "four.txt", "content": "4"}),
+        "fourth done",
+        managed_mcp=True,
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write one"),
+            _answer_for_the_session(frames, 1, "open"),
+            (
+                "skill",
+                "skill.write",
+                {
+                    "mutation_id": "m-skill",
+                    "name": "house-style",
+                    "description": "How we write",
+                    "instructions": "Write short sentences.",
+                },
+                _answered("run"),
+            ),
+            (
+                "memory",
+                "memory.write",
+                {
+                    "mutation_id": "m-memory",
+                    "name": "colour",
+                    "kind": "user",
+                    "description": "Favourite colour",
+                    "content": "The favourite colour is teal.",
+                },
+            ),
+            _follow_up(frames, "open2", "open"),
+            _say(frames, "run2", "open2"),
+            _follow_up(frames, "open3", "open2"),
+            _say(frames, "run3", "open3"),
+            (
+                "release",
+                "session.releaseInteractive",
+                lambda: {
+                    "mutation_id": "m-release",
+                    "subscription_id": _sub(frames, "open3")(),
+                },
+            ),
+            (
+                "reopen",
+                "session.resumeInteractive",
+                lambda: {
+                    "mutation_id": "m-reopen",
+                    "session_id": _result(frames, "open")["session_id"],
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                },
+            ),
+            _say(frames, "run4", "reopen"),
+            _answer_for_the_session(frames, 2, "reopen", allow=False),
+        ],
+        deadline=20,
+    )
+
+    _result(frames, "skill")
+    _result(frames, "memory")
+    asked = [e["payload"]["call_id"] for e in _events(frames, "approval-requested")]
+    assert asked == ["c1", "c4"]
+    assert _result(frames, "open2")["file_changes_granted"] is True
+    assert _result(frames, "open3")["file_changes_granted"] is True
+    assert "file_changes_granted" not in _result(frames, "reopen")
+    for req_id in ("run", "run2", "run3", "run4"):
+        assert _result(frames, req_id)["termination_reason"] == "natural-completion"
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "one.txt",
+        "three.txt",
+        "two.txt",
+    ]
+    first, second = str(rig.model.requests[0]), str(rig.model.requests[2])
+    for saved in ("house-style", "teal"):
+        assert saved not in first
+        assert saved in second
+
+
+async def test_a_follow_up_after_a_relink_asks_and_writes_to_the_new_folder(
+    tmp_path: Path,
+) -> None:
+    """ADR 0031 D3: the workspace keeps its id, and the folder is another one."""
+
+    folder, moved = tmp_path / "ws", tmp_path / "moved"
+    folder.mkdir()
+    moved.mkdir()
+    rig = _desktop_rig(
+        tmp_path,
+        ("c1", "write_file", {"path": "one.txt", "content": "1"}),
+        "first done",
+        ("c2", "write_file", {"path": "two.txt", "content": "2"}),
+        "second done",
+    )
+    frames = rig.frames
+
+    await _drive(
+        rig,
+        [
+            *_open_bound_and_submit(frames, folder, "Write one"),
+            _answer_for_the_session(frames, 1, "open"),
+            (
+                "relink",
+                "workspace.relink",
+                lambda: {
+                    "mutation_id": "m-relink",
+                    "workspace_id": _result(frames, "bind")["workspace"]["id"],
+                    "path": str(moved),
+                },
+                _answered("run"),
+            ),
+            _follow_up(frames, "open2", "open"),
+            _say(frames, "run2", "open2"),
+            _answer_for_the_session(frames, 2, "open2"),
+        ],
+        deadline=15,
+    )
+
+    _result(frames, "relink")
+    assert _result(frames, "open2")["file_changes_granted"] is False
+    asked = [e["payload"]["call_id"] for e in _events(frames, "approval-requested")]
+    assert asked == ["c1", "c2"]
+    assert [path.name for path in folder.iterdir()] == ["one.txt"]
+    assert [path.name for path in moved.iterdir()] == ["two.txt"]

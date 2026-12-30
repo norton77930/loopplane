@@ -39,6 +39,7 @@ import {
   chatRunState,
   endedStateOf,
   endingOf,
+  fileChangeGrantChanged,
   useConversationNotes,
   useConversationPanel,
   useRunNotes,
@@ -51,6 +52,7 @@ import {
   type PresentationCapability,
   type PresentationInspection,
 } from "@loopplane/cowork-presentation";
+import { FileChangeGrantLine } from "./FileChangeGrantLine";
 import { createDesktopPresentationHost } from "./presentation-host";
 import {
   createMcpSettingsService,
@@ -80,7 +82,7 @@ import { presentActivityChat } from "./activityPresentation";
 import { useTranslation } from "./i18n";
 import { sessionDisplayTitle } from "./sessionTitle";
 import { createToolRowDescriber } from "./toolOutcome";
-import { WorkspaceName, workspaceDisplayName } from "./workspaceName";
+import { GENERIC_WORKSPACE_LABEL, WorkspaceName, workspaceDisplayName } from "./workspaceName";
 import { useWorkspaceProbe } from "./useWorkspaceProbe";
 import { BackupRestoreView } from "./components/BackupRestoreView";
 import {
@@ -465,6 +467,20 @@ export function App({
   const [transcriptProblem, setTranscriptProblem] = useState<keyof typeof CONVERSATION_PROBLEMS | null>(null);
   const pendingApproval = state.pendingApproval;
   const pendingQuestion = state.pendingQuestion;
+  /** How far taking the file-change grant back has got (ADR 0031 D6). */
+  const [grantTakeBack, setGrantTakeBack] = useState<"idle" | "pending" | "failed">("idle");
+  const fileChangesGranted = state.fileChangesGranted === true;
+  // What the runtime said of the grant holds for one subscription: the next one brings its own
+  // word, and none when the window lets the conversation go. It is forgotten when the runtime
+  // stops, and never comes back from history.
+  const setFileChangeGrant = useCallback((granted: boolean) => {
+    setState((current) => fileChangeGrantChanged(current, granted));
+  }, []);
+  const forgetFileChangeGrant = useCallback(() => setFileChangeGrant(false), [setFileChangeGrant]);
+  useEffect(() => transport?.onSubscriptionChange?.(setFileChangeGrant), [transport, setFileChangeGrant]);
+  useEffect(() => {
+    if (!fileChangesGranted) setGrantTakeBack("idle");
+  }, [fileChangesGranted]);
   /**
    * The question the person closed with Escape (#21). The run still waits for its answer,
    * so it stays on screen as a line that opens it again; a new question shows as a dialog.
@@ -674,6 +690,7 @@ export function App({
         return;
       }
       runtimeDown.current = true;
+      forgetFileChangeGrant();
       forgetCapabilities();
       giveUpLoadingLists();
       endRunForLostRuntime();
@@ -694,7 +711,7 @@ export function App({
         diagnostic ? { text: diagnostic } : { key: "runtime.unavailableRestart" },
       );
     });
-  }, [transport, refreshLists, endRunForLostRuntime, forgetCapabilities, giveUpLoadingLists]);
+  }, [transport, refreshLists, endRunForLostRuntime, forgetCapabilities, forgetFileChangeGrant, giveUpLoadingLists]);
 
   useEffect(() => {
     if (
@@ -1105,6 +1122,22 @@ export function App({
     }
   }
 
+  /** The line goes only once the runtime says the grant is off; otherwise it stays and says so. */
+  async function takeBackFileChangeGrant() {
+    if (!transport) return;
+    // The next message may move the conversation to a new subscription meanwhile.
+    const opening = transport.activeOpening;
+    const stillThere = () => mounted.current && transport.activeOpening === opening;
+    setGrantTakeBack("pending");
+    try {
+      await transport.revokeFileChangeGrant();
+    } catch {
+      if (stillThere()) setGrantTakeBack("failed");
+      return;
+    }
+    if (stillThere()) forgetFileChangeGrant();
+  }
+
   async function restartRuntime() {
     const restart = window.loopplaneDesktop?.app?.restartRuntime;
     if (!restart || restartingRuntime) return;
@@ -1184,6 +1217,13 @@ export function App({
     transport.cancel();
   }
 
+  // The grant is for the folder the conversation was opened with, which the selection may
+  // have left since. The generic stored label is no name to put in a sentence.
+  const grantFolder =
+    workspaces.find((workspace) => workspace.id === transport?.activeWorkspaceId) ??
+    workspaces.find((workspace) => workspace.id === selectedWorkspaceId);
+  const grantFolderName = grantFolder && grantFolder.label !== GENERIC_WORKSPACE_LABEL ? grantFolder.label : undefined;
+
   // What waits for the person sits at the top of the activity column; while settings is open
   // and the column is not drawn, the shell shows it above the settings screen instead.
   const waitingBlock = pendingApproval ? (
@@ -1195,8 +1235,20 @@ export function App({
       initialFocus="deny"
       // The run's own stop lives in the block too (FR-015). It is not a Deny.
       onStopRun={cancelRun}
+      // Offered only where the request speaks of it (ADR 0031 D7).
+      sessionGrant={
+        pendingApproval.sessionGrantOffered === undefined
+          ? undefined
+          : { request: pendingApproval.requestId, offered: pendingApproval.sessionGrantOffered, folder: grantFolderName }
+      }
       onDecide={(decision) => {
-        transport?.answerApproval(pendingApproval.requestId, decision.allow);
+        // `session` goes out only where the request offers the grant, and only with a yes. For
+        // every other tool the answer covers its own request, as before (ADR 0031 D1, D2).
+        if (decision.allow && decision.scope === "session" && pendingApproval.sessionGrantOffered) {
+          transport?.answerApproval(pendingApproval.requestId, true, "session");
+        } else {
+          transport?.answerApproval(pendingApproval.requestId, decision.allow);
+        }
         // Clears the prompt and, on deny, marks the call's row as refused
         // by the person: the runtime reports a denial as a plain failure.
         setState((current) => approvalDecided(current, decision, pendingApproval.callId));
@@ -1557,7 +1609,7 @@ export function App({
       : "key" in runtimeDiagnostic
         ? t(runtimeDiagnostic.key)
         : runtimeDiagnostic.text;
-  const postureKey = permissionPostureLabel(agentControls);
+  const postureKey = permissionPostureLabel(agentControls, { fileChangesGranted });
   // A mode with no posture phrase comes back as its own id: say it with the word Agent
   // controls uses, and leave one that has no word there as the runtime wrote it.
   const permissionPosture = !postureKey
@@ -1585,6 +1637,7 @@ export function App({
     folder: boundWorkspace ? workspaceDisplayName(boundWorkspace.label, t).full : null,
     inspection,
     agentControls,
+    fileChangesGranted,
     capabilities: displayCapabilities,
   });
   const footCost = footItems.find((item) => item.id === "cost")?.value ?? null;
@@ -1975,6 +2028,14 @@ export function App({
             </button>
           )}
         </form>
+        {fileChangesGranted ? (
+          <FileChangeGrantLine
+            folder={grantFolderName}
+            pending={grantTakeBack === "pending"}
+            failed={grantTakeBack === "failed"}
+            onAskAgain={() => void takeBackFileChangeGrant()}
+          />
+        ) : null}
       </main>
   );
 

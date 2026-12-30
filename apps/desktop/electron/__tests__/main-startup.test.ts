@@ -22,6 +22,7 @@ type WindowDouble = {
   webContents: {
     id: number;
     sent: Array<{ channel: string; payload: unknown }>;
+    emit: (event: string) => void;
   };
 };
 
@@ -325,5 +326,43 @@ describe("desktop main restart of a runtime that stopped (#58)", () => {
     // The window stays open so the person can try again.
     expect(h.showErrorBox).toEqual([]);
     expect(h.quit).toBe(0);
+  });
+});
+
+describe("desktop main when the renderer reloads (ADR 0031 D7)", () => {
+  it("takes the file-change grant back, and binds the new page as before", async () => {
+    await loadMain();
+    const child = h.children[0]!;
+    answerInitialize(child);
+    await vi.advanceTimersByTimeAsync(0);
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "runtime.event",
+        params: {
+          notification_seq: 1,
+          subscription_id: "sub-1",
+          session_id: "session-1",
+          event: { type: "approval-resolved" },
+        },
+      }),
+    );
+    const { webContents } = h.windows[0]!;
+    const bound = h.handlerOptions.length;
+    const before = child.written.length;
+
+    webContents.emit("did-start-navigation");
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = child.written.slice(before).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      method: "interaction.revokeFileChangeGrant",
+      params: { subscription_id: "sub-1" },
+    });
+
+    // The sidecar has not answered: the reload does not wait for it.
+    webContents.emit("did-finish-load");
+    expect(h.handlerOptions).toHaveLength(bound + 1);
+    expect(statusEvents().at(-1)).toEqual({ state: "ready" });
   });
 });

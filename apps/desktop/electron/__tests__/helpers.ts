@@ -24,6 +24,7 @@ export const DESKTOP_RPC_METHODS = [
   "session.releaseInteractive",
   "interaction.submit",
   "interaction.cancel",
+  "interaction.revokeFileChangeGrant",
   "interaction.answerApproval",
   "interaction.answerQuestion",
   "project.list",

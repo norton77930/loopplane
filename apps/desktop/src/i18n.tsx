@@ -84,6 +84,11 @@ const en: Record<string, string> = {
   "composer.placeholder": "Message LoopPlane…",
   "composer.send": "Send",
   "composer.toolsOff": "File tools are off. Bind a folder so I can read and change the files in it.",
+  "fileGrant.title": "File changes no longer ask",
+  "fileGrant.scope": "{folder} folder, this conversation only",
+  "fileGrant.scopeNoFolder": "this conversation only",
+  "fileGrant.askAgain": "Ask again",
+  "fileGrant.failed": "Could not change this. File changes still do not ask.",
   // The five outcome words of a tool step row (spec 096 FR-001).
   "tool.outcome.completed": "Completed",
   "tool.outcome.refusedByYou": "Refused by you",
@@ -428,6 +433,11 @@ const zhTW: Record<string, string> = {
   "composer.placeholder": "傳訊息給 LoopPlane…",
   "composer.send": "送出",
   "composer.toolsOff": "檔案工具已關閉。綁定資料夾後，我才能讀取和修改裡面的檔案。",
+  "fileGrant.title": "檔案變更不再詢問",
+  "fileGrant.scope": "{folder} 資料夾，只限這個對話",
+  "fileGrant.scopeNoFolder": "只限這個對話",
+  "fileGrant.askAgain": "恢復詢問",
+  "fileGrant.failed": "無法變更，檔案變更仍然不會詢問。",
   // The five outcome words of a tool step row (spec 096 FR-001).
   "tool.outcome.completed": "已完成",
   "tool.outcome.refusedByYou": "你已拒絕",

@@ -159,6 +159,7 @@ class EventEmitter:
         tool_name: str,
         input_summary: str,
         effective_input: dict[str, object] | None = None,
+        session_grant_offered: bool | None = None,
     ) -> None:
         await self._sink(
             ApprovalRequestedEvent(
@@ -171,6 +172,7 @@ class EventEmitter:
                     tool_name=tool_name,
                     input_summary=input_summary,
                     effective_input=effective_input,
+                    session_grant_offered=session_grant_offered,
                 ),
             )
         )
@@ -182,6 +184,7 @@ class EventEmitter:
         decision: Literal["allow", "deny"],
         scope: Literal["once", "session"],
         resolution_source: Literal["reviewer", "rule", "session-memory", "disconnect"],
+        file_changes_granted: bool | None = None,
     ) -> None:
         await self._sink(
             ApprovalResolvedEvent(
@@ -193,6 +196,7 @@ class EventEmitter:
                     decision=decision,
                     scope=scope,
                     resolution_source=resolution_source,
+                    file_changes_granted=file_changes_granted,
                 ),
             )
         )

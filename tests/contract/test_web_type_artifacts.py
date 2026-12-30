@@ -130,6 +130,20 @@ def test_the_approval_payload_carries_the_input_a_hook_changed() -> None:
     )
 
 
+def test_the_approval_events_carry_the_file_change_grant() -> None:
+    """ADR 0031 D7: additive and nullable on both events."""
+    fixtures = session_event_contract_fixtures()
+    for name, field in (
+        ("approval_requested", "session_grant_offered"),
+        ("approval_resolved", "file_changes_granted"),
+    ):
+        payload = fixtures[name]["payload"]
+        assert isinstance(payload, dict)
+        assert payload[field] is None
+        assert f"{field}?: boolean | null;" in typescript_type_artifact()
+        validate_session_event_fixture(name, fixtures[name])
+
+
 def test_the_ending_carries_a_nullable_cause() -> None:
     """ADR 0026 D1: additive and nullable; the field set names it."""
     payload = session_event_contract_fixtures()["run_terminated"]["payload"]

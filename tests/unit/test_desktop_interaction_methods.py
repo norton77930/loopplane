@@ -492,7 +492,9 @@ class _Events:
         return self.of(kind)[count - 1]["payload"]["request_id"]
 
 
-def _bound_rig(tmp_path: Path, *turns: object):  # type: ignore[no-untyped-def]
+def _bound_rig(  # type: ignore[no-untyped-def]
+    tmp_path: Path, *turns: object, file_change_grant: bool = False
+):
     """Methods over a workspace-tools host with one bound folder."""
 
     from types import SimpleNamespace
@@ -520,7 +522,7 @@ def _bound_rig(tmp_path: Path, *turns: object):  # type: ignore[no-untyped-def]
         RuntimeConfig(
             model=ScriptedModel(script=script, context_capacity=100_000),
             storage=StorageConfig(checkpoint_backend="sqlite", root=tmp_path / "store"),
-            workspace_tools=WorkspaceToolsConfig(),
+            workspace_tools=WorkspaceToolsConfig(file_change_grant=file_change_grant),
         ),
         working_scope=tmp_path,
     )
@@ -935,3 +937,257 @@ async def test_an_answer_is_busy_when_restore_holds_the_lease_during_a_submit(
     assert done["run"]["termination_reason"] == "natural-completion"
     assert (rig.folder / "out.txt").exists()
     await rig.lease.shutdown()
+
+
+async def test_taking_back_the_file_change_grant(tmp_path: Path) -> None:
+    """ADR 0031 D6: the owner's own conversation only, with no lease taken, and any
+    number of times."""
+
+    rig = _bound_rig(tmp_path, "done")
+    m = rig.methods
+    owner = await m.create_interactive(
+        {"mutation_id": "m1", "pane_id": "p1", "workspace_id": rig.workspace_id}
+    )
+    sub = owner["subscription_id"]
+    taken: list[str] = []
+    live = rig.lease.get(sub)
+    real = live.session.revoke_file_change_grant
+    live.session.revoke_file_change_grant = lambda: (taken.append(sub), real())[1]
+
+    # Another owner of the mutation lease (a restore, a folder change) is no obstacle.
+    rig.mutation_lease.acquire("someone-else")
+    reply = {"subscription_id": sub, "file_changes_granted": False}
+    for mutation_id in ("m2", "m3"):
+        call = m.revoke_file_change_grant(
+            {"mutation_id": mutation_id, "subscription_id": sub}
+        )
+        # It ends without ever waiting: a run cannot decide a change in between.
+        with pytest.raises(StopIteration) as done:
+            call.send(None)
+        assert done.value.value == reply
+    assert taken == [sub, sub]
+
+    for params, category in (
+        ({"mutation_id": "m4", "subscription_id": "pane-2"}, "not_found"),
+        ({"mutation_id": "m5"}, "invalid_params"),
+        ({"subscription_id": sub}, "invalid_params"),
+    ):
+        refused = await _busy(m.revoke_file_change_grant(params))
+        assert refused.category == category
+    assert taken == [sub, sub]
+    await rig.lease.shutdown()
+
+
+async def _with_the_grant(tmp_path: Path, *turns: object):  # type: ignore[no-untyped-def]
+    """An open conversation that may change files without asking, and every
+    notification sent since."""
+
+    rig = _bound_rig(tmp_path, _write("c1", "a.txt"), *turns, file_change_grant=True)
+    rig.asked = []
+    rig.sent = []
+
+    async def on_event(payload: dict) -> None:
+        event = payload["event"]
+        if event["type"] == "approval-requested":
+            rig.asked.append(event["payload"]["call_id"])
+            rig.lease.active.session.answer_approval(
+                event["payload"]["request_id"], allow=True, scope="session"
+            )
+
+    rig.lease.set_emitters(
+        emit_event=on_event,
+        emit_state=lambda payload: rig.sent.append(payload["state"]),
+        emit_closed=lambda payload: rig.sent.append(payload),
+    )
+    opened = await rig.methods.create_interactive(
+        {"mutation_id": "m1", "pane_id": "p1", "workspace_id": rig.workspace_id}
+    )
+    rig.sub, rig.session_id = opened["subscription_id"], opened["session_id"]
+    await _say(rig, rig.sub)
+    assert rig.asked == ["c1"]
+    rig.sent.clear()
+    rig.follow_up = {
+        "mutation_id": "m3",
+        "session_id": rig.session_id,
+        "pane_id": "p1",
+        "workspace_id": rig.workspace_id,
+        "continues_subscription_id": rig.sub,
+    }
+    return rig
+
+
+async def _say(rig, sub: str) -> None:  # type: ignore[no-untyped-def]
+    ran = await rig.methods.submit(
+        {"mutation_id": f"say-{sub}", "subscription_id": sub, "prompt": "go"}
+    )
+    assert ran["termination_reason"] == "natural-completion"
+
+
+async def test_a_follow_up_takes_the_place_of_the_subscription_it_continues(
+    tmp_path: Path,
+) -> None:
+    """ADR 0031 D3: the grant goes over, and the old subscription ends as a release
+    ends it."""
+
+    rig = await _with_the_grant(tmp_path, "one", _write("c2", "b.txt"), "two")
+
+    reply = await rig.methods.resume_interactive(rig.follow_up)
+
+    sub = reply["subscription_id"]
+    assert sub != rig.sub
+    assert reply == {
+        "session_id": rig.session_id,
+        "subscription_id": sub,
+        "pane_id": "p1",
+        "replay_boundary": "attached",
+        "file_changes_granted": True,
+    }
+    assert rig.sent == [
+        {
+            "subscription_id": rig.sub,
+            "session_id": rig.session_id,
+            "reason": "released",
+            "history_readable": True,
+        },
+        "opened",
+    ]
+    gone = await _busy(
+        rig.methods.release_interactive(
+            {"mutation_id": "m4", "subscription_id": rig.sub}
+        )
+    )
+    assert gone.category == "not_found"
+    await _say(rig, sub)
+    assert rig.asked == ["c1"]
+    assert (rig.folder / "b.txt").exists()
+    # Closing it ends the grant, and the profile is free again.
+    await rig.methods.release_interactive({"mutation_id": "m5", "subscription_id": sub})
+    plain = {**rig.follow_up, "mutation_id": "m6"}
+    del plain["continues_subscription_id"]
+    again = await rig.methods.resume_interactive(plain)
+    # Asked for without a predecessor, the reply is what it was before.
+    assert "file_changes_granted" not in again
+    assert rig.lease.active.session.file_changes_granted is False
+    await rig.lease.shutdown()
+
+
+async def test_a_follow_up_that_may_not_continue_is_refused_and_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    import anyio
+
+    rig = await _with_the_grant(tmp_path, "one", _write("c2", "b.txt"), "two")
+    m = rig.methods
+
+    for change, category in (
+        ({"continues_subscription_id": "forged"}, "not_found"),
+        ({"continues_subscription_id": ""}, "invalid_params"),
+        ({"continues_subscription_id": 7}, "invalid_params"),
+        ({"session_id": "another"}, "busy"),
+        ({"pane_id": "p2"}, "busy"),
+        ({"pane_id": None}, "busy"),
+    ):
+        refused = await _busy(m.resume_interactive({**rig.follow_up, **change}))
+        assert (change, refused.category) == (change, category)
+
+    # A run on it: also while its outcome is still being sent.
+    live = rig.lease.active
+    live.run_active = True
+    assert (await _busy(m.resume_interactive(rig.follow_up))).category == (
+        "invalid_state"
+    )
+    live.run_active = False
+    m._submit_ended[rig.sub] = anyio.Event()
+    assert (await _busy(m.resume_interactive(rig.follow_up))).category == (
+        "invalid_state"
+    )
+    del m._submit_ended[rig.sub]
+    # A backup or restore holds the profile.
+    rig.mutation_lease.acquire("restore", "r1")
+    assert (await _busy(m.resume_interactive(rig.follow_up))).category == "busy"
+    rig.mutation_lease.release("restore", "r1")
+
+    assert rig.sent == []
+    assert rig.lease.active is live
+    await _say(rig, rig.sub)
+    assert rig.asked == ["c1"]
+    assert (rig.folder / "b.txt").exists()
+    await rig.lease.shutdown()
+
+
+@pytest.mark.parametrize("failure", ["the folder is gone", "the host refuses"])
+async def test_a_follow_up_that_fails_ends_as_a_release_and_a_failed_resume(
+    tmp_path: Path, failure: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = await _with_the_grant(tmp_path, "one")
+    session = rig.lease.active.session
+    if failure == "the folder is gone":
+        follow_up = {**rig.follow_up, "workspace_id": "unknown"}
+    else:
+        follow_up = rig.follow_up
+
+        async def refuse(*_args: object, **_kwargs: object) -> None:
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(session._controller, "resume", refuse)
+
+    failed = await _busy(rig.methods.resume_interactive(follow_up))
+
+    assert failed.category == "not_found"
+    assert not session.file_changes_granted
+    assert rig.lease.active is None
+    assert [sent["reason"] for sent in rig.sent] == ["released"]
+    monkeypatch.undo()
+    # Nothing is half open: the next conversation opens at once.
+    await rig.methods.create_interactive({"mutation_id": "m9"})
+    await rig.lease.shutdown()
+
+
+async def test_a_take_back_on_the_old_id_reaches_the_grant_wherever_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR 0031 D6: the window may still name the old subscription while, or just
+    after, the follow-up takes its place."""
+
+    rig = await _with_the_grant(tmp_path, "one")
+    m = rig.methods
+    manager = rig.host._assembled.capability_manager
+    activate = manager.activate_principal
+    replies: list[dict] = []
+
+    async def take_back(sub: str) -> None:
+        replies.append(
+            await m.revoke_file_change_grant(
+                {"mutation_id": f"t{len(replies)}", "subscription_id": sub}
+            )
+        )
+
+    async def meanwhile(principal_id: str | None) -> None:
+        assert rig.lease.active.session.file_changes_granted is True
+        await take_back(rig.sub)
+        await activate(principal_id)
+
+    monkeypatch.setattr(manager, "activate_principal", meanwhile)
+    second = await m.resume_interactive(rig.follow_up)
+    assert second["file_changes_granted"] is False
+    monkeypatch.undo()
+
+    live = rig.lease.active.session
+    controller = live._controller
+    controller._sessions[rig.session_id].file_change_grant.active = True
+    await take_back(rig.sub)
+    assert live.file_changes_granted is False
+    off = {"subscription_id": rig.sub, "file_changes_granted": False}
+    assert replies == [off, off]
+
+    # Two follow-ups back it names nothing any more, and is refused.
+    third = {
+        **rig.follow_up,
+        "mutation_id": "m5",
+        "continues_subscription_id": second["subscription_id"],
+    }
+    await m.resume_interactive(third)
+    assert (await _busy(take_back(rig.sub))).category == "not_found"
+    # Neither does one whose conversation was closed.
+    await rig.lease.release(rig.lease.active.subscription_id)
+    assert (await _busy(take_back(second["subscription_id"]))).category == "not_found"

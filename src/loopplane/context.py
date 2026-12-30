@@ -31,6 +31,20 @@ class PlanModeState:
     active: bool = True
 
 
+@dataclass
+class FileChangeGrant:
+    """Whether one open conversation may write and edit files without asking each
+    time (ADR 0031): a mutable holder that the controller's session, the approval
+    broker and each run's context share.
+
+    The broker turns it on for an answer, a person turns it off, and the workspace
+    rules read it at the decide stage. In memory only: it is not in a checkpoint, and
+    a forked, one-shot or child run has none.
+    """
+
+    active: bool = False
+
+
 class SubagentFanout:
     """How many ``spawn_subagent`` children one root run may start (spec 090).
 
@@ -238,3 +252,6 @@ class RunContext:
     # never sets it. Set only in ``RuntimeController.drive()`` from the in-memory
     # session; never checkpointed and never an event.
     workspace_bound: bool = False
+    # The conversation's file-change grant (ADR 0031 D3). ``None`` means it cannot have
+    # one: the host option is off, or the session has no bound folder.
+    file_change_grant: FileChangeGrant | None = None

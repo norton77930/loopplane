@@ -13,10 +13,16 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
-from loopplane.approval import HumanApproval, PermissionRule
+from loopplane.approval import (
+    HumanApproval,
+    PermissionRule,
+    PolicyAllow,
+    PolicyAsk,
+    PolicyVerdict,
+)
 from loopplane.artifacts import ArtifactStore, make_artifact_handoff
 from loopplane.checkpoint import (
     CheckpointStore,
@@ -49,6 +55,7 @@ from loopplane.host.agent_controls import selectable_browser_modes
 from loopplane.host.capability_manager import CapabilityManager
 from loopplane.host.capability_store import CapabilitySettingsStore
 from loopplane.host.config import (
+    _FILES_THAT_ALWAYS_ASK,
     _WORKSPACE_TOOL_NAMES,
     _WORKSPACE_TOOL_RULES,
     ConfigError,
@@ -60,13 +67,14 @@ from loopplane.host.config import (
 from loopplane.host.sink import RunSink
 from loopplane.host.storage_authority import StorageAuthorityLease
 from loopplane.memory import MemoryStore
-from loopplane.model import ToolDescriptor
+from loopplane.model import ToolCallRequest, ToolDescriptor
 from loopplane.observability import maybe_attach
 from loopplane.skills import SkillToolAdapter, load_skills, skill_profiles
 from loopplane.skills.loader import LoadedSkill
 
 if TYPE_CHECKING:
     from loopplane.context import RunContext, SwarmSupervisor
+    from loopplane.events.emitter import EventEmitter
     from loopplane.host.host import LoopPlaneHost
     from loopplane.tools.messaging import MemberHostFactory
     from loopplane.tools.subagent import ChildHostFactory
@@ -190,7 +198,20 @@ def _assemble_validated(
     # controller (None mode → the host's own plan_mode, byte-identical). _build_decider
     # resolves the effective rule set + plan mode itself from the same helper.
     _, effective_plan_mode = _resolve_permission_mode(config)
-    decide = _build_decider(config, tool_names, skills_map)
+    # Opt-in workspace tools (spec 095; ADR 0023 D1): registered below, and built here
+    # because the rules ask it where a path leads (ADR 0031 D4). Lazy import, like the
+    # tool adapters below.
+    workspace_adapter: ToolAdapter | None = None
+    path_below_scope: PathBelowScope | None = None
+    if config.workspace_tools is not None:
+        from loopplane.tools.internal import InternalToolAdapter
+
+        internal_tools = InternalToolAdapter()
+        workspace_adapter = internal_tools
+        path_below_scope = internal_tools.path_below_scope
+    decide = _build_decider(
+        config, tool_names, skills_map, path_below_scope=path_below_scope
+    )
 
     gateway_kwargs: dict[str, Any] = {}
     if decide is not None:
@@ -257,15 +278,12 @@ def _assemble_validated(
         from loopplane.tools.worktree import WorktreeToolsAdapter
 
         gateway.register_adapter(WorktreeToolsAdapter())
-    # Opt-in workspace tools (spec 095; ADR 0023 D1–D3): the built-in adapter
-    # narrowed to the fixed set and marked, so only a run with a bound folder is
-    # offered them and the gateway denies them on any other run. Lazy import, like
-    # the tool adapters above.
-    if config.workspace_tools is not None:
-        from loopplane.tools.internal import InternalToolAdapter
-
+    # The workspace tools (spec 095; ADR 0023 D1–D3): the built-in adapter narrowed
+    # to the fixed set and marked, so only a run with a bound folder is offered them
+    # and the gateway denies them on any other run.
+    if workspace_adapter is not None:
         gateway.register_adapter(
-            _AllowlistedAdapter(InternalToolAdapter(), _WORKSPACE_TOOL_NAMES),
+            _AllowlistedAdapter(workspace_adapter, _WORKSPACE_TOOL_NAMES),
             workspace_bound_only=True,
         )
 
@@ -372,6 +390,10 @@ def _assemble_validated(
         controller_kwargs["per_user_monthly_usd"] = config.per_user_monthly_usd
     if config.platform_fairness is not None:
         controller_kwargs["platform_fairness"] = config.platform_fairness
+    if config.workspace_tools is not None:
+        controller_kwargs["file_change_grant"] = (
+            config.workspace_tools.file_change_grant
+        )
 
     controller = RuntimeController(
         model=config.model,
@@ -422,6 +444,8 @@ def _build_decider(
     config: RuntimeConfig,
     tool_names: list[str],
     skills_map: Mapping[str, LoadedSkill] | None,
+    *,
+    path_below_scope: PathBelowScope | None = None,
 ) -> PolicyDecider | None:
     """Translate the approval policy, the skill profiles, and the network-egress
     setting into a Phase-1 decider; ``None`` leaves the gateway's allow-all default
@@ -510,12 +534,79 @@ def _build_decider(
     if workspace_rules_needed:
         # 095 (ADR 0023 D5): the fixed workspace rules through the same 039 rule
         # policy. Its `ask` leaves the session approval memory alone.
-        deciders.append(rule_dsl_policy(_WORKSPACE_TOOL_RULES))
+        workspace_rules = rule_dsl_policy(_WORKSPACE_TOOL_RULES)
+        assert config.workspace_tools is not None
+        if config.workspace_tools.file_change_grant:
+            assert path_below_scope is not None
+            workspace_rules = _with_file_change_grant(workspace_rules, path_below_scope)
+        deciders.append(workspace_rules)
 
     # Deny-wins composition (all_of) wrapped fail-closed (safe_failure); a single
     # decider composes the same way, so this is uniform whether or not approval is
     # wired.
     return safe_failure(all_of(*deciders))
+
+
+# Where a file tool would go for a path, relative to the run's folder; ``None`` when it
+# cannot be told. The adapter's own check, handed over as a function (ADR 0031 D4).
+type PathBelowScope = Callable[[str, RunContext], Path | None]
+
+
+def _with_file_change_grant(
+    rules: PolicyDecider, path_below_scope: PathBelowScope
+) -> PolicyDecider:
+    """The workspace rules, with the conversation's file-change grant read at the
+    decide stage (ADR 0031 D5). It only turns their ask into an allow, and never for
+    a file that asks every time; every other verdict stays."""
+
+    async def decider(
+        call: ToolCallRequest,
+        descriptor: ToolDescriptor,
+        context: RunContext,
+        emitter: EventEmitter,
+    ) -> PolicyVerdict:
+        verdict = await rules(call, descriptor, context, emitter)
+        grant = context.file_change_grant
+        if grant is None or not isinstance(verdict, PolicyAsk):
+            return verdict
+        if _always_asks(path_below_scope, call.input.get("path"), context):
+            return dataclasses.replace(verdict, offers_file_change_grant=False)
+        if grant.active:
+            return PolicyAllow()
+        return dataclasses.replace(verdict, offers_file_change_grant=True)
+
+    return decider
+
+
+def _always_asks(
+    path_below_scope: PathBelowScope, given: object, context: RunContext
+) -> bool:
+    """Whether a change of this file asks also with the grant on (ADR 0031 D4): it
+    may run by itself, or it cannot be told which file it is."""
+
+    if not isinstance(given, str):
+        return True
+    below = path_below_scope(given, context)
+    if below is None:
+        return True
+    # Split as Windows does, on every system: it knows both separators and the drive.
+    as_given = PureWindowsPath(given)
+    given_parts = as_given.parts[1:] if as_given.anchor else as_given.parts
+    return (
+        any(
+            _is_stored_under_another_name(part) for part in (*given_parts, *below.parts)
+        )
+        or any(part.startswith(".") for part in below.parts)
+        or below.name.casefold() in _FILES_THAT_ALWAYS_ASK
+    )
+
+
+def _is_stored_under_another_name(part: str) -> bool:
+    """Windows drops a dot or a space at the end of a name, and what follows a colon
+    names a stream of the file. A new file keeps such a name through
+    ``Path.resolve()`` (``package.json.``) and is then written as the real one."""
+
+    return part != ".." and (part.endswith((".", " ")) or ":" in part)
 
 
 def _shared_fanout(incoming: object | None) -> SubagentFanout | None:

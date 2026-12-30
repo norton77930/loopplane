@@ -581,6 +581,7 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     IPC.workspaceProbe,
     IPC.interactionSubmit,
     IPC.interactionCancel,
+    IPC.interactionRevokeFileChangeGrant,
     IPC.interactionAnswerApproval,
     IPC.interactionAnswerQuestion,
     IPC.inspectionGet,
@@ -769,6 +770,12 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
               : typeof params.workspace_id === "string"
                 ? params.workspace_id
                 : undefined,
+          continues_subscription_id:
+            typeof params.continuesSubscriptionId === "string"
+              ? params.continuesSubscriptionId
+              : typeof params.continues_subscription_id === "string"
+                ? params.continues_subscription_id
+                : undefined,
         },
         { mutationId: rpc.newMutationId() },
       );
@@ -856,6 +863,29 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     }
   });
 
+  ipcMain.handle(IPC.interactionRevokeFileChangeGrant, async (event, raw) => {
+    guard(event);
+    const params = asRecord(raw);
+    const subscriptionId = requireString(
+      {
+        subscription_id:
+          typeof params.subscriptionId === "string"
+            ? params.subscriptionId
+            : params.subscription_id,
+      },
+      "subscription_id",
+    );
+    try {
+      return await rpc.request(
+        "interaction.revokeFileChangeGrant",
+        { subscription_id: subscriptionId },
+        { mutationId: rpc.newMutationId() },
+      );
+    } catch (err) {
+      fail(err);
+    }
+  });
+
   ipcMain.handle(IPC.interactionAnswerApproval, async (event, raw) => {
     guard(event);
     const params = asRecord(raw);
@@ -880,6 +910,11 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     if (typeof params.allow !== "boolean") {
       invalidParams();
     }
+    // Left out, the sidecar answers once; `session` can give the file-change grant (ADR 0031).
+    const scope = params.scope;
+    if (scope !== undefined && scope !== "once" && scope !== "session") {
+      invalidParams();
+    }
     try {
       return await rpc.request(
         "interaction.answerApproval",
@@ -887,6 +922,7 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
           subscription_id: subscriptionId,
           request_id: requestId,
           allow: params.allow,
+          ...(scope === undefined ? {} : { scope }),
         },
         { mutationId: rpc.newMutationId() },
       );

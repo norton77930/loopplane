@@ -185,6 +185,23 @@ system directory chooser. A workspace reference records availability, so a relin
 missing directory degrades visibly instead of silently widening scope. The renderer never
 receives a filesystem path for a workspace it did not choose in that session.
 
+A write or an edit in the bound directory asks the person. They can allow it for the whole
+conversation, and later ones then go through without asking (ADR 0031; what still asks is
+listed in [capabilities](capabilities.md)). The runtime decides this, not the window. The
+window takes it back with `interaction.revokeFileChangeGrant`. The sidecar answers that
+request as soon as it has read it, also during a run, and it takes no lease. The reply holds
+`file_changes_granted`, and the window says "asking again" only after it.
+
+The window opens a new subscription for each message. `session.resumeInteractive` then names
+the open one in `continues_subscription_id`, and the sidecar puts the new one in its place in
+that one request. The permission goes along only when the same pane follows on in the same
+conversation, no run is under way, and the folder is the same one on disk. The reply says so in
+`file_changes_granted`, and the window shows what it says. A resume without that parameter
+starts without the permission.
+
+When the window is reloaded, the main process sends `interaction.revokeFileChangeGrant` for
+each open conversation, because the new page does not show that the permission is on.
+
 A new workspace is named after the last part of the chosen path (a drive root gives the
 drive, for example `D:`); when the name is in use it gets ` (2)`, ` (3)` and so on. The main
 process computes the name, so the path still never reaches the renderer. A workspace stored

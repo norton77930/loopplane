@@ -157,17 +157,28 @@ export function ActivityColumn({
   // The run's ending is the last entry of the timeline, unless the host brings its own.
   const sharedEnding = ending === undefined && endingOf(chat) !== undefined;
   // The column follows its newest entry, so a call that is running is not left under the foot of a
-  // short column. It stays put while something waits for the person, whose block sits at the top,
-  // and wherever the person scrolled it to.
+  // short column. It goes to the top when something starts to wait for the person, whose block sits
+  // there, and stays put until that is answered, and wherever the person scrolled it to.
   const bodyRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const holdTop = Boolean(top);
+  /** Where the column was put for what waits; the scroll event of that move is not the person's. */
+  const heldAt = useRef(0);
   const runStart = chat.timing?.runStartedAt;
   // Another conversation that was read opens at its newest entry too.
   const readFrom = timed ? chat.entries[0] : undefined;
   useEffect(() => {
     following.current = true;
   }, [runStart, readFrom]);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !holdTop) return;
+    body.scrollTop = 0;
+    // A block taller than the column: keep the button that has the focus in view.
+    const focused = document.activeElement;
+    if (focused && focused !== body && body.contains(focused)) focused.scrollIntoView?.({ block: "nearest" });
+    heldAt.current = body.scrollTop;
+  }, [holdTop]);
   useEffect(() => {
     const body = bodyRef.current;
     if (body && following.current && !holdTop) body.scrollTop = followTop(body);
@@ -237,6 +248,7 @@ export function ActivityColumn({
         ref={bodyRef}
         onScroll={(event) => {
           const body = event.currentTarget;
+          if (holdTop && body.scrollTop === heldAt.current) return;
           following.current =
             body.scrollTop >= Math.min(followTop(body), body.scrollHeight - body.clientHeight) - FOLLOW_THRESHOLD;
         }}
@@ -435,6 +447,7 @@ function ToolEntry({
             {state === "running" ? null : <StateGlyph state={mark} size={13} />}
             <span className="tool-status-text">{status}</span>
             {resultLine ? <span className="tool-result">{resultLine}</span> : null}
+            {entry.notAsked && state === "success" ? <span className="tool-not-asked">{t("toolRow.notAsked")}</span> : null}
           </div>
         )}
         {entry.artifactReference ? (

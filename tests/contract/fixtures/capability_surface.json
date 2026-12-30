@@ -304,7 +304,7 @@
     },
     "resume_session": {
       "async": false,
-      "signature": "(self, session_id: 'str', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, workspace_bound: 'bool' = False) -> 'AsyncIterator[Session]'"
+      "signature": "(self, session_id: 'str', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, workspace_bound: 'bool' = False, continues: 'Session | None' = None) -> 'AsyncIterator[Session]'"
     },
     "retrieve_artifact": {
       "async": false,

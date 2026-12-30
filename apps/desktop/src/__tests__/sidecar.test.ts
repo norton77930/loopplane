@@ -117,6 +117,7 @@ function fakeApi(): {
         };
       },
       cancel: async () => ({}),
+      revokeFileChangeGrant: async (subscriptionId) => ({ subscription_id: subscriptionId, file_changes_granted: false }),
       answerApproval: async (_sub, requestId, decision) => {
         approvals.push({ requestId, allow: decision.allow });
       },
@@ -220,8 +221,9 @@ describe("SidecarTransport (typed Desktop API)", () => {
       { subscriptionId: "sub-1", prompt: "first" },
       { subscriptionId: "sub-2", prompt: "second" },
     ]);
-    expect(released).toEqual(["sub-1"]);
-    expect(resumed).toEqual([{ sessionId: "sess-1", workspaceId: "w1" }]);
+    // The runtime ends the first subscription itself, in the same request (ADR 0031 D3).
+    expect(released).toEqual([]);
+    expect(resumed).toEqual([{ sessionId: "sess-1", workspaceId: "w1", continuesSubscriptionId: "sub-1" }]);
     expect(transport.activeSessionId).toBe("sess-1");
   });
 
@@ -307,7 +309,9 @@ describe("SidecarTransport (typed Desktop API)", () => {
     await expect(transport.run("read notes.txt", { workspaceId: "w1" }).next()).rejects.toThrow(
       "desktop.error.not_found",
     );
-    expect(opened).toEqual([{ resume: { sessionId: "sess-1", workspaceId: "w1" } }]);
+    expect(opened).toEqual([
+      { resume: { sessionId: "sess-1", workspaceId: "w1", continuesSubscriptionId: "sub-1" } },
+    ]);
     expect(submits).toEqual([{ subscriptionId: "sub-1", prompt: "first" }]);
   });
 
@@ -322,12 +326,12 @@ describe("SidecarTransport (typed Desktop API)", () => {
           event: { type: "assistant-output-increment", payload: { text: "hi" } },
         },
       },
-      reopen: { resume: { sessionId: "sess-1", workspaceId: "w1" } },
+      reopen: { resume: { sessionId: "sess-1", workspaceId: "w1", continuesSubscriptionId: "sub-1" } },
     },
     {
       name: "resumes it after a runtime.outcome",
       pushed: { method: "runtime.outcome", params: {} },
-      reopen: { resume: { sessionId: "sess-1", workspaceId: "w1" } },
+      reopen: { resume: { sessionId: "sess-1", workspaceId: "w1", continuesSubscriptionId: "sub-1" } },
     },
     {
       name: "opens a new one when nothing was pushed",
@@ -367,6 +371,11 @@ describe("SidecarTransport (typed Desktop API)", () => {
 
   it("reports a failed reopen without keeping the released subscription", async () => {
     const { api, submits } = fakeApi();
+    const released: string[] = [];
+    api.sessions.releaseInteractive = async (subscriptionId) => {
+      released.push(subscriptionId);
+      return { released: true };
+    };
     api.sessions.resumeInteractive = async () => {
       throw new Error("session unavailable");
     };
@@ -379,6 +388,8 @@ describe("SidecarTransport (typed Desktop API)", () => {
       "session unavailable",
     );
     expect(submits).toEqual([{ subscriptionId: "sub-1", prompt: "first" }]);
+    // A refused follow-up leaves it open in the runtime, where it would block the next one.
+    expect(released).toEqual(["sub-1"]);
     expect(transport.activeSubscriptionId).toBeNull();
     expect(transport.activeSessionId).toBeNull();
   });

@@ -2,6 +2,8 @@
 
 - **Status**: **Accepted** (2026-12-04) — the maintainer set the four
   decisions and approved this ADR before planning.
+- **Amended by**: ADR **0031**, for D5 here: the person may let one conversation write and edit
+  without asking each time, except for files that may run by themselves.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: Supersedes nothing. Leaves 083 FR-016 in
   force. Clarifies, without editing it, how the 078 desktop RPC contract's

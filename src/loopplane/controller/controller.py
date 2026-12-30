@@ -43,6 +43,7 @@ from loopplane.checkpoint.records import (
 from loopplane.context import (
     BackgroundSupervisor,
     BackgroundSupervisorFactory,
+    FileChangeGrant,
     PlanModeState,
     RunContext,
     ScheduleSupervisor,
@@ -138,6 +139,14 @@ def _replacement_decisions(rebuilt: RebuildResult) -> tuple[ReplacementDecision,
     )
 
 
+def _on_disk(folder: Path) -> Path | None:
+    """The folder with every link followed; ``None`` when that cannot be told."""
+    try:
+        return folder.resolve()
+    except (OSError, RuntimeError):
+        return None
+
+
 def _artifact_references(records: Sequence[CheckpointRecord]) -> list[str]:
     """The stored results that the records name."""
 
@@ -194,6 +203,11 @@ class _Session:
     # 095 (ADR 0023 D3): set by the host caller at create or resume; stamped on
     # each run's RunContext. In memory only, never a checkpoint field.
     workspace_bound: bool = False
+    # ADR 0031 D3: shared with the broker and each run's context. In memory only and
+    # apart from ``approval_memory``. None: this session cannot have a grant.
+    file_change_grant: FileChangeGrant | None = None
+    # The folder that grant is for, as it was on disk when the session was opened.
+    grant_folder: Path | None = None
 
 
 class RuntimeController:
@@ -236,6 +250,7 @@ class RuntimeController:
         usd_ledger: UsdLedger | None = None,
         per_user_monthly_usd: Decimal | None = None,
         platform_fairness: PlatformFairnessGate | None = None,
+        file_change_grant: bool = False,
     ) -> None:
         self._model = model
         self._gateway = gateway
@@ -297,6 +312,9 @@ class RuntimeController:
         self._usd_ledger = usd_ledger
         self._per_user_monthly_usd = per_user_monthly_usd
         self._platform_fairness = platform_fairness
+        # Whether a session with a bound folder can have a file-change grant (ADR 0031
+        # D8). Off by default: no holder exists and every file change asks.
+        self._file_change_grant = file_change_grant
         # Optional lifecycle hooks (feature 015); absent by default (FR-011).
         # process_setup fires at most once per controller lifetime.
         self._hooks = hooks
@@ -362,8 +380,11 @@ class RuntimeController:
             meta_recorded=False,
             principal_id=principal_id,
             model=model,
+            file_change_grant=self._new_file_change_grant(workspace_bound),
         )
         session.workspace_bound = workspace_bound
+        if session.file_change_grant is not None:
+            session.grant_folder = _on_disk(session.working_scope)
         self._sessions[session_id] = session
         return session_id
 
@@ -373,6 +394,7 @@ class RuntimeController:
         *,
         working_scope: Path | None = None,
         workspace_bound: bool = False,
+        file_change_grant: FileChangeGrant | None = None,
     ) -> None:
         """Reconstruct conversation state from durable records alone
         (FR-081); repairs and skipped records surface as diagnostics
@@ -382,6 +404,9 @@ class RuntimeController:
         ``None`` keeps today's ``Path.cwd()`` behaviour exactly.
         ``workspace_bound`` (095) is kept on the in-memory session only; it is
         never read from or written to a checkpoint record.
+        ``file_change_grant`` is what :meth:`hand_over_file_change_grant` gave: the
+        new session keeps it if it may have a grant and is bound to the same folder
+        on disk. Without it the new session starts with none given.
         """
         if self._checkpoint is None:
             raise RuntimeError("resume requires a checkpoint store")
@@ -390,9 +415,20 @@ class RuntimeController:
             raise KeyError(f"unknown session: {session_id}")
         rebuilt = rebuild_session(records)
         next_record_sequence = max(record.sequence for record in records) + 1
+        folder = Path.cwd() if working_scope is None else working_scope
+        replaced = self._sessions.get(session_id)
+        grant = self._new_file_change_grant(workspace_bound)
+        grant_folder = None if grant is None else _on_disk(folder)
+        kept = (
+            file_change_grant is not None
+            and grant_folder is not None
+            and replaced is not None
+            and replaced.file_change_grant is file_change_grant
+            and replaced.grant_folder == grant_folder
+        )
         session = self._assemble(
             session_id=session_id,
-            working_scope=Path.cwd() if working_scope is None else working_scope,
+            working_scope=folder,
             label=rebuilt.label,
             turn_budget=None,
             created_at=rebuilt.created_at or datetime.now(UTC),
@@ -411,8 +447,13 @@ class RuntimeController:
             context_name=rebuilt.context_name,
             context_workspace_label=rebuilt.context_workspace_label,
             context_status=rebuilt.context_status,
+            file_change_grant=file_change_grant if kept else grant,
         )
         session.workspace_bound = workspace_bound
+        session.grant_folder = grant_folder
+        if not kept:
+            # A run of the session replaced here may still work, with its own grant.
+            self.revoke_file_change_grant(session_id)
         self._sessions[session_id] = session
         for problem in problems:
             await session.emitter.diagnostic("warning", "checkpoint", problem)
@@ -442,6 +483,7 @@ class RuntimeController:
         context_name: str | None = None,
         context_workspace_label: str | None = None,
         context_status: str | None = None,
+        file_change_grant: FileChangeGrant | None = None,
     ) -> _Session:
         ledger: ReplacementLedger | None = None
         if self._artifacts is not None:
@@ -560,7 +602,9 @@ class RuntimeController:
                 budget_checker=budget_checker,
                 platform_fairness=self._platform_fairness,
             ),
-            broker=InteractionBroker(emitter=emitter),
+            broker=InteractionBroker(
+                emitter=emitter, file_change_grant=file_change_grant
+            ),
             approval_memory={},
             cancellation=anyio.Event(),
             ledger=ledger,
@@ -574,7 +618,15 @@ class RuntimeController:
             context_workspace_label=context_workspace_label,
             context_status=context_status,
             recorder=recorder,
+            file_change_grant=file_change_grant,
         )
+
+    def _new_file_change_grant(self, workspace_bound: bool) -> FileChangeGrant | None:
+        """The holder of a session opened now: off, and none where the host option
+        is off or no folder is bound (ADR 0031 D3, D8)."""
+        if self._file_change_grant and workspace_bound:
+            return FileChangeGrant()
+        return None
 
     def _make_history_hook(
         self,
@@ -775,6 +827,7 @@ class RuntimeController:
             swarm_member_id=swarm_member_id,
             worktrees=worktree_manager,
             workspace_bound=session.workspace_bound,
+            file_change_grant=session.file_change_grant,
         )
         try:
             if self._platform_fairness is None or session.principal_id is None:
@@ -1378,6 +1431,32 @@ class RuntimeController:
         return self._require(session_id).broker.resolve_approval(
             request_id, decision=decision, scope=scope, reason=reason
         )
+
+    def revoke_file_change_grant(self, session_id: str) -> bool:
+        """Take back the session's file-change grant (ADR 0031 D6): the next file
+        change that is decided asks again. Returns whether the grant is on now, which
+        is never the case. Can be repeated; a session unknown here has none."""
+        session = self._sessions.get(session_id)
+        if session is not None and session.file_change_grant is not None:
+            session.file_change_grant.active = False
+        return False
+
+    def file_changes_granted(self, session_id: str) -> bool | None:
+        """Whether the session's file changes go through without asking now; ``None``
+        where it cannot have that."""
+        session = self._sessions.get(session_id)
+        if session is None or session.file_change_grant is None:
+            return None
+        return session.file_change_grant.active
+
+    def hand_over_file_change_grant(self, session_id: str) -> FileChangeGrant | None:
+        """Take the grant from a session that a :meth:`resume` is about to replace, so
+        that its close leaves the grant on (ADR 0031 D3). The holder itself, not a
+        copy: until the resume, and after it, a take-back reaches it. The caller has
+        checked that no run is under way, and switches it off if the resume fails."""
+        session = self._require(session_id)
+        session.broker.give_up_file_change_grant()
+        return session.file_change_grant
 
     def answer_question(
         self, session_id: str, request_id: str, answers: Sequence[str]

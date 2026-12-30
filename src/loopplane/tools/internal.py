@@ -692,6 +692,16 @@ class InternalToolAdapter:
             raise _PathOutsideScopeError(_OUTSIDE_SCOPE)
         return target
 
+    def path_below_scope(self, raw: str, context: RunContext) -> Path | None:
+        """Where the file tools would go for ``raw``, relative to the run's working
+        scope; ``None`` when that is outside it or cannot be resolved. For a host's
+        own rules about paths (ADR 0031 D4): it never raises and changes nothing."""
+        try:
+            target = self._resolve(context, raw)
+            return target.relative_to(context.working_scope.resolve())
+        except (_PathOutsideScopeError, OSError, RuntimeError, ValueError):
+            return None
+
     def _check_scope(
         self, call_input: dict[str, object], context: RunContext
     ) -> Path | ErrorOutput:

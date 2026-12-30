@@ -115,6 +115,7 @@ const REQUIRED_METHODS = [
   "session.releaseInteractive",
   "interaction.submit",
   "interaction.cancel",
+  "interaction.revokeFileChangeGrant",
   "interaction.answerApproval",
   "interaction.answerQuestion",
   "project.list",
@@ -870,6 +871,7 @@ export class SidecarRpcClient {
   private readonly pending = new Map<string, Pending>();
   private idSeq = 0;
   private lastNotificationSeq = 0;
+  /** Every subscription that was heard of; one that is not "closed" is still open. */
   private readonly subscriptionPhases = new Map<
     string,
     "events" | "outcome" | "closed"
@@ -1033,12 +1035,40 @@ export class SidecarRpcClient {
       options.mutationId !== undefined
         ? { ...params, mutation_id: options.mutationId }
         : { ...params };
-    return this.rawRequest(method, body, { allowBeforeReady: false });
+    const result = await this.rawRequest(method, body, { allowBeforeReady: false });
+    if (method === "session.createInteractive" || method === "session.resumeInteractive") {
+      // Open from this reply on: its first event may come much later, or never.
+      const opened = asRecord(result)?.subscription_id;
+      if (nonEmptyString(opened) && !this.subscriptionPhases.has(opened)) {
+        this.subscriptionPhases.set(opened, "events");
+      }
+    }
+    return result;
   }
 
   /** Allocate a main-owned mutation id (renderer never supplies these). */
   newMutationId(): string {
     return `mut-${randomUUID()}`;
+  }
+
+  /**
+   * Make each open conversation ask again before it changes a file, for a window that no
+   * longer shows whether the grant is on (ADR 0031 D7). A follow-up message can hand the
+   * grant to a subscription that had no event yet, so a conversation counts as open from the
+   * reply that opened it. Best effort: never rejects.
+   */
+  async revokeFileChangeGrants(): Promise<void> {
+    if (this.state !== "ready") return;
+    const open = [...this.subscriptionPhases].filter(([, phase]) => phase !== "closed");
+    await Promise.allSettled(
+      open.map(([subscriptionId]) =>
+        this.request(
+          "interaction.revokeFileChangeGrant",
+          { subscription_id: subscriptionId },
+          { mutationId: this.newMutationId() },
+        ),
+      ),
+    );
   }
 
   /**
@@ -1324,7 +1354,7 @@ export class SidecarRpcClient {
 
     if (method === "runtime.event") {
       if (phase !== "events") return false;
-      return (
+      const valid =
         exactKeys(
           params,
           ["notification_seq", "subscription_id", "session_id", "event"],
@@ -1333,8 +1363,9 @@ export class SidecarRpcClient {
         asRecord(params.event) !== null &&
         (params.run_id === undefined ||
           params.run_id === null ||
-          nonEmptyString(params.run_id))
-      );
+          nonEmptyString(params.run_id));
+      if (valid) this.subscriptionPhases.set(subscriptionId, "events");
+      return valid;
     }
 
     if (method === "runtime.outcome") {

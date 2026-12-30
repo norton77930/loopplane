@@ -26,6 +26,9 @@ const PERMISSION_POSTURE: Record<string, string> = {
 /** The default when no mode is selected: every tool call is offered for review. */
 export const ASKS_FIRST_POSTURE = "posture.asksFirst";
 
+/** The runtime's file-change grant is on: file changes no longer ask (ADR 0031). */
+const FILE_CHANGES_NOT_ASKED_POSTURE = "posture.fileChangesNotAsked";
+
 /**
  * How much the agent may do without asking, for the run that is happening or
  * the one that would happen next. Returns null when the host cannot say, so a
@@ -33,11 +36,15 @@ export const ASKS_FIRST_POSTURE = "posture.asksFirst";
  */
 export function permissionPostureLabel(
   controls: PresentationAgentControls | null | undefined,
+  { fileChangesGranted = false }: { fileChangesGranted?: boolean } = {},
 ): string | null {
-  if (!controls || controls.unavailable) return null;
+  // The grant is the runtime's own word, so it is said even where the controls are not to be had.
+  if (!controls || controls.unavailable) return fileChangesGranted ? FILE_CHANGES_NOT_ASKED_POSTURE : null;
   const run = controls.activeRun ?? controls.lastAcceptedRun ?? null;
   if (run?.planActive) return PERMISSION_POSTURE.plan!;
   const mode = run?.mode ?? controls.defaultMode;
+  // "default" is the asking mode: with the grant on, neither it nor no mode asks every time.
+  if (fileChangesGranted && (!mode || mode === "default")) return FILE_CHANGES_NOT_ASKED_POSTURE;
   if (!mode) return ASKS_FIRST_POSTURE;
   // An unrecognized mode returns its own id, not the cautious default. If a
   // future mode is more permissive than "asks first" and this table has not
@@ -165,6 +172,14 @@ export const VOCABULARY_EN: Record<string, string> = {
   "approval.file": "File",
   "approval.change": "+{added} −{removed} lines",
   "approval.changeLabel": "Change",
+  "approval.sessionFiles": "Don't ask me again about file changes in the {folder} folder in this conversation",
+  "approval.sessionFilesNoFolder": "Don't ask me again about file changes in this conversation",
+  "approval.sessionFilesNote": "You can take this back at any time. It ends when you close the conversation.",
+  "approval.allowAndStopAsking": "Allow, and stop asking",
+  "approval.fileAlwaysAsks": "This file asks every time.",
+  "approval.fileAlwaysAsksWhy": "It may run by itself, so it is not covered by \"stop asking\".",
+  "toolRow.notAsked": "Not asked",
+  "posture.fileChangesNotAsked": "File changes no longer ask",
   "dock.announce": "{label}: {text}",
   "dialog.stopRun": "Stop run",
   "tool.write_file": "This creates or overwrites a file in your folder.",
@@ -464,6 +479,14 @@ export const VOCABULARY_ZH_TW: Record<string, string> = {
   "approval.file": "檔案",
   "approval.change": "+{added} −{removed} 行",
   "approval.changeLabel": "變更",
+  "approval.sessionFiles": "這個對話裡，{folder} 資料夾的檔案變更都不再問我",
+  "approval.sessionFilesNoFolder": "這個對話裡，檔案變更都不再問我",
+  "approval.sessionFilesNote": "隨時可以收回；關閉對話後就失效。",
+  "approval.allowAndStopAsking": "允許，之後不再問",
+  "approval.fileAlwaysAsks": "這個檔案每次都會問。",
+  "approval.fileAlwaysAsksWhy": "它可能會自動執行，所以不在「不再詢問」的範圍內。",
+  "toolRow.notAsked": "未詢問",
+  "posture.fileChangesNotAsked": "檔案變更不再詢問",
   "dock.announce": "{label}：{text}",
   "dialog.stopRun": "停止執行",
   "tool.write_file": "這會在你的資料夾建立或覆寫檔案。",

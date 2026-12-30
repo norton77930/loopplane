@@ -82,9 +82,9 @@ stream every consumer reads).
 - `RunTerminatedPayload` — its payload.
 - `DiagnosticEvent` — a diagnostic event.
 - `DiagnosticPayload` — its payload.
-- `ApprovalRequestedEvent` — a human-approval-requested event. Its optional `effective_input` holds the whole input that will run when a `before_tool_use` hook changed it, and is null otherwise.
+- `ApprovalRequestedEvent` — a human-approval-requested event. Its optional `effective_input` holds the whole input that will run when a `before_tool_use` hook changed it, and is null otherwise. Its optional `session_grant_offered` is set only for a file change that a session-scoped yes may let through from then on: true if it may, false for a file that asks every time.
 - `ApprovalRequestedPayload` — its payload.
-- `ApprovalResolvedEvent` — a human-approval-resolved event.
+- `ApprovalResolvedEvent` — a human-approval-resolved event. Its optional `file_changes_granted` says whether file changes go through without asking after this answer, and is null where the session cannot have that.
 - `ApprovalResolvedPayload` — its payload.
 - `QuestionAskedEvent` — a question-asked event.
 - `QuestionAskedPayload` — its payload.
@@ -150,7 +150,7 @@ tools and normalizes their output.
 
 The internal, web, and subagent-spawn tool adapters.
 
-- `InternalToolAdapter` — the adapter for built-in internal tools.
+- `InternalToolAdapter` — the adapter for built-in internal tools. `path_below_scope(given, context)` says where a file tool would go for a path, relative to the run's folder, and is `None` when that cannot be told.
 - `WebToolAdapter` — the adapter for the web tools (web_fetch, web_search).
 - `SearchProvider` — the host-injected web-search provider seam.
 - `SearchResult` — a single web-search result (title, url, snippet).
@@ -393,7 +393,7 @@ The human approval boundary and permission-rule resolution.
 - `PolicyVerdict` — a permission verdict.
 - `PolicyAllow` — an allow verdict.
 - `PolicyDeny` — a deny verdict.
-- `PolicyAsk` — a deny verdict that the Tool Gateway may turn into an allow by asking the attached reviewer. `reason` is given when no reviewer is attached, `denied_reason` when the reviewer gives none, and `remember=True` stores a session-scoped answer for the tool, which `HumanApproval` reads (default `False`). Outside the gateway, or in a combinator that knows only allow and deny, it is a deny.
+- `PolicyAsk` — a deny verdict that the Tool Gateway may turn into an allow by asking the attached reviewer. `reason` is given when no reviewer is attached, `denied_reason` when the reviewer gives none, and `remember=True` stores a session-scoped answer for the tool, which `HumanApproval` reads (default `False`). `offers_file_change_grant=True` says that a session-scoped yes may let later file changes through (default `None`, which is a no). Outside the gateway, or in a combinator that knows only allow and deny, it is a deny.
 - `resolve_rules` — resolve permission rules to a verdict.
 
 ### `loopplane.observability`
@@ -410,9 +410,9 @@ The Host Application Interface that exposes the runtime to host applications.
 
 - `AllowedWorkspaceContextProvider` — optional host-owned, principal-aware source of safe read-only workspace contexts.
 - `CapabilityManagementConfig` — default-off durable capability mutation, runtime activation, MCP endpoint policy, schedule-runner, and allowed-context-provider configuration.
-- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077. `list_session_messages(session_id)` reads what was said in a stored conversation, or returns None when the host stores none (ADR 0029). `is_running(session_id)` says whether a run of the conversation is under way on this host. `working_scope` (read-only) is the folder its runs work in when the caller names no other.
+- `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077. `list_session_messages(session_id)` reads what was said in a stored conversation, or returns None when the host stores none (ADR 0029). `is_running(session_id)` says whether a run of the conversation is under way on this host. `working_scope` (read-only) is the folder its runs work in when the caller names no other. `resume_session(..., continues=session)` puts the resumed session in the place of an open one of the same conversation, and keeps its permission to change files without asking if both are bound to the same folder (ADR 0031).
 - `RuntimeConfig` — programmatic runtime configuration.
-- `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup.
+- `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup. `revoke_file_change_grant()` makes file changes ask again, also during a run. `file_changes_granted` says whether they go through without asking now, and is `None` where the session cannot have that.
 - `RunOutcome` — the terminal outcome of a run.
 - `RunActiveError` — a `RuntimeError`: refused because a run or session is already active on the host (the web layer also raises it for a principal at its in-flight cap).
 - `ForkRefusedError` — a `RuntimeError` from `fork_session`: the position names no finished run (ADR 0029). An unknown conversation is a `KeyError`.
@@ -658,7 +658,7 @@ Sandbox, policy, and cost governance.
 - `deny` — a deny decision.
 - `SimpleDecision` — a simple allow/deny decision.
 - `as_decider` — adapt a policy to a decider.
-- `all_of` — combine policies: any deny wins, otherwise any ask, otherwise allow. Several asks become one request.
+- `all_of` — combine policies: any deny wins, otherwise any ask, otherwise allow. Several asks become one request, which may give the file-change grant only if every one of them says so.
 - `network_policy` — gate tools that require network egress (opt-in).
 - `plan_mode_policy` — gate non-read-only tools during plan-mode investigation.
 - `per_run_permission_mode_policy` — apply one validated named permission mode to one run while preserving explicit deny and existing safety-policy precedence (unit 077).

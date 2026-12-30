@@ -27,6 +27,8 @@ export interface InspectionFootInput {
   folder?: string | null;
   inspection?: PresentationInspection | null;
   agentControls?: PresentationAgentControls | null;
+  /** File changes go through without asking, as the runtime said (ADR 0031). */
+  fileChangesGranted?: boolean;
   capabilities?: PresentationCapability[] | null;
 }
 
@@ -47,7 +49,7 @@ function costWords(part: InspectionFootCost | null | undefined, t: (key: string)
 
 export function inspectionFootItems(input: InspectionFootInput): InspectionFootItem[] {
   const { t, inspection, agentControls, capabilities } = input;
-  const posture = permissionPostureLabel(agentControls);
+  const posture = permissionPostureLabel(agentControls, { fileChangesGranted: input.fileChangesGranted });
   // An unrecognised mode comes back as its own id, which is not for a reader.
   const approval = posture !== null && posture.startsWith("posture.") ? t(posture) : null;
   const tools = inspection && !inspection.unavailable ? inspection.tools.filter((tool) => tool.available).length : 0;

@@ -15,6 +15,7 @@ from typing import Literal
 
 import anyio
 
+from loopplane.context import FileChangeGrant
 from loopplane.events.emitter import EventEmitter
 from loopplane.events.envelope import Question
 
@@ -33,6 +34,10 @@ class ApprovalResolution:
 class _PendingApproval:
     event: anyio.Event = field(default_factory=anyio.Event)
     resolution: ApprovalResolution | None = None
+    # Whether a session-scoped yes gives the file-change grant, and whether the
+    # answer to this request is what turned it on (ADR 0031 D2).
+    may_grant: bool = False
+    gave_grant: bool = False
 
 
 @dataclass
@@ -42,8 +47,15 @@ class _PendingQuestion:
 
 
 class InteractionBroker:
-    def __init__(self, *, emitter: EventEmitter) -> None:
+    def __init__(
+        self,
+        *,
+        emitter: EventEmitter,
+        file_change_grant: FileChangeGrant | None = None,
+    ) -> None:
         self._emitter = emitter
+        # The session's holder (ADR 0031); None where it cannot have a grant.
+        self._file_change_grant = file_change_grant
         self._reviewer_attached = False
         self._run_stopped = False
         self._approvals: dict[str, _PendingApproval] = {}
@@ -70,10 +82,18 @@ class InteractionBroker:
 
     def on_disconnect(self) -> None:
         """The reviewer has gone: settle what is pending, and ask nobody until
-        one is attached again.
+        one is attached again. The file-change grant they gave ends with them, also
+        for a run that goes on (ADR 0031 D3).
         """
         self._reviewer_attached = False
+        if self._file_change_grant is not None:
+            self._file_change_grant.active = False
         self._settle_pending()
+
+    def give_up_file_change_grant(self) -> None:
+        """Let go of the file-change grant, as it is: the session that replaces this
+        one may keep it, so what ends here must not switch it off (ADR 0031 D3)."""
+        self._file_change_grant = None
 
     def _settle_pending(self) -> None:
         """Resolve everything pending: approvals deny, questions cancel
@@ -99,34 +119,50 @@ class InteractionBroker:
         tool_name: str,
         input_summary: str,
         effective_input: dict[str, object] | None = None,
+        session_grant_offered: bool | None = None,
     ) -> ApprovalResolution:
         """Escalate an "ask" to the reviewer and hold until it resolves
         (FR-112). The resolution event is emitted from this side so it always
         follows its request in the stream. ``effective_input`` is the input that
         will run, given only when a hook changed it (ADR 0024 D7).
+        ``session_grant_offered`` says whether a session-scoped yes gives the
+        file-change grant; it counts for nothing where the session cannot have one
+        (ADR 0031 D5, D8).
         """
+        grant = self._file_change_grant
+        if grant is None:
+            session_grant_offered = None
         request_id = uuid.uuid4().hex
-        pending = _PendingApproval()
+        pending = _PendingApproval(may_grant=session_grant_offered is True)
         self._approvals[request_id] = pending
         try:
-            await self._emitter.approval_requested(
+            try:
+                await self._emitter.approval_requested(
+                    request_id=request_id,
+                    call_id=call_id,
+                    tool_name=tool_name,
+                    input_summary=input_summary,
+                    effective_input=effective_input,
+                    session_grant_offered=session_grant_offered,
+                )
+                await pending.event.wait()
+            finally:
+                del self._approvals[request_id]
+            resolution = pending.resolution
+            assert resolution is not None
+            await self._emitter.approval_resolved(
                 request_id=request_id,
-                call_id=call_id,
-                tool_name=tool_name,
-                input_summary=input_summary,
-                effective_input=effective_input,
+                decision=resolution.decision,
+                scope=resolution.scope,
+                resolution_source=resolution.source,
+                file_changes_granted=None if grant is None else grant.active,
             )
-            await pending.event.wait()
-        finally:
-            del self._approvals[request_id]
-        resolution = pending.resolution
-        assert resolution is not None
-        await self._emitter.approval_resolved(
-            request_id=request_id,
-            decision=resolution.decision,
-            scope=resolution.scope,
-            resolution_source=resolution.source,
-        )
+        except BaseException:
+            # The call is refused or its task cancelled, and nobody was told that
+            # the grant is on: the answer must not leave it on.
+            if grant is not None and pending.gave_grant:
+                grant.active = False
+            raise
         return resolution
 
     def resolve_approval(
@@ -138,7 +174,9 @@ class InteractionBroker:
         reason: str | None = None,
     ) -> bool:
         """Apply at most one resolution per request (FR-012); unknown or
-        already-resolved ids are rejected.
+        already-resolved ids are rejected. The file-change grant is written here and
+        not when the waiting call goes on, so that taking it back right after the
+        answer is not undone (ADR 0031 D5, D6).
         """
         pending = self._approvals.get(request_id)
         if pending is None or pending.resolution is not None:
@@ -146,6 +184,15 @@ class InteractionBroker:
         pending.resolution = ApprovalResolution(
             decision=decision, scope=scope, reason=reason, source="reviewer"
         )
+        grant = self._file_change_grant
+        if (
+            grant is not None
+            and pending.may_grant
+            and decision == "allow"
+            and scope == "session"
+        ):
+            pending.gave_grant = not grant.active
+            grant.active = True
         pending.event.set()
         return True
 

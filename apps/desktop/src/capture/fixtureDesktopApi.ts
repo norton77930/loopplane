@@ -154,6 +154,7 @@ export function fixtureDesktopApi(
       },
       answerApproval: async (subscriptionId: string) => answered(subscriptionId),
       answerQuestion: async (subscriptionId: string) => answered(subscriptionId),
+      revokeFileChangeGrant: async (subscriptionId: string) => ({ subscription_id: subscriptionId, file_changes_granted: false }),
     }),
   };
   return withFallback(api) as unknown as LoopPlaneDesktopApi;

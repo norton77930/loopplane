@@ -321,13 +321,16 @@ const loopplaneDesktop = Object.freeze({
     answerApproval: (
       subscriptionId: string,
       requestId: string,
-      decision: { allow: boolean },
+      decision: { allow: boolean; scope?: "once" | "session" },
     ): Promise<unknown> =>
       ipcRenderer.invoke(IPC.interactionAnswerApproval, {
         subscriptionId,
         requestId,
         allow: decision.allow,
+        ...(decision.scope === undefined ? {} : { scope: decision.scope }),
       }),
+    revokeFileChangeGrant: (subscriptionId: string): Promise<unknown> =>
+      ipcRenderer.invoke(IPC.interactionRevokeFileChangeGrant, { subscriptionId }),
     answerQuestion: (
       subscriptionId: string,
       requestId: string,
