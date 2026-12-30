@@ -77,6 +77,7 @@ import {
 } from "@web/state/chat";
 import type { RawEvent } from "@web/api/types";
 import type { ConversationEntry } from "@web/state/chat";
+import { titleFromPrompt } from "@web/state/sessions";
 
 import { FILE_CHANGE_TOOLS } from "../electron/file-change-tools";
 import { presentActivityChat } from "./activityPresentation";
@@ -487,6 +488,8 @@ export function App({
    * so it stays on screen as a line that opens it again; a new question shows as a dialog.
    */
   const [closedQuestionId, setClosedQuestionId] = useState<string | null>(null);
+  /** Names given here that the list does not have yet: the runtime stores one after the run. */
+  const [newNames, setNewNames] = useState<Readonly<Record<string, string>>>({});
   const focusedPane = getFocusedPane(paneWorkspace);
   // The presentation lease marks the pane driving a run. With no run active
   // nothing is being driven, so whichever pane the user acts in may take it.
@@ -495,9 +498,11 @@ export function App({
   const claimForPane = (ws: PaneWorkspaceState, paneId: string) =>
     claimLease(freeIdleLease(ws), paneId);
   const presentationHost = useRef(createDesktopPresentationHost());
+  const nameOf = (session: SessionSummaryView | undefined, sessionId: string) =>
+    session?.title ?? newNames[sessionId] ?? null;
   /** One name for a conversation in the list, its tab and the header (#62). */
   const titleOf = (sessionId: string): string =>
-    sessionDisplayTitle(sessions.find((session) => session.session_id === sessionId)?.title, t);
+    sessionDisplayTitle(nameOf(sessions.find((session) => session.session_id === sessionId), sessionId), t);
   const paneTitleFor = titleOf;
 
   // Each list is shown as soon as it answers, and one that fails keeps what it showed.
@@ -799,7 +804,7 @@ export function App({
       });
       return changed ? { ...current, panes } : current;
     });
-  }, [sessions, activeSessionId, locale]);
+  }, [sessions, newNames, activeSessionId, locale]);
 
   // Host-authoritative inspection projection (T065/T066 subset).
   useEffect(() => {
@@ -1018,6 +1023,22 @@ export function App({
     return true;
   }
 
+  /**
+   * Name a new conversation after its first message, as the web app does. Asked for while the
+   * run goes on, so that the name is stored after it even when the window is reloaded meanwhile.
+   */
+  async function nameConversation(transport: SidecarTransport, sessionId: string, prompt: string): Promise<void> {
+    const name = titleFromPrompt(prompt);
+    if (!name) return;
+    setNewNames((names) => ({ ...names, [sessionId]: name }));
+    try {
+      await transport.renameSession(sessionId, name);
+    } catch {
+      // Naming is a convenience: the plain name says enough, and the message goes on.
+      if (mounted.current) setNewNames(({ [sessionId]: _, ...others }) => others);
+    }
+  }
+
   /** The run of a message `send` took; it settles when the run has ended. */
   async function runMessage(transport: SidecarTransport, prompt: string): Promise<void> {
     // A folder found unusable is left out until it checks out again, so a
@@ -1050,6 +1071,7 @@ export function App({
         // while it runs, not only once the run has ended.
         if (seen.lastEvent === null && transport.activeSessionId) {
           setActiveSessionId(transport.activeSessionId);
+          if (activeSessionId === null) void nameConversation(transport, transport.activeSessionId, prompt);
         }
         seen.lastEvent = event;
         if (
@@ -1552,10 +1574,11 @@ export function App({
 
   // The conversation a first run opened is the runtime's before the list is read again: list it
   // from its first event on, so the sidebar does not say there are none while it works (#62).
-  const listedSessions: SessionSummaryView[] =
+  const listedSessions: SessionSummaryView[] = (
     activeSessionId && !sessions.some((session) => session.session_id === activeSessionId)
       ? [{ session_id: activeSessionId, title: null }, ...sessions]
-      : sessions;
+      : sessions
+  ).map((session) => ({ ...session, title: nameOf(session, session.session_id) }));
 
   // Before that first event the conversation has no id the window may use: the runtime may still
   // refuse it. The list shows a row for it from what is known already (#109). "starting" alone is
