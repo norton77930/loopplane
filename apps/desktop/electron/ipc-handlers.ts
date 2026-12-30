@@ -562,6 +562,7 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     IPC.sessionCreateInteractive,
     IPC.sessionResumeInteractive,
     IPC.sessionReleaseInteractive,
+    IPC.sessionTakeStoppedByReload,
     IPC.sessionList,
     IPC.sessionHistory,
     IPC.sessionRename,
@@ -805,6 +806,12 @@ export function registerDesktopIpcHandlers(options: RegisterHandlersOptions): ()
     } catch (err) {
       fail(err);
     }
+  });
+
+  ipcMain.handle(IPC.sessionTakeStoppedByReload, async (event, raw) => {
+    guard(event);
+    exactInput(raw, [], { allowUndefined: true });
+    return await rpc.takeStoppedByReload();
   });
 
   ipcMain.handle(IPC.interactionSubmit, async (event, raw) => {

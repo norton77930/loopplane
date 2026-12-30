@@ -10,6 +10,8 @@
 import { randomUUID } from "node:crypto";
 import { TextDecoder } from "node:util";
 
+import { WindowReload, type StoppedByReload } from "./window-reload";
+
 export type ConnectionState =
   | "starting"
   | "initializing"
@@ -876,6 +878,14 @@ export class SidecarRpcClient {
     string,
     "events" | "outcome" | "closed"
   >();
+  /** One per client, so a restarted sidecar starts with nothing left behind. */
+  private readonly reload = new WindowReload((subscriptionId) =>
+    this.request(
+      "session.releaseInteractive",
+      { subscription_id: subscriptionId },
+      { mutationId: this.newMutationId() },
+    ),
+  );
   private scanner: ByteLineScanner;
   private initTimer: unknown = null;
   private shutdownTimer: unknown = null;
@@ -1035,7 +1045,13 @@ export class SidecarRpcClient {
       options.mutationId !== undefined
         ? { ...params, mutation_id: options.mutationId }
         : { ...params };
-    const result = await this.rawRequest(method, body, { allowBeforeReady: false });
+    const turn = this.reload.turnToOpen(method);
+    if (turn !== null && !(await turn)) {
+      throw new SidecarRpcClientError(STATE_PUBLIC, this.state);
+    }
+    const reply = this.rawRequest(method, body, { allowBeforeReady: false });
+    this.reload.sent(method, body, reply);
+    const result = await reply;
     if (method === "session.createInteractive" || method === "session.resumeInteractive") {
       // Open from this reply on: its first event may come much later, or never.
       const opened = asRecord(result)?.subscription_id;
@@ -1059,9 +1075,8 @@ export class SidecarRpcClient {
    */
   async revokeFileChangeGrants(): Promise<void> {
     if (this.state !== "ready") return;
-    const open = [...this.subscriptionPhases].filter(([, phase]) => phase !== "closed");
     await Promise.allSettled(
-      open.map(([subscriptionId]) =>
+      this.openSubscriptions().map((subscriptionId) =>
         this.request(
           "interaction.revokeFileChangeGrant",
           { subscription_id: subscriptionId },
@@ -1069,6 +1084,24 @@ export class SidecarRpcClient {
         ),
       ),
     );
+  }
+
+  private openSubscriptions(): string[] {
+    return [...this.subscriptionPhases].flatMap(([id, phase]) => (phase === "closed" ? [] : [id]));
+  }
+
+  /**
+   * The window is loading a new page: let go of every conversation the old one had open, and
+   * stop what runs in them, because nobody can answer it any more (#180). Returns at once and
+   * never fails.
+   */
+  releaseForReload(): void {
+    if (this.state === "ready") this.reload.reloaded(this.openSubscriptions());
+  }
+
+  /** Which run a reload stopped; handed out once, after its conversation was let go. */
+  async takeStoppedByReload(): Promise<StoppedByReload | null> {
+    return this.state === "ready" ? this.reload.take() : null;
   }
 
   /**
@@ -1331,6 +1364,7 @@ export class SidecarRpcClient {
       return;
     }
     this.lastNotificationSeq = seq;
+    if (method === "runtime.event") this.reload.noticed(params);
     this.onNotification?.(method, params);
   }
 

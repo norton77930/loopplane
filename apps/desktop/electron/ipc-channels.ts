@@ -10,6 +10,7 @@ export const IPC = {
   sessionCreateInteractive: "lp:session:createInteractive",
   sessionResumeInteractive: "lp:session:resumeInteractive",
   sessionReleaseInteractive: "lp:session:releaseInteractive",
+  sessionTakeStoppedByReload: "lp:session:takeStoppedByReload",
   sessionList: "lp:session:list",
   sessionHistory: "lp:session:history",
   sessionRename: "lp:session:rename",

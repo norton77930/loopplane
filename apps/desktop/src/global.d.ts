@@ -81,6 +81,12 @@ export type RestoreCommitResult = {
   relink_required: true;
 };
 
+/** A run stopped by a reload of the window, and what in it waited for approval. */
+export type StoppedByReload = {
+  session_id: string;
+  waiting: "file-change" | "action" | null;
+};
+
 export type LoopPlaneDesktopApi = {
   app: {
     status(): Promise<DesktopStatus>;
@@ -114,6 +120,8 @@ export type LoopPlaneDesktopApi = {
       continuesSubscriptionId?: string;
     }): Promise<InteractionHandle>;
     releaseInteractive(subscriptionId: string): Promise<{ released?: boolean }>;
+    /** The run that the last reload of the window stopped; handed out once (#180). */
+    takeStoppedByReload?(): Promise<StoppedByReload | null>;
   };
   projects: {
     list(): Promise<{ projects: unknown[] }>;

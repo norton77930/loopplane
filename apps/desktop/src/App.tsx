@@ -78,6 +78,7 @@ import {
 import type { RawEvent } from "@web/api/types";
 import type { ConversationEntry } from "@web/state/chat";
 
+import { FILE_CHANGE_TOOLS } from "../electron/file-change-tools";
 import { presentActivityChat } from "./activityPresentation";
 import { useTranslation } from "./i18n";
 import { sessionDisplayTitle } from "./sessionTitle";
@@ -91,7 +92,8 @@ import {
 } from "./components/ProviderSettings";
 import { RailPrefs } from "./components/RailPrefs";
 import { SessionSidebar, type ListState } from "./components/SessionSidebar";
-import type { ProviderView } from "./global";
+import type { ProviderView, StoppedByReload } from "./global";
+import { StoppedByReloadNote } from "./StoppedByReloadNote";
 import type {
   SessionSummaryView,
   SidecarTransport,
@@ -270,12 +272,6 @@ function outcomeEnding(reason: string | null, cause?: WordedCause): RunState {
   return reason in STOPPED_REASON_KEYS ? endedStateOf(reason) : "stopped";
 }
 
-/**
- * The workspace tools that ask before each call (095, ADR 0023 D5). The answer to these
- * is never remembered, so the approval offers allow and deny only.
- */
-const WORKSPACE_APPROVAL_TOOLS: ReadonlySet<string> = new Set(["write_file", "edit_file"]);
-
 const FILES_IN_USE_KEY = "desktop.error.files_in_use";
 
 /** What to say about a failed delete; only the end of the bridge's message names the reason. */
@@ -431,6 +427,11 @@ export function App({
   const [restartingRuntime, setRestartingRuntime] = useState(false);
   /** Renderer-transient one-run draft; only Host acceptance clears it. */
   const [permissionModeDraft, setPermissionModeDraft] = useState<string | null>(null);
+  /** The run that a reload stopped: its conversation says so until a message is sent there (#180). */
+  const [stoppedByReload, setStoppedByReload] = useState<StoppedByReload | null>(null);
+  const askedForStopped = useRef(false);
+  /** The person has opened or started a conversation; none is opened for them after that. */
+  const placeChosen = useRef(false);
   const { t, locale } = useTranslation();
   /** Tool calls that had no result when the person stopped the run (spec 096 FR-002). */
   const [cancelledCalls, setCancelledCalls] = useState<ReadonlySet<string>>(
@@ -606,7 +607,7 @@ export function App({
 
   // Whether a model provider is set up. Main answers with a public view only;
   // the stored key never reaches the renderer.
-  const refreshProvider = useCallback(async () => {
+  const refreshProvider = useCallback(async (mainAnswers = true) => {
     const providers = window.loopplaneDesktop?.providers;
     if (!providers) {
       setProviderLoaded(true);
@@ -616,15 +617,16 @@ export function App({
       const view = await providers.get();
       if (mounted.current) setProviderView(view);
     } catch {
-      /* an unreadable setting reads the same as none */
-    } finally {
-      if (mounted.current) setProviderLoaded(true);
+      // An unreadable setting reads the same as none, unless main could not answer yet: right
+      // after a reload its handlers are bound again only once the page has loaded (#180).
+      if (!mainAnswers) return;
     }
+    if (mounted.current) setProviderLoaded(true);
   }, []);
 
   useEffect(() => {
-    void refreshProvider();
-  }, [refreshProvider]);
+    void refreshProvider(runtimeReadies > 0);
+  }, [refreshProvider, runtimeReadies]);
 
   // The local runtime stopped under a run (#58): the run ends on screen with an
   // ending now, and nothing still on its way from the old runtime is added.
@@ -1007,7 +1009,9 @@ export function App({
     setOutcomeLabel(null);
     setRemovedFolderLabel(null);
     setTranscriptProblem(null);
+    setStoppedByReload((stopped) => (stopped?.session_id === activeSessionId ? null : stopped));
     forkingNow.current = null;
+    placeChosen.current = true;
     setState((current) => userPrompt(current, prompt));
     runActive.current = true;
     void runMessage(transport, prompt);
@@ -1230,7 +1234,8 @@ export function App({
     <ApprovalDock
       toolName={pendingApproval.toolName}
       input={pendingApproval.inputSummary}
-      offerSessionScope={!WORKSPACE_APPROVAL_TOOLS.has(pendingApproval.toolName)}
+      // The answer for a file change is never remembered (095, ADR 0023 D5).
+      offerSessionScope={!FILE_CHANGE_TOOLS.has(pendingApproval.toolName)}
       // Enter on a freshly docked approval must not approve a file write.
       initialFocus="deny"
       // The run's own stop lives in the block too (FR-015). It is not a Deny.
@@ -1295,6 +1300,7 @@ export function App({
 
   /** Run a conversation switch after the one before it (see `conversationSwitch`). */
   function switchConversation(task: () => Promise<void>): Promise<void> {
+    placeChosen.current = true;
     switchesPending.current += 1;
     setSwitching(true);
     const next = conversationSwitch.current.then(task).finally(() => {
@@ -1358,6 +1364,23 @@ export function App({
     setState((current) => (current.entries.length > 0 ? current : { ...current, entries }));
   }
 
+  // Main answers once the old page's run has ended. A question that failed is asked again when
+  // the runtime next says it is ready.
+  useEffect(() => {
+    if (runtimeReadies === 0 || askedForStopped.current) return;
+    askedForStopped.current = true;
+    void (async () => {
+      try {
+        const stopped = await transport?.takeStoppedByReload?.();
+        if (!stopped || !mounted.current) return;
+        setStoppedByReload(stopped);
+        if (!placeChosen.current) await selectSession(stopped.session_id);
+      } catch {
+        askedForStopped.current = false;
+      }
+    })();
+  }, [runtimeReadies]);
+
   function newSession(): Promise<void> {
     forkingNow.current = null;
     return switchConversation(async () => {
@@ -1382,6 +1405,7 @@ export function App({
     if (!transport || forkingNow.current) return;
     const mine = {};
     forkingNow.current = mine;
+    placeChosen.current = true;
     setTranscriptProblem(null);
     const stillHere = () => mounted.current && forkingNow.current === mine;
     const { entries } = state;
@@ -1715,6 +1739,7 @@ export function App({
   // byte-identical to before.
   async function runHostCommand(text: string): Promise<void> {
     forkingNow.current = null;
+    placeChosen.current = true;
     const api = window.loopplaneDesktop;
     let answer = t("command.unavailable");
     try {
@@ -1934,6 +1959,11 @@ export function App({
           }
           onRegenerate={lastUserPrompt && !blocked ? regenerate : undefined}
           canRegenerate={Boolean(lastUserPrompt) && !blocked}
+          endNote={
+            stoppedByReload && stoppedByReload.session_id === activeSessionId && !switching ? (
+              <StoppedByReloadNote waiting={stoppedByReload.waiting} />
+            ) : null
+          }
         />
         {removedFolderLabel !== null && (
           <div className="no-folder-line" role="status" data-testid="folder-removed-notice">
