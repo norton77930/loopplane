@@ -21,6 +21,9 @@ branched, also after a restart of the server, and a fork carries the conversatio
 the chosen message on the web and the desktop
 ([ADR 0029](adr/0029-web-conversations-can-be-read-and-reopened.md)). **v0.8.0** adds
 fixes, no new unit; a session now refuses an output schema that its model cannot use.
+**v0.9.0** adds no numbered unit: one desktop conversation may change files without asking
+each time ([ADR 0031](adr/0031-one-conversation-may-change-files-without-asking.md)), and a
+new desktop conversation is named after its first message.
 [`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through
