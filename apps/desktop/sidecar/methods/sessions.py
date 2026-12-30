@@ -160,7 +160,7 @@ class SessionMethods:
             "sessions": [
                 {
                     "session_id": s.session_id,
-                    "title": getattr(s, "title", None),
+                    "title": s.label,
                     "starred": bool(getattr(s, "starred", False)),
                     "principal_id": getattr(s, "principal_id", None),
                 }
