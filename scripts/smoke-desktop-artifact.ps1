@@ -44,6 +44,14 @@ $script:SupportedScenarios = @(
     'corrupt-sidecar',
     'incompatible-sidecar'
 )
+# What a packaged sidecar has to be able to load (078).
+$script:ExpectedProviders = @(
+    'anthropic',
+    'openai',
+    'gemini',
+    'openrouter',
+    'ollama'
+)
 
 Add-Type -TypeDefinition @'
 using System;
@@ -605,6 +613,46 @@ function Test-RestartHistoryText {
     )
 }
 
+function Assert-ProviderSdkRefusal {
+    param(
+        [Parameter(Mandatory = $true)] $Run,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string] $Expected
+    )
+
+    if ((Get-ProviderSdkRefusal $Run) -cne $Expected) {
+        throw 'provider_sdk_judgement_wrong'
+    }
+}
+
+function New-ProviderSdkSelfTestRun {
+    param(
+        [string] $Output = '',
+        [int] $ExitCode = 0,
+        [bool] $TimedOut = $false
+    )
+
+    return [pscustomobject]@{
+        TimedOut = $TimedOut
+        ExitCode = $ExitCode
+        Output = $Output
+    }
+}
+
+function Invoke-ProviderSdkSelfTestProgram {
+    param(
+        [Parameter(Mandatory = $true)][string] $Command,
+        [Parameter(Mandatory = $true)][int] $TimeoutMilliseconds
+    )
+
+    # This PowerShell itself: harmless, on every platform, and with no child.
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = (Get-Process -Id $PID).Path
+    $startInfo.Arguments = '-NoProfile -NonInteractive -Command "' + $Command + '"'
+    return Invoke-BoundedProcess `
+        -StartInfo $startInfo `
+        -TimeoutMilliseconds $TimeoutMilliseconds
+}
+
 function Invoke-PathSelfTest {
     param([Parameter(Mandatory = $true)][string] $Case)
 
@@ -874,6 +922,58 @@ function Invoke-PathSelfTest {
             if ($result.samples -lt 2) {
                 throw 'disposed_root_observation_stopped'
             }
+        }
+        'provider-sdks-complete-answer-accepted' {
+            Assert-ProviderSdkRefusal -Expected '' -Run (New-ProviderSdkSelfTestRun `
+                -Output ('{"loaded": ["anthropic", "openai", "gemini", ' +
+                    '"openrouter", "ollama"], "failed": {}}' + "`r`n"))
+        }
+        'provider-sdks-missing-provider-refused' {
+            Assert-ProviderSdkRefusal -Expected 'openai:ImportError,ollama' `
+                -Run (New-ProviderSdkSelfTestRun -ExitCode 1 -Output (
+                    '{"loaded": ["anthropic", "gemini", "openrouter"], ' +
+                    '"failed": {"openai": "ImportError", "ollama": "a private/text"}}'))
+            # Left out of both lists, with a successful exit code.
+            Assert-ProviderSdkRefusal -Expected 'gemini' `
+                -Run (New-ProviderSdkSelfTestRun -Output (
+                    '{"loaded": ["anthropic", "openai", "openrouter", "ollama"], ' +
+                    '"failed": {}}'))
+        }
+        'provider-sdks-nonzero-exit-refused' {
+            Assert-ProviderSdkRefusal -Expected 'no_answer' `
+                -Run (New-ProviderSdkSelfTestRun -ExitCode 1 -Output (
+                    '{"loaded": ["anthropic", "openai", "gemini", "openrouter", ' +
+                    '"ollama"], "failed": {}}'))
+        }
+        'provider-sdks-no-answer-refused' {
+            # An older sidecar ignores the argument and says nothing.
+            foreach ($output in @('', 'not json', '{}', '5')) {
+                Assert-ProviderSdkRefusal -Expected 'no_answer' `
+                    -Run (New-ProviderSdkSelfTestRun -Output $output)
+            }
+        }
+        'provider-sdks-timeout-refused' {
+            Assert-ProviderSdkRefusal -Expected 'timeout' `
+                -Run (New-ProviderSdkSelfTestRun -TimedOut $true)
+        }
+        'provider-sdks-silent-program-refused' {
+            $run = Invoke-ProviderSdkSelfTestProgram `
+                -Command 'exit 0' `
+                -TimeoutMilliseconds 30000
+            if ($run.TimedOut -or $run.ExitCode -ne 0) {
+                throw 'bounded_process_result_wrong'
+            }
+            Assert-ProviderSdkRefusal -Expected 'no_answer' -Run $run
+        }
+        'provider-sdks-slow-program-times-out' {
+            $started = [datetime]::UtcNow
+            $run = Invoke-ProviderSdkSelfTestProgram `
+                -Command 'Start-Sleep -Seconds 60' `
+                -TimeoutMilliseconds 1000
+            if (([datetime]::UtcNow - $started).TotalSeconds -ge 30) {
+                throw 'bounded_process_not_stopped'
+            }
+            Assert-ProviderSdkRefusal -Expected 'timeout' -Run $run
         }
         default {
             throw 'unknown_selftest'
@@ -1437,6 +1537,119 @@ function Invoke-SmokeScenario {
     }
 }
 
+# Judges the answer of the sidecar's --check-provider-sdks. Returns '' when it is
+# accepted, else what may be printed: names from the expected list, each with the type of its error,
+# or a fixed word.
+function Get-ProviderSdkRefusal {
+    param([Parameter(Mandatory = $true)] $Run)
+
+    if ($Run.TimedOut) {
+        return 'timeout'
+    }
+    $lines = @(
+        $Run.Output -split "`n" |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ }
+    )
+    if ($lines.Count -ne 1) {
+        return 'no_answer'
+    }
+    try {
+        $answer = $lines[0] | ConvertFrom-Json
+        $loaded = @($answer.loaded)
+        $failed = @($answer.failed.PSObject.Properties | ForEach-Object { $_.Name })
+    } catch {
+        return 'no_answer'
+    }
+    $refused = @(
+        $script:ExpectedProviders |
+            Where-Object { $loaded -cnotcontains $_ -or $failed -ccontains $_ }
+    )
+    if ($refused.Count -gt 0) {
+        return @(
+            foreach ($name in $refused) {
+                $type = if ($failed -ccontains $name) { [string]$answer.failed.$name }
+                if ($type -cmatch '\A[A-Za-z_]{1,64}\z') { $name + ':' + $type } else { $name }
+            }
+        ) -join ','
+    }
+    if (
+        $Run.ExitCode -ne 0 -or
+        $failed.Count -ne 0 -or
+        $loaded.Count -ne $script:ExpectedProviders.Count
+    ) {
+        return 'no_answer'
+    }
+    return ''
+}
+
+# Runs a program with no window and no input, and stops it at the time limit.
+function Invoke-BoundedProcess {
+    param(
+        [Parameter(Mandatory = $true)][System.Diagnostics.ProcessStartInfo] $StartInfo,
+        [Parameter(Mandatory = $true)][int] $TimeoutMilliseconds
+    )
+
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.CreateNoWindow = $true
+    $StartInfo.RedirectStandardInput = $true
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $StartInfo
+    if (-not $process.Start()) {
+        throw 'bounded_process_start_failed'
+    }
+    try {
+        $process.StandardInput.Close()
+        # Both are read while it runs: a full pipe would stop the process.
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        $finished = $process.WaitForExit($TimeoutMilliseconds) -and
+            [System.Threading.Tasks.Task]::WaitAll(
+                [System.Threading.Tasks.Task[]]@($output, $errors),
+                5000
+            )
+        if (-not $finished) {
+            return [pscustomobject]@{ TimedOut = $true; ExitCode = -1; Output = '' }
+        }
+        return [pscustomobject]@{
+            TimedOut = $false
+            ExitCode = $process.ExitCode
+            Output = $output.Result
+        }
+    } finally {
+        Stop-PackagedProcess $process
+    }
+}
+
+function Assert-PackagedProviderSdks {
+    param(
+        [Parameter(Mandatory = $true)][string] $SidecarPath,
+        [Parameter(Mandatory = $true)][string] $WorkingDirectory
+    )
+
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $SidecarPath
+    $startInfo.Arguments = '--check-provider-sdks'
+    $startInfo.WorkingDirectory = $WorkingDirectory
+    $keys = @($startInfo.EnvironmentVariables.Keys) -match `
+        '^(ANTHROPIC|OPENAI|GEMINI|GOOGLE|OPENROUTER)_.*API_KEY$'
+    # The certificates have to come from the package too.
+    $certificates = @('SSL_CERT_FILE', 'SSL_CERT_DIR')
+    foreach ($name in @($script:ForbiddenEnvironment) + $certificates + @($keys)) {
+        $startInfo.EnvironmentVariables.Remove($name)
+    }
+    $refusal = Get-ProviderSdkRefusal (
+        Invoke-BoundedProcess -StartInfo $startInfo -TimeoutMilliseconds 180000
+    )
+    if ($refusal) {
+        [Console]::Error.WriteLine('FAIL packaged_provider_sdk ' + $refusal)
+        throw 'packaged_provider_sdk_refused'
+    }
+    [Console]::Out.WriteLine('PROVIDER_SDKS_OK ' + ($script:ExpectedProviders -join ','))
+}
+
 function Write-BoundedEvidence {
     param(
         [Parameter(Mandatory = $true)][string] $Path,
@@ -1530,6 +1743,15 @@ try {
     foreach ($result in $results) {
         $result.copied_sidecar_restored = $true
     }
+    # Only after the scenarios: loading these files first would warm the disk cache
+    # and hide a slow cold start.
+    $providerSdks = @()
+    if ($scenarios -ccontains 'happy') {
+        Assert-PackagedProviderSdks `
+            -SidecarPath (Get-CopiedSidecarPath $appPath) `
+            -WorkingDirectory $currentDirectory
+        $providerSdks = $script:ExpectedProviders
+    }
     $evidence = [ordered]@{
         scenario = $Scenario
         artifact_sha256 = Get-Sha256File $appPath
@@ -1538,6 +1760,7 @@ try {
         elapsed_ms = [int]([datetime]::UtcNow - $started).TotalMilliseconds
         orphan = [bool]($results | Where-Object { $_.orphan } | Select-Object -First 1)
         listener = [bool]($results | Where-Object { $_.listener } | Select-Object -First 1)
+        provider_sdks = $providerSdks
     }
     Write-BoundedEvidence -Path $evidenceFile -Value $evidence
     exit 0

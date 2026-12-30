@@ -314,6 +314,10 @@ real check of it; look there first if the happy path fails.**
 scenario gets a fresh profile, the copied sidecar is restored byte-for-byte afterwards, and
 the run fails closed on an orphan process or a local TCP listener owned by the app.
 
+The smoke answers with a scripted model, so a run that includes `happy` ends with one more
+check: the copied sidecar, started with `--check-provider-sdks`, has to load the SDK of each
+provider. It needs no key and no network, and a passing run logs `PROVIDER_SDKS_OK`.
+
 `apps/desktop/.build/`, the frozen sidecar output, the renderer `dist/`, and `release/` are
 local build products. `.build/` and `dist-electron/` are untracked but **not** ignored, so
 never stage them by directory.
