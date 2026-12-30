@@ -7,7 +7,7 @@
 
 import type { RawEvent } from "@web/api/types";
 
-import type { LoopPlaneDesktopApi } from "./global";
+import type { LoopPlaneDesktopApi, StoppedByReload } from "./global";
 
 /** Injected facade shape used by tests and production preload. */
 export type DesktopApi = Pick<
@@ -176,6 +176,14 @@ export class SidecarTransport {
 
   async sessionHistory(sessionId: string): Promise<unknown> {
     return this.api.sessions.history(sessionId);
+  }
+
+  /** The run that a reload of the window stopped, once; null when there is none (#180). */
+  async takeStoppedByReload(): Promise<StoppedByReload | null> {
+    const stopped = await this.api.sessions.takeStoppedByReload?.();
+    if (typeof stopped?.session_id !== "string" || !stopped.session_id) return null;
+    const { session_id, waiting } = stopped;
+    return { session_id, waiting: waiting === "file-change" || waiting === "action" ? waiting : null };
   }
 
   async renameSession(sessionId: string, title: string): Promise<unknown> {

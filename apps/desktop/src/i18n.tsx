@@ -89,6 +89,10 @@ const en: Record<string, string> = {
   "fileGrant.scopeNoFolder": "this conversation only",
   "fileGrant.askAgain": "Ask again",
   "fileGrant.failed": "Could not change this. File changes still do not ask.",
+  "reloadStop.title": "The window was reloaded, so this run was stopped",
+  "reloadStop.fileChange": "The change waiting for approval was not made. Everything before it is kept. Send a message to carry on.",
+  "reloadStop.action": "The action waiting for approval was not taken. Everything before it is kept. Send a message to carry on.",
+  "reloadStop.nothingWaiting": "Everything before it is kept. Send a message to carry on.",
   // The five outcome words of a tool step row (spec 096 FR-001).
   "tool.outcome.completed": "Completed",
   "tool.outcome.refusedByYou": "Refused by you",
@@ -438,6 +442,10 @@ const zhTW: Record<string, string> = {
   "fileGrant.scopeNoFolder": "只限這個對話",
   "fileGrant.askAgain": "恢復詢問",
   "fileGrant.failed": "無法變更，檔案變更仍然不會詢問。",
+  "reloadStop.title": "視窗重新載入，這次執行已停止",
+  "reloadStop.fileChange": "等待核可的變更沒有執行，先前的內容都保留。傳送訊息就能繼續。",
+  "reloadStop.action": "等待核可的動作沒有執行，先前的內容都保留。傳送訊息就能繼續。",
+  "reloadStop.nothingWaiting": "先前的內容都保留。傳送訊息就能繼續。",
   // The five outcome words of a tool step row (spec 096 FR-001).
   "tool.outcome.completed": "已完成",
   "tool.outcome.refusedByYou": "你已拒絕",

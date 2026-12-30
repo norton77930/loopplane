@@ -10,11 +10,13 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  Menu,
   safeStorage,
   session,
   shell,
 } from "electron";
 
+import { packagedMenuTemplate } from "./app-menu";
 import { registerDesktopIpcHandlers } from "./ipc-handlers";
 import {
   McpMaterialSyncCoordinator,
@@ -654,13 +656,16 @@ function createWindow(
     // Renderer reload: keep initial handlers available through the first load,
     // then drop registrations for an old frame and re-bind after later loads.
     let rendererLoaded = false;
-    window.webContents.on("did-start-navigation", () => {
+    window.webContents.on("did-start-navigation", (details) => {
       if (!rendererLoaded) return;
-      // No new durable sidecar work during reload: local bindings, and the file-change
-      // grant, which the new page would not show (ADR 0031 D7). The reload does not wait.
+      if (!details.isMainFrame || details.isSameDocument) return;
+      // The old page is gone: its bindings, the file-change grant, which the new page would
+      // not show (ADR 0031 D7), and its conversations, whose runs nobody could answer any
+      // more (#180). The reload does not wait.
       runtime.disposeHandlers?.();
       runtime.disposeHandlers = null;
       void runtime.rpc.revokeFileChangeGrants();
+      runtime.rpc.releaseForReload();
     });
     window.webContents.on("did-finish-load", () => {
       if (runtime.shuttingDown || window.isDestroyed()) return;
@@ -765,6 +770,8 @@ const rendererReady = app.whenReady().then(() => {
   }
   if (smoke) {
     app.setAccessibilitySupportEnabled(true);
+  } else if (app.isPackaged) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(packagedMenuTemplate(process.platform)));
   }
 });
 

@@ -200,7 +200,15 @@ conversation, no run is under way, and the folder is the same one on disk. The r
 starts without the permission.
 
 When the window is reloaded, the main process sends `interaction.revokeFileChangeGrant` for
-each open conversation, because the new page does not show that the permission is on.
+each open conversation, because the new page does not show that the permission is on. Then it
+sends `session.releaseInteractive` for each of them, and for one that was still being opened as
+soon as the reply names it. That stops a run that is going on: the new page has no way to answer
+its approval. The new page asks once, with `sessions.takeStoppedByReload()`, whether a run was
+stopped. The answer comes after the release: `null`, or the conversation and what waited for
+approval (`file-change`, `action` or `null`). The page opens that conversation, unless the
+person has already opened or started one, and shows a note after its last message until the next
+message is sent there. The note is not stored. A packaged app has no Reload in its menu; a
+development build keeps Electron's default menu.
 
 A new workspace is named after the last part of the chosen path (a drive root gives the
 drive, for example `D:`); when the name is in use it gets ` (2)`, ` (3)` and so on. The main

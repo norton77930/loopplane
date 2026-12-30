@@ -38,6 +38,12 @@ Semantic Versioning.
   the file and its changes above the edge.
 - Desktop app (**078**): the conversation list, the tab and the header show the stored name of a
   conversation. Before, every conversation was shown as "New conversation", also a named one.
+- Desktop app (**078**): reloading the window lets go of the conversations it had open and
+  stops the run that was going on (#180). The window then opens that conversation, and a note
+  after its last message says that the run was stopped and that the change waiting for approval
+  was not made. Before, the lists stayed at "Loading…" and nobody could answer the approval, or
+  the next conversation was refused as busy. A reload also no longer shows "Set up a provider"
+  when one is set up. The menu of the installed app no longer offers Reload and Force Reload.
 
 ## [0.8.0] - 2026-12-29
 

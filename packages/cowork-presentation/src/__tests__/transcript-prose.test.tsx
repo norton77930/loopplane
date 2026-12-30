@@ -208,6 +208,28 @@ describe("a transcript that is following", () => {
   });
 });
 
+describe("a note at the end of the transcript (#180)", () => {
+  const entries: ConversationEntry[] = [{ kind: "user", text: "go" }, { kind: "assistant", text: "a reply" }];
+
+  it("comes after the last message, and comes into view when it appears", () => {
+    const { rerender } = render(<MessageList entries={entries} />);
+    const region = screen.getByTestId("messages");
+    Object.defineProperty(region, "scrollHeight", { value: 800, configurable: true });
+    Object.defineProperty(region, "clientHeight", { value: 150, configurable: true });
+    Object.defineProperty(region, "scrollTop", { value: 0, writable: true, configurable: true });
+
+    rerender(<MessageList entries={entries} endNote={<p>It stopped.</p>} />);
+
+    expect(region.lastElementChild).toHaveTextContent("It stopped.");
+    expect(region.scrollTop).toBe(800);
+  });
+
+  it("is said too where nothing of the conversation was kept", () => {
+    render(<MessageList entries={[]} endNote={<p>It stopped.</p>} />);
+    expect(screen.getByTestId("messages").lastElementChild).toHaveTextContent("It stopped.");
+  });
+});
+
 describe("jump to latest", () => {
   function scrolledUp() {
     render(<MessageList entries={[{ kind: "assistant", text: "hi" }]} />);

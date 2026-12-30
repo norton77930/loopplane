@@ -10,6 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { packagedMenuTemplate } from "../app-menu";
 import {
   createChildProcessDouble,
   desktopInitializeResult,
@@ -22,7 +23,7 @@ type WindowDouble = {
   webContents: {
     id: number;
     sent: Array<{ channel: string; payload: unknown }>;
-    emit: (event: string) => void;
+    emit: (event: string, details?: unknown) => void;
   };
 };
 
@@ -38,6 +39,9 @@ const h = vi.hoisted(() => ({
   quit: 0,
   windows: [] as WindowDouble[],
   handlerOptions: [] as HandlerOptions[],
+  disposed: 0,
+  packaged: false,
+  menus: [] as unknown[],
 }));
 
 vi.mock("node:child_process", () => ({
@@ -58,7 +62,7 @@ vi.mock("electron", () => {
       listeners: Map<string, Listener[]>;
       on: (event: string, cb: Listener) => void;
       once: (event: string, cb: Listener) => void;
-      emit: (event: string) => void;
+      emit: (event: string, details?: unknown) => void;
       send: (channel: string, payload: unknown) => void;
       getURL: () => string;
       setWindowOpenHandler: () => void;
@@ -84,8 +88,8 @@ vi.mock("electron", () => {
           };
           contents.on(event, wrapped);
         },
-        emit(event: string) {
-          for (const cb of [...(listeners.get(event) ?? [])]) cb();
+        emit(event: string, details?: unknown) {
+          for (const cb of [...(listeners.get(event) ?? [])]) cb(details);
         },
         send(channel: string, payload: unknown) {
           contents.sent.push({ channel, payload });
@@ -113,7 +117,9 @@ vi.mock("electron", () => {
 
   return {
     app: {
-      isPackaged: false,
+      get isPackaged() {
+        return h.packaged;
+      },
       commandLine: { appendSwitch: () => undefined },
       whenReady: () => Promise.resolve(),
       getPath: () => "user-data",
@@ -133,6 +139,10 @@ vi.mock("electron", () => {
       showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
       showSaveDialog: async () => ({ canceled: true }),
     },
+    Menu: {
+      buildFromTemplate: (template: unknown) => template,
+      setApplicationMenu: (menu: unknown) => void h.menus.push(menu),
+    },
     ipcMain: { handle: () => undefined, removeHandler: () => undefined },
     safeStorage: {},
     session: { defaultSession: {} },
@@ -143,7 +153,9 @@ vi.mock("electron", () => {
 vi.mock("../ipc-handlers", () => ({
   registerDesktopIpcHandlers: (options: HandlerOptions) => {
     h.handlerOptions.push(options);
-    return () => undefined;
+    return () => {
+      h.disposed += 1;
+    };
   },
 }));
 
@@ -213,6 +225,9 @@ beforeEach(() => {
   h.quit = 0;
   h.windows = [];
   h.handlerOptions = [];
+  h.disposed = 0;
+  h.packaged = false;
+  h.menus = [];
 });
 
 afterEach(() => {
@@ -329,8 +344,44 @@ describe("desktop main restart of a runtime that stopped (#58)", () => {
   });
 });
 
-describe("desktop main when the renderer reloads (ADR 0031 D7)", () => {
-  it("takes the file-change grant back, and binds the new page as before", async () => {
+describe("the menu of the app (#180)", () => {
+  it("is Electron's own in development, and one without a reload in a packaged app", async () => {
+    await loadMain();
+    expect(h.menus).toEqual([]);
+
+    vi.resetModules();
+    Object.assign(process, { resourcesPath: "resources" });
+    h.packaged = true;
+    await loadMain();
+    expect(h.menus).toEqual([packagedMenuTemplate(process.platform)]);
+  });
+});
+
+describe("desktop main when the renderer reloads (ADR 0031 D7, #180)", () => {
+  it.each([
+    ["a link inside the page", { isMainFrame: true, isSameDocument: true }],
+    ["a frame inside the page", { isMainFrame: false, isSameDocument: false }],
+  ])("does not take %s for a reload", async (_what, details) => {
+    await loadMain();
+    const child = h.children[0]!;
+    answerInitialize(child);
+    await vi.advanceTimersByTimeAsync(0);
+    child.emitStdout(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "runtime.event",
+        params: { notification_seq: 1, subscription_id: "sub-1", session_id: "session-1", event: {} },
+      }),
+    );
+    const before = child.written.length;
+
+    h.windows[0]!.webContents.emit("did-start-navigation", details);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(child.written).toHaveLength(before);
+    expect(h.disposed).toBe(0);
+  });
+
+  it("takes the file-change grant back, lets the conversation go, and binds the new page as before", async () => {
     await loadMain();
     const child = h.children[0]!;
     answerInitialize(child);
@@ -351,14 +402,14 @@ describe("desktop main when the renderer reloads (ADR 0031 D7)", () => {
     const bound = h.handlerOptions.length;
     const before = child.written.length;
 
-    webContents.emit("did-start-navigation");
+    webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     await vi.advanceTimersByTimeAsync(0);
     const sent = child.written.slice(before).map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({
-      method: "interaction.revokeFileChangeGrant",
-      params: { subscription_id: "sub-1" },
-    });
+    expect(sent).toMatchObject([
+      { method: "interaction.revokeFileChangeGrant", params: { subscription_id: "sub-1" } },
+      { method: "session.releaseInteractive", params: { subscription_id: "sub-1" } },
+    ]);
+    expect(h.disposed).toBe(1);
 
     // The sidecar has not answered: the reload does not wait for it.
     webContents.emit("did-finish-load");
