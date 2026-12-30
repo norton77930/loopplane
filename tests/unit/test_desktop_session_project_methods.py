@@ -131,6 +131,29 @@ async def test_project_crud_via_rpc(tmp_path: Path) -> None:
     assert listed2[0]["result"]["projects"] == []
 
 
+async def test_session_list_and_history_give_the_stored_name(tmp_path: Path) -> None:
+    from tests.integration.conftest import EventCollector
+
+    host = _host(tmp_path)
+    async with host.session(EventCollector()) as session:
+        await session.submit("hello")
+        sid = session.session_id
+    methods = SessionMethods(host, ProfileMutationLease(), principal_id=None)
+
+    async def names() -> list[str | None]:
+        listed = await methods.list_sessions({})
+        found = await methods.list_sessions({"query": "hello"})
+        opened = await methods.history({"session_id": sid})
+        rows = [listed["sessions"][0], found["sessions"][0], opened["summary"]]
+        return [row["title"] for row in rows]
+
+    assert await names() == [None, None, None]
+    await methods.rename(
+        {"mutation_id": "m1", "session_id": sid, "title": "Install steps"}
+    )
+    assert await names() == ["Install steps"] * 3
+
+
 async def test_session_list_and_star(tmp_path: Path) -> None:
     host = _host(tmp_path)
     lease = ProfileMutationLease()

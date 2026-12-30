@@ -36,6 +36,8 @@ Semantic Versioning.
 - Web and desktop app (**025**, **078**): an approval that arrives late in a run is shown from
   its top. Before, the activity column could stay further down, with the buttons in view and
   the file and its changes above the edge.
+- Desktop app (**078**): the conversation list, the tab and the header show the stored name of a
+  conversation. Before, every conversation was shown as "New conversation", also a named one.
 - Desktop app (**078**): reloading the window lets go of the conversations it had open and
   stops the run that was going on (#180). The window then opens that conversation, and a note
   after its last message says that the run was stopped and that the change waiting for approval
