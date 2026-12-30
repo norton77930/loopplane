@@ -6,6 +6,21 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+In the desktop app you can let one conversation change files without asking each time, a new
+conversation is named after its first message, and reloading the window no longer leaves a
+conversation stuck. There is no new numbered unit. The release extends released ones, mainly
+the workspace tools (**095**) and the desktop app (**078**).
+
+**Read this before you upgrade:**
+
+- Clients that read events: `approval-requested` and `approval-resolved` each have one new
+  field, `session_grant_offered` and `file_changes_granted`. A client that refuses unknown
+  fields has to accept them.
+- Hosts: file changes ask as before unless you set `file_change_grant=True`.
+- Desktop app: the first message of a new conversation is now also stored as its name.
+
 ### Added
 
 - Desktop app (**078**, **095**): you can let one conversation change files without asking
