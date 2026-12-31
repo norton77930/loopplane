@@ -10,9 +10,13 @@ import type { RawEvent } from "@web/api/types";
 
 import { App } from "../App";
 import { DesktopI18nProvider } from "../i18n";
+import { RUNTIME_FAILURE_TEXT } from "../../electron/runtime-wording";
 import type { SidecarTransport } from "../sidecar";
 
 type StatusHandler = (event: unknown) => void;
+
+/** The ending of a run whose runtime stopped (#96): no word of the connection or the provider. */
+const RUNTIME_LOST = "The local runtime stopped, so the reply is incomplete. Once it is running again, retry.";
 
 function installDesktopApi(app: { status?: () => Promise<{ ready: boolean }>; restartRuntime?: () => Promise<{ ok: boolean }> }) {
   const previous = window.loopplaneDesktop;
@@ -169,7 +173,8 @@ describe("a run cut off by the local runtime stopping (#58)", () => {
       cut();
 
       const ending = await screen.findByTestId("run-ending");
-      expect(ending).toHaveTextContent(/error/i);
+      expect(ending).toHaveAttribute("data-state", "failed");
+      expect(ending).toHaveTextContent(RUNTIME_LOST);
       await waitFor(() =>
         expect(screen.getByTestId("runtime-status")).toHaveTextContent("Runtime unavailable"),
       );
@@ -200,7 +205,8 @@ describe("a run cut off by the local runtime stopping (#58)", () => {
       cut();
 
       const ending = await screen.findByTestId("run-ending");
-      expect(ending).toHaveTextContent(/error/i);
+      expect(ending).toHaveAttribute("data-state", "failed");
+      expect(ending).toHaveTextContent(RUNTIME_LOST);
       await waitFor(() =>
         expect(screen.getByTestId("runtime-status")).toHaveTextContent("Runtime unavailable"),
       );
@@ -290,6 +296,172 @@ describe("the first message after a restart (#58)", () => {
       await waitFor(() => expect(screen.getByTestId("run-ending")).toHaveAttribute("data-state", "completed"));
       expect(screen.getAllByTestId("run-ending")).toHaveLength(1);
       expect(screen.queryByText("Replying…")).toBeNull();
+    } finally {
+      api.restore();
+    }
+  });
+});
+
+/** The page a reload brings: main's word can come before, after or without the status reply. */
+function reloadedPage() {
+  let answer!: (status: Record<string, unknown>) => Promise<void>;
+  let refuse!: () => Promise<void>;
+  const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
+    answer = (status) => act(async () => resolve(status));
+    refuse = () => act(async () => reject(new Error("no handler")));
+  });
+  const api = installDesktopApi({ restartRuntime: async () => ({ ok: true }) });
+  render(<App transport={transportWith({ status: () => reply })} initialPhase="starting" />);
+  return { ...api, answer, refuse };
+}
+
+describe("a window reloaded after the local runtime stopped (#96)", () => {
+  const FAILURE = { state: "failed", recovery: "restart_runtime" };
+  const status = () => screen.getByTestId("runtime-status");
+  const restart = () => within(diagnostic()).queryByRole("button", { name: "Restart runtime" });
+
+  it("offers the restart when only main's event tells of it", async () => {
+    const page = reloadedPage();
+    try {
+      // Main had not bound the handlers again when the page asked.
+      await page.refuse();
+      page.emit(FAILURE);
+
+      expect(status()).toHaveTextContent("Runtime unavailable");
+      expect(diagnostic()).toHaveTextContent("The local runtime stopped.");
+      expect(restart()).toBeEnabled();
+    } finally {
+      page.restore();
+    }
+  });
+
+  it("offers the restart when only the status reply tells of it", async () => {
+    const page = reloadedPage();
+    try {
+      expect(status()).toHaveTextContent(/starting/i);
+      await page.answer({ ready: false, failure: FAILURE });
+
+      expect(status()).toHaveTextContent("Runtime unavailable");
+      expect(diagnostic()).toHaveTextContent("The local runtime stopped.");
+      expect(restart()).toBeEnabled();
+    } finally {
+      page.restore();
+    }
+  });
+
+  it.each([
+    ["with nothing more", { ready: false }],
+    ["with the failure", { ready: false, failure: FAILURE }],
+  ])("stays unavailable when a status reply comes after the event, %s", async (_what, late) => {
+    const page = reloadedPage();
+    try {
+      page.emit(FAILURE);
+      await page.answer(late);
+
+      expect(status()).toHaveTextContent("Runtime unavailable");
+      expect(restart()).toBeEnabled();
+    } finally {
+      page.restore();
+    }
+  });
+
+  it("stays ready when an older reply still tells of the failure", async () => {
+    const page = reloadedPage();
+    try {
+      page.emit({ state: "ready" });
+      await page.answer({ ready: false, failure: FAILURE });
+
+      expect(status()).toHaveTextContent(/ready/i);
+      expect(restart()).toBeNull();
+    } finally {
+      page.restore();
+    }
+  });
+
+  it("stays ready when an older request is refused", async () => {
+    const page = reloadedPage();
+    try {
+      page.emit({ state: "ready" });
+      await page.refuse();
+
+      expect(status()).toHaveTextContent(/ready/i);
+    } finally {
+      page.restore();
+    }
+  });
+
+  it.each([
+    ["ready", { state: "ready" }, /ready/i, false],
+    ["the failure", FAILURE, "Runtime unavailable", true],
+  ])("says starting while a restart is under way, then %s", async (_what, outcome, text, offered) => {
+    const page = reloadedPage();
+    try {
+      await page.refuse();
+      page.emit({ state: "starting" });
+      expect(status()).toHaveTextContent(/starting/i);
+      expect(diagnostic()).not.toHaveTextContent(/unavailable/i);
+      expect(screen.getByTestId("session-list")).toHaveTextContent("Loading conversations…");
+
+      page.emit(outcome);
+      expect(status()).toHaveTextContent(text);
+      expect(restart() !== null).toBe(offered);
+    } finally {
+      page.restore();
+    }
+  });
+});
+
+describe("why the local runtime did not come up, in the chosen language (#96)", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function mount(locale: string) {
+    localStorage.setItem("loopplane-locale", locale);
+    const api = installDesktopApi({ restartRuntime: async () => ({ ok: true }) });
+    render(
+      <DesktopI18nProvider>
+        <App transport={transportWith({})} />
+      </DesktopI18nProvider>,
+    );
+    return api;
+  }
+
+  it.each(Object.entries(RUNTIME_FAILURE_TEXT))("words the reason %s", async (reason, text) => {
+    const api = mount("zh-TW");
+    try {
+      api.emit({ state: "failed", reason, diagnostic: text.en, recovery: "restart_runtime" });
+      expect(diagnostic()).toHaveTextContent(text["zh-TW"]);
+      expect(diagnostic()).not.toHaveTextContent(text.en);
+
+      fireEvent.change(screen.getByRole("combobox", { name: "語言" }), { target: { value: "en" } });
+      expect(diagnostic()).toHaveTextContent(text.en);
+    } finally {
+      api.restore();
+    }
+  });
+
+  it.each(["quantum-flux", "toString", 7])("shows main's own text for the unknown reason %j", async (reason) => {
+    const api = mount("zh-TW");
+    try {
+      api.emit({ state: "failed", reason, diagnostic: "Something new went wrong.", recovery: "restart_runtime" });
+      expect(diagnostic()).toHaveTextContent("Something new went wrong.");
+    } finally {
+      api.restore();
+    }
+  });
+
+  it.each([
+    ["is told by its reason", { reason: "incompatible", diagnostic: "Wrong version." }, true],
+    ["is told by its text when main gives no reason", { diagnostic: "The local runtime is incompatible." }, true],
+    ["is not told by a text when the reason says otherwise", { reason: "exited", diagnostic: "Not incompatible, but gone." }, false],
+  ])("an incompatible runtime %s", async (_what, params, incompatible) => {
+    const api = mount("en");
+    try {
+      api.emit({ state: "failed", recovery: "restart_runtime", ...params });
+      const button = within(diagnostic()).queryByRole("button", { name: "Restart runtime" });
+      // An incompatible runtime would only come back incompatible.
+      expect(button === null).toBe(incompatible);
     } finally {
       api.restore();
     }

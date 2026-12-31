@@ -7,7 +7,7 @@
 
 import type { RawEvent } from "@web/api/types";
 
-import type { LoopPlaneDesktopApi, StoppedByReload } from "./global";
+import type { DesktopStatus, LoopPlaneDesktopApi, StoppedByReload } from "./global";
 
 /** Injected facade shape used by tests and production preload. */
 export type DesktopApi = Pick<
@@ -157,7 +157,7 @@ export class SidecarTransport {
     this.transientDraft = "";
   }
 
-  async status(): Promise<{ ready?: boolean; [key: string]: unknown }> {
+  async status(): Promise<DesktopStatus> {
     if (this.disposed) return { ready: false };
     return this.api.app.status();
   }

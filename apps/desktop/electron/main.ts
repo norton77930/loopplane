@@ -33,6 +33,14 @@ import {
   writeProviderConfig,
   type VaultDeps,
 } from "./provider-credentials";
+import {
+  ERROR_BOX_TEXT,
+  mainLanguage,
+  RUNTIME_FAILURE_TEXT,
+  type MainLanguage,
+  type RuntimeFailureReason,
+  type SidecarStartCause,
+} from "./runtime-wording";
 import { SidecarRpcClient } from "./sidecar-rpc";
 import { resolveSidecar, type SidecarSpawn } from "./sidecar-spawn";
 import {
@@ -41,6 +49,16 @@ import {
 } from "./window-security";
 
 type SidecarChildProcess = ChildProcessByStdio<Writable, Readable, null>;
+
+/** A `runtime.state` failure as the window gets it. `diagnostic` is always English. */
+type RuntimeFailure = {
+  state: "failed";
+  reason?: RuntimeFailureReason;
+  diagnostic?: string;
+  recovery: "restart_runtime";
+};
+
+type RuntimeState = RuntimeFailure | { state: "starting" } | { state: "ready" };
 
 type WindowRuntime = {
   window: BrowserWindow | null;
@@ -51,6 +69,11 @@ type WindowRuntime = {
   /** Re-register the window's handlers against the current sidecar. */
   rebindHandlers: (() => void) | null;
   started: boolean;
+  /**
+   * The failure last reported for the current sidecar, for a page loaded after it (#96). None
+   * once a restart begins or the sidecar is ready.
+   */
+  failure: RuntimeFailure | null;
   shuttingDown: boolean;
   shutdownPromise: Promise<void> | null;
   flushBeforeShutdown: (() => Promise<void>) | null;
@@ -91,9 +114,6 @@ const SIDECAR_START_ATTEMPTS = 3;
 // next one must not meet the profile ownership lock still held.
 const SIDECAR_EXIT_WAIT_MS = 5_000;
 
-/** Why the sidecar did not come up, in the words main may show a person. */
-type SidecarStartCause = "incompatible" | "timeout" | "exited" | "spawn" | "other";
-
 class SidecarStartError extends Error {
   constructor(readonly reason: SidecarStartCause) {
     super(`sidecar start failed: ${reason}`);
@@ -125,19 +145,22 @@ function sidecarStartCause(
   }
 }
 
-function sidecarStartDiagnostic(cause: SidecarStartCause): string {
-  switch (cause) {
-    case "incompatible":
-      return "The local runtime is incompatible.";
-    case "timeout":
-      return "The local runtime is unavailable: it did not start in time. This can happen while the computer is busy.";
-    case "exited":
-      return "The local runtime is unavailable: it stopped while starting.";
-    case "spawn":
-      return "The local runtime is unavailable: it could not be started.";
-    default:
-      return "The local runtime is unavailable.";
-  }
+function startFailure(reason: RuntimeFailureReason): RuntimeFailure {
+  return {
+    state: "failed",
+    reason,
+    diagnostic: RUNTIME_FAILURE_TEXT[reason].en,
+    recovery: "restart_runtime",
+  };
+}
+
+function startFailureReason(error: unknown): SidecarStartCause {
+  return error instanceof SidecarStartError ? error.reason : "other";
+}
+
+/** A native error box in the language of the computer; the window's own choice is not known here. */
+function showErrorBox(text: Record<MainLanguage, string>): void {
+  dialog.showErrorBox("LoopPlane", text[mainLanguage(app.getLocale())]);
 }
 
 /** Kill a sidecar that is being replaced and wait, bounded, until it has exited. */
@@ -198,6 +221,11 @@ if (app.isPackaged && packagedSmokeRequested) {
 
 let active: WindowRuntime | null = null;
 let diagnosticWindow: BrowserWindow | null = null;
+/**
+ * Whether the sidecar spawned last got a model provider. The stored setting can change while it
+ * runs, and it keeps the provider it was started with until it is restarted (#96).
+ */
+let startedWithProvider = false;
 
 async function teardownRuntime(
   runtime: WindowRuntime,
@@ -272,6 +300,9 @@ function spawnSidecar(smoke: PackagedSmokeOptions | null): SidecarChildProcess {
       LOOPPLANE_PACKAGED_SMOKE_SCENARIO: smoke?.scenario,
     },
   });
+  startedWithProvider =
+    smoke === null &&
+    publicProviderView(readProviderConfig(vaultDeps()), process.env) !== null;
   return child;
 }
 
@@ -329,21 +360,13 @@ function createWindow(
           if (window.isDestroyed()) return;
           window.webContents.send("lp:app:statusEvent", {
             method: "runtime.state",
-            params: {
-              state: "failed",
-              diagnostic:
-                "The bundled sidecar could not be started. Reinstall LoopPlane.",
-              recovery: "reinstall_application",
-            },
+            params: { ...startFailure("reinstall"), recovery: "reinstall_application" },
           });
         });
         void window.loadFile(entryPath);
         return;
       }
-      dialog.showErrorBox(
-        "LoopPlane",
-        "The bundled sidecar executable is missing; the installation may be corrupt.",
-      );
+      showErrorBox(ERROR_BOX_TEXT.sidecarMissing);
       app.quit();
     });
     return;
@@ -351,7 +374,7 @@ function createWindow(
 
   if (!child.stdin || !child.stdout) {
     void rendererReady.then(() => {
-      dialog.showErrorBox("LoopPlane", "Failed to open sidecar stdio.");
+      showErrorBox(ERROR_BOX_TEXT.sidecarStdio);
       app.quit();
     });
     return;
@@ -364,6 +387,7 @@ function createWindow(
     disposeHandlers: null,
     rebindHandlers: null,
     started: false,
+    failure: null,
     shuttingDown: false,
     shutdownPromise: null,
     flushBeforeShutdown: null,
@@ -376,13 +400,29 @@ function createWindow(
     materialSync.trigger();
   };
 
-  const sendRuntimeState = (params: Record<string, unknown>): void => {
+  const sendRuntimeState = (params: RuntimeState): void => {
+    runtime.failure = params.state === "failed" ? params : null;
     const window = runtime.window;
     if (!window || window.isDestroyed()) return;
     window.webContents.send("lp:app:statusEvent", {
       method: "runtime.state",
       params,
     });
+  };
+
+  /**
+   * Tell the page how the runtime is now. It can have stopped before the page was there to hear
+   * of it, so what main reported last counts, not what the caller was waiting for (#96).
+   */
+  const sendCurrentState = ({ reloaded }: { reloaded: boolean }): void => {
+    if (runtime.failure !== null) {
+      sendRuntimeState(runtime.failure);
+    } else if (runtime.rpc.connectionState === "ready") {
+      sendRuntimeState({ state: "ready" });
+    } else if (reloaded) {
+      // Its status request may have met no handler, which reads as unavailable.
+      sendRuntimeState({ state: "starting" });
+    }
   };
 
   // One sidecar process and its client. A start-up retry and a restart each
@@ -515,6 +555,7 @@ function createWindow(
     if (runtime.shuttingDown || (state !== "failed" && state !== "closed")) {
       return Promise.resolve({ ok: !runtime.shuttingDown && state === "ready" });
     }
+    runtime.failure = null;
     restarting = (async () => {
       try {
         await discardSidecar(runtime.child);
@@ -533,13 +574,7 @@ function createWindow(
         return { ok: true };
       } catch (error) {
         if (!runtime.shuttingDown) {
-          sendRuntimeState({
-            state: "failed",
-            diagnostic: sidecarStartDiagnostic(
-              error instanceof SidecarStartError ? error.reason : "other",
-            ),
-            recovery: "restart_runtime",
-          });
+          sendRuntimeState(startFailure(startFailureReason(error)));
         }
         return { ok: false };
       } finally {
@@ -619,7 +654,11 @@ function createWindow(
         rpc,
         expectedSenderId: window.webContents.id,
         expectedSenderUrl: entryUrl,
-        status: async () => ({ ready: rpc.connectionState === "ready" }),
+        status: async () => ({
+          ready: rpc.connectionState === "ready",
+          startedWithProvider,
+          ...(runtime.failure === null ? {} : { failure: runtime.failure }),
+        }),
         restartRuntime,
         onShutdown: async () => {
           await teardownRuntime(runtime);
@@ -669,17 +708,13 @@ function createWindow(
     });
     window.webContents.on("did-finish-load", () => {
       if (runtime.shuttingDown || window.isDestroyed()) return;
+      const reloaded = rendererLoaded;
       if (rendererLoaded) {
         runtime.disposeHandlers = bindHandlers();
       } else {
         rendererLoaded = true;
       }
-      if (runtime.rpc.connectionState === "ready") {
-        window.webContents.send("lp:app:statusEvent", {
-          method: "runtime.state",
-          params: { state: "ready" },
-        });
-      }
+      sendCurrentState({ reloaded });
     });
 
     window.on("closed", () => {
@@ -713,28 +748,13 @@ function createWindow(
       await sidecarStart;
       if (runtime.shuttingDown) return;
       runtime.started = true;
-      window.webContents.send("lp:app:statusEvent", {
-        method: "runtime.state",
-        params: { state: "ready" },
-      });
+      sendCurrentState({ reloaded: false });
     } catch (error) {
       if (runtime.shuttingDown) return;
-      const diagnostic = sidecarStartDiagnostic(
-        error instanceof SidecarStartError ? error.reason : "other",
-      );
+      const reason = startFailureReason(error);
       if (smoke) {
         const window = openRendererWindow();
-        const sendFailed = (): void => {
-          if (window.isDestroyed()) return;
-          window.webContents.send("lp:app:statusEvent", {
-            method: "runtime.state",
-            params: {
-              state: "failed",
-              diagnostic,
-              recovery: "restart_runtime",
-            },
-          });
-        };
+        const sendFailed = (): void => sendRuntimeState(startFailure(reason));
         // Reloading a renderer that already mounted drops its status
         // subscription, so this one-shot diagnostic would be delivered to a
         // frame that no longer exists. Only load a window that never started.
@@ -747,7 +767,7 @@ function createWindow(
         window.show();
         return;
       }
-      dialog.showErrorBox("LoopPlane", diagnostic);
+      showErrorBox(RUNTIME_FAILURE_TEXT[reason]);
       await teardownRuntime(runtime, { force: true });
       app.quit();
     }
@@ -764,7 +784,7 @@ try {
 
 const rendererReady = app.whenReady().then(() => {
   if (smokeInvalid) {
-    dialog.showErrorBox("LoopPlane", "Packaged smoke configuration is invalid.");
+    showErrorBox(ERROR_BOX_TEXT.smokeInvalid);
     app.quit();
     return;
   }

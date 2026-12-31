@@ -29,6 +29,17 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: when the local runtime stops during a run, the ending of the run now says that and no
+  longer asks you to check your connection and the model provider (#96).
+- Desktop: a window that is reloaded after the local runtime stopped shows `Restart runtime`
+  again. Before, it said `Starting` and never went on. A runtime that stops while the window
+  opens is no longer shown as ready (#96).
+- Desktop: after you remove the model provider in Settings, the line that replies are
+  placeholders shows only once the runtime was started without one. Until then, the replies
+  still come from that provider (#96).
+- Desktop: why the local runtime did not start is now said in Traditional Chinese too. The
+  window follows the language you chose there, and the error boxes before the app closes follow
+  the language of the computer (#96).
 - `run_command` (**052**): Stop and the time limit of a call now end everything the command
   started, not only its shell, and the call returns at once. Before, a program the command had
   started kept running, and Stop took effect only when it ended by itself (#96). A program that
