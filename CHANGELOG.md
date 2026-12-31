@@ -74,6 +74,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: when the local runtime stops while the app is writing to it, the window says so and
+  offers `Restart`. Before, it could end in an uncaught error of the app (#96).
+- Desktop: `Restart` works again after a start that the runtime refused. Before, the button did
+  nothing (#96).
+- Desktop: after a restart, late output of the run that was lost is no longer added to the next
+  reply, and no longer marks the run that is going on as disconnected (#96).
+- Desktop: the local runtime ends without a traceback when its first input line is valid JSON
+  but no request (#96).
 - USD caps and costs with Anthropic (**055**, **063**): cache writes were not counted at all,
   and cache reads cost nothing, so a cap allowed more spending than it said (#41). Both are
   counted now, at the input rate unless you give their own rates. What was spent before is not
