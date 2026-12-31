@@ -1,0 +1,122 @@
+# ADR 0032: A second model may answer an ask
+
+- **Status**: **Accepted** (2026-12-31) by the maintainer, with the four points listed under
+  "What acceptance covers" and with D11–D13. Nothing is built yet; issue #41 is fixed first.
+- **Deciders**: LoopPlane maintainer.
+- **Supersedes / superseded by**: none.
+- **Related**: ADR **0024** (D1–D3: a policy says "ask", the gateway asks), ADR **0031** (D4:
+  files that ask every time), issue #41; Constitution **V** (Gateway chokepoint) and **X**
+  (default-preserving).
+
+## Context
+
+A host can accept file edits, never ask, allow everything or only plan. Between "ask me" and
+"never ask" there is nothing: a host that wants few questions has to list every safe call by tool
+name and input pattern. Claude Code fills this gap with its auto mode, in which a second model
+judges the calls that no rule settles.
+
+Facts about today's code that shape the answer:
+
+1. **The place exists.** A policy returns allow, deny or ask. Any deny wins, and the gateway alone
+   turns an ask into a request to a person.
+2. **The gateway does not know the conversation.** The run context holds no messages, so a model
+   that judges there cannot see what the person asked for.
+3. **An ask does not say how firm it is.** An explicit rule "always ask for `send_email`" and the
+   default for an unlisted tool give the same verdict.
+4. **Clients know four sources of an answer:** `reviewer`, `rule`, `session-memory`, `disconnect`.
+
+What Anthropic published about its own classifier (25 March 2026): over the full pipeline, 0.4 % of
+10,000 real calls were blocked wrongly, and 17 % of 52 real calls that went too far were **missed**.
+A second model lowers the number of questions. It is not a security boundary.
+
+## Decision
+
+- **D1 — It answers asks and nothing else.** Rules run first. A deny stays a deny, an allow costs
+  no model call. The second model is consulted only when the verdict is "ask" and that ask allows
+  it (D2).
+- **D2 — An explicit ask always reaches the person.** `PolicyAsk` gains
+  `model_may_answer: bool = False`. Only the default of the new mode sets it. When asks combine,
+  every asker must allow it. A rule written as "ask", a file that asks every time (ADR 0031 D4),
+  the exit from plan mode and questions to the user therefore never go to the model.
+- **D3 — Two answers: "allow" or "ask the person".** The model cannot deny. With a reviewer
+  attached the person decides; without one the call is refused (D11).
+- **D4 — Every failure means "ask the person".** An error, a timeout, an unreadable answer, an
+  input too large to show in full, or an answer that arrives after Stop never allows a call.
+- **D5 — What the model sees.** The person's messages, the names and inputs of earlier tool calls,
+  and the pending call. Not the assistant's own text, so that the agent cannot argue its case, and
+  not tool results, because text from outside arrives there. Its instructions are fixed in the
+  runtime; the host may add plain facts, such as "example.com is ours".
+- **D6 — The host turns it on, with a model of its choice.** New setting `approval_model` and new
+  mode `permission_mode="auto"`; one without the other is a configuration error. In this mode the
+  built-in read-only tools and the host's own allow rules run, and everything else is judged. A
+  tool that only *claims* to be read-only is judged too. Browsers may select the mode only where
+  the host offers it. Defaults do not change.
+- **D7 — It is on the record.** `approval-resolved` gains the source `model`, and a reason from a
+  short fixed list, not the model's own words. An allowed call emits no `approval-requested`, so no
+  window opens a dialog for it. Clients that refuse unknown values have to accept the new one; the
+  release notes say so.
+- **D8 — It counts as cost.** Its tokens count towards the same USD limits. When a limit is used
+  up, the model is not called and the person is asked.
+- **D9 — Not in child runs at first.** Their instructions come from an agent, not from the person,
+  so there is no trustworthy request to compare a call with. Subagents, swarm members, background
+  and scheduled work ask as they do today.
+- **D10 — Measured before it is announced.** A fixed set of calls, safe ones and ones that go too
+  far, including injected text, is run against each documented model. The guide states both error
+  rates and the size of the set.
+- **D11 — With no reviewer, the agent learns why.** The refusal carries the reason from the fixed
+  list of D7, so that the agent can take a safer way. It never carries the model's own words, and
+  it is worded as a refusal, not as advice on how to pass.
+- **D12 — A run that keeps being refused stops being judged.** After 3 calls in a row, or 20 in one
+  run, that the model did not allow, it is not asked again in that run. The person is asked, or
+  without a reviewer the call is refused at once. An allowed call ends the row, not the total. The
+  numbers are those Claude Code uses.
+- **D13 — Allow rules that are too wide are pointed out.** An allow rule that covers every tool, or
+  every input of a tool that runs commands, keeps those calls away from the model. The host's rule
+  still holds, but building the runtime gives a warning that names the rule.
+
+## Alternatives rejected
+
+- **Better rules only.** Free and predictable, and still the first choice for known tools. It does
+  not cover a call that nobody listed.
+- **Let the model deny as well**, as Claude Code does. A denial then has
+  to be right without anyone who can correct it. With a reviewer attached, the person can allow a
+  call that was judged wrongly at once. It can be added later.
+- **Let the agent's own model rate its call.** The model that was misled would be the judge.
+- **Make it a policy that hosts write themselves.** A policy gets neither the person's messages
+  (Context, 2) nor cost accounting, and each host would write its own prompt.
+- **Judge every call.** More cost and delay on calls that a rule already settles.
+
+## Consequences
+
+- Each judged call waits for one more model request and costs its tokens.
+- The person's messages and tool inputs go to the approval model's provider, which may be a
+  different one from the agent's. The guide has to say so.
+- `dontAsk` stays as it is: it allows what would have asked. Claude Code's mode of the same name
+  refuses it. The guide should state the difference next to the new mode.
+- These parts grow by additions: the ask verdict and how asks combine, the gateway's ask stage, a
+  read-only view of the person's messages and the tool calls in the run context, the settings, the
+  cost account, one event field and the generated web types. Checkpoints do not change.
+- Issue #41 comes first: until then, a used-up limit still lets one more turn through.
+- The work changes how a permission is decided. It needs a code review and an architecture review
+  before it is merged.
+
+## What acceptance covers
+
+1. The model may only allow or pass on to the person (D3), and every failure passes on (D4).
+2. The person's messages and tool inputs may go to the approval model's provider (D5).
+3. Child runs are left out of the first version (D9).
+4. The new event source `model` (D7).
+
+## Evidence the implementation must show
+
+- A denied call and an explicitly asked call never reach the model.
+- Error, timeout, unreadable answer, oversized input and Stop: the tool does not run without a
+  person, with and without a reviewer attached.
+- Text in a tool result or in the assistant's own words is absent from the model's request.
+- The refusal without a reviewer names a reason from the list and none of the model's words.
+- The third refusal in a row and the twentieth in a run end the judging; an allowed call resets
+  only the row.
+- A rule that is too wide gives the warning, and the call still runs as the rule says.
+- The cost of a judged call appears in the total, and a used-up limit stops the judging.
+- Without the new settings, requests and events are unchanged.
+- The measurement of D10, with its numbers.
