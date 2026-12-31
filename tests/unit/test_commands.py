@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 
+import pytest
+
 from loopplane.commands import (
     CommandContext,
     CommandRegistry,
@@ -108,6 +110,42 @@ def test_cost_not_tracked_is_clean() -> None:
     assert result.kind == "ok"
     assert "session: not tracked" in result.text
     assert "monthly: not tracked" in result.text
+
+
+@dataclass(frozen=True)
+class _Budget:
+    pricing: str
+
+
+@dataclass(frozen=True)
+class _BudgetControls:
+    budget: _Budget
+
+
+@pytest.mark.parametrize(
+    ("pricing", "spent", "line"),
+    [
+        ("priced", "0.02", "session: 0.02"),
+        ("priced", "0", "session: 0"),
+        ("unknown", "0.02", "session: 0.02"),
+        ("unpriced", "0", "session: unknown, this model has no price"),
+        (
+            "partially_unpriced",
+            "0.02",
+            "session: 0.02, not counting a model without a price",
+        ),
+    ],
+)
+def test_cost_of_a_model_without_a_price_is_not_free(
+    pricing: str, spent: str, line: str
+) -> None:
+    host = _FakeHost(
+        sessions=(_Summary("s1"),),
+        session=Decimal(spent),
+        controls=_BudgetControls(_Budget(pricing)),
+    )
+    result = default_registry().dispatch("/cost", _ctx(host))
+    assert result.text.splitlines()[0] == line
 
 
 def test_cost_no_session_only_monthly() -> None:

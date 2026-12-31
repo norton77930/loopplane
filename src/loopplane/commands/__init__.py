@@ -160,6 +160,28 @@ def _fmt_usd(value: Decimal | None) -> str:
     return "not tracked" if value is None else str(value)
 
 
+def _session_spend(ctx: CommandContext, session_id: str) -> str:
+    """The conversation's spend; a model without a price is not a free one (#41)."""
+
+    try:
+        spent = ctx.host.session_cost(session_id)
+    except KeyError:
+        spent = None
+    if spent is None:
+        return _fmt_usd(spent)
+    try:
+        budget = getattr(ctx.host.agent_controls(session_id), "budget", None)
+    except Exception:
+        # The posture only describes the number; it must not hide it.
+        budget = None
+    pricing = getattr(budget, "pricing", None)
+    if pricing == "unpriced":
+        return "unknown, this model has no price"
+    if pricing == "partially_unpriced":
+        return f"{_fmt_usd(spent)}, not counting a model without a price"
+    return _fmt_usd(spent)
+
+
 def _cmd_cost(ctx: CommandContext) -> CommandResult:
     lines: list[str] = []
     if ctx.session_id is not None:
@@ -167,11 +189,7 @@ def _cmd_cost(ctx: CommandContext) -> CommandResult:
         # just the two 079 added: a spend figure is another principal's data.
         if not _readable_session(ctx):
             return CommandResult(kind="error", text="session not found")
-        try:
-            session = ctx.host.session_cost(ctx.session_id)
-        except KeyError:
-            session = None
-        lines.append(f"session: {_fmt_usd(session)}")
+        lines.append(f"session: {_session_spend(ctx, ctx.session_id)}")
     lines.append(f"monthly: {_fmt_usd(ctx.host.monthly_spend(ctx.principal_id))}")
     return CommandResult(kind="ok", text="\n".join(lines))
 

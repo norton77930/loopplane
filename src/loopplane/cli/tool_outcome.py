@@ -48,6 +48,9 @@ _BY_REASON_START: dict[str, str] = {
     "the tool arguments arrived incomplete": "the model's request was cut off",
 }
 
+# ``exit_plan_mode`` ends well either way: the model asked and got its answer.
+_PLAN_NOT_APPROVED = "plan not approved; remaining in plan mode"
+
 _EXIT_CODE = re.compile(r"command failed with exit code (-?[0-9]{1,10}): ")
 _CUT = re.compile(
     r"\[output truncated: ([0-9]{1,15}) bytes exceeded "
@@ -64,6 +67,17 @@ def was_cancelled(payload: ToolCallCompletedPayload) -> bool:
         and payload.error is not None
         and payload.error.reason == _CANCELLED
     )
+
+
+def plan_not_approved(
+    payload: ToolCallCompletedPayload, *, tool_name: str | None
+) -> bool:
+    """Whether the person turned the submitted plan down (issue #55)."""
+
+    if tool_name != "exit_plan_mode" or payload.outcome != "success":
+        return False
+    last = payload.outputs[-1] if payload.outputs else None
+    return isinstance(last, TextBlock) and last.text == _PLAN_NOT_APPROVED
 
 
 def outcome_note(

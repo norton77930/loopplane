@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,15 @@ from loopplane.cli import chat_loop, resume_loop
 from loopplane.cli.prompts import PROMPT
 from loopplane.cli.session import INTERRUPTED_NOTICE
 from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
-from loopplane.model import TextIncrement, TokenUsage, ToolCallRequest, TurnEnd
+from loopplane.model import (
+    ScriptedModel,
+    ScriptedTurn,
+    TextIncrement,
+    TokenUsage,
+    ToolCallRequest,
+    TurnEnd,
+)
+from loopplane.pricing import PricingTable
 from loopplane.tools.internal import InternalToolAdapter
 from tests.cli_helpers import (
     asking_host,
@@ -85,6 +94,36 @@ async def test_resume_continues_the_stored_conversation(tmp_path: Path) -> None:
     await resumed.aclose()
 
 
+async def test_resume_says_which_conversation_was_opened(tmp_path: Path) -> None:
+    store = tmp_path / "sessions"
+    host = scripted_host("first", store=store)
+    await chat_loop(host, ["hello", "quit"], io.StringIO())
+    session_id = host.list_sessions()[0].session_id
+    await host.set_session_title(session_id, "tidy\x1b[2J the\nnotes")
+    await host.aclose()
+
+    resumed = scripted_host("continued", store=store)
+    out = io.StringIO()
+    await resume_loop(resumed, session_id, ["quit"], out)
+    # A title cannot move the cursor or start a line of its own.
+    assert out.getvalue() == f"[resumed {session_id}: tidy [2J the notes, 2 messages]\n"
+    await resumed.aclose()
+
+
+async def test_resume_of_a_conversation_without_a_name(tmp_path: Path) -> None:
+    store = tmp_path / "sessions"
+    host = scripted_host("first", store=store)
+    await chat_loop(host, ["hello", "quit"], io.StringIO())
+    session_id = host.list_sessions()[0].session_id
+    await host.aclose()
+
+    resumed = scripted_host("continued", store=store)
+    out = io.StringIO()
+    await resume_loop(resumed, session_id, ["quit"], out)
+    assert out.getvalue() == f"[resumed {session_id}, 2 messages]\n"
+    await resumed.aclose()
+
+
 async def test_resume_without_a_store_raises_for_the_caller_to_render() -> None:
     host = scripted_host("unused")
     out = io.StringIO()
@@ -104,6 +143,28 @@ async def test_an_unknown_command_says_how_to_go_on(line: str, answer: str) -> N
     out = io.StringIO()
     await chat_loop(scripted_host("unused"), [line, "quit"], out)
     assert out.getvalue() == f"unknown command: {answer}\n"
+
+
+async def test_cost_of_a_model_without_a_price_does_not_read_as_free() -> None:
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=ScriptedModel(
+                script=[
+                    ScriptedTurn(
+                        increments=[TextIncrement(text="hi")],
+                        usage=TokenUsage(input_tokens=1000, output_tokens=1000),
+                    )
+                ],
+                context_capacity=100_000,
+            ),
+            model_id="no-price",
+            pricing_table=PricingTable(rates={}),
+            per_session_usd=Decimal("1"),
+        )
+    )
+    out = io.StringIO()
+    await chat_loop(host, ["hello", "/cost", "quit"], out)
+    assert "session: unknown, this model has no price\n" in out.getvalue()
 
 
 # --- US2: approvals and questions --------------------------------------------

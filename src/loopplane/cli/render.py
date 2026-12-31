@@ -19,7 +19,12 @@ from __future__ import annotations
 
 from typing import TextIO
 
-from loopplane.cli.tool_outcome import Refusal, outcome_note, was_cancelled
+from loopplane.cli.tool_outcome import (
+    Refusal,
+    outcome_note,
+    plan_not_approved,
+    was_cancelled,
+)
 from loopplane.commands import CommandResult
 from loopplane.events.envelope import (
     ApprovalRequestedEvent,
@@ -158,6 +163,9 @@ class EventRenderer:
             self._text_stopped and refusal in ("disconnect", "model")
         ):
             self._out.write(" cancelled\n")
+            return
+        if plan_not_approved(payload, tool_name=tool_name):
+            self._out.write(" not approved, still in plan mode\n")
             return
         note = outcome_note(payload, tool_name=tool_name, refusal=refusal)
         self._out.write(f" {payload.outcome}{f': {note}' if note else ''}\n")
