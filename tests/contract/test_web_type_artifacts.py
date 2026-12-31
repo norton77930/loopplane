@@ -164,3 +164,14 @@ def test_the_ending_carries_a_nullable_cause() -> None:
     assert "cause" in payload
     assert payload["cause"] is None
     assert "cause?: string | null;" in typescript_type_artifact()
+
+
+def test_the_usage_carries_the_cache_writes() -> None:
+    """ADR 0033 D1: additive; a stored event from before it has no such field."""
+    payload = session_event_contract_fixtures()["turn_completed"]["payload"]
+
+    assert isinstance(payload, dict)
+    usage = payload["usage"]
+    assert isinstance(usage, dict)
+    assert usage["cache_write_tokens"] == 0
+    assert "cache_write_tokens?: number;" in typescript_type_artifact()

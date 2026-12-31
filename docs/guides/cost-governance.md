@@ -62,6 +62,39 @@ to a `PricingRate` (exact `Decimal` input/output rates), and `cost()` returns th
 cost — or `None` for a model with no price. It never guesses and never raises. Supply it
 through `RuntimeConfig.pricing_table` (with `model_id` naming the model in use).
 
+### Cached tokens (ADR 0033)
+
+In the usage of a turn, `input_tokens` is everything that was sent. `cached_tokens` (read
+from the provider's cache) and `cache_write_tokens` (written to it) are parts of it. A
+provider charges other prices for these two, so `PricingRate` takes two optional rates:
+
+```python
+from decimal import Decimal
+
+from loopplane.pricing import PricingRate
+
+million = Decimal(1_000_000)
+rate = PricingRate(  # example prices in USD; take yours from your provider
+    input_rate=Decimal("4") / million,
+    output_rate=Decimal("20") / million,
+    cache_read_rate=Decimal("0.20") / million,
+    cache_write_rate=Decimal("5") / million,
+)
+```
+
+Without a rate, those tokens cost the input rate. LoopPlane guesses no discount. If you use
+Anthropic, where caching is on by default, add both rates: without them cache reads are
+counted too high, and cache writes that cost more than plain input are counted too low.
+
+After the upgrade to this version, the input counts of Anthropic go up and USD caps are
+reached sooner, because cached tokens were left out before. If you wrote your own model
+adapter, its `input_tokens` must include `cached_tokens` and `cache_write_tokens`; otherwise
+the cost comes out too low.
+
+Only the Anthropic adapter reports cache writes so far. Prices that depend on the length of
+the prompt do not fit one rate per model. What was spent before this change is not computed
+again.
+
 ### Queryable spend (064)
 
 Once pricing is wired, accumulated spend is readable rather than merely enforced:
@@ -113,7 +146,8 @@ turn *before* the model call — request tokens plus a configurable output bound
 (`RuntimeConfig.pre_turn_max_output_tokens`) — and refuses a turn that would likely exceed
 a cap. Default-off and fail-open, reusing the same `budget-exceeded` reason (ADR 0014,
 extending ADR 0005). It uses the same size estimate as auto-compaction, so tool results
-count.
+count. It cannot know what will be cached, so it counts all of that input at the higher of
+the input rate and the cache write rate (ADR 0033).
 
 ## What the browser sees
 

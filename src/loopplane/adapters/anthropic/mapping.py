@@ -210,6 +210,7 @@ class AnthropicStreamDecoder:
         self._input = 0
         self._output = 0
         self._cached = 0
+        self._cache_write = 0
         self._ended = False
 
     @property
@@ -254,6 +255,7 @@ class AnthropicStreamDecoder:
                     input_tokens=self._input,
                     output_tokens=self._output,
                     cached_tokens=self._cached,
+                    cache_write_tokens=self._cache_write,
                 ),
             )
         )
@@ -261,8 +263,13 @@ class AnthropicStreamDecoder:
 
     def _apply_input_usage(self, event: object) -> None:
         usage = getattr(getattr(event, "message", None), "usage", None)
-        self._input = _int(getattr(usage, "input_tokens", 0))
         self._cached = _int(getattr(usage, "cache_read_input_tokens", 0))
+        self._cache_write = _int(getattr(usage, "cache_creation_input_tokens", 0))
+        # Anthropic leaves the cached tokens out of input_tokens; TokenUsage counts
+        # everything that was sent (ADR 0033 D2).
+        self._input = (
+            _int(getattr(usage, "input_tokens", 0)) + self._cached + self._cache_write
+        )
 
     def _open_block(self, event: object) -> None:
         block = getattr(event, "content_block", None)

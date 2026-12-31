@@ -99,7 +99,13 @@ def test_decoder_text_then_turn_end() -> None:
     out += decoder.feed(
         ns(
             type="message_start",
-            message=ns(usage=ns(input_tokens=10, cache_read_input_tokens=2)),
+            message=ns(
+                usage=ns(
+                    input_tokens=10,
+                    cache_read_input_tokens=2,
+                    cache_creation_input_tokens=3,
+                )
+            ),
         )
     )
     out += decoder.feed(
@@ -126,9 +132,11 @@ def test_decoder_text_then_turn_end() -> None:
     assert isinstance(out[0], TextIncrement) and out[0].text == "Hello"
     end = out[1]
     assert isinstance(end, TurnEnd)
-    assert end.usage.input_tokens == 10
+    # Everything that was sent; the cached and written tokens are parts of it.
+    assert end.usage.input_tokens == 15
     assert end.usage.output_tokens == 5
     assert end.usage.cached_tokens == 2
+    assert end.usage.cache_write_tokens == 3
     assert decoder.ended
 
 

@@ -1,10 +1,13 @@
 export type RawEvent = { type: string; payload?: unknown; occurred_at?: string };
 
 export type TokenUsage = {
+  /** Everything that was sent; the cached and cache-written tokens are parts of it (ADR 0033). */
   input_tokens: number;
   output_tokens: number;
   cached_tokens: number;
   reasoning_tokens: number;
+  /** Absent on events stored before the field existed. */
+  cache_write_tokens?: number;
 };
 
 type OutputPayload = { text: string };
@@ -234,6 +237,7 @@ export const ZERO_USAGE: TokenUsage = {
   output_tokens: 0,
   cached_tokens: 0,
   reasoning_tokens: 0,
+  cache_write_tokens: 0,
 };
 
 export const initialState: ChatState = {
@@ -694,5 +698,6 @@ function sumUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
     output_tokens: a.output_tokens + b.output_tokens,
     cached_tokens: a.cached_tokens + b.cached_tokens,
     reasoning_tokens: a.reasoning_tokens + b.reasoning_tokens,
+    cache_write_tokens: (a.cache_write_tokens ?? 0) + (b.cache_write_tokens ?? 0),
   };
 }

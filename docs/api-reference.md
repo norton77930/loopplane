@@ -24,7 +24,8 @@ model for offline tests.
 - `ModelRequest` — a request submitted to the model boundary.
 - `ModelIncrement` — one streamed increment from the model.
 - `GenerationLimits` — per-generation token and output limits.
-- `TokenUsage` — token-usage accounting for a turn.
+- `TokenUsage` — token-usage accounting for a turn. `input_tokens` is everything that was
+  sent; `cached_tokens` and `cache_write_tokens` are parts of it (ADR 0033).
 - `Message` — a conversation message.
 - `ContentBlock` — base type for message content blocks.
 - `TextBlock` — a text content block.
@@ -176,7 +177,9 @@ The internal, web, and subagent-spawn tool adapters.
 Server-side pricing (gap G21, Phase A): pure token-usage → USD cost from host-supplied
 rates. Metadata only — not wired into the runtime; no enforcement (G22 caps deferred).
 
-- `PricingRate` — a model's per-token USD rates (input + output, exact decimals).
+- `PricingRate` — a model's per-token USD rates (input + output, exact decimals), with
+  optional `cache_read_rate` and `cache_write_rate`; without one, those tokens cost the input
+  rate (ADR 0033).
 - `PricingTable` — a host-supplied model→rate table with a pure usage→USD `cost` (spec 053).
 
 ### `loopplane.budget` (units 055, 068)

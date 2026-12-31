@@ -131,16 +131,25 @@ class BudgetChecker:
 
         This is non-mutating and fail-open: without a configured max-output estimate,
         active per-message/per-session cap, or price for the model, it returns False.
+
+        What the provider will cache is not known yet, so all the estimated input is
+        counted at the higher of the input rate and the cache write rate (ADR 0033 D4).
         """
         if not self.pre_turn_enabled():
             return False
-        cost = self.pricing.cost(
-            TokenUsage(
-                input_tokens=estimated_input_tokens,
-                output_tokens=self.pre_turn_max_output_tokens,
-            ),
-            self.model_id,
-        )
+        # The same turn with none of the input and with all of it written to the cache.
+        costs = [
+            self.pricing.cost(
+                TokenUsage(
+                    input_tokens=estimated_input_tokens,
+                    output_tokens=self.pre_turn_max_output_tokens,
+                    cache_write_tokens=written,
+                ),
+                self.model_id,
+            )
+            for written in (0, estimated_input_tokens)
+        ]
+        cost = max((c for c in costs if c is not None), default=None)
         if cost is None:
             return False
         if (
@@ -194,7 +203,8 @@ class BudgetChecker:
         """Add this turn's USD cost to the per-message + per-session totals (and, when
         the monthly dimension is configured, to the durable per-user-monthly ledger).
 
-        The cost is ``input × input_rate + output × output_rate`` (053). Returns the
+        The cost is what :meth:`PricingTable.cost` says: ordinary input, cache reads,
+        cache writes and output, each at its rate (053; ADR 0033). Returns the
         turn's cost, or ``None`` (fail-soft) when the model has no price — in which case
         nothing is accumulated. The monthly ledger ``add`` is **fail-open** (063; ADR
         0010 D9): a ledger outage sets :attr:`ledger_unavailable` and skips the monthly
