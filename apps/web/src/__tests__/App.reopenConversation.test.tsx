@@ -207,6 +207,27 @@ beforeEach(() => {
   }) as unknown as typeof window.matchMedia;
 });
 
+describe("an earlier conversation whose last run failed (#81)", () => {
+  it("is opened again by Retry on its last line, which sends the last message", async () => {
+    const said = READ.items.slice(0, -1);
+    const net = server({
+      messages: { old: () => json({ ...READ, items: [
+        ...said,
+        { position: 90, recorded_at: "2026-12-18T09:30:00Z", role: "user", blocks: [{ kind: "text", text: "try this" }] },
+        { position: 91, recorded_at: "2026-12-18T09:30:01Z", ended: "unrecoverable-error", turns_taken: 0 },
+      ] }) },
+    });
+    await read(net);
+
+    fireEvent.click(within(transcript()).getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(net.calls).toContain("submit old"));
+    expect(net.calls).toContain("open old");
+    expect(JSON.stringify(net.prompts)).toContain("try this");
+    expect(within(transcript()).queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
+
 describe("an earlier conversation that was read", () => {
   it("can be written in, and says before one writes that it goes on there and what it costs", async () => {
     const net = server();

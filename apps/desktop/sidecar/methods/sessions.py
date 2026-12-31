@@ -13,6 +13,7 @@ from loopplane.host import (
     LoopPlaneHost,
     MessageText,
     SessionMessage,
+    SessionRunEnd,
 )
 from loopplane.host.host import ArtifactsInUseError
 
@@ -35,6 +36,21 @@ MethodHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 # app ends a sidecar that has not shut down within 5 s; this wait fits in that.
 _IN_USE_WAIT_SECONDS = 3.0
 _IN_USE_RETRY_SECONDS = 0.1
+
+
+def _last_run_ended(
+    items: tuple[SessionMessage | SessionRunEnd, ...],
+) -> str | None:
+    """The recorded reason of the last run, when the conversation ends with it (#81).
+
+    ``None`` when nothing was said, or when the last run has no recorded end. A run
+    end that follows another one belongs to a prompt that was never recorded.
+    """
+
+    if len(items) < 2 or not isinstance(items[-2], SessionMessage):
+        return None
+    last = items[-1]
+    return last.termination_reason if isinstance(last, SessionRunEnd) else None
 
 
 def _entry_text(message: SessionMessage) -> str:
@@ -195,7 +211,12 @@ class SessionMethods:
             for item in stored
             if isinstance(item, SessionMessage)
         ]
-        return {"session_id": session_id, "entries": entries, "summary": summary}
+        return {
+            "session_id": session_id,
+            "entries": entries,
+            "last_run_ended": _last_run_ended(stored),
+            "summary": summary,
+        }
 
     async def rename(self, params: dict[str, Any]) -> dict[str, Any]:
         mutation_id = _require_mutation(params)

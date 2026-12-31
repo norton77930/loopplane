@@ -6,7 +6,7 @@ import { ADVANCE } from "../../../../packages/cowork-presentation/src/__fixtures
 import { CURRENT_CONVERSATION, fixtureConversationId, fixtureTime, playRun, turnPlayer } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/player";
 import * as settings from "../../../../packages/cowork-presentation/src/__fixtures__/capture/settingsData";
 import type { CaptureRun, CaptureState } from "../../../../packages/cowork-presentation/src/__fixtures__/capture/states";
-import { BRANCH_REPLY, oldConversation } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
+import { BRANCH_REPLY, NEXT_MESSAGE, oldConversation } from "../../../../packages/cowork-presentation/src/__fixtures__/oldConversation";
 import type { FixtureLocale, RedesignFixture } from "../../../../packages/cowork-presentation/src/__fixtures__/redesign";
 import type { RawEvent, SessionSummary } from "../api/types";
 
@@ -24,6 +24,7 @@ const json = (body: unknown, status = 200) =>
 function oldMessages(old: CaptureState["old"], lang: FixtureLocale): Response | Promise<Response> {
   if (old === "loading") return new Promise(() => undefined);
   if (old === "failed") return json({ detail: "failed" }, 500);
+  if (old === "refused") return json(refused(lang));
   if (old === "messages") return json(oldConversation(lang, new Date(fixtureTime("earlier", OLD_INDEX))));
   return json({ open: false, running: false, stored: true, items: [] });
 }
@@ -35,6 +36,14 @@ function cutOff(lang: FixtureLocale) {
   const last = items[items.length - 1]!;
   if ("blocks" in last && last.blocks[0]?.kind === "text") last.blocks[0].text = last.blocks[0].text.split("\n\n")[0]!;
   return { ...whole, items };
+}
+
+/** The earlier conversation with one more message, which the provider refused. */
+function refused(lang: FixtureLocale) {
+  const whole = oldConversation(lang, new Date(fixtureTime("earlier", OLD_INDEX)));
+  const last = whole.items[whole.items.length - 1]!;
+  const asked = { position: last.position + 1, recorded_at: last.recorded_at, role: "user" as const, blocks: [{ kind: "text" as const, text: NEXT_MESSAGE[lang] }] };
+  return { ...whole, items: [...whole.items, asked, { position: last.position + 2, recorded_at: last.recorded_at, ended: "unrecoverable-error", turns_taken: 0 }] };
 }
 
 /** Its branch: the first run. */

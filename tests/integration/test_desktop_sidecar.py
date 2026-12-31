@@ -857,6 +857,7 @@ async def test_rpc_session_list_star_and_project_workspace(tmp_path: Path) -> No
 
     hist = await _rpc_call(dispatcher, 3, "session.history", {"session_id": sid})
     assert hist["result"]["session_id"] == sid
+    assert hist["result"]["last_run_ended"] == "natural-completion"
 
     proj = await _rpc_call(
         dispatcher,

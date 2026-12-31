@@ -64,7 +64,8 @@ function fileOf(block: StoredBlock): SentFile[] {
   }
 }
 
-function pastEndingOf(reason: string): PastEnding | undefined {
+/** How a run read from its record ended, or nothing when it ended well. */
+export function pastEndingOf(reason: string): PastEnding | undefined {
   const state = endedStateOf(reason);
   if (state === "completed") return undefined;
   return state === "stopped" || state === "limited" ? state : "failed";
