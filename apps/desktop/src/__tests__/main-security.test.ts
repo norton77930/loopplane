@@ -129,7 +129,9 @@ describe("bundled CSP and main composition", () => {
     expect(main.indexOf("registerDesktopIpcHandlers({")).toBeLessThan(
       main.indexOf("await window.loadFile(entryPath)"),
     );
-    expect(main).toContain("status: async () => ({ ready: rpc.connectionState === \"ready\" })");
+    // The reply also says what a page loaded later cannot know (#96): main-startup.test.ts.
+    expect(main).toContain("status: async () => ({");
+    expect(main).toContain('ready: rpc.connectionState === "ready",');
     expect(main).toContain('method: "runtime.state"');
     expect(main).toContain('state: "ready"');
     expect(main).toContain("let rendererLoaded = false");

@@ -81,6 +81,7 @@ import type { ConversationEntry } from "@web/state/chat";
 import { titleFromPrompt } from "@web/state/sessions";
 
 import { FILE_CHANGE_TOOLS } from "../electron/file-change-tools";
+import { isRuntimeFailureReason } from "../electron/runtime-wording";
 import { presentActivityChat } from "./activityPresentation";
 import { useTranslation } from "./i18n";
 import { sessionDisplayTitle } from "./sessionTitle";
@@ -409,12 +410,14 @@ export function App({
   const [settingsTabId, setSettingsTabId] = useState("capabilities");
   const [providerView, setProviderView] = useState<ProviderView | null>(null);
   const [providerLoaded, setProviderLoaded] = useState(false);
+  /** The running runtime keeps the provider it was started with, whatever is stored since (#96). */
+  const [startedWithProvider, setStartedWithProvider] = useState(false);
   const [showBackupRestore, setShowBackupRestore] = useState(false);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditFailed, setAuditFailed] = useState(false);
   /**
-   * Main's public diagnostic as sent, or the key of the renderer's own sentence. A
+   * Main's public diagnostic as sent, or the key of a sentence of the window's own. A
    * key is translated when drawn, so the banner follows the language chosen now,
    * not the one in use when the runtime stopped.
    */
@@ -443,6 +446,11 @@ export function App({
   const stopPressed = useRef(false);
   /** The local runtime stopped and has not come back; nothing from the old one is shown (#58). */
   const runtimeDown = useRef(false);
+  /**
+   * How often main has said how the runtime is. Main says so at every change, so a status reply
+   * that was asked for before the last time is out of date (#96).
+   */
+  const runtimeWords = useRef(0);
   const newPaneSeq = useRef(0);
   /** Set when the folder in use is removed: no other folder is picked until the person selects or binds one (096 FR-011). */
   const keepNoFolder = useRef(false);
@@ -608,8 +616,8 @@ export function App({
     };
   }, [transport]);
 
-  // Whether a model provider is set up. Main answers with a public view only;
-  // the stored key never reaches the renderer.
+  // Whether a model provider is set up, and whether the running runtime was started with one.
+  // Main answers with a public view only; the stored key never reaches the renderer.
   const refreshProvider = useCallback(async (mainAnswers = true) => {
     const providers = window.loopplaneDesktop?.providers;
     if (!providers) {
@@ -617,15 +625,23 @@ export function App({
       return;
     }
     try {
-      const view = await providers.get();
-      if (mounted.current) setProviderView(view);
+      const [view, status] = await Promise.all([
+        providers.get(),
+        transport?.status?.().catch(() => null),
+      ]);
+      if (mounted.current) {
+        setProviderView(view);
+        if (typeof status?.startedWithProvider === "boolean") {
+          setStartedWithProvider(status.startedWithProvider);
+        }
+      }
     } catch {
       // An unreadable setting reads the same as none, unless main could not answer yet: right
       // after a reload its handlers are bound again only once the page has loaded (#180).
       if (!mainAnswers) return;
     }
     if (mounted.current) setProviderLoaded(true);
-  }, []);
+  }, [transport]);
 
   useEffect(() => {
     void refreshProvider(runtimeReadies > 0);
@@ -643,7 +659,11 @@ export function App({
     stopPressed.current = false;
     setState((current) =>
       streamOpened(
-        runSettled(current, { reason: "unrecoverable-error", source: "outcome" }),
+        runSettled(current, {
+          reason: "unrecoverable-error",
+          cause: "runtime-lost",
+          source: "outcome",
+        }),
       ),
     );
   }, []);
@@ -653,6 +673,44 @@ export function App({
     capabilityRequests.current.settled = capabilityRequests.current.sent;
     setCapabilities(null);
   }, []);
+
+  /** A runtime that is on its way has not answered yet, whatever happened before. */
+  const awaitListsAgain = useCallback(() => {
+    const again = (current: ListState) => (current === "failed" ? "loading" : current);
+    setSessionsState(again);
+    setWorkspacesState(again);
+  }, []);
+
+  /** There is no local runtime: main said so in an event, or in reply to the status request (#96). */
+  const runtimeFailed = useCallback(
+    (failure: { reason?: unknown; diagnostic?: unknown; recovery?: unknown }) => {
+      runtimeDown.current = true;
+      forgetFileChangeGrant();
+      forgetCapabilities();
+      giveUpLoadingLists();
+      endRunForLostRuntime();
+      setRestartingRuntime(false);
+      setRuntimeRecovery(typeof failure.recovery === "string" ? failure.recovery : null);
+      const { reason } = failure;
+      const diagnostic =
+        typeof failure.diagnostic === "string" && failure.diagnostic.trim()
+          ? failure.diagnostic
+          : null;
+      const known = isRuntimeFailureReason(reason);
+      const incompatible = known
+        ? reason === "incompatible"
+        : diagnostic?.toLocaleLowerCase().includes("incompatible");
+      setPhase(incompatible ? "incompatible" : "unavailable");
+      setRuntimeDiagnostic(
+        known
+          ? { key: `runtime.failed.${reason}` }
+          : diagnostic
+            ? { text: diagnostic }
+            : { key: "runtime.unavailableRestart" },
+      );
+    },
+    [endRunForLostRuntime, forgetCapabilities, forgetFileChangeGrant, giveUpLoadingLists],
+  );
 
   useEffect(() => {
     const api = window.loopplaneDesktop;
@@ -666,21 +724,19 @@ export function App({
     return api.app.subscribeStatus((event) => {
       const value = event as {
         method?: unknown;
-        params?: { diagnostic?: unknown; state?: unknown };
+        params?: { state?: unknown; reason?: unknown; diagnostic?: unknown; recovery?: unknown };
       };
       if (value.method !== "runtime.state" || !mounted.current) {
         return;
       }
       if (value.params?.state === "ready") {
+        runtimeWords.current += 1;
         // A runtime that comes back is a new process: the conversation handle
         // the transport held belonged to the one that stopped.
         if (runtimeDown.current) {
           transport?.resetConnection?.();
           forgetCapabilities();
-          // The new runtime has not answered yet, whatever happened with the old one.
-          const again = (current: ListState) => (current === "failed" ? "loading" : current);
-          setSessionsState(again);
-          setWorkspacesState(again);
+          awaitListsAgain();
         }
         runtimeDown.current = false;
         setRuntimeReadies((count) => count + 1);
@@ -691,32 +747,21 @@ export function App({
         void refreshLists();
         return;
       }
+      if (value.params?.state === "starting") {
+        // Said to a page that was reloaded while the runtime starts: its own status request
+        // may have been refused, which reads as unavailable.
+        runtimeWords.current += 1;
+        setPhase("starting");
+        awaitListsAgain();
+        return;
+      }
       if (value.params?.state !== "failed") {
         return;
       }
-      runtimeDown.current = true;
-      forgetFileChangeGrant();
-      forgetCapabilities();
-      giveUpLoadingLists();
-      endRunForLostRuntime();
-      setRestartingRuntime(false);
-      const recovery = (value.params as { recovery?: unknown }).recovery;
-      setRuntimeRecovery(typeof recovery === "string" ? recovery : null);
-      const publicDiagnostic = value.params.diagnostic;
-      const diagnostic =
-        typeof publicDiagnostic === "string" && publicDiagnostic.trim()
-          ? publicDiagnostic
-          : null;
-      setPhase(
-        diagnostic?.toLocaleLowerCase().includes("incompatible")
-          ? "incompatible"
-          : "unavailable",
-      );
-      setRuntimeDiagnostic(
-        diagnostic ? { text: diagnostic } : { key: "runtime.unavailableRestart" },
-      );
+      runtimeWords.current += 1;
+      runtimeFailed(value.params);
     });
-  }, [transport, refreshLists, endRunForLostRuntime, forgetCapabilities, forgetFileChangeGrant, giveUpLoadingLists]);
+  }, [transport, refreshLists, awaitListsAgain, forgetCapabilities, giveUpLoadingLists, runtimeFailed]);
 
   useEffect(() => {
     if (
@@ -727,12 +772,15 @@ export function App({
       return;
     }
     let cancelled = false;
+    const words = runtimeWords.current;
+    const outOfDate = () => cancelled || !mounted.current || runtimeWords.current !== words;
     void (async () => {
       try {
         const status = await transport.status?.();
-        if (cancelled || !mounted.current) return;
+        if (outOfDate()) return;
         if (status && status.ready === false) {
-          setPhase("starting");
+          if (status.failure) runtimeFailed(status.failure);
+          else setPhase("starting");
           return;
         }
         setPhase((current) => (current === "starting" ? "ready" : current));
@@ -740,7 +788,7 @@ export function App({
         setRuntimeReadies((count) => count + 1);
         await refreshLists();
       } catch {
-        if (!cancelled && mounted.current) {
+        if (!outOfDate()) {
           setPhase("unavailable");
           giveUpLoadingLists();
         }
@@ -749,7 +797,7 @@ export function App({
     return () => {
       cancelled = true;
     };
-  }, [initialPhase, transport, refreshLists, giveUpLoadingLists]);
+  }, [initialPhase, transport, refreshLists, giveUpLoadingLists, runtimeFailed]);
 
   // Keep renderer draft pane-local and on transport only (never durable).
   useEffect(() => {
@@ -1934,7 +1982,7 @@ export function App({
             </div>
           </div>
         )}
-        {providerLoaded && providerView === null && (
+        {providerLoaded && providerView === null && !startedWithProvider && (
           // A banner, never a replacement for the conversation: the packaged
           // smoke reads its success marker out of this pane's accessibility
           // subtree, so the message list has to keep rendering here.

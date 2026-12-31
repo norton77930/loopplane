@@ -52,6 +52,12 @@ export const RUN_END_CAUSES = [
 
 export type RunEndCause = (typeof RUN_END_CAUSES)[number];
 
+/**
+ * A cause only the client itself can know: the desktop's local runtime stopped under the run
+ * (#96). It stays out of the closed list, so no event can carry it.
+ */
+export type ClientEndCause = "runtime-lost";
+
 /** A cause this client has words for; anything else is dropped, so the general text shows. */
 function knownCause(value: unknown): RunEndCause | undefined {
   return RUN_END_CAUSES.find((cause) => cause === value);
@@ -159,7 +165,7 @@ export type ConversationEntry =
       /** The user's own Stop ended the run. */
       byUser?: true;
       /** Why it ended, when the reason does not say it all (ADR 0026). */
-      cause?: RunEndCause;
+      cause?: RunEndCause | ClientEndCause;
     }
   /**
    * A run read from the records that did not end well, said in the transcript. Never a
@@ -298,6 +304,7 @@ export interface RunSettlement {
   turns?: number;
   source: "stop" | "outcome";
   byUser?: boolean;
+  cause?: ClientEndCause;
   /** When the client learned it (ms since the epoch); the time of the call when absent. */
   at?: number;
 }
@@ -331,6 +338,7 @@ export function runSettled(state: ChatState, settlement: RunSettlement): ChatSta
           ...(settlement.turns !== undefined ? { turns: settlement.turns } : {}),
           source: settlement.source,
           ...(settlement.byUser ? { byUser: true as const } : {}),
+          ...(settlement.cause ? { cause: settlement.cause } : {}),
         },
       ],
     },

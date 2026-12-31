@@ -21,6 +21,8 @@ import {
 } from "@loopplane/cowork-presentation";
 import type { ReactNode } from "react";
 
+import { RUNTIME_FAILURE_TEXT } from "../electron/runtime-wording";
+
 export type DesktopLocale = "en" | "zh-TW";
 
 /** Shared with Web so a choice made in either surface is the same choice. */
@@ -33,6 +35,16 @@ export const DESKTOP_LOCALES: ReadonlyArray<{
   { id: "en", label: "English" },
   { id: "zh-TW", label: "繁體中文" },
 ];
+
+/** `runtime.failed.<reason>`: the words main has for why the runtime did not come up (#96). */
+function runtimeFailures(locale: DesktopLocale): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(RUNTIME_FAILURE_TEXT).map(([reason, text]) => [
+      `runtime.failed.${reason}`,
+      text[locale],
+    ]),
+  );
+}
 
 const en: Record<string, string> = {
   "sidebar.newSession": "New conversation",
@@ -119,6 +131,7 @@ const en: Record<string, string> = {
   "runtime.restart": "Restart runtime",
   "runtime.restarting": "Restarting…",
   "runtime.retry": "Disconnected — please retry.",
+  ...runtimeFailures("en"),
 
   // Backup and restore. The disclosure is the one place in this application
   // where a person is told what leaves their machine and what cannot be
@@ -470,6 +483,7 @@ const zhTW: Record<string, string> = {
   "runtime.restart": "重新啟動執行環境",
   "runtime.restarting": "正在重新啟動…",
   "runtime.retry": "已中斷連線 —— 請重試。",
+  ...runtimeFailures("zh-TW"),
 
   // 備份與還原。這段揭露文字是整個應用程式裡唯一告訴使用者「什麼會離開這台
   // 電腦、什麼救不回來」的地方,所以逐句直譯,不做語氣上的軟化。

@@ -30,6 +30,7 @@ type WindowDouble = {
 type HandlerOptions = {
   rpc: { connectionState: string };
   restartRuntime?: () => Promise<{ ok: boolean }>;
+  status: () => Promise<Record<string, unknown>>;
 };
 
 const h = vi.hoisted(() => ({
@@ -42,6 +43,11 @@ const h = vi.hoisted(() => ({
   disposed: 0,
   packaged: false,
   menus: [] as unknown[],
+  locale: "en-US",
+  /** The stored provider setting; null after Settings > Remove. */
+  provider: null as null | { provider: string; modelId: string },
+  /** Set to hold the first load of the page back until it settles. */
+  pageLoad: null as null | Promise<void>,
 }));
 
 vi.mock("node:child_process", () => ({
@@ -102,6 +108,7 @@ vi.mock("electron", () => {
     }
 
     async loadFile(): Promise<void> {
+      if (h.pageLoad) await h.pageLoad;
       this.webContents.url = "file:///app/dist/index.html";
       this.webContents.emit("did-finish-load");
     }
@@ -124,6 +131,7 @@ vi.mock("electron", () => {
       whenReady: () => Promise.resolve(),
       getPath: () => "user-data",
       getAppPath: () => "app",
+      getLocale: () => h.locale,
       quit: () => {
         h.quit += 1;
       },
@@ -163,8 +171,8 @@ vi.mock("../provider-credentials", () => ({
   clearProviderConfig: () => undefined,
   nodeCredentialFileIo: () => ({}),
   providerSpawnEnv: () => ({}),
-  publicProviderView: () => null,
-  readProviderConfig: () => null,
+  publicProviderView: (config: unknown) => config,
+  readProviderConfig: () => h.provider,
   writeProviderConfig: () => ({ ok: true }),
 }));
 
@@ -188,6 +196,9 @@ vi.mock("../mcp-oauth-controller", () => ({
 
 vi.mock("../mcp-oauth-flow", () => ({ runAuthorization: async () => ({}) }));
 
+// A packaged run finds its bundled executable; `h.makeChild` says whether it starts.
+vi.mock("../sidecar-spawn", () => ({ resolveSidecar: () => ({ command: "sidecar", args: [] }) }));
+
 vi.mock("../window-security", () => ({
   installNavigationGuards: () => undefined,
   installDenyByDefaultPermissions: () => undefined,
@@ -203,7 +214,9 @@ function answerInitialize(child: ChildProcessDouble): void {
   );
 }
 
-function statusEvents(): Array<{ state?: string; diagnostic?: string; recovery?: string }> {
+type StateParams = { state?: string; reason?: string; diagnostic?: string; recovery?: string };
+
+function statusEvents(): StateParams[] {
   return h.windows.flatMap((window) =>
     window.webContents.sent
       .filter((item) => item.channel === "lp:app:statusEvent")
@@ -214,6 +227,41 @@ function statusEvents(): Array<{ state?: string; diagnostic?: string; recovery?:
 async function loadMain(): Promise<void> {
   await import("../main");
   await vi.advanceTimersByTimeAsync(0);
+}
+
+async function startReady(): Promise<void> {
+  await loadMain();
+  answerInitialize(h.children.at(-1)!);
+  await vi.advanceTimersByTimeAsync(0);
+}
+
+/** Main as `scripts/smoke-desktop-artifact.ps1` starts it. */
+async function inPackagedSmoke(scenario: string, body: () => Promise<void>): Promise<void> {
+  const { argv, env } = process;
+  process.argv = [...argv, `--loopplane-packaged-smoke=${scenario}`];
+  process.env = { ...env, LOOPPLANE_PACKAGED_SMOKE_PROFILE: "smoke-profile" };
+  Object.assign(process, { resourcesPath: "resources" });
+  h.packaged = true;
+  try {
+    await body();
+  } finally {
+    process.argv = argv;
+    process.env = env;
+  }
+}
+
+/** What the window's current page gets when it asks for the status. */
+function appStatus(): Promise<Record<string, unknown>> {
+  return h.handlerOptions.at(-1)!.status();
+}
+
+/** The window loads a new page; gives what main sent to that page alone. */
+function reloadWindow(): StateParams[] {
+  const { webContents } = h.windows[0]!;
+  webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  const before = statusEvents().length;
+  webContents.emit("did-finish-load");
+  return statusEvents().slice(before);
 }
 
 beforeEach(() => {
@@ -228,6 +276,9 @@ beforeEach(() => {
   h.disposed = 0;
   h.packaged = false;
   h.menus = [];
+  h.locale = "en-US";
+  h.provider = null;
+  h.pageLoad = null;
 });
 
 afterEach(() => {
@@ -341,6 +392,213 @@ describe("desktop main restart of a runtime that stopped (#58)", () => {
     // The window stays open so the person can try again.
     expect(h.showErrorBox).toEqual([]);
     expect(h.quit).toBe(0);
+  });
+});
+
+describe("a page loaded after the local runtime stopped (#96)", () => {
+  it("is told of the failure by event and by the status reply", async () => {
+    await startReady();
+    h.children[0]!.emitExit(1);
+    const failure = { state: "failed", recovery: "restart_runtime" };
+
+    expect(reloadWindow()).toEqual([failure]);
+    expect(await appStatus()).toMatchObject({ ready: false, failure });
+  });
+
+  it("is told the cause of a restart that failed, exactly as the page before it", async () => {
+    await startReady();
+    h.children[0]!.emitExit(1);
+    void h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(ATTEMPT_DEADLINE_MS * 10);
+    const failure = statusEvents().at(-1)!;
+    expect(failure.diagnostic).toMatch(/did not start in time/);
+
+    expect(reloadWindow()).toEqual([failure]);
+    expect(await appStatus()).toMatchObject({ ready: false, failure });
+  });
+
+  it.each([
+    ["comes up", (child: ChildProcessDouble) => answerInitialize(child), "ready"],
+    [
+      "does not come up",
+      (child: ChildProcessDouble) => {
+        const request = JSON.parse(child.written[0]!.trim()) as { id: string };
+        child.emitStdout(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} }));
+      },
+      "failed",
+    ],
+  ])("says starting while a restart is under way, then that it %s", async (_what, finish, state) => {
+    await startReady();
+    h.children[0]!.emitExit(1);
+    void h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.children).toHaveLength(2);
+
+    expect(reloadWindow()).toEqual([{ state: "starting" }]);
+    const status = await appStatus();
+    expect(status).toMatchObject({ ready: false });
+    expect(status).not.toHaveProperty("failure");
+
+    finish(h.children[1]!);
+    await vi.advanceTimersByTimeAsync(0);
+    const said = statusEvents().at(-1)!;
+    expect(said).toMatchObject({ state });
+    expect(reloadWindow()).toEqual([said]);
+    expect("failure" in (await appStatus())).toBe(state === "failed");
+  });
+
+  it("is not told ready when the runtime stopped before the first page had loaded", async () => {
+    let loaded!: () => void;
+    h.pageLoad = new Promise((resolve) => {
+      loaded = resolve;
+    });
+    await startReady();
+    h.children[0]!.emitExit(1);
+
+    loaded();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(statusEvents().map((params) => params.state)).not.toContain("ready");
+    expect(statusEvents().at(-1)).toEqual({ state: "failed", recovery: "restart_runtime" });
+    expect(h.showErrorBox).toEqual([]);
+
+    // The window can still bring it back.
+    const restarted = h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(0);
+    answerInitialize(h.children[1]!);
+    await expect(restarted).resolves.toEqual({ ok: true });
+    expect(statusEvents().at(-1)).toEqual({ state: "ready" });
+  });
+});
+
+describe("whether the running runtime was started with a provider (#96)", () => {
+  it("stays true after Remove and a reload, until a restart without one", async () => {
+    h.provider = { provider: "anthropic", modelId: "secret-model" };
+    await startReady();
+    expect(await appStatus()).toEqual({ ready: true, startedWithProvider: true });
+
+    h.provider = null;
+    expect(await appStatus()).toMatchObject({ startedWithProvider: true });
+    reloadWindow();
+    expect(await appStatus()).toMatchObject({ startedWithProvider: true });
+
+    h.children[0]!.emitExit(1);
+    void h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(0);
+    answerInitialize(h.children[1]!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await appStatus()).toEqual({ ready: true, startedWithProvider: false });
+  });
+
+  it("is false in a packaged smoke run, which stays on its scripted model", async () => {
+    h.provider = { provider: "anthropic", modelId: "secret-model" };
+    await inPackagedSmoke("happy", async () => {
+      await loadMain();
+      await vi.advanceTimersByTimeAsync(ATTEMPT_DEADLINE_MS / 2);
+      answerInitialize(h.children[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await appStatus()).toEqual({ ready: true, startedWithProvider: false });
+    });
+  });
+});
+
+describe("why the local runtime did not come up, in words the window can translate (#96)", () => {
+  const spawnFails = () => {
+    throw new Error("spawn EACCES");
+  };
+  const exitsAtOnce = () => {
+    const child = createChildProcessDouble(4242 + h.children.length);
+    queueMicrotask(() => child.emitExit(1));
+    return child;
+  };
+
+  it.each([
+    [
+      "timeout",
+      null,
+      "The local runtime is unavailable: it did not start in time. This can happen while the computer is busy.",
+    ],
+    ["exited", exitsAtOnce, "The local runtime is unavailable: it stopped while starting."],
+    ["spawn", spawnFails, "The local runtime is unavailable: it could not be started."],
+  ])("sends the reason %s beside the English text", async (reason, makeChild, diagnostic) => {
+    await startReady();
+    h.children[0]!.emitExit(1);
+    if (makeChild) h.makeChild = makeChild;
+    void h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(ATTEMPT_DEADLINE_MS * 10);
+
+    expect(statusEvents().at(-1)).toEqual({
+      state: "failed",
+      reason,
+      diagnostic,
+      recovery: "restart_runtime",
+    });
+  });
+
+  it("sends the reason incompatible, and keeps it for a reloaded page, in a packaged smoke run", async () => {
+    await inPackagedSmoke("incompatible-sidecar", async () => {
+      await loadMain();
+      await vi.advanceTimersByTimeAsync(ATTEMPT_DEADLINE_MS / 2);
+      const request = JSON.parse(h.children[0]!.written[0]!.trim()) as { id: string };
+      h.children[0]!.emitStdout(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: { ...desktopInitializeResult(), protocol: { name: "other", major: 9, minor: 0 } },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const failure = {
+        state: "failed",
+        reason: "incompatible",
+        diagnostic: "The local runtime is incompatible.",
+        recovery: "restart_runtime",
+      };
+      expect(statusEvents().at(-1)).toEqual(failure);
+      expect(reloadWindow()).toEqual([failure]);
+    });
+  });
+
+  it("sends the reason reinstall when the bundled runtime cannot be started at all", async () => {
+    h.makeChild = spawnFails;
+    await inPackagedSmoke("missing-sidecar", async () => {
+      await loadMain();
+      expect(statusEvents()).toEqual([
+        {
+          state: "failed",
+          reason: "reinstall",
+          diagnostic: "The bundled sidecar could not be started. Reinstall LoopPlane.",
+          recovery: "reinstall_application",
+        },
+      ]);
+    });
+  });
+
+  it.each([
+    ["en-US", "The local runtime is unavailable: it stopped while starting."],
+    ["zh-CN", "The local runtime is unavailable: it stopped while starting."],
+    ["zh-TW", "本機執行環境無法使用:它在啟動時停止了。"],
+    ["zh-HK", "本機執行環境無法使用:它在啟動時停止了。"],
+    ["zh-Hant-TW", "本機執行環境無法使用:它在啟動時停止了。"],
+  ])("words the error box for a computer set to %s", async (locale, text) => {
+    h.locale = locale;
+    h.makeChild = exitsAtOnce;
+    await loadMain();
+    await vi.advanceTimersByTimeAsync(ATTEMPT_DEADLINE_MS * 10);
+
+    expect(h.showErrorBox).toEqual([["LoopPlane", text]]);
+  });
+
+  it.each([
+    ["en-US", "The bundled sidecar executable is missing; the installation may be corrupt."],
+    ["zh-TW", "找不到內附的本機執行環境,安裝可能已損毀。"],
+  ])("words the box for a missing bundled runtime in %s", async (locale, text) => {
+    h.locale = locale;
+    h.makeChild = spawnFails;
+    await loadMain();
+
+    expect(h.showErrorBox).toEqual([["LoopPlane", text]]);
+    expect(h.quit).toBe(1);
   });
 });
 

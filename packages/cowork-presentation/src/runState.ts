@@ -6,7 +6,7 @@
  * waiting and limited share amber, so the word and the icon tell them apart.
  */
 
-import type { ChatState, RunEndCause } from "./state/chat";
+import type { ChatState, ClientEndCause, RunEndCause } from "./state/chat";
 
 export type RunState =
   | "idle"
@@ -42,7 +42,11 @@ export function isEndedState(value: unknown): value is Extract<RunState, "comple
 }
 
 /** Which ending a run's reason stands for. A reply that was cut off is not completed. */
-export function endedStateOf(reason: string | undefined, byUser?: boolean, cause?: RunEndCause): RunState {
+export function endedStateOf(
+  reason: string | undefined,
+  byUser?: boolean,
+  cause?: RunEndCause | ClientEndCause,
+): RunState {
   if (byUser) return "stopped";
   // Nobody pressed Stop: a rule kept the message from the model.
   if (cause === "prompt-blocked") return "failed";

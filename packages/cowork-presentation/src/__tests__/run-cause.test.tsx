@@ -119,6 +119,38 @@ describe("every cause the client keeps", () => {
   );
 });
 
+// The desktop window gives this ending itself (#96); the runtime that stopped cannot send it.
+describe("the local runtime stopped under the run", () => {
+  const lost = () =>
+    runSettled(chatOf([text("part")]), {
+      reason: "unrecoverable-error",
+      cause: "runtime-lost",
+      source: "outcome",
+      at: SENT,
+    });
+
+  it.each([
+    ["en", "The local runtime stopped, so the reply is incomplete. Once it is running again, retry."],
+    ["zh-TW", "本機執行環境已停止,回覆沒有完成。等它恢復執行後再重試。"],
+  ])("fails the run and says so in %s", (locale, sentence) => {
+    const chat = lost();
+    show(chat, locale);
+
+    expect(chatRunState(chat)).toBe("failed");
+    expect(line()).toBe(sentence);
+    expect(within(card()).getByRole("button")).toBeEnabled();
+  });
+
+  it("is not a cause an event can carry", () => {
+    const chat = chatOf([ended("unrecoverable-error", "runtime-lost")]);
+
+    expect(RUN_END_CAUSES).not.toContain("runtime-lost");
+    expect(chat.entries.at(-1)).toEqual({ kind: "terminated", reason: "unrecoverable-error", turns: 1 });
+    show(chat);
+    expect(line()).toMatch(/^The run stopped because of an error/);
+  });
+});
+
 describe("a cause this client does not know", () => {
   it.each([["quantum-flux"], [""], [7], [null], [{ code: "quantum-flux" }]])(
     "drops %j and keeps the general text",

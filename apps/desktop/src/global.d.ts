@@ -2,8 +2,22 @@
  * Renderer typings for the frozen preload facade (078 T029).
  */
 
+/** Why there is no local runtime, as main reports it in an event and in the status (#96). */
+export type RuntimeFailure = {
+  state: "failed";
+  /** A stable code this window has words for; see `electron/runtime-wording.ts`. */
+  reason?: string;
+  /** The same in English, for a reason without words here. */
+  diagnostic?: string;
+  recovery?: string;
+};
+
 export type DesktopStatus = {
   ready?: boolean;
+  /** Whether the running runtime got a model provider when it was started; never which one. */
+  startedWithProvider?: boolean;
+  /** The last failure, until a restart begins. */
+  failure?: RuntimeFailure;
   initialized?: boolean;
   shutdown?: boolean;
   [key: string]: unknown;
