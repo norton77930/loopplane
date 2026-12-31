@@ -233,6 +233,7 @@ class RuntimeController:
         assembly_keep_last: int = 4,
         auto_compact_threshold: float | None = None,
         compaction_summarizer: ModelBoundary | None = None,
+        compaction_summarizer_id: str | None = None,
         hooks: HookDispatcher | None = None,
         plan_mode: bool = False,
         subagent_depth: int = 0,
@@ -361,6 +362,7 @@ class RuntimeController:
         # mechanical digest (default, byte-identical). A ModelBoundary → the loop's
         # FAIL-SAFE overlay summarizes the dropped span into the summary marker.
         self._compaction_summarizer = compaction_summarizer
+        self._compaction_summarizer_id = compaction_summarizer_id
         self._sessions: dict[str, _Session] = {}
         # Runs under way per session id. resume replaces the _Session object
         # while an old run of the id may still write, so the object cannot say.
@@ -611,6 +613,7 @@ class RuntimeController:
                 assembler=assembler,
                 hooks=self._hooks,
                 summarizer=self._compaction_summarizer,
+                summarizer_id=self._compaction_summarizer_id,
                 budget_checker=budget_checker,
                 platform_fairness=self._platform_fairness,
             ),

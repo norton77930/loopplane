@@ -239,6 +239,9 @@ class RuntimeConfig:
     # An object collaborator like `model`; carries no secret (a summarizer's
     # credential lives in the host-supplied model object, never here).
     compaction_summarizer: ModelBoundary | None = None
+    # Its id in `pricing_table`, so that summaries count towards the USD caps. Without
+    # it (or without a price for it) they do not count, and the run warns.
+    compaction_summarizer_id: str | None = None
     # Opt-in model-driven subagent spawning (spec 043): the hard recursion-depth cap.
     # Off by default (`0` → NO `spawn_subagent` tool is registered, so a run is
     # byte-identical to today). When a host sets it >= 1, a `spawn_subagent` gateway
@@ -352,6 +355,7 @@ class RuntimeConfig:
                 data.get("auto_compact_threshold")
             ),
             compaction_summarizer=data.get("compaction_summarizer"),
+            compaction_summarizer_id=data.get("compaction_summarizer_id"),
             max_subagent_depth=int(data.get("max_subagent_depth", 0)),
             max_subagent_fanout=_coerce_optional_non_negative_int(
                 data.get("max_subagent_fanout"),
@@ -681,6 +685,12 @@ def validate_config(config: RuntimeConfig) -> None:
         _validate_workspace_tools(config)
 
     _validate_approval_model(config)
+
+    if (
+        config.compaction_summarizer_id is not None
+        and config.compaction_summarizer is None
+    ):
+        raise ConfigError("compaction_summarizer_id needs a compaction_summarizer")
 
     for _label, _cap in (
         ("per_message_usd", config.per_message_usd),

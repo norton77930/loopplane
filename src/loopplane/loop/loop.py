@@ -42,6 +42,7 @@ from loopplane.model.boundary import (
     ModelRequest,
     ReasoningIncrement,
     TextIncrement,
+    TokenUsage,
     ToolCallRequest,
     TurnEnd,
     TurnFinish,
@@ -94,6 +95,7 @@ class AgentLoop:
         assembler: PromptAssembler | None = None,
         hooks: HookDispatcher | None = None,
         summarizer: ModelBoundary | None = None,
+        summarizer_id: str | None = None,
         budget_checker: BudgetChecker | None = None,
         platform_fairness: PlatformFairnessGate | None = None,
     ) -> None:
@@ -108,6 +110,8 @@ class AgentLoop:
         # A FAIL-SAFE overlay on the mechanical digest: any failure keeps the
         # mechanical marker, so a summarizer can never break a run.
         self._summarizer = summarizer
+        # Its id in the pricing table, so that its answers count towards the USD caps.
+        self._summarizer_id = summarizer_id
         # Optional USD budget checker (spec 055; ADR 0005); None by default → no cost
         # accounting and a byte-identical run. When set, the loop records each turn's
         # USD cost from TurnEnd.usage and terminates the run `budget-exceeded` after the
@@ -207,6 +211,7 @@ class AgentLoop:
                 return
 
             retried_after_overflow = False
+            asked_for_summary = False
             while True:
                 before = self._history.snapshot()
                 request = self._assemble(
@@ -225,6 +230,7 @@ class AgentLoop:
                 ):
                     summarized = await self._summarize_compaction(before, context)
                     if self._summarizer is not None:
+                        asked_for_summary = True
                         # The first assembly repeated what the model still needs;
                         # this one replaces it, so it has to repeat it again.
                         self._assembler.mark_compacted()
@@ -257,6 +263,16 @@ class AgentLoop:
                     # Stopped while a summary was written: do not ask the model.
                     await self._terminate_cancelled(run_input, turns_completed)
                     return
+                if (
+                    asked_for_summary
+                    and self._budget_checker is not None
+                    and self._budget_checker.exceeded()
+                ):
+                    # The summary crossed a cap: do not ask the model.
+                    await self._emitter.run_terminated(
+                        "budget-exceeded", turns_completed
+                    )
+                    return
                 try:
                     outcome = await self._stream_model_turn(
                         request, turn_index, context
@@ -285,6 +301,7 @@ class AgentLoop:
                     summarized = await self._summarize_compaction(
                         before_overflow, context
                     )
+                    asked_for_summary = self._summarizer is not None
                     await self._announce_compaction(len(before_overflow), summarized)
                 except Exception as exc:
                     await self._emitter.run_terminated(
@@ -396,6 +413,28 @@ class AgentLoop:
             text += f"; the summary model {outcome}"
         await self._emitter.diagnostic("info", "compaction", text)
 
+    async def _record_summary_cost(self, usage: TokenUsage) -> None:
+        """Count what the summary model used towards the USD caps, at its own price."""
+        checker = self._budget_checker
+        if checker is None:
+            return
+        # Without an id the price is unknown; it is never the price of the main model.
+        cost = await checker.record_turn(usage, model_id=self._summarizer_id or "")
+        if cost is None:
+            await self._emitter.diagnostic(
+                "warning",
+                "budget",
+                "the summary model has no configured price; its cost does not count "
+                "towards the USD budget cap",
+            )
+        elif checker.ledger_unavailable:
+            await self._emitter.diagnostic(
+                "warning",
+                "budget",
+                "the usage ledger is unavailable; the per-user monthly cap does not "
+                "count this summary",
+            )
+
     async def _summarize_compaction(
         self, before: tuple[HistoryEntry, ...], context: RunContext
     ) -> bool:
@@ -404,8 +443,9 @@ class AgentLoop:
         marker is the first in-memory entry's first block (compaction placed it
         there via `replace_prefix`); the dropped span is what is no longer in the
         history. Any summarizer failure is swallowed by
-        `summarize_compaction`, so the mechanical marker stands and the run is
-        never affected. Returns whether a model summary landed.
+        `summarize_compaction`, so the mechanical marker stands and the run goes
+        on. Its cost counts all the same, and can cross a cap. Returns whether a
+        model summary landed.
         """
         if self._summarizer is None:
             return False
@@ -422,6 +462,7 @@ class AgentLoop:
             dropped=dropped,
             marker=marker_block,
             cancellation=context.cancellation,
+            record_usage=self._record_summary_cost,
         )
         if augmented is marker_block:
             return False  # the summarizer failed; the mechanical marker stands

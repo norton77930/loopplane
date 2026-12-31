@@ -342,6 +342,7 @@ def _assemble_validated(
         controller_kwargs["auto_compact_threshold"] = config.auto_compact_threshold
     if config.compaction_summarizer is not None:
         controller_kwargs["compaction_summarizer"] = config.compaction_summarizer
+        controller_kwargs["compaction_summarizer_id"] = config.compaction_summarizer_id
     if config.max_background_tasks >= 1:
         from loopplane.tools.background import make_supervisor_factory
 

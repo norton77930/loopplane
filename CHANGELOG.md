@@ -23,6 +23,9 @@ Semantic Versioning.
   `cached_tokens` and `cache_write_tokens`. If your provider reports them apart, add them, and
   do it before you set the cache rates: otherwise the cost comes out too low and a USD cap
   allows more than it says.
+- Hosts with a summary model (`compaction_summarizer`) and a USD cap: set
+  `compaction_summarizer_id` to its id in `pricing_table`. Without it every summary gives a
+  warning, and after the first one the budget state shows the limits as unknown.
 
 ### Added
 
@@ -48,6 +51,8 @@ Semantic Versioning.
   none is reported. An event stored before has no such field and reads as 0. Telemetry counts
   it as `cache_write` in `loopplane.tokens`. There, `cached` and `cache_write` are parts of
   `input`, which goes up for Anthropic: do not add them together.
+- Hosts with a summary model (**042**): `RuntimeConfig.compaction_summarizer_id` is its id in
+  `pricing_table`, so that its summaries count towards the USD caps.
 
 ### Changed
 
@@ -63,6 +68,10 @@ Semantic Versioning.
   and cache reads cost nothing, so a cap allowed more spending than it said (#41). Both are
   counted now, at the input rate unless you give their own rates. What was spent before is not
   computed again.
+- USD caps and costs with a summary model (**042**, **055**): its summaries were in no cap and
+  no total. With `compaction_summarizer_id` and a price they are counted, and a run whose
+  summary crosses a cap ends before the main model is asked. Without them a warning says that
+  the summary is not counted, and the budget state shows as partly unpriced.
 - A search that finds nothing no longer reads as a success (#42). In the CLI, `web_search`,
   `grep`, `search_files` and `glob_files` end as `nothing found`. The web and the desktop app
   now show `No matches` for `web_search` too, in the language of the window.
