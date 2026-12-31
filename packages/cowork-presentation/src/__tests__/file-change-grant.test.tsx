@@ -48,6 +48,22 @@ describe("the file-change grant in the conversation's state", () => {
     expect(chatOf([started("c1"), asked("c1")]).pendingApproval).not.toHaveProperty("sessionGrantOffered");
   });
 
+  it.each(["allow", "deny"])("leaves another call's request alone when the approval model answers (%s)", (decision) => {
+    const asking = chatOf([started("c1"), asked("c1", true)]);
+    const byModel = ev("approval-resolved", {
+      request_id: "r-model",
+      call_id: "c2",
+      resolution_source: "model",
+      decision,
+      scope: "once",
+      review_reason: decision === "allow" ? "requested" : "unclear",
+      file_changes_granted: null,
+    });
+    const after = chatOf([started("c2", "run_command"), byModel], asking);
+    expect(after.pendingApproval).toEqual(asking.pendingApproval);
+    expect(after.fileChangesGranted).toBeUndefined();
+  });
+
   it("marks the write and edit calls made while it is on without an approval request", () => {
     const chat = chatOf([
       started("c1"),

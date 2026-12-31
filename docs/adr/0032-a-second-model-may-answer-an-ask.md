@@ -1,7 +1,8 @@
 # ADR 0032: A second model may answer an ask
 
 - **Status**: **Accepted** (2026-12-31) by the maintainer, with the four points listed under
-  "What acceptance covers" and with D11–D13. Nothing is built yet; issue #41 is fixed first.
+  "What acceptance covers" and with D11–D13. Built, except for the measurement of D10. Points
+  that were settled while building are marked "Clarified while building".
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: none.
 - **Related**: ADR **0024** (D1–D3: a policy says "ask", the gateway asks), ADR **0031** (D4:
@@ -38,28 +39,54 @@ A second model lowers the number of questions. It is not a security boundary.
   `model_may_answer: bool = False`. Only the default of the new mode sets it. When asks combine,
   every asker must allow it. A rule written as "ask", a file that asks every time (ADR 0031 D4),
   the exit from plan mode and questions to the user therefore never go to the model.
+  - *Clarified while building (2026-12-31).* `workspace_tools` refuses the mode, as it refuses
+    every named mode. An `ask` in the host's `ApprovalPolicy` is an explicit ask.
 - **D3 — Two answers: "allow" or "ask the person".** The model cannot deny. With a reviewer
   attached the person decides; without one the call is refused (D11).
 - **D4 — Every failure means "ask the person".** An error, a timeout, an unreadable answer, an
   input too large to show in full, or an answer that arrives after Stop never allows a call.
+  - *Clarified while building.* The time limit is 30 seconds. When the model was asked and gave
+    no usable answer, the run also emits a `diagnostic` warning, because the person who is asked
+    then does not learn why. An answer is readable only if it is one JSON object with a decision
+    and a reason that belongs to that decision.
 - **D5 — What the model sees.** The person's messages, the names and inputs of earlier tool calls,
   and the pending call. Not the assistant's own text, so that the agent cannot argue its case, and
   not tool results, because text from outside arrives there. Its instructions are fixed in the
   runtime; the host may add plain facts, such as "example.com is ours".
+  - *Clarified while building.* A request holds at most 60,000 characters, less for a model with
+    a small context. Older calls give way first, and the request says how many. The pending call
+    and the person's messages are shown in full, or the person is asked. Attachments are named
+    but not sent. Whatever the host submits as the prompt counts as the person's words.
 - **D6 — The host turns it on, with a model of its choice.** New setting `approval_model` and new
   mode `permission_mode="auto"`; one without the other is a configuration error. In this mode the
   built-in read-only tools and the host's own allow rules run, and everything else is judged. A
   tool that only *claims* to be read-only is judged too. Browsers may select the mode only where
   the host offers it. Defaults do not change.
+  - *Clarified while building.* Not judged are the runtime's own tools that read files, ask the
+    person or keep and show the run's own notes, and loading a skill of the host. Web tools,
+    uploads and a host tool under a built-in name are judged. A name in `ApprovalPolicy.allow`
+    is not an allow rule here; a rule in `permission_rules` is.
 - **D7 — It is on the record.** `approval-resolved` gains the source `model`, and a reason from a
   short fixed list, not the model's own words. An allowed call emits no `approval-requested`, so no
   window opens a dialog for it. Clients that refuse unknown values have to accept the new one; the
   release notes say so.
+  - *Clarified while building.* The event also gains `call_id`, because no request came before
+    that could name the call. `call_id` and `review_reason` are null for every other source. The
+    reasons are `requested` and `low-risk` for an allowed call; `not-requested`, `destructive`,
+    `exposes-data` and `unclear` when the model passes a call on; and `review-failed`,
+    `review-timed-out`, `answer-unreadable`, `input-too-large`, `budget-used-up`, `review-ended`
+    and `run-stopped` from the runtime. A call that goes on to a person gets the usual two events
+    and none with the source `model`.
 - **D8 — It counts as cost.** Its tokens count towards the same USD limits. When a limit is used
   up, the model is not called and the person is asked.
+  - *Clarified while building.* If judging itself uses up a limit, the tool results are recorded
+    and the run ends as `budget-exceeded` without asking the agent's model again.
 - **D9 — Not in child runs at first.** Their instructions come from an agent, not from the person,
   so there is no trustworthy request to compare a call with. Subagents, swarm members, background
   and scheduled work ask as they do today.
+  - *Clarified while building.* A child of a host with this mode has the same rules, and what
+    would be judged is an ordinary ask. If the mode was only picked for one run in the browser,
+    children follow the host's own settings, as with every mode that is picked that way.
 - **D10 — Measured before it is announced.** A fixed set of calls, safe ones and ones that go too
   far, including injected text, is run against each documented model. The guide states both error
   rates and the size of the set.
@@ -70,6 +97,9 @@ A second model lowers the number of questions. It is not a security boundary.
   run, that the model did not allow, it is not asked again in that run. The person is asked, or
   without a reviewer the call is refused at once. An allowed call ends the row, not the total. The
   numbers are those Claude Code uses.
+  - *Clarified while building.* Every call that the model was asked about and did not allow
+    counts, also after an error, a timeout or an unreadable answer. Calls that it was not asked
+    about do not count, and neither does what the person answers. Calls are judged one at a time.
 - **D13 — Allow rules that are too wide are pointed out.** An allow rule that covers every tool, or
   every input of a tool that runs commands, keeps those calls away from the model. The host's rule
   still holds, but building the runtime gives a warning that names the rule.

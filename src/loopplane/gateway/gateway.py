@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -28,7 +29,13 @@ from loopplane.approval.decisions import (
     PolicyDeny,
     PolicyVerdict,
 )
-from loopplane.approval.escalation import APPROVAL_RAISED_REASON, resolve_ask
+from loopplane.approval.escalation import (
+    APPROVAL_RAISED_REASON,
+    REVIEW_REFUSALS,
+    record_review,
+    resolve_ask,
+    review_call,
+)
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events.emitter import EventEmitter
@@ -655,14 +662,34 @@ class ToolGateway:
     ) -> PolicyAllow | PolicyDeny | NormalizedError:
         """The approval round-trip for ``call``. It crosses host code (the broker,
         the event sink), so it gets a copy of the input, and an exception in it
-        refuses this one call (#117)."""
+        refuses this one call (#117).
+
+        An ask that allows it goes to the run's approval model first (ADR 0032 D1),
+        which can only say that the call may run. The tool's precheck is not part of
+        that: it belongs to asking a person, and its refusal would tell the agent
+        about files (ADR 0024 D1). An allowed call meets the same checks when it
+        runs."""
         try:
+            on_nobody_there = None
+            judge = context.approval_judge
+            if ask.model_may_answer and judge is not None:
+                review = await review_call(
+                    judge, call.model_copy(update={"input": _copy_input(call.input)})
+                )
+                if review.decision == "allow":
+                    await record_review(emitter, call, review.reason, "allow")
+                    return PolicyAllow()
+                ask = replace(ask, reason=REVIEW_REFUSALS[review.reason])
+                on_nobody_there = partial(
+                    record_review, emitter, call, review.reason, "deny"
+                )
             return await resolve_ask(
                 ask,
                 call.model_copy(update={"input": _copy_input(call.input)}),
                 context,
                 before_request=partial(self._precheck, tool, call, context, emitter),
                 input_changed=input_changed,
+                on_nobody_there=on_nobody_there,
             )
         except Exception:
             # The event sink may be what raised, so telling must not raise again.

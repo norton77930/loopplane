@@ -41,6 +41,7 @@ from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement, ToolCall
 from loopplane.model.content import TextBlock
 from loopplane.tools.internal import InternalToolAdapter
 from loopplane.tools.web import _FETCH_TRUNCATION_MARKER
+from tests.auto_mode_helpers import ALLOW, ASK, ApprovalModel
 from tests.cli_helpers import gated_host
 
 pytestmark = pytest.mark.anyio
@@ -160,6 +161,32 @@ async def test_a_permission_refused_for_the_session() -> None:
     assert "failure: permission was not given\n" in out.getvalue()
     later = "[tool read_file] failure: permission was refused earlier in this session\n"
     assert later in out.getvalue()
+
+
+def _judged(*answers: str, **config: object) -> LoopPlaneHost:
+    calls = [("run_command", {"command": f"echo {MARKER}"})] * len(answers)
+    return _host(
+        *calls,
+        permission_mode="auto",
+        approval_model=ApprovalModel(*answers),
+        **config,
+    )
+
+
+async def test_a_call_the_approval_model_did_not_allow() -> None:
+    assert await _lines(_judged(ASK, ALLOW)) == [
+        "[tool run_command] failure: the approval model did not allow it, and nobody "
+        "was there to ask",
+        "[tool run_command] success",
+    ]
+
+
+async def test_a_call_the_approval_model_passes_on_asks_the_person() -> None:
+    out = io.StringIO()
+    await chat_loop(_judged(ASK, ALLOW), ["go", "n", "quit"], out)
+    assert out.getvalue().count("[approve] run_command") == 1
+    assert "failure: permission was not given\n" in out.getvalue()
+    assert "[tool run_command] success\n" in out.getvalue()
 
 
 def test_an_output_stored_in_full_says_so() -> None:

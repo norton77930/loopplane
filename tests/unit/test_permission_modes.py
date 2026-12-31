@@ -175,9 +175,10 @@ def test_dont_ask_with_explicit_rules_is_allowed() -> None:
     host_config.validate_config(config)  # no raise
 
 
-def test_known_modes_are_the_documented_four() -> None:
+def test_known_modes_are_the_documented_five() -> None:
     assert set(PERMISSION_MODES) == {
         "acceptEdits",
+        "auto",
         "bypassPermissions",
         "dontAsk",
         "plan",

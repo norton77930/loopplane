@@ -240,6 +240,14 @@ describe("what the new page is told", () => {
     await expect(c.rpc.takeStoppedByReload()).resolves.toEqual({ session_id: "s-1", waiting: null });
   });
 
+  it("keeps a waiting request when the approval model settles another call", async () => {
+    const c = await running();
+    c.ask(1, "write_file");
+    c.event(1, "approval-resolved", { request_id: "r2", call_id: "c2", resolution_source: "model", decision: "allow", review_reason: "requested" });
+    await reloadStopping(c);
+    await expect(c.rpc.takeStoppedByReload()).resolves.toEqual({ session_id: "s-1", waiting: "file-change" });
+  });
+
   it("forgets a request that a rule answered", async () => {
     const c = await running();
     c.ask(1, "write_file");

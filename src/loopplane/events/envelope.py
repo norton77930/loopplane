@@ -132,14 +132,40 @@ class ApprovalRequestedEvent(_Envelope):
     payload: ApprovalRequestedPayload
 
 
+# Why the approval model allowed a call, or why it did not (ADR 0032 D7). The same
+# list as ``loopplane.context.ApprovalReviewReason``.
+ApprovalReviewReason = Literal[
+    "requested",
+    "low-risk",
+    "not-requested",
+    "destructive",
+    "exposes-data",
+    "unclear",
+    "review-failed",
+    "review-timed-out",
+    "answer-unreadable",
+    "input-too-large",
+    "budget-used-up",
+    "review-ended",
+    "run-stopped",
+]
+
+
 class ApprovalResolvedPayload(_EventModel):
     request_id: str
     decision: Literal["allow", "deny"]
     scope: Literal["once", "session"]
-    resolution_source: Literal["reviewer", "rule", "session-memory", "disconnect"]
+    resolution_source: Literal[
+        "reviewer", "rule", "session-memory", "disconnect", "model"
+    ]
     # Whether file changes go through without asking after this answer (ADR 0031 D7);
     # null where the conversation cannot have that.
     file_changes_granted: bool | None = None
+    # Set only for the source ``model`` (ADR 0032 D7), which has no
+    # approval-requested event to tell the call: the call, and a reason from the
+    # fixed list, never the model's own words.
+    call_id: str | None = None
+    review_reason: ApprovalReviewReason | None = None
 
 
 class ApprovalResolvedEvent(_Envelope):

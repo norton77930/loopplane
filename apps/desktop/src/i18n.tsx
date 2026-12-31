@@ -351,6 +351,7 @@ const en: Record<string, string> = {
   "status.plan": "Planning only",
   "status.acceptEdits": "Edits files without asking",
   "status.dontAsk": "Runs allowed tools without asking",
+  "status.auto": "Asks only when a second model is unsure",
   "status.bypassPermissions": "Approvals bypassed",
   "audit.reason.natural-completion": "finished",
   "audit.reason.turn-budget-exhausted": "turn limit reached",
@@ -536,6 +537,7 @@ const zhTW: Record<string, string> = {
   "posture.plan": "只做規劃,不會更動任何東西",
   "posture.acceptEdits": "會直接改檔案,不再詢問",
   "posture.dontAsk": "會直接使用已允許的工具,不再詢問",
+  "posture.auto": "只在第二個模型無法確定時才會問",
   "posture.bypassPermissions": "已略過所有核准",
 
   "pane.driving": "正在執行這個對話",
@@ -741,6 +743,7 @@ const zhTW: Record<string, string> = {
   "status.plan": "只做規劃,不會更動任何東西",
   "status.acceptEdits": "會直接改檔案,不再詢問",
   "status.dontAsk": "會直接使用已允許的工具,不再詢問",
+  "status.auto": "只在第二個模型無法確定時才會問",
   "status.bypassPermissions": "已略過所有核准",
   "audit.reason.natural-completion": "正常完成",
   "audit.reason.turn-budget-exhausted": "已達回合上限",

@@ -16,6 +16,7 @@ from loopplane.governance.capability import capability_policy
 from loopplane.governance.combine import all_of, default_deny, safe_failure
 from loopplane.governance.modes import (
     PERMISSION_MODES,
+    auto_mode_policy,
     per_run_permission_mode_policy,
     permission_mode_ruleset,
 )
@@ -27,6 +28,7 @@ from loopplane.governance.rule_dsl import (
     PermissionRuleSet,
     PermissionRuleSpec,
     rule_dsl_policy,
+    wide_allow_rules,
 )
 from loopplane.governance.sandbox import sandbox_profile
 
@@ -40,6 +42,7 @@ __all__ = [
     "all_of",
     "allow",
     "as_decider",
+    "auto_mode_policy",
     "budget_policy",
     "capability_policy",
     "default_deny",
@@ -53,4 +56,5 @@ __all__ = [
     "rule_dsl_policy",
     "safe_failure",
     "sandbox_profile",
+    "wide_allow_rules",
 ]

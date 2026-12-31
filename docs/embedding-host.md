@@ -88,6 +88,7 @@ like the bare runtime loop.
 | `tools` | Internal tools (`ToolSpec(descriptor, handler)`) registered into the Tool Gateway. |
 | `tool_adapters` | Pre-built adapters (e.g. an MCP adapter) registered into the gateway. |
 | `approval` | `ApprovalPolicy(allow=…, deny=…, ask=…)` per tool; enforcement stays in the Phase-1 Human Approval boundary. |
+| `permission_mode`, `permission_rules` | How calls are decided without a handler for each one. With `permission_mode="auto"`, `approval_model` names a second model that may answer first; see [the guide](guides/agent-tools-and-permissions.md#let-a-second-model-answer-auto) (off by default). |
 | `workspace_tools` | `WorkspaceToolsConfig()` from `loopplane.host.config` — a fixed set of file tools for a session opened with `workspace_bound=True`, confined to its `working_scope`. Reading does not ask; write and edit do (off by default). |
 | `storage` | `StorageConfig(root=…)` — durable checkpoints **and** artifact offload, wired together automatically. |
 | `memory`, `skills` | Optional memory entries and skill packages (off by default). |

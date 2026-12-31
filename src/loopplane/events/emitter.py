@@ -17,6 +17,7 @@ from loopplane.events.envelope import (
     ApprovalRequestedPayload,
     ApprovalResolvedEvent,
     ApprovalResolvedPayload,
+    ApprovalReviewReason,
     AssistantOutputIncrementEvent,
     AssistantOutputIncrementPayload,
     AssistantReasoningIncrementEvent,
@@ -183,8 +184,12 @@ class EventEmitter:
         request_id: str,
         decision: Literal["allow", "deny"],
         scope: Literal["once", "session"],
-        resolution_source: Literal["reviewer", "rule", "session-memory", "disconnect"],
+        resolution_source: Literal[
+            "reviewer", "rule", "session-memory", "disconnect", "model"
+        ],
         file_changes_granted: bool | None = None,
+        call_id: str | None = None,
+        review_reason: ApprovalReviewReason | None = None,
     ) -> None:
         await self._sink(
             ApprovalResolvedEvent(
@@ -197,6 +202,8 @@ class EventEmitter:
                     scope=scope,
                     resolution_source=resolution_source,
                     file_changes_granted=file_changes_granted,
+                    call_id=call_id,
+                    review_reason=review_reason,
                 ),
             )
         )

@@ -150,6 +150,8 @@ _SESSION_EVENT_FIXTURES: dict[str, dict[str, object]] = {
             "scope": "once",
             "resolution_source": "reviewer",
             "file_changes_granted": None,
+            "call_id": None,
+            "review_reason": None,
         },
     },
     "question_asked": {
@@ -208,6 +210,8 @@ _SESSION_EVENT_PAYLOAD_FIELDS: dict[str, set[str]] = {
         "scope",
         "resolution_source",
         "file_changes_granted",
+        "call_id",
+        "review_reason",
     },
     "question_asked": {"request_id", "questions"},
     "turn_completed": {"turn_index", "stop_reason", "usage"},
@@ -499,8 +503,10 @@ export interface GeneratedApprovalResolvedPayload {
   request_id: string;
   decision: "allow" | "deny";
   scope: "once" | "session";
-  resolution_source: "reviewer" | "rule" | "session-memory" | "disconnect";
+  resolution_source: "reviewer" | "rule" | "session-memory" | "disconnect" | "model";
   file_changes_granted?: boolean | null;
+  call_id?: string | null;
+  review_reason?: string | null;
 }
 
 export interface GeneratedQuestion {
@@ -1022,6 +1028,8 @@ export const generatedSessionEventFixtures = {
       scope: "once",
       resolution_source: "reviewer",
       file_changes_granted: null,
+      call_id: null,
+      review_reason: null,
     },
   },
   question_asked: {
@@ -1092,7 +1100,7 @@ def agent_controls_contract_artifacts() -> dict[str, object]:
         "route": "GET /v1/sessions/{session_id}/agent-controls",
         "owner_scoped": True,
         "selection_scope": "run",
-        "browser_selectable_modes": {"acceptEdits", "dontAsk", "plan"},
+        "browser_selectable_modes": {"acceptEdits", "auto", "dontAsk", "plan"},
         "rejected_input_echo": False,
         "forbidden_response_fields": {
             "principal_id",

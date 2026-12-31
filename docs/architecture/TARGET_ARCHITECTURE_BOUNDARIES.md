@@ -20,7 +20,7 @@
 - **Responsibility**: turn cycle, model boundary, the single tool chokepoint, normalized events, session records and lifecycle. `loop` never persists, never formats, never authorizes.
 - **Internal-only**: gateway stage implementations, `checkpoint/records.py` serde details, the sequencer, `BatchingSink` internals.
 - **Event-stream rules**: only loop/controller emit events, via `EventEmitter` (G2).
-- **Tool-gateway rules**: approval/budget/fairness participate only as decide-stage or in-loop policies. A policy that needs a person SHOULD return `PolicyAsk`; `loopplane.approval` owns the one round-trip and the gateway only places it last, on the input that will run. Only the gateway calls an adapter's optional `precheck` (a wrapping adapter passes it through behind its own checks), which MUST change nothing, and `invoke` MUST keep every check its precheck makes (ADR 0024).
+- **Tool-gateway rules**: approval/budget/fairness participate only as decide-stage or in-loop policies. A policy that needs a person SHOULD return `PolicyAsk`; `loopplane.approval` owns the one round-trip and the gateway only places it last, on the input that will run. Only the gateway calls an adapter's optional `precheck` (a wrapping adapter passes it through behind its own checks), which MUST change nothing, and `invoke` MUST keep every check its precheck makes (ADR 0024). An ask with `model_may_answer=True` goes to `RunContext.approval_judge` first (`loop/approval_judge.py`, built per run by the controller); it MUST NOT deny, and every failure of it goes to the person (ADR 0032).
 - **Testing**: event/checkpoint schema changes MUST update contract tests in the same change.
 - **AI cautions**: `SCHEMA_VERSION` / `RECORD_SCHEMA_VERSION` changes need a human gate first; changing a `context.py` Protocol signature breaks tools, assembly and controller at once.
 
@@ -59,7 +59,7 @@
 ## 6. governance
 
 - **Responsibility**: pure decide-stage policy deciders (permission / path / capability / budget / network / plan mode / sandbox profile / rule DSL / `modes.py` `PERMISSION_MODES`).
-- **AI cautions**: a new policy MUST return `PolicyVerdict` (`PolicyAsk` to involve a person), MUST be composable (combinators), MUST be off by default (G5), and MUST NOT execute, resolve or OS-sandbox a tool.
+- **AI cautions**: a new policy MUST return `PolicyVerdict` (`PolicyAsk` to involve a person), MUST be composable (combinators), MUST be off by default (G5), and MUST NOT execute, resolve or OS-sandbox a tool. Only the default of `permission_mode="auto"` may set `model_may_answer` (ADR 0032 D2).
 
 ## 7. tools
 

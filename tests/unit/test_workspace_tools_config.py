@@ -219,12 +219,15 @@ def test_workspace_tools_with_plan_mode_is_a_config_error() -> None:
 
 def test_every_named_permission_mode_is_refused_with_workspace_tools() -> None:
     """Review N2: acceptEdits and bypassPermissions relax the fixed rules, plan
-    makes write and edit dead, dontAsk is inert next to them. Only the default
-    (no named mode) is accepted. A new mode fails here until it is decided."""
+    makes write and edit dead, dontAsk is inert next to them, and auto would
+    have a model answer asks that belong to the person (ADR 0032 D2). Only the
+    default (no named mode) is accepted. A new mode fails here until it is
+    decided."""
     from loopplane.governance import PERMISSION_MODES
 
     assert set(PERMISSION_MODES) == {
         "acceptEdits",
+        "auto",
         "bypassPermissions",
         "dontAsk",
         "plan",

@@ -197,13 +197,26 @@ class RuntimeConfig:
     # are unchanged (no DSL policy installed).
     permission_rules: PermissionRuleSet | None = None
     # Opt-in named permission mode (spec 066; gap G10): None by default. When set to a
-    # known mode (acceptEdits / bypassPermissions / dontAsk / plan) the assembler
+    # known mode (acceptEdits / auto / bypassPermissions / dontAsk / plan) the assembler
     # derives a preset PermissionRuleSet from the EXISTING 039 DSL (or sets plan mode)
     # and feeds it through the SAME rule_dsl_policy decider — a convenience over
     # hand-authored rules; no new decider/stage. None → no preset, byte-identical. A
     # bare string; carries no secret. acceptEdits/bypassPermissions are mutually
-    # exclusive with permission_rules (validated); dontAsk/plan may combine with them.
+    # exclusive with permission_rules (validated); auto/dontAsk/plan may combine with
+    # them.
     permission_mode: str | None = None
+    # The approval model of permission_mode="auto" (ADR 0032): None by default. In that
+    # mode, selected here or offered in browser_permission_modes, this model may allow a
+    # call that no rule covers; whatever it does not allow goes to the person. The mode
+    # and the model need each other (validated). It receives the person's messages and
+    # the inputs of tool calls. An object collaborator like `model`; its credential
+    # lives in the host-supplied object, never here.
+    approval_model: ModelBoundary | None = None
+    # Its id in `pricing_table`, so that judging counts towards the USD caps (D8).
+    approval_model_id: str | None = None
+    # Plain facts the host adds to its instructions, such as "example.com is ours"
+    # (D5). Sent to the approval model's provider, so no secrets.
+    approval_facts: tuple[str, ...] = ()
     # Browser-selectable per-run permission modes (spec 077). This is a distinct
     # host-owned allow-list: it is empty by default, so browser callers retain the
     # existing behavior unless an embedding host explicitly exposes a mode.
@@ -331,6 +344,9 @@ class RuntimeConfig:
             plan_mode=bool(data.get("plan_mode", False)),
             permission_rules=_coerce_permission_rules(data.get("permission_rules")),
             permission_mode=data.get("permission_mode"),
+            approval_model=data.get("approval_model"),
+            approval_model_id=data.get("approval_model_id"),
+            approval_facts=_coerce_facts(data.get("approval_facts", ())),
             browser_permission_modes=tuple(data.get("browser_permission_modes", ())),
             auto_compact_threshold=_coerce_threshold(
                 data.get("auto_compact_threshold")
@@ -481,6 +497,13 @@ def _coerce_permission_rules(value: Any) -> PermissionRuleSet | None:
         for rule in value.get("rules", ())
     )
     return PermissionRuleSet(rules=rules, default=value.get("default", "allow"))
+
+
+def _coerce_facts(value: Any) -> tuple[str, ...]:
+    # A bare string would silently become one fact per letter.
+    if isinstance(value, str):
+        raise ConfigError("approval_facts must be a list of sentences")
+    return tuple(value)
 
 
 def _coerce_threshold(value: Any) -> float | None:
@@ -657,6 +680,8 @@ def validate_config(config: RuntimeConfig) -> None:
     if config.workspace_tools is not None:
         _validate_workspace_tools(config)
 
+    _validate_approval_model(config)
+
     for _label, _cap in (
         ("per_message_usd", config.per_message_usd),
         ("per_session_usd", config.per_session_usd),
@@ -669,6 +694,33 @@ def validate_config(config: RuntimeConfig) -> None:
         config.pre_turn_max_output_tokens,
         field="pre_turn_max_output_tokens",
     )
+
+
+def offers_auto_mode(config: RuntimeConfig) -> bool:
+    """Whether a run of this host can be in ``permission_mode="auto"``."""
+
+    return config.permission_mode == "auto" or "auto" in config.browser_permission_modes
+
+
+def _validate_approval_model(config: RuntimeConfig) -> None:
+    """ADR 0032 D6: the mode and the model need each other."""
+
+    if config.approval_model is None:
+        if offers_auto_mode(config):
+            raise ConfigError("permission mode 'auto' needs an approval_model")
+        if config.approval_model_id is not None or config.approval_facts:
+            raise ConfigError(
+                "approval_model_id and approval_facts need an approval_model"
+            )
+    elif not offers_auto_mode(config):
+        raise ConfigError(
+            "approval_model needs permission_mode 'auto', or 'auto' in "
+            "browser_permission_modes"
+        )
+    if not isinstance(config.approval_facts, tuple) or not all(
+        isinstance(fact, str) and fact.strip() for fact in config.approval_facts
+    ):
+        raise ConfigError("approval_facts must be a tuple of non-empty sentences")
 
 
 def _validate_workspace_tools(config: RuntimeConfig) -> None:
@@ -688,7 +740,8 @@ def _validate_workspace_tools(config: RuntimeConfig) -> None:
         )
     # Every named mode is refused: acceptEdits and bypassPermissions relax the
     # fixed rules, plan leaves write and edit unusable (exit_plan_mode is not in
-    # the set), and dontAsk would be inert next to them. Only the default passes.
+    # the set), dontAsk would be inert next to them, and auto would let a model
+    # answer in place of the person. Only the default passes.
     if config.permission_mode is not None:
         raise ConfigError("workspace_tools cannot be combined with permission_mode")
     if config.plan_mode:

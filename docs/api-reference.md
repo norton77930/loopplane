@@ -84,7 +84,7 @@ stream every consumer reads).
 - `DiagnosticPayload` — its payload.
 - `ApprovalRequestedEvent` — a human-approval-requested event. Its optional `effective_input` holds the whole input that will run when a `before_tool_use` hook changed it, and is null otherwise. Its optional `session_grant_offered` is set only for a file change that a session-scoped yes may let through from then on: true if it may, false for a file that asks every time.
 - `ApprovalRequestedPayload` — its payload.
-- `ApprovalResolvedEvent` — a human-approval-resolved event. Its optional `file_changes_granted` says whether file changes go through without asking after this answer, and is null where the session cannot have that.
+- `ApprovalResolvedEvent` — a human-approval-resolved event. Its optional `file_changes_granted` says whether file changes go through without asking after this answer, and is null where the session cannot have that. When the approval model of `permission_mode="auto"` settled the call, `resolution_source` is `model`, `call_id` names the call and `review_reason` holds a code from a fixed list; there was no `approval-requested` for it, and its `request_id` matches none. Both fields are null for every other source (ADR 0032).
 - `ApprovalResolvedPayload` — its payload.
 - `QuestionAskedEvent` — a question-asked event.
 - `QuestionAskedPayload` — its payload.
@@ -191,7 +191,8 @@ turn can be refused before the model call with the same `budget-exceeded` reason
 - `BudgetPostureSnapshot` — browser-safe enum-only tracking, pricing, and guard posture with no caps, rates, identities, or ledger details (unit 077).
 - `UsdBudgetCaps` — the per-message / per-session USD caps (each `None` = that dimension off).
 - `BudgetChecker` — the in-loop per-session USD accumulator + cap test, including the optional
-  non-mutating pre-turn decision (specs 055 and 068).
+  non-mutating pre-turn decision (specs 055 and 068). `record_turn(usage, model_id=…)` counts
+  tokens of another model at that model's price, as the approval model needs (ADR 0032).
 
 ### Platform fairness (unit 072)
 
@@ -393,7 +394,7 @@ The human approval boundary and permission-rule resolution.
 - `PolicyVerdict` — a permission verdict.
 - `PolicyAllow` — an allow verdict.
 - `PolicyDeny` — a deny verdict.
-- `PolicyAsk` — a deny verdict that the Tool Gateway may turn into an allow by asking the attached reviewer. `reason` is given when no reviewer is attached, `denied_reason` when the reviewer gives none, and `remember=True` stores a session-scoped answer for the tool, which `HumanApproval` reads (default `False`). `offers_file_change_grant=True` says that a session-scoped yes may let later file changes through (default `None`, which is a no). Outside the gateway, or in a combinator that knows only allow and deny, it is a deny.
+- `PolicyAsk` — a deny verdict that the Tool Gateway may turn into an allow by asking the attached reviewer. `reason` is given when no reviewer is attached, `denied_reason` when the reviewer gives none, and `remember=True` stores a session-scoped answer for the tool, which `HumanApproval` reads (default `False`). `offers_file_change_grant=True` says that a session-scoped yes may let later file changes through (default `None`, which is a no). `model_may_answer=True` lets the approval model of `permission_mode="auto"` answer first (default `False`: only a person may). Outside the gateway, or in a combinator that knows only allow and deny, it is a deny.
 - `resolve_rules` — resolve permission rules to a verdict.
 
 ### `loopplane.observability`
@@ -411,7 +412,7 @@ The Host Application Interface that exposes the runtime to host applications.
 - `AllowedWorkspaceContextProvider` — optional host-owned, principal-aware source of safe read-only workspace contexts.
 - `CapabilityManagementConfig` — default-off durable capability mutation, runtime activation, MCP endpoint policy, schedule-runner, and allowed-context-provider configuration.
 - `LoopPlaneHost` — the host-facing runtime entry point; managed-MCP upsert/delete operations are asynchronous, `platform_fairness` is the configured 072 collaborator (or None), and `agent_controls(session_id)` returns the owner-routed browser-safe, non-durable execution posture used by unit 077. `list_session_messages(session_id)` reads what was said in a stored conversation, or returns None when the host stores none (ADR 0029). `is_running(session_id)` says whether a run of the conversation is under way on this host. `working_scope` (read-only) is the folder its runs work in when the caller names no other. `resume_session(..., continues=session)` puts the resumed session in the place of an open one of the same conversation, and keeps its permission to change files without asking if both are bound to the same folder (ADR 0031).
-- `RuntimeConfig` — programmatic runtime configuration.
+- `RuntimeConfig` — programmatic runtime configuration. `approval_model`, `approval_model_id` and `approval_facts` belong to `permission_mode="auto"`; see [the guide](guides/agent-tools-and-permissions.md#let-a-second-model-answer-auto).
 - `Session` — a host-driven run session with idempotent asynchronous `aclose()` cleanup. `revoke_file_change_grant()` makes file changes ask again, also during a run. `file_changes_granted` says whether they go through without asking now, and is `None` where the session cannot have that.
 - `RunOutcome` — the terminal outcome of a run.
 - `RunActiveError` — a `RuntimeError`: refused because a run or session is already active on the host (the web layer also raises it for a principal at its in-flight cap).
@@ -658,7 +659,7 @@ Sandbox, policy, and cost governance.
 - `deny` — a deny decision.
 - `SimpleDecision` — a simple allow/deny decision.
 - `as_decider` — adapt a policy to a decider.
-- `all_of` — combine policies: any deny wins, otherwise any ask, otherwise allow. Several asks become one request, which may give the file-change grant only if every one of them says so.
+- `all_of` — combine policies: any deny wins, otherwise any ask, otherwise allow. Several asks become one request, which may give the file-change grant only if every one of them says so, and which a model may answer only if every one of them allows it.
 - `network_policy` — gate tools that require network egress (opt-in).
 - `plan_mode_policy` — gate non-read-only tools during plan-mode investigation.
 - `per_run_permission_mode_policy` — apply one validated named permission mode to one run while preserving explicit deny and existing safety-policy precedence (unit 077).
@@ -666,7 +667,9 @@ Sandbox, policy, and cost governance.
 - `PermissionRuleSet` — a host-suppliable permission rule set with a default decision.
 - `PermissionRuleSpec` — one declarative permission rule (tool matcher, optional input match, decision).
 - `permission_mode_ruleset` — build the preset rule set for a named permission mode (unit 066).
-- `PERMISSION_MODES` — the known named permission modes: acceptEdits / bypassPermissions / dontAsk / plan (unit 066).
+- `PERMISSION_MODES` — the known named permission modes: acceptEdits / auto / bypassPermissions / dontAsk / plan (unit 066; `auto` is ADR 0032).
+- `auto_mode_policy` — the policy behind `permission_mode="auto"`: the host's rules as written, the given runtime tools allowed, and an ask that a model may answer for everything else.
+- `wide_allow_rules` — the allow rules that cover every tool, or every input of a tool that runs commands. The host is warned about them in `auto` mode.
 
 ### `loopplane.inspect` (unit 010)
 

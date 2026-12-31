@@ -102,6 +102,7 @@ function fakeRuntime(asked: Asked = { tool_name: "edit_file", session_grant_offe
   };
   return {
     api: api as unknown as DesktopApi,
+    push,
     answers,
     revoked,
     takeBacks,
@@ -159,6 +160,19 @@ describe("the file-change grant in the window", () => {
     expect(answers).toEqual([{ allow: true, scope: "once" }]);
     expect(line()).not.toBeInTheDocument();
     expect(cards()[1]).not.toHaveTextContent("Not asked");
+  });
+
+  it("goes on asking about a call when the approval model answers another one", async () => {
+    const { answers, push } = open();
+    await send();
+    await act(async () => {
+      push("approval-resolved", { request_id: "r2", call_id: "c2", resolution_source: "model", decision: "allow", scope: "once", review_reason: "requested", file_changes_granted: null });
+    });
+    expect(answers).toEqual([]);
+    await act(async () => {
+      fireEvent.click(approval().getByRole("button", { name: "Deny" }));
+    });
+    expect(answers).toEqual([{ allow: false, scope: "once" }]);
   });
 
   it("denies once, whatever the box says", async () => {

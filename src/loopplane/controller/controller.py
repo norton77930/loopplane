@@ -41,6 +41,7 @@ from loopplane.checkpoint.records import (
     ToolResultRecord,
 )
 from loopplane.context import (
+    ApprovalJudge,
     BackgroundSupervisor,
     BackgroundSupervisorFactory,
     FileChangeGrant,
@@ -81,6 +82,7 @@ from loopplane.hooks.points import (
     SessionStartPayload,
 )
 from loopplane.ledger import UsdLedger
+from loopplane.loop.approval_judge import ApprovalModelJudge
 from loopplane.loop.assembly import AugmentationProvider, PromptAssembler
 from loopplane.loop.compaction import compact_history
 from loopplane.loop.history import (
@@ -206,6 +208,8 @@ class _Session:
     # ADR 0031 D3: shared with the broker and each run's context. In memory only and
     # apart from ``approval_memory``. None: this session cannot have a grant.
     file_change_grant: FileChangeGrant | None = None
+    # The loop's own checker, which the approval model's cost goes to as well.
+    budget_checker: BudgetChecker | None = None
     # The folder that grant is for, as it was on disk when the session was opened.
     grant_folder: Path | None = None
 
@@ -251,8 +255,16 @@ class RuntimeController:
         per_user_monthly_usd: Decimal | None = None,
         platform_fairness: PlatformFairnessGate | None = None,
         file_change_grant: bool = False,
+        approval_model: ModelBoundary | None = None,
+        approval_model_id: str | None = None,
+        approval_facts: tuple[str, ...] = (),
     ) -> None:
         self._model = model
+        # The approval model of permission_mode="auto" (ADR 0032); None by default →
+        # no run has a judge.
+        self._approval_model = approval_model
+        self._approval_model_id = approval_model_id
+        self._approval_facts = approval_facts
         self._gateway = gateway
         self._event_sink = event_sink
         # Whether runs start in plan mode (spec 038); off by default. The per-run
@@ -619,6 +631,7 @@ class RuntimeController:
             context_status=context_status,
             recorder=recorder,
             file_change_grant=file_change_grant,
+            budget_checker=budget_checker,
         )
 
     def _new_file_change_grant(self, workspace_bound: bool) -> FileChangeGrant | None:
@@ -754,6 +767,22 @@ class RuntimeController:
             return None
         return SubagentFanout(self._fanout_limit)
 
+    def _new_approval_judge(self, session: _Session) -> ApprovalJudge | None:
+        """The approval model of one run, with that run's own counters. A child run
+        has none: an agent wrote its instructions, so there is no request of a person
+        to compare a call with (ADR 0032 D9)."""
+        if self._approval_model is None or self._subagent_depth > 0:
+            return None
+        return ApprovalModelJudge(
+            model=self._approval_model,
+            history=session.history,
+            emitter=session.emitter,
+            cancellation=session.cancellation,
+            budget_checker=session.budget_checker,
+            model_id=self._approval_model_id,
+            facts=self._approval_facts,
+        )
+
     async def drive(
         self,
         session_id: str,
@@ -828,6 +857,7 @@ class RuntimeController:
             worktrees=worktree_manager,
             workspace_bound=session.workspace_bound,
             file_change_grant=session.file_change_grant,
+            approval_judge=self._new_approval_judge(session),
         )
         try:
             if self._platform_fairness is None or session.principal_id is None:

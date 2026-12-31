@@ -191,6 +191,15 @@ class AgentLoop:
             if context.cancellation.is_set():
                 await self._terminate_cancelled(run_input, turns_completed)
                 return
+            # The approval model's answers count towards the same caps (ADR 0032 D8).
+            # Nothing else adds to them while tools run.
+            if (
+                turn_index > 0
+                and self._budget_checker is not None
+                and self._budget_checker.exceeded()
+            ):
+                await self._emitter.run_terminated("budget-exceeded", turns_completed)
+                return
             if context.turn_budget is not None and turn_index >= context.turn_budget:
                 await self._emitter.run_terminated(
                     "turn-budget-exhausted", turns_completed

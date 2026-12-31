@@ -15,6 +15,7 @@ from loopplane.host.config import RuntimeConfig
 
 _PUBLIC_MODE_SUMMARIES: dict[str, str] = {
     "acceptEdits": "permission.mode.accept_edits",
+    "auto": "permission.mode.auto",
     "dontAsk": "permission.mode.dont_ask",
     "plan": "permission.mode.plan",
 }
