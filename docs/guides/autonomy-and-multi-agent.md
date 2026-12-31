@@ -81,8 +81,9 @@ cap is set. `spawn_subagent` works in both.
 
 **The work ends with the run.** When a `host.run()` ends, tasks, schedules and members that are
 still at work are cancelled, and its worktrees are removed together with every change in them
-that is not committed. The model is not told, so ask it to collect the results, and to commit
-what should stay, before it answers.
+that is not committed to a branch. The model is not told, so ask it to collect the results
+before it answers, and to commit what should stay in a worktree that it created with `branch`:
+without one, the commit is on no branch and is lost too.
 
 ### Background tasks (048)
 

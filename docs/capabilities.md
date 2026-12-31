@@ -208,7 +208,8 @@ registers no tool, as before, and the runtime additions stay unused.
 > The cap-gated Tier-2 autonomy supervisors (048–051) register **additional** tool
 > families when enabled — background tasks, scheduling, agent-to-agent messaging, and
 > worktree management — each off by default, and offered only in one-shot runs
-> (`host.run()`), not in a conversation (`host.session()`). Structured output (045) is a model-boundary
+> (`host.run()`) and by the controller's `Dispatcher`, not in a conversation
+> (`host.session()`). Structured output (045) is a model-boundary
 > capability negotiated per provider, not a gateway tool. The backend slash commands
 > (065) are host UX answered by the CLI / web hosts and likewise never pass through the
 > Tool Gateway.
