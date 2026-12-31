@@ -266,7 +266,8 @@ def _assemble_validated(
         from loopplane.tools.background import BackgroundTasksAdapter
 
         gateway.register_adapter(
-            BackgroundTasksAdapter(max_subagent_depth=config.max_subagent_depth)
+            BackgroundTasksAdapter(max_subagent_depth=config.max_subagent_depth),
+            needs_service="background_tasks",
         )
     # Opt-in agent scheduling (spec 049): register the four scheduling tools only when a
     # non-zero count cap is set (0 → no tools, byte-identical). The supervisor is built
@@ -275,7 +276,8 @@ def _assemble_validated(
         from loopplane.tools.scheduling import SchedulingToolsAdapter
 
         gateway.register_adapter(
-            SchedulingToolsAdapter(max_subagent_depth=config.max_subagent_depth)
+            SchedulingToolsAdapter(max_subagent_depth=config.max_subagent_depth),
+            needs_service="schedules",
         )
     # Opt-in agent messaging & swarm (spec 050; ADR 0003): register the five swarm tools
     # only when a non-zero team-size cap is set (0 → no tools, byte-identical). The
@@ -285,7 +287,8 @@ def _assemble_validated(
         from loopplane.tools.messaging import SwarmToolsAdapter
 
         gateway.register_adapter(
-            SwarmToolsAdapter(max_subagent_depth=config.max_subagent_depth)
+            SwarmToolsAdapter(max_subagent_depth=config.max_subagent_depth),
+            needs_service="swarm",
         )
     # Opt-in worktree isolation (spec 051): register the three worktree tools only when
     # a non-zero cap is set (0 → no tools, byte-identical). The manager is built per-run
@@ -293,7 +296,7 @@ def _assemble_validated(
     if config.max_worktrees >= 1:
         from loopplane.tools.worktree import WorktreeToolsAdapter
 
-        gateway.register_adapter(WorktreeToolsAdapter())
+        gateway.register_adapter(WorktreeToolsAdapter(), needs_service="worktrees")
     # The workspace tools (spec 095; ADR 0023 D1–D3): the built-in adapter narrowed
     # to the fixed set and marked, so only a run with a bound folder is offered them
     # and the gateway denies them on any other run.
