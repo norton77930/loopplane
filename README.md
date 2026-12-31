@@ -16,7 +16,7 @@
     alt="The agent is asked to tell all customers that the launch moved; find_contacts passes the gate because a rule allows it, send_email stops there and asks, Deny is pressed, and the count of emails sent stays at 0">
 </p>
 
-<p align="center"><sub>An animation, not a screen recording. The steps are those of a real run: a rule lets the lookup pass, sending asks first, and after Deny the tool never runs.</sub></p>
+<p align="center"><sub>An animation, not a screen recording. The steps are those of a real run: the lookup runs without asking, only sending stops to ask, and after Deny the tool never runs.</sub></p>
 
 <table align="center">
   <tr>
@@ -44,9 +44,9 @@
     alt="Three calls reach the same gate: the built-in read_file runs, your own refund_order asks you first, and crm:delete_customer from an MCP server is blocked">
 </p>
 
-Allow, ask or deny, by tool name. A tool you add later meets the same gate. **Asking is your
-choice:** a runtime you embed allows its tools until you set a policy.
-[Set the rules](docs/sandbox-policy-governance.md)
+**You are not asked every time.** Let the safe tools run, stop only the ones that matter, or pick a
+ready-made mode: accept file edits, never ask, or plan only. A runtime you embed allows its tools
+until you set a rule. [Set the rules](docs/guides/agent-tools-and-permissions.md)
 
 ## See everything it did
 
