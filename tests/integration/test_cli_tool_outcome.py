@@ -24,6 +24,7 @@ from loopplane.cli.tool_outcome import (
     _CANCELLED,
     _FETCH_CUT,
     outcome_note,
+    plan_not_approved,
 )
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import (
@@ -233,3 +234,30 @@ async def test_a_tool_stopped_by_an_interrupt_did_not_fail(
         await chat_loop(host, ["go", "quit"], out)
     assert "[tool read_file] cancelled\n" in out.getvalue()
     assert "failure" not in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("answer", "ending"),
+    [
+        ("approve", "success"),
+        ("reject", "not approved, still in plan mode"),
+    ],
+)
+async def test_a_plan_that_was_not_approved_is_not_a_success(
+    answer: str, ending: str
+) -> None:
+    out = io.StringIO()
+    host = _host(("exit_plan_mode", {"plan": MARKER}), plan_mode=True)
+    await chat_loop(host, ["go", answer, "quit"], out)
+    # The question shows the plan and its options between the two parts.
+    assert out.getvalue().count(f" {ending}\n") == 1
+    assert (" success\n" in out.getvalue()) is (answer == "approve")
+
+
+async def test_only_the_plan_tool_can_be_not_approved() -> None:
+    text = TextBlock(text="plan not approved; remaining in plan mode")
+    payload = ToolCallCompletedPayload(
+        call_id="c", outcome="success", outputs=[text], duration_seconds=0.0
+    )
+    assert plan_not_approved(payload, tool_name="exit_plan_mode")
+    assert not plan_not_approved(payload, tool_name="read_file")

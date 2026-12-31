@@ -219,6 +219,19 @@ async def chat_loop(host: LoopPlaneHost, lines: Iterable[str], out: TextIO) -> N
         source.close()
 
 
+def _resumed_line(host: LoopPlaneHost, session_id: str) -> str:
+    """Which conversation was opened: its id, its name and how much is in it."""
+
+    label = next(
+        (s.label for s in host.list_sessions() if s.session_id == session_id), None
+    )
+    # A name is stored text: it must not move the cursor or start a line.
+    name = " ".join("".join(c if c.isprintable() else " " for c in label or "").split())
+    count = len(host.history_snapshot(session_id))
+    messages = "1 message" if count == 1 else f"{count} messages"
+    return f"[resumed {session_id}{f': {name}' if name else ''}, {messages}]\n"
+
+
 async def resume_loop(
     host: LoopPlaneHost, session_id: str, lines: Iterable[str], out: TextIO
 ) -> None:
@@ -235,6 +248,8 @@ async def resume_loop(
             session_id, sink, on_approval=_approval_handler(sink)
         ) as session:
             sink.session = session
+            out.write(_resumed_line(host, session_id))
+            out.flush()
             await _converse(session, sink, source, out, host, default_registry())
     finally:
         source.close()

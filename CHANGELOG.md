@@ -33,6 +33,13 @@ Semantic Versioning.
   a new message no longer costs another turn. The run ends as `budget-exceeded` with no model
   call (#41). The turn that crosses a cap still runs to its end. A monthly ledger that does
   not answer within five seconds before a run lets the run go on, with a warning.
+- CLI (**017**, **038**): a plan that you did not approve ends as `not approved, still in plan
+  mode` and no longer as `success` (#55).
+- CLI (**017**): `resume` says which conversation it opened: its id, its name and its number
+  of messages (#55).
+- `/cost` in the CLI, the web and the desktop app (**065**): with a model that has no price it
+  no longer says `session: 0`, which read as free. It says that the cost is unknown, or that a
+  part is not counted (#41).
 
 ## [0.9.0] - 2026-12-31
 
