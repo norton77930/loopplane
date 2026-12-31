@@ -5,7 +5,7 @@
  * so the window opens the conversation before it reads the history.
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { App } from "../App";
 import { DesktopI18nProvider } from "../i18n";
@@ -13,6 +13,8 @@ import type { DesktopApi } from "../sidecar";
 import { SidecarTransport } from "../sidecar";
 
 type Said = Array<{ role: string; text: string }>;
+
+const LONG = "x".repeat(4096);
 
 const PAST: Record<string, Said> = {
   "s-old": [
@@ -25,6 +27,15 @@ const PAST: Record<string, Said> = {
     { role: "user", text: "Another question" },
     { role: "assistant", text: "Another answer" },
   ],
+  "s-refused": [{ role: "user", text: "Sum up the notes" }],
+  "s-long": [{ role: "user", text: LONG }],
+};
+
+/** How the last run ended, where it is recorded. */
+const ENDED: Record<string, string> = {
+  "s-old": "natural-completion",
+  "s-refused": "unrecoverable-error",
+  "s-long": "unrecoverable-error",
 };
 
 /** The parts of the desktop API the window uses here, answering as the sidecar does. */
@@ -53,6 +64,8 @@ function fakeRuntime(
         sessions: [
           { session_id: "s-old", title: "Errands", starred: false },
           { session_id: "s-other", title: "Other talk", starred: false },
+          { session_id: "s-refused", title: "Refused talk", starred: false },
+          { session_id: "s-long", title: "Long talk", starred: false },
           // Listed, but the runtime can no longer open it.
           { session_id: "s-gone", title: "Lost chat", starred: false },
         ],
@@ -62,7 +75,7 @@ function fakeRuntime(
         if (!open.has(sessionId) || sessionId === options.unreadable) {
           throw new Error("desktop.error.not_found");
         }
-        return { session_id: sessionId, entries: PAST[sessionId] ?? [] };
+        return { session_id: sessionId, entries: PAST[sessionId] ?? [], last_run_ended: ENDED[sessionId] ?? null };
       },
       rename: async () => ({}),
       setStarred: async () => ({}),
@@ -190,6 +203,36 @@ describe("a reopened conversation shows its transcript (#20)", () => {
     expect(runtime.submitted).toHaveLength(1);
     expect(runtime.sessionOf(runtime.submitted[0]!.subscriptionId)).toBe("s-old");
     expect(screen.getByText("What is in the notes?")).toBeInTheDocument();
+  });
+
+  it("says that the last run failed, and sends its message again once (#81)", async () => {
+    const runtime = fakeRuntime();
+    renderApp(runtime.transport);
+    await select(/Refused talk/);
+    const line = (await screen.findByText(/before a reply was written/)).closest(".run-ended") as HTMLElement;
+
+    fireEvent.click(within(line).getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(runtime.submitted.map(({ prompt }) => prompt)).toEqual(["Sum up the notes"]));
+    expect(runtime.sessionOf(runtime.submitted[0]!.subscriptionId)).toBe("s-refused");
+    await screen.findByText("Sure.");
+    expect(document.querySelector(".run-ended button")).toBeNull();
+  });
+
+  it("offers no retry for a message it may hold only a part of (#81)", async () => {
+    renderApp(fakeRuntime().transport);
+    await select(/Long talk/);
+
+    const line = (await screen.findByText(/before a reply was written/)).closest(".run-ended") as HTMLElement;
+    expect(within(line).queryByRole("button")).toBeNull();
+  });
+
+  it("adds no line under a conversation whose last run ended well (#81)", async () => {
+    renderApp(fakeRuntime().transport);
+    await select(/Errands/);
+    await screen.findByText("The notes list three errands.");
+
+    expect(document.querySelector(".run-ended")).toBeNull();
   });
 
   it("does not take a message while a conversation opens, and sends the next one to it once (#20)", async () => {

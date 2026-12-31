@@ -26,6 +26,8 @@ export interface MessageListProps {
   entries: ConversationEntry[];
   onRegenerate?: () => void;
   canRegenerate?: boolean;
+  /** Send the last message again. Offered at the end of a conversation read from its record, when its last run failed. */
+  onRetryFailed?: () => void;
   /** Fork at the entry with this index. It is offered on the messages of every run that is over. */
   onFork?: (index: number) => void;
   /** In a branch: the entry that starts the first run which was not copied into it. */
@@ -54,6 +56,7 @@ export function MessageList({
   entries,
   onRegenerate,
   canRegenerate,
+  onRetryFailed,
   onFork,
   newFrom,
   loading,
@@ -224,6 +227,7 @@ export function MessageList({
             entry={block.entry}
             onRegenerate={block.index === lastAssistant ? onRegenerate : undefined}
             canRegenerate={canRegenerate}
+            onRetryFailed={block.index === entries.length - 1 && resendable(entries) ? onRetryFailed : undefined}
             onFork={onFork && canFork[block.index] ? () => onFork(block.index) : undefined}
             streaming={streaming === true && block.index === entries.length - 1}
           />
@@ -335,16 +339,24 @@ function EmptyState({ hint, notice }: { hint?: string; notice?: ReactNode }) {
   );
 }
 
+/** Whether sending the last message's text again sends all of it: its files are not in the record. */
+function resendable(entries: ConversationEntry[]) {
+  const last = [...entries].reverse().find((entry) => entry.kind === "user");
+  return last?.kind === "user" && last.text.trim() !== "" && !last.files?.length;
+}
+
 function Entry({
   entry,
   onRegenerate,
   canRegenerate,
+  onRetryFailed,
   onFork,
   streaming,
 }: {
   entry: ConversationEntry;
   onRegenerate?: () => void;
   canRegenerate?: boolean;
+  onRetryFailed?: () => void;
   onFork?: () => void;
   streaming?: boolean;
 }) {
@@ -363,7 +375,7 @@ function Entry({
       // The run's ending is written once, in the activity column; repeating it here would say it twice.
       return null;
     case "past-ending":
-      return <PastEndingLine ending={entry.ending} replied={entry.replied} />;
+      return <PastEndingLine ending={entry.ending} replied={entry.replied} onRetry={onRetryFailed} />;
   }
 }
 
@@ -393,12 +405,13 @@ function ReopenedLine({ reopened }: { reopened: Reopened }) {
 const PAST_ENDING_MARK = { stopped: "stopped", failed: "failed", limited: "limited", "cut-off": "stopped", "not-over": "stopped" } as const;
 
 /** How an earlier run ended, under what there is of its reply: only said when it did not end well. */
-function PastEndingLine({ ending, replied }: { ending: PastEnding; replied: boolean }) {
+function PastEndingLine({ ending, replied, onRetry }: { ending: PastEnding; replied: boolean; onRetry?: () => void }) {
   const { t } = useTranslation();
   return (
     <p className="run-ended" data-state={ending}>
       <StateGlyph state={PAST_ENDING_MARK[ending]} size={13} />
-      {t(`past.ending.${ending}.${replied ? "reply" : "noReply"}`)}
+      <span>{t(`past.ending.${ending}.${replied ? "reply" : "noReply"}`)}</span>
+      {ending === "failed" && onRetry ? <button type="button" onClick={onRetry}>{t("terminated.failed.retry")}</button> : null}
     </p>
   );
 }

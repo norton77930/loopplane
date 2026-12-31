@@ -80,7 +80,7 @@ export interface CaptureState {
   /** The desktop has no folder bound (the host lists none), as on a first launch. */
   unbound?: true;
   /** An earlier conversation of the list, and what the scripted host answers when it is read. */
-  old?: "messages" | "loading" | "failed" | "empty";
+  old?: "messages" | "refused" | "loading" | "failed" | "empty";
   /** What the scripted host does when a message opens the earlier conversation again. */
   reopen?: CaptureReopening;
   /** What Fork makes of the earlier conversation. */
@@ -727,6 +727,8 @@ CAPTURE_STATES.push(
       await driver.settle();
     },
   },
+  // Its last run failed: Retry stands on the line that says so (#81).
+  { view: "old-refused", surfaces: ["web"], old: "refused", then: openOldConversation },
   { view: "old-loading", surfaces: ["web"], old: "loading", then: openOldConversation },
   { view: "old-failed", surfaces: ["web"], old: "failed", then: openOldConversation },
   { view: "old-empty", surfaces: ["web"], old: "empty", then: openOldConversation },

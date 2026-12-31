@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { oldConversation } from "../__fixtures__/oldConversation";
 import { ActivityColumn, type ActivityColumnProps } from "../components/ActivityColumn";
@@ -97,6 +97,40 @@ describe("the transcript of a conversation read from its records", () => {
     show(read(locale), { locale });
 
     expect(Array.from(transcript().querySelectorAll(".sent-files li"), (file) => file.textContent)).toEqual(expected);
+  });
+});
+
+describe("the last run of a conversation read from its records failed (#81)", () => {
+  const failed = { kind: "past-ending", ending: "failed", replied: false } as const;
+  const list = (entries: ConversationEntry[], onRetryFailed?: () => void) =>
+    render(<PresentationI18nProvider defaultLocale="en"><MessageList entries={entries} onRetryFailed={onRetryFailed} /></PresentationI18nProvider>);
+  const retries = () => screen.queryAllByRole("button", { name: "Retry" });
+
+  it("offers Retry on that line, and only there", () => {
+    const onRetryFailed = vi.fn();
+    list([{ kind: "user", text: "one" }, failed, { kind: "user", text: "two" }, failed], onRetryFailed);
+
+    expect(retries()).toHaveLength(1);
+    expect([...document.querySelectorAll(".run-ended")].pop()).toContainElement(retries()[0]!);
+    fireEvent.click(retries()[0]!);
+    expect(onRetryFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a message came after it", [{ kind: "user", text: "one" }, failed, { kind: "user", text: "two" }]],
+    ["the person stopped it", [{ kind: "user", text: "one" }, { ...failed, ending: "stopped" }]],
+    ["files went with the message", [{ kind: "user", text: "one", files: [{ kind: "file" }] }, failed]],
+    ["the message had no text", [{ kind: "user", text: "" }, failed]],
+  ] as [string, ConversationEntry[]][])("offers none when %s", (_why, entries) => {
+    list(entries, () => undefined);
+
+    expect(retries()).toEqual([]);
+  });
+
+  it("offers none where the message cannot be sent", () => {
+    list([{ kind: "user", text: "one" }, failed]);
+
+    expect(retries()).toEqual([]);
   });
 });
 

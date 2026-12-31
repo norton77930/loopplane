@@ -120,7 +120,7 @@ export type {
   TokenUsage,
   UsageState,
 } from "./state/chat";
-export { chatFromMessages, wasAlreadyRead } from "./state/storedMessages";
+export { chatFromMessages, pastEndingOf, wasAlreadyRead } from "./state/storedMessages";
 export type { StoredConversation, StoredItem } from "./state/storedMessages";
 export { recordedMessages, recordedPosition, shownPosition } from "./state/forking";
 export type { RecordedMessage } from "./state/forking";

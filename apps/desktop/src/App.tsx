@@ -41,6 +41,7 @@ import {
   endedStateOf,
   endingOf,
   fileChangeGrantChanged,
+  pastEndingOf,
   useConversationNotes,
   useConversationPanel,
   useRunNotes,
@@ -314,19 +315,24 @@ function recordedInHistory(raw: unknown): RecordedMessage[] {
 /**
  * What was said in a past conversation, from `session.history` (#20): the person's and the
  * assistant's text. Entries with no text (a tool call, the results sent back) are left out.
- * `position` is the number to fork at. Nothing runs in a conversation that is read this way.
+ * `position` is the number to fork at. How the last run ended is said when it did not end
+ * well; the earlier runs have no such line here. Nothing runs in a conversation that is read this way.
  */
 function transcriptEntries(raw: unknown): ConversationEntry[] {
   const entries = (raw as { entries?: unknown } | null)?.entries;
   if (!Array.isArray(entries)) return [];
-  return entries.flatMap((entry): ConversationEntry[] => {
+  const said = entries.flatMap((entry): ConversationEntry[] => {
     const { role, text, position } = (entry ?? {}) as { role?: unknown; text?: unknown; position?: unknown };
     if ((role !== "user" && role !== "assistant") || typeof text !== "string" || !text.trim()) {
       return [];
     }
-    const said = { text, ...(typeof position === "number" ? { position } : {}) };
-    return [role === "user" ? { kind: role, ...said, over: true } : { kind: role, ...said }];
+    const message = { text, ...(typeof position === "number" ? { position } : {}) };
+    return [role === "user" ? { kind: role, ...message, over: true } : { kind: role, ...message }];
   });
+  const reason = (raw as { last_run_ended?: unknown }).last_run_ended;
+  const ending = typeof reason === "string" ? pastEndingOf(reason) : undefined;
+  if (!ending || said.length === 0) return said;
+  return [...said, { kind: "past-ending", ending, replied: said[said.length - 1]?.kind === "assistant" }];
 }
 
 export type DesktopShellPhase =
@@ -1808,6 +1814,8 @@ export function App({
   const lastUserPrompt =
     [...state.entries].reverse().find((entry) => entry.kind === "user")?.text ??
     null;
+  /** As long as the history gives at most: the rest of the message may be missing. */
+  const lastPromptCut = Array.from(lastUserPrompt ?? "").length >= HISTORY_TEXT_LIMIT;
 
   // 083 Wave 6 (ADR 0017): a leading "/" is answered locally by the shared
   // CommandRegistry over the sidecar — a user/assistant entry pair with no run,
@@ -2031,6 +2039,7 @@ export function App({
           }
           onRegenerate={lastUserPrompt && !blocked ? regenerate : undefined}
           canRegenerate={Boolean(lastUserPrompt) && !blocked}
+          onRetryFailed={blocked || lastPromptCut ? undefined : regenerate}
           endNote={
             stoppedByReload && stoppedByReload.session_id === activeSessionId && !switching ? (
               <StoppedByReloadNote waiting={stoppedByReload.waiting} />
