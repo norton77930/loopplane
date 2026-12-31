@@ -312,9 +312,9 @@ Start-Process -FilePath 'powershell.exe' -WorkingDirectory $runRoot -NoNewWindow
   )
 ```
 
-### Two couplings between the smoke and the UI
+### Three couplings between the smoke and the UI
 
-Both are easy to break with an ordinary presentation change, and neither fails until a
+All are easy to break with an ordinary presentation change, and neither fails until a
 packaged run:
 
 1. **The word "usable".** `Wait-RuntimeUsable` matches `/usable/i` against the descendant
@@ -327,6 +327,9 @@ packaged run:
    That group is the pane body, so the conversation has to keep rendering inside it — a
    first-run panel that replaces the message list, rather than sitting above it, passes every
    unit test and fails the smoke.
+3. **The name of the conversation.** After the second start, the happy path waits until the
+   `LoopPlane smoke session list` holds `loopplane packaged smoke`: the first message, which is
+   also the name of its conversation. Before, a list that was loading or empty passed.
 
 **Unverified since the composer became multi-line:** the happy path fills the prompt through
 `ValuePattern.SetValue()`, and the prompt changed from `<input>` to `<textarea>`. Chromium
@@ -334,6 +337,11 @@ exposes ValuePattern on both, and `renderer-presentation.test.tsx` pins the prop
 rests on, but jsdom cannot exercise UI Automation and neither can a headless browser — Chrome
 does not expose page content to a UIA client at all. **The next packaged run is the first
 real check of it; look there first if the happy path fails.**
+
+A failed run prints one line, for example
+`FAIL packaged_smoke_failed scenario=happy reason=restart_history_missing lines=1451,1807`:
+the scenario, the script's own code or the type of any other error, and the script lines,
+innermost first. The message of another error is never printed, because it can hold a path.
 
 `-Scenario all` runs the happy path plus missing, corrupt, and incompatible sidecars. Each
 scenario gets a fresh profile, the copied sidecar is restored byte-for-byte afterwards, and

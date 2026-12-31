@@ -65,6 +65,8 @@ FAILURE_SELFTEST_CASES: tuple[str, ...] = (
     "runtime-diagnostic-failure-accepted",
     "restart-history-placeholder-rejected",
     "restart-history-session-accepted",
+    "failure-reason-names-own-code",
+    "failure-reason-hides-other-messages",
     "profile-inventory-detects-mutation",
     "orphan-observation-detects-process",
     "listener-observation-detects-listener",
@@ -180,6 +182,34 @@ def test_driver_path_environment_and_failure_selftest(case: str) -> None:
     )
     assert str(REPO_ROOT) not in result.stdout
     assert str(REPO_ROOT) not in result.stderr
+
+
+def test_a_failed_run_says_why_without_a_path(tmp_path: Path) -> None:
+    if sys.platform != "win32":
+        pytest.skip("the driver refuses to run elsewhere")
+    result = subprocess.run(
+        [
+            _powershell(),
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(SMOKE_SCRIPT),
+            "-AppExecutable",
+            str(tmp_path / "LoopPlane.exe"),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert result.returncode == 2
+    assert re.fullmatch(
+        r"FAIL packaged_smoke_failed scenario=none "
+        r"reason=packaged_executable_missing lines=\d+\s*",
+        result.stderr,
+    )
 
 
 def test_driver_declares_bounded_failure_scenario_matrix() -> None:
