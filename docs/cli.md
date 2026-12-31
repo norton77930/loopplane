@@ -30,6 +30,8 @@ code of `chat`, `resume` or `remote`.
 
 `chat` and `resume` hold **one** conversation: every line you type is a turn in it, so
 the agent carries earlier turns forward. `quit`, `exit`, or end of input closes it.
+`resume` first says which conversation it opened: its id, its name and its number of
+messages.
 
 While a turn is running, `Ctrl-C` **cancels that turn** and returns you to the prompt
 with the conversation intact. No more of the reply is shown from then on; the prompt
@@ -135,7 +137,8 @@ A failed tool says why in a fixed phrase after the outcome, for example
 `[tool read_file] failure: the path is outside the working folder`. The tool's own
 error text is not shown, because it can quote a path or a command's output. An output
 that was cut for the model says so: `[tool read_file] success: output cut, the model
-got 65,536 of 70,000 bytes`.
+got 65,536 of 70,000 bytes`. A plan that you turned down ends as
+`[tool exit_plan_mode] not approved, still in plan mode`.
 
 When the runtime knows why a run ended, one sentence follows that line with what
 happened and what to do next, for example a rejected key, a busy provider, a lost
