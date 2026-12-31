@@ -98,18 +98,19 @@ const PACKAGED_SMOKE_SCENARIOS = new Set<PackagedSmokeScenario>([
   "incompatible-sidecar",
 ]);
 const SIDECAR_WARMUP_MS = 2_500;
-const SIDECAR_INIT_TIMEOUT_MS = 7_000;
 // The quit path waits at most this long for the MCP material flush. The sidecar
 // answers frames in order, so while any run is in flight (not only one waiting
 // for approval) the sync queues behind its submit. Past this deadline the queued
 // sync is abandoned: the quit proceeds to rpc.shutdown(), which rejects the
 // pending mcp.list before system.shutdown goes out, and then its kill timer.
 const SHUTDOWN_FLUSH_DEADLINE_MS = 2_000;
-// The handshake deadline above is per attempt. A cold interpreter on a busy
-// machine can miss it (#57: importing the sidecar's async runtime alone took
-// up to 9 s under full CPU load), so a missed handshake, or a sidecar that
-// exits before answering, gets a fresh process, up to this many in all.
-const SIDECAR_START_ATTEMPTS = 3;
+// The handshake deadline of each attempt. A cold interpreter on a busy machine can
+// miss the first one, so a missed handshake, or a sidecar that exits before
+// answering, gets a fresh process (#57). That process starts from nothing, so each
+// attempt gets more time: with the same time a machine that stays busy misses every
+// one of them (#93: the answer took up to 10 s with two cores shared by four busy
+// programs).
+const SIDECAR_INIT_TIMEOUTS_MS = [7_000, 15_000, 30_000] as const;
 // How long a replaced sidecar may take to exit before the next one starts: the
 // next one must not meet the profile ownership lock still held.
 const SIDECAR_EXIT_WAIT_MS = 5_000;
@@ -427,14 +428,14 @@ function createWindow(
 
   // One sidecar process and its client. A start-up retry and a restart each
   // attach a fresh pair; callbacks from a replaced client are dropped.
-  const attachSidecar = (next: SidecarChildProcess): SidecarRpcClient => {
+  const attachSidecar = (next: SidecarChildProcess, initTimeoutMs: number): SidecarRpcClient => {
     let reachedReady = false;
     const rpc: SidecarRpcClient = new SidecarRpcClient({
       // A cold packaged start unpacks the frozen sidecar before it can answer
       // initialize; the default 5s deadline plus the warmup expires first and
       // reports a healthy runtime as unavailable. Failure scenarios never reach
       // this timer: missing/corrupt fail at spawn and incompatible answers at once.
-      initTimeoutMs: SIDECAR_INIT_TIMEOUT_MS,
+      initTimeoutMs,
       child: {
         stdin: next.stdin,
         stdout: next.stdout,
@@ -514,11 +515,11 @@ function createWindow(
     firstSpawnedAt: number,
   ): Promise<void> => {
     // A packaged smoke run keeps one attempt: its acceptance window is fixed.
-    const attempts = smoke ? 1 : SIDECAR_START_ATTEMPTS;
+    const deadlines = smoke ? SIDECAR_INIT_TIMEOUTS_MS.slice(0, 1) : SIDECAR_INIT_TIMEOUTS_MS;
     let next = first;
     let spawnedAt = firstSpawnedAt;
-    for (let attempt = 1; ; attempt += 1) {
-      const rpc = attachSidecar(next);
+    for (const [index, deadline] of deadlines.entries()) {
+      const rpc = attachSidecar(next, deadline);
       let cause: SidecarStartCause;
       try {
         await waitForSidecarWarmup(spawnedAt);
@@ -532,7 +533,7 @@ function createWindow(
         cause = sidecarStartCause(error, rpc);
       }
       const retryable = cause === "timeout" || cause === "exited";
-      if (runtime.shuttingDown || !retryable || attempt >= attempts) {
+      if (runtime.shuttingDown || !retryable || index === deadlines.length - 1) {
         throw new SidecarStartError(cause);
       }
       await discardSidecar(next);

@@ -29,6 +29,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: the app starts more reliably on a busy computer (#93). The local runtime answers
+  sooner, and each new attempt to start it now gets more time (7, 15 and 30 seconds). Before,
+  every attempt had 7 seconds and started from nothing, so all three could fail. A runtime
+  that never answers is now reported after about one minute, not half a minute.
 - Desktop: when the local runtime stops during a run, the ending of the run now says that and no
   longer asks you to check your connection and the model provider (#96).
 - Desktop: a window that is reloaded after the local runtime stopped shows `Restart runtime`

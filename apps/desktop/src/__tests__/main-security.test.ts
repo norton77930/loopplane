@@ -64,12 +64,11 @@ describe("bundled CSP and main composition", () => {
     expect(main).toContain("registerDesktopIpcHandlers");
     expect(main).toContain("const openRendererWindow = (): BrowserWindow =>");
     expect(main).toContain("const SIDECAR_WARMUP_MS = 2_500");
-    expect(main).toContain("initTimeoutMs: SIDECAR_INIT_TIMEOUT_MS");
     const warmupMs = Number(
       /const SIDECAR_WARMUP_MS = ([\d_]+);/.exec(main)?.[1]?.replace(/_/g, ""),
     );
     const initMs = Number(
-      /const SIDECAR_INIT_TIMEOUT_MS = ([\d_]+);/
+      /const SIDECAR_INIT_TIMEOUTS_MS = \[([\d_]+),/
         .exec(main)?.[1]
         ?.replace(/_/g, ""),
     );
