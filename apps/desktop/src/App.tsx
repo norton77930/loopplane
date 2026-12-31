@@ -29,6 +29,7 @@ import {
   InspectionFoot,
   inspectionFootItems,
   resetTextareaHeight,
+  runStateKey,
   RuntimeUnavailable,
   openPane,
   permissionPostureLabel,
@@ -200,9 +201,9 @@ async function readList<T>(
 
 /**
  * Run-end reasons the runtime's closed `TerminationReason` set can produce,
- * worded for the header. An unrecognised reason is worded generically ("Stopped"),
- * never shown raw: a new reason is not mislabelled, and no internal value reaches
- * the screen or a screen reader.
+ * worded for the header. An unrecognised reason gets the word of its run state, as
+ * in the activity column and the conversation list ("Failed", #86), and is never
+ * shown raw: no internal value reaches the screen or a screen reader.
  */
 const STOPPED_REASON_KEYS: Record<string, string> = {
   "unrecoverable-error": "status.stopped.unrecoverable-error",
@@ -241,7 +242,7 @@ export function stoppedText(
   t: (key: string, values?: Record<string, string>) => string,
 ): string {
   const key = STOPPED_REASON_KEYS[reason];
-  return key ? t(key) : t("status.stopped.unknown");
+  return key ? t(key) : t(runStateKey(endedStateOf(reason)));
 }
 
 /** The causes the header has its own words for. */
@@ -263,14 +264,11 @@ export function outcomeText(
     : stoppedText(reason, t);
 }
 
-/**
- * Which ending the status chip shows. A reason this window has no words for reads "Stopped"
- * (see `stoppedText`), so it is coloured as stopped too, not as failed.
- */
+/** Which ending the status chip shows. */
 function outcomeEnding(reason: string | null, cause?: WordedCause): RunState {
   if (cause) return cause === "cut" ? "limited" : "failed";
   if (!reason || reason === "natural-completion" || reason === "completed") return "completed";
-  return reason in STOPPED_REASON_KEYS ? endedStateOf(reason) : "stopped";
+  return endedStateOf(reason);
 }
 
 const FILES_IN_USE_KEY = "desktop.error.files_in_use";

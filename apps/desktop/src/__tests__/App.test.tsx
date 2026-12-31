@@ -1014,7 +1014,7 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     localStorage.setItem("loopplane-locale", "zh-TW");
     renderZh(stopped("brand-new-reason"));
     await say();
-    await waitFor(() => expect(status()).toHaveTextContent("已停止"));
+    await waitFor(() => expect(status()).toHaveTextContent("失敗"));
     // A reason this window cannot word is not shown raw, to the eye or to a screen reader.
     expect(status()).not.toHaveTextContent("brand-new-reason");
     expect(status().querySelector("[role=status]")!.getAttribute("aria-label")).not.toContain("brand-new-reason");
@@ -1026,8 +1026,8 @@ describe("zh-TW chrome (hard-coded English routed through t)", () => {
     ["cancelled", "stopped"],
     ["unrecoverable-error", "failed"],
     ["natural-completion", "completed"],
-    // Worded "Stopped", so coloured as stopped rather than as failed.
-    ["brand-new-reason", "stopped"],
+    // "Failed" here as in the activity column and the conversation list (#86).
+    ["brand-new-reason", "failed"],
   ] as const)("marks a run that ended with %s as %s on the status chip, and words its label", async (reason, ending) => {
     renderZh(stubTransport([{ type: "run-terminated", payload: { reason, turns_taken: 1 } } as RawEvent]));
     fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
@@ -1439,6 +1439,25 @@ describe("a write cancelled while its approval dialog is open (096 FR-002)", () 
     fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
 
     expect((await screen.findByTestId("tool-card")).querySelector(".tool-status-text")?.textContent).toBe("running");
+  });
+
+  it("shows Cancelled for a step left open by a run that ended without Stop (#86)", async () => {
+    render(
+      <DesktopI18nProvider>
+        <App
+          transport={stubTransport([
+            { type: "tool-call-started", payload: { call_id: "c1", tool_name: "read_file", input: { path: "a.txt" } } } as RawEvent,
+            { type: "run-terminated", payload: { reason: "unrecoverable-error", turns_taken: 1 } } as RawEvent,
+          ])}
+        />
+      </DesktopI18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("LoopPlane smoke prompt"), { target: { value: "go" } });
+    fireEvent.click(screen.getByRole("button", { name: "LoopPlane smoke submit" }));
+
+    const card = await screen.findByTestId("tool-card");
+    await waitFor(() => expect(card).toHaveAttribute("data-state", "interrupted"));
+    expect(card.querySelector(".tool-status-text")?.textContent).toBe("Cancelled");
   });
 });
 

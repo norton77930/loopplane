@@ -54,7 +54,7 @@ export interface ToolRowDescription {
 
 /** What a host is told about an entry beyond its record. */
 export interface ToolRowContext {
-  /** The call has no result because the run it belonged to was stopped under it. */
+  /** The call has no result and its run is over (stopped, failed or lost), so none will come. */
   cancelled: boolean;
 }
 
@@ -361,7 +361,7 @@ function ToolEntry({
   const detailId = useId();
   const state: EntryState = entryState(entry, chat, showScopeRefusals);
   const cancelled = state === "interrupted" && stopped;
-  const hostRow = describeToolRow?.(entry, { cancelled });
+  const hostRow = describeToolRow?.(entry, { cancelled: state === "interrupted" });
   const finished = entry.outcome !== undefined;
   const mark: RunState = (state !== "running" && state !== "waiting" ? hostRow?.mark : undefined) ?? ENTRY_MARK[state];
   const elapsed = entryElapsed(entry, chat, now);
@@ -498,7 +498,7 @@ function ToolEntry({
                 </p>
               </section>
             ) : null}
-            {!input && !finished ? <p className="tool-io-value">{t("toolRow.state.running")}</p> : null}
+            {!input && !finished ? <p className="tool-io-value">{t(state === "interrupted" ? "toolRow.noResult" : "toolRow.state.running")}</p> : null}
           </div>
         ) : null}
       </div>

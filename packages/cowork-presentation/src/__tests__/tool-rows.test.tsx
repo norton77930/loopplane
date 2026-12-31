@@ -158,6 +158,19 @@ describe("opened tool row", () => {
     expect(within(detail).getByText("No output")).toBeInTheDocument();
   });
 
+  it("does not say running in the detail of a step its run left open", () => {
+    render(
+      <ActivityColumn
+        chat={{ ...initialState, status: "terminated", entries: [tool()] }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
+
+    const detail = document.querySelector(".tool-detail") as HTMLElement;
+    expect(within(detail).getByText("No output")).toBeInTheDocument();
+    expect(within(detail).queryByText("running")).toBeNull();
+  });
+
   it("does not claim a result while the call is still running", () => {
     render(<Rows entries={[tool({ input: { title: "t" } })]} />);
     fireEvent.click(screen.getByRole("button", { name: /publish_note/ }));
