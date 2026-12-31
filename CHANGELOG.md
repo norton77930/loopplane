@@ -29,6 +29,9 @@ Semantic Versioning.
 
 ### Fixed
 
+- A search that finds nothing no longer reads as a success (#42). In the CLI, `web_search`,
+  `grep`, `search_files` and `glob_files` end as `nothing found`. The web and the desktop app
+  now show `No matches` for `web_search` too, in the language of the window.
 - Desktop: the app starts more reliably on a busy computer (#93). The local runtime answers
   sooner, and each new attempt to start it now gets more time (7, 15 and 30 seconds). Before,
   every attempt had 7 seconds and started from nothing, so all three could fail. A runtime

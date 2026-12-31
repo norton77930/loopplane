@@ -138,7 +138,9 @@ A failed tool says why in a fixed phrase after the outcome, for example
 error text is not shown, because it can quote a path or a command's output. An output
 that was cut for the model says so: `[tool read_file] success: output cut, the model
 got 65,536 of 70,000 bytes`. A plan that you turned down ends as
-`[tool exit_plan_mode] not approved, still in plan mode`.
+`[tool exit_plan_mode] not approved, still in plan mode`. A search that ran and matched
+nothing ends as `[tool web_search] nothing found`; `grep`, `search_files` and `glob_files`
+do the same.
 
 When the runtime knows why a run ended, one sentence follows that line with what
 happened and what to do next, for example a rejected key, a busy provider, a lost

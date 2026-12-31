@@ -41,7 +41,11 @@ from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement, ToolCallRequest
 from loopplane.model.content import TextBlock
 from loopplane.tools.internal import InternalToolAdapter
-from loopplane.tools.web import _FETCH_TRUNCATION_MARKER
+from loopplane.tools.web import (
+    _FETCH_TRUNCATION_MARKER,
+    SearchResult,
+    WebToolAdapter,
+)
 from tests.auto_mode_helpers import ALLOW, ASK, ApprovalModel
 from tests.cli_helpers import gated_host
 
@@ -64,8 +68,7 @@ def _host(*calls: tuple[str, dict[str, object]], **config: object) -> LoopPlaneH
     return LoopPlaneHost(
         RuntimeConfig(
             model=ScriptedModel(script=script, context_capacity=1_000_000),
-            tool_adapters=(InternalToolAdapter(),),
-            **config,  # type: ignore[arg-type]
+            **{"tool_adapters": (InternalToolAdapter(),), **config},  # type: ignore[arg-type]
         )
     )
 
@@ -118,6 +121,43 @@ async def test_an_unknown_tool_and_bad_input() -> None:
     assert await _lines(_host(("nope", {}), ("read_file", {MARKER: 1}))) == [
         "[tool nope] failure: there is no such tool",
         "[tool read_file] failure: the tool did not accept the input",
+    ]
+
+
+class _Search:
+    def __init__(self, *results: SearchResult) -> None:
+        self._results = results
+
+    async def search(self, query: str, *, limit: int) -> tuple[SearchResult, ...]:
+        return self._results
+
+
+@pytest.mark.parametrize("query", [MARKER, f"it's {MARKER}", f"{MARKER}\n\"'"])
+async def test_a_web_search_without_results_is_not_a_success(query: str) -> None:
+    async def lines(*results: SearchResult) -> list[str]:
+        adapter = WebToolAdapter(search_provider=_Search(*results))
+        call = ("web_search", {"query": query})
+        return await _lines(_host(call, tool_adapters=(adapter,), allow_network=True))
+
+    assert await lines() == ["[tool web_search] nothing found"]
+    hit = SearchResult(title="no results for 'x'", url="https://example.com")
+    assert await lines(hit) == ["[tool web_search] success"]
+
+
+async def test_a_file_search_that_finds_nothing_says_so(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("text", encoding="utf-8")
+    assert await _lines(
+        _host(
+            ("grep", {"pattern": MARKER}),
+            ("search_files", {"pattern": MARKER}),
+            ("glob_files", {"pattern": f"*.{MARKER}"}),
+            ("grep", {"pattern": "text"}),
+        )
+    ) == [
+        "[tool grep] nothing found",
+        "[tool search_files] nothing found",
+        "[tool glob_files] nothing found",
+        "[tool grep] success",
     ]
 
 
