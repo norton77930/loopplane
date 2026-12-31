@@ -33,6 +33,9 @@ Semantic Versioning.
   a new message no longer costs another turn. The run ends as `budget-exceeded` with no model
   call (#41). The turn that crosses a cap still runs to its end. A monthly ledger that does
   not answer within five seconds before a run lets the run go on, with a warning.
+- Web: when the host cannot be reached at log in, the login card now says so and what to do
+  next, and you stay on it instead of getting into an app that cannot work. A refused token is
+  now reported there at log in too. A kept message is still there for the next login (#85).
 
 ## [0.9.0] - 2026-12-31
 

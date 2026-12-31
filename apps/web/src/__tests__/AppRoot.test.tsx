@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClient, ApiError } from "../api/client";
 import type { RawEvent } from "../api/types";
@@ -332,5 +332,254 @@ describe("AppRoot", () => {
 
     expect(screen.getByLabelText("access token")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+// #85: the token is tried against the host before the app is shown.
+describe("AppRoot at log in", () => {
+  const card = () => screen.getByLabelText("access token");
+  function submitToken(token: string) {
+    fireEvent.change(card(), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+  }
+  const failing = (error: Error) => () =>
+    stubClient({
+      listSessions: async () => {
+        throw error;
+      },
+    });
+
+  it("stays on the card when the token is refused, and does not store it", async () => {
+    render(<AppRoot makeClient={failing(new ApiError(401))} />);
+
+    submitToken("tok-wrong");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This access token was not accepted.");
+    expect(card()).toHaveAttribute("aria-invalid", "true");
+    expect(card()).toHaveValue("tok-wrong");
+    expect(screen.queryByLabelText("prompt")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(document.body.textContent).not.toContain("tok-wrong");
+  });
+
+  // Typed with an input method still on: no header can carry it, so `fetch` throws without
+  // asking the host, and that is not the host's fault.
+  it("blames the token, not the host, when no request can carry it", async () => {
+    const asked = vi.fn();
+    const makeClient = (token: string) =>
+      new ApiClient({
+        authHeader: `Bearer ${token}`,
+        fetch: async (_, init) => {
+          new Headers(init?.headers);
+          asked();
+          return new Response("[]");
+        },
+      });
+    render(<AppRoot makeClient={makeClient} />);
+
+    submitToken("權杖");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This access token was not accepted.");
+    expect(asked).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it.each([403, 404, 500])("logs in as before when the check answers %i", async (status) => {
+    render(<AppRoot makeClient={failing(new ApiError(status))} />);
+
+    submitToken("tok-alice");
+
+    expect(await screen.findByLabelText("prompt")).toBeInTheDocument();
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe("tok-alice");
+  });
+
+  it.each([
+    ["the request gets no answer", new TypeError("Failed to fetch")],
+    ["a proxy answers 502", new ApiError(502)],
+    ["a proxy answers 503", new ApiError(503)],
+    ["a proxy answers 504", new ApiError(504)],
+  ])("stays on the card and does not store the token when %s", async (_, error) => {
+    localStorage.setItem("loopplane-conversation-notes", "{}");
+    render(<AppRoot makeClient={failing(error)} />);
+
+    submitToken("tok-alice");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The host could not be reached.");
+    expect(card()).not.toHaveAttribute("aria-invalid");
+    expect(card()).toHaveValue("tok-alice");
+    expect(screen.queryByLabelText("prompt")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem("loopplane-conversation-notes")).toBe("{}");
+    expect(document.body.textContent).not.toContain("tok-alice");
+  });
+
+  it("keeps the message and its files while the host cannot be reached, and puts them back", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    let down = true;
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          stubClient({
+            uploadFile: async (file: File) => ({ reference: `ref-${file.name}`, name: file.name }),
+            ...(token === "tok-wrong"
+              ? {
+                  openSession: async () => {
+                    throw new ApiError(401);
+                  },
+                }
+              : {
+                  listSessions: async () => {
+                    if (down) throw new TypeError("Failed to fetch");
+                    return [];
+                  },
+                }),
+          } as unknown as Partial<ApiClient>)
+        }
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("attach files"), {
+      target: { files: [new File(["x"], "a.png", { type: "image/png" })] },
+    });
+    await waitFor(() => expect(document.querySelector(".attachment-done")).not.toBeNull());
+    fireEvent.change(screen.getByLabelText("prompt"), { target: { value: "please keep this" } });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByRole("alert");
+
+    submitToken("tok-right");
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("The host could not be reached."));
+    expect(screen.getByRole("alert")).toHaveTextContent("Your message is kept");
+
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await screen.findByLabelText("prompt")).toHaveValue("please keep this");
+    expect([...document.querySelectorAll(".attachment-name")].map((name) => name.textContent)).toEqual(["a.png"]);
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe("tok-right");
+  });
+
+  it("keeps the message when the next token is refused at log in", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          stubClient(
+            token === "tok-wrong"
+              ? {
+                  openSession: async () => {
+                    throw new ApiError(401);
+                  },
+                }
+              : {
+                  listSessions: async () => {
+                    throw new ApiError(401);
+                  },
+                },
+          )
+        }
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "please keep this" } });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByRole("alert");
+
+    submitToken("tok-also-wrong");
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This access token was not accepted."));
+    expect(screen.getByRole("alert")).toHaveTextContent("Your message is kept");
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  /** A host whose answers to the check are given by the test, one per check. */
+  function slowHost() {
+    const checks: { answer: () => void; refuse: (error: Error) => void; token: string }[] = [];
+    const makeClient = (token: string) =>
+      stubClient({
+        listSessions: () =>
+          new Promise((resolve, reject) => {
+            checks.push({ answer: () => resolve([]), refuse: reject, token });
+          }),
+      });
+    return { checks, makeClient };
+  }
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  afterEach(() => vi.useRealTimers());
+
+  it("disables the button and takes the old error away while checking", async () => {
+    const { checks, makeClient } = slowHost();
+    render(<AppRoot makeClient={makeClient} />);
+    submitToken("tok-alice");
+    await act(async () => checks[0].refuse(new TypeError("Failed to fetch")));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(screen.getByRole("button", { name: "Logging in…" })).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("starts no second check while one is under way", () => {
+    const { checks, makeClient } = slowHost();
+    render(<AppRoot makeClient={makeClient} />);
+    submitToken("tok-alice");
+
+    fireEvent.submit(card().closest("form")!);
+
+    expect(checks).toHaveLength(1);
+  });
+
+  it.each(["answers", "refuses the token"])(
+    "gives up after 10 seconds, and ignores a host that %s later",
+    async (late) => {
+      vi.useFakeTimers();
+      const { checks, makeClient } = slowHost();
+      render(<AppRoot makeClient={makeClient} />);
+      submitToken("tok-alice");
+
+      await wait(9_999);
+      expect(screen.getByRole("button", { name: "Logging in…" })).toBeDisabled();
+      await wait(1);
+      expect(screen.getByRole("alert")).toHaveTextContent("The host could not be reached.");
+      expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
+      expect(card()).toHaveValue("tok-alice");
+
+      await act(async () => {
+        if (late === "answers") checks[0].answer();
+        else checks[0].refuse(new ApiError(401));
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent("The host could not be reached.");
+      expect(screen.queryByLabelText("prompt")).not.toBeInTheDocument();
+      expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+    },
+  );
+
+  it("does not let a late answer end the next check", async () => {
+    vi.useFakeTimers();
+    const { checks, makeClient } = slowHost();
+    render(<AppRoot makeClient={makeClient} />);
+    submitToken("tok-first");
+    await wait(10_000);
+    submitToken("tok-second");
+
+    await act(async () => checks[0].answer());
+    expect(screen.getByRole("button", { name: "Logging in…" })).toBeDisabled();
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
+
+    await act(async () => checks[1].answer());
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe("tok-second");
+  });
+
+  it("drops the check, and its timer, when unmounted", async () => {
+    vi.useFakeTimers();
+    const { checks, makeClient } = slowHost();
+    const { unmount } = render(<AppRoot makeClient={makeClient} />);
+    submitToken("tok-alice");
+    expect(vi.getTimerCount()).toBe(1);
+
+    unmount();
+
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => checks[0].answer());
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
   });
 });
