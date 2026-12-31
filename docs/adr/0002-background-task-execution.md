@@ -82,6 +82,12 @@ an ADR rather than being introduced silently.
 - **Both run paths supported**: the Dispatcher (interactive / web-API) and the one-shot
   `host.run` each create a supervisor from a scope they own; the default-off gate keeps both
   byte-identical when disabled.
+  *Clarified 2027-01-01 (#205):* the CLI, the web app and the desktop app hold their conversations
+  with `host.session()`, which uses no Dispatcher and creates no supervisor. So a conversation
+  does not support background tasks today, nor the schedules, swarm and worktrees that follow
+  this pattern, and since #205 its model is not offered their tools. The Dispatcher itself works
+  as described, but only for a host that drives it directly. Support in conversations needs its
+  own decision.
 - **Deferred (documented follow-ups)**: streaming a task's live events to the agent;
   cross-session / persistent / named background tasks; distributed execution. These remain
   out of scope, consistent with the spec.
