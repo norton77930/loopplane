@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  checks:
     strategy:
       fail-fast: false
       matrix:
@@ -34,8 +34,6 @@ jobs:
         run: uv run ruff format --check .
       - name: Type check
         run: uv run mypy
-      - name: Tests
-        run: uv run pytest
       - name: Build distribution
         run: uv build
       # Catch broken distribution metadata (license, URLs, classifiers, long
@@ -44,3 +42,25 @@ jobs:
       - name: Validate distribution metadata
         if: matrix.os == 'ubuntu-latest'
         run: uvx twine check --strict dist/*
+
+  # The slow part, split over machines so the groups run at the same time. The
+  # root conftest.py puts every test file in exactly one group.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3, 4]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The same full checkout the tests had before the split.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Tests
+        run: uv run pytest --shard ${{ matrix.shard }}/4
