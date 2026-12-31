@@ -393,6 +393,29 @@ async def test_a_used_up_month_asks_no_model_until_the_next_month(
     assert not any("alice" in repr(e.payload) for e in chat.sink.events)
 
 
+async def test_the_total_of_last_month_ends_nothing_while_the_ledger_is_down(
+    tmp_path: Path,
+) -> None:
+    class _Down(_Ledger):
+        async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
+            if self.down:
+                raise RuntimeError("ledger down")
+            return await super().add(principal_id, month, usd)
+
+    months = [_MONTH]
+    ledger = _Down({_MONTH: Decimal("0.004")})
+    checker = _checker(ledger, principal_id="alice", cap=Decimal("0.005"))
+    checker.month = lambda: months[-1]
+    chat = _Conversation(checker, tmp_path)
+
+    assert await chat.say("one") == ("budget-exceeded", 1)
+    ledger.down = True
+    # In the same month the total that is known still counts.
+    assert await chat.say("two") == ("budget-exceeded", 2)
+    months.append("2026-07")
+    assert await chat.say("three") == ("natural-completion", 3)
+
+
 async def test_an_unreadable_ledger_refuses_nobody(tmp_path: Path) -> None:
     ledger = _Ledger({_MONTH: Decimal("0.006")})
     ledger.down = True
@@ -513,7 +536,7 @@ async def test_a_new_month_starts_afresh_even_with_a_lower_total() -> None:
         await anyio.wait_all_tasks_blocked()
         june.set()
         await anyio.wait_all_tasks_blocked()
-        assert root.exceeded()  # nothing is known of July yet
+        assert not root.exceeded()  # nothing is known of July yet
         july.set()
 
     assert not root.exceeded()
