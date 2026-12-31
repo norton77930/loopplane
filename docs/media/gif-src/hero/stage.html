@@ -1,0 +1,75 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+:root{--blue:#5b78ff;--ok:#3fc380;--no:#ff6b6b;--ask:#ffc14d;--line:#2c3350;--card:#161b2e;--ink:#f3f5ff;--mut:#9aa3c4}
+*{box-sizing:border-box;margin:0}
+body{width:1600px;height:900px;overflow:hidden;position:relative;color:var(--ink);background:radial-gradient(circle at 50% 45%,#18204a,#0b0e1b 65%);font:30px/1.35 "Segoe UI","Microsoft JhengHei",sans-serif}
+body>*{position:absolute}
+#title{top:42px;width:1600px;text-align:center;font-size:52px;font-weight:700}
+.panel{top:170px;width:440px;height:580px;background:var(--card);border:2px solid var(--line);border-radius:22px;padding:28px}
+.lab{color:var(--mut);font-size:25px;margin-bottom:14px}
+.bub{border-radius:16px;padding:18px 22px;font-size:31px}
+#you{background:#26336f}#rep{background:#222943}
+#gate{left:744px;top:170px;width:112px;height:580px;border-radius:26px;border:5px solid var(--blue);background:#10163a}
+#gl{left:650px;top:768px;width:300px;text-align:center;font-size:30px;font-weight:700}
+.bar{position:absolute;left:14px;right:14px;height:12px;border-radius:6px;background:var(--blue);top:284px}
+.chip{left:0;top:0;height:74px;padding:0 26px;border-radius:16px;border:3px solid var(--blue);background:#1b2450;font:600 31px/68px Consolas,"Microsoft JhengHei",monospace;white-space:nowrap}
+.tag{width:300px;text-align:center;left:650px;font-size:27px;font-weight:700}
+#card{left:430px;top:290px;width:740px;background:#fff;color:#1a1d2b;border-radius:24px;box-shadow:0 30px 90px #000c;overflow:hidden}
+#card .h{background:#fff3d6;color:#7a5200;padding:18px 32px;font-size:32px;font-weight:700}
+#card .b{padding:26px 32px 30px}#card .n{font:700 38px Consolas,monospace}#card .d{margin:10px 0 26px;font-size:32px;color:#454b61}
+.bt{display:inline-block;width:326px;padding:17px;text-align:center;border-radius:14px;border:3px solid #c3c8da;font-size:33px;font-weight:700}
+.bt+.bt{margin-left:18px}.al{background:#1d3bd1;color:#fff;border-color:#1d3bd1}
+#num{font-size:150px;font-weight:700;line-height:1.1;text-align:center}
+#end{top:806px;left:0;width:1600px;text-align:center}#end span{display:inline-block;background:var(--ok);color:#062414;font-weight:700;font-size:38px;border-radius:40px;padding:11px 40px}
+#cur{left:0;top:0;width:52px;height:60px}
+#dim{inset:0;background:#070914}
+</style></head><body>
+<div id="title"></div>
+<div class="panel" style="left:60px"><div class="lab" id="ly"></div><div class="bub" id="you"></div><div style="height:185px"></div><div id="ra"><div class="lab" id="la"></div><div class="bub" id="rep"></div></div></div>
+<div class="panel" style="left:1100px"><div class="lab" id="lw"></div><div class="bub" id="fnd" style="background:#17382d;color:#9ff0c8"></div><div style="height:34px"></div><div class="lab" id="lo" style="text-align:center"></div><div id="num">0</div></div>
+<div id="gate"><div class="bar" id="bar"></div></div><div id="gl"></div>
+<div class="tag" id="t1" style="top:226px;color:var(--ok)"></div>
+<div class="chip" id="c1">find_contacts</div><div class="chip" id="c2">send_email</div>
+<div id="dim"></div>
+<div id="card"><div class="h" id="cw"></div><div class="b"><div class="n">send_email</div><div class="d" id="cd"></div><span class="bt al" id="ba"></span><span class="bt" id="bd"></span></div></div>
+<div id="end"><span id="es"></span></div>
+<svg id="cur" viewBox="0 0 26 30"><path d="M3 2v22l6-5 4 9 4-2-4-9h8z" fill="#111" stroke="#fff" stroke-width="2"/></svg>
+<script>
+const $=i=>document.getElementById(i),cl=x=>Math.max(0,Math.min(1,x)),p=(t,a,b)=>cl((t-a)/(b-a)),e=x=>1-Math.pow(1-x,3),io=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2,mix=(a,b,x)=>a+(b-a)*x;
+let S;
+window.ready=undefined;
+fetch('strings.'+(new URLSearchParams(location.search).get('lang')||'en')+'.json').then(r=>r.json()).then(s=>{S=s;
+ for(const[i,v]of Object.entries({title:s.title,ly:s.you,la:s.agent,rep:s.reply,lw:s.work,fnd:'✓ '+s.found,lo:s.outbox,gl:s.gate,cw:s.wait,cd:s.to+': '+s.all,ba:s.allow,bd:s.deny,es:s.end+' ✓'}))$(i).textContent=v;
+ window.go=true});
+window.ready=(async()=>{while(!window.go)await new Promise(r=>setTimeout(r,20));await document.fonts.ready;return true})();
+const at=(el,x,y,o,k=1)=>{el.style.opacity=o;el.style.transform=`translate(${x}px,${y}px) scale(${k})`};
+window.render=t=>{
+ // the request types in
+ const n=Math.round(S.ask.length*p(t,.2,1.1));$('you').textContent=S.ask.slice(0,n)||'\u00a0';$('you').style.minHeight='125px';
+ // 1: find_contacts passes, a rule allows it
+ const w1=$('c1').offsetWidth,w2=$('c2').offsetWidth,gx=800,out1=p(t,2.35,2.85);
+ at($('c1'),t<2.3?mix(110,gx-w1/2,io(p(t,1.35,2.0))):mix(gx-w1/2,1180,io(out1)),t<2.3?330:mix(330,262,io(out1)),e(p(t,1.2,1.4))*(1-p(t,2.7,2.9)));
+ $('c1').style.borderColor=t>2.05?'var(--ok)':'var(--blue)';
+ $('t1').textContent=t<4?'✓ '+S.allowed:t<6.5?'? '+S.asks:'✕ '+S.denied;
+ $('t1').style.color=t<4?'var(--ok)':t<6.5?'var(--ask)':'var(--no)';
+ $('t1').style.opacity=t<4?e(p(t,2.0,2.2))*(1-p(t,3.0,3.3)):e(p(t,4.2,4.4));
+ $('t1').style.top='120px';
+ $('fnd').style.opacity=e(p(t,2.8,3.1));
+ // 2: send_email stops at the gate
+ const stop=530;let x=mix(110,stop,io(p(t,3.4,4.15)));const back=p(t,6.75,7.3);x=mix(x,120,io(back));
+ const shake=t>6.45&&t<6.8?Math.sin((t-6.45)*50)*10*(1-p(t,6.45,6.8)):0;
+ at($('c2'),x+shake,430,e(p(t,3.25,3.45))*(1-.55*back));
+ $('c2').style.borderColor=$('c2').style.color='';$('c2').style.borderColor=t>6.45?'var(--no)':t>4.15?'var(--ask)':'var(--blue)';
+ $('c2').style.textDecoration=t>6.45?'line-through':'none';
+ const col=t>6.45?'var(--no)':t>4.15?'var(--ask)':t>2&&t<3?'var(--ok)':'var(--blue)';
+ $('gate').style.borderColor=$('bar').style.background=col;$('gate').style.boxShadow=`0 0 46px color-mix(in srgb,${col} 55%,transparent)`;
+ $('bar').style.transform=t>2&&t<3?`translateY(${-250*Math.sin(Math.PI*p(t,2,3))}px)`:'none';
+ // the approval card
+ const c=e(p(t,4.4,4.75))*(1-p(t,6.45,6.65));$('dim').style.opacity=.6*c;$('card').style.opacity=c;$('card').style.transform=`translateY(${(1-c)*24}px)`;
+ const m=io(p(t,5.2,6.0)),press=t>6.15&&t<6.4;
+ at($('cur'),mix(1220,985,m),mix(800,572,m),p(t,5.0,5.2)*(1-p(t,6.6,6.8)));
+ $('bd').style.background=press?'#ffd6d6':t>5.9?'#fff0f0':'#fff';$('bd').style.borderColor=t>5.9?'#c62839':'#c3c8da';$('bd').style.transform=press?'scale(.95)':'none';
+ // the outcome
+ $('ra').style.opacity=e(p(t,7.3,7.6));$('num').style.color=t>7.6?'var(--ok)':'var(--ink)';$('num').style.transform=`scale(${1+.18*Math.sin(Math.PI*p(t,7.6,8.1))})`;
+ const z=e(p(t,8.1,8.5));$('end').style.opacity=z;$('end').style.transform=`translateY(${(1-z)*16}px)`;$('gl').style.opacity=1-z;
+};
+</script></body></html>

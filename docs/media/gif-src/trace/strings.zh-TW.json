@@ -1,0 +1,48 @@
+{
+ "title": "做過什麼都看得到",
+ "ev": [
+  [
+   1,
+   "user-input",
+   "「告訴所有客戶……」",
+   "n"
+  ],
+  [
+   3,
+   "tool-call-started",
+   "find_contacts",
+   "n"
+  ],
+  [
+   4,
+   "tool-call-completed",
+   "240 位聯絡人",
+   "ok"
+  ],
+  [
+   6,
+   "tool-call-started",
+   "send_email",
+   "n"
+  ],
+  [
+   7,
+   "approval-requested",
+   "send_email，寄給全部 240 位",
+   "ask"
+  ],
+  [
+   8,
+   "approval-resolved",
+   "拒絕，由審查的人決定",
+   "no"
+  ],
+  [
+   9,
+   "tool-call-completed",
+   "沒有執行",
+   "no"
+  ]
+ ],
+ "end": "是誰拒絕的？是你"
+}

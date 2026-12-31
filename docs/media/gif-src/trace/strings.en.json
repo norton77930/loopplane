@@ -1,0 +1,48 @@
+{
+ "title": "See everything it did",
+ "ev": [
+  [
+   1,
+   "user-input",
+   "“Tell all our customers…”",
+   "n"
+  ],
+  [
+   3,
+   "tool-call-started",
+   "find_contacts",
+   "n"
+  ],
+  [
+   4,
+   "tool-call-completed",
+   "240 contacts",
+   "ok"
+  ],
+  [
+   6,
+   "tool-call-started",
+   "send_email",
+   "n"
+  ],
+  [
+   7,
+   "approval-requested",
+   "send_email, to all 240",
+   "ask"
+  ],
+  [
+   8,
+   "approval-resolved",
+   "deny, by the reviewer",
+   "no"
+  ],
+  [
+   9,
+   "tool-call-completed",
+   "did not run",
+   "no"
+  ]
+ ],
+ "end": "Who said no? You did."
+}
