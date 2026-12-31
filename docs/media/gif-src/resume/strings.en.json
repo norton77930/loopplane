@@ -1,0 +1,13 @@
+{
+ "title": "Pick up after a restart",
+ "m": [
+  "Book a room for Tuesday at 3 pm.",
+  "Booked: Tuesday, 3 pm.",
+  "Make it one hour later.",
+  "Moved to 4 pm, still Tuesday."
+ ],
+ "disk": "Saved in your storage",
+ "off": "The program was killed",
+ "back": "conversation reopened",
+ "end": "It still knows which meeting"
+}

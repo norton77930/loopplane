@@ -1,0 +1,37 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+:root{--blue:#5b78ff;--ok:#3fc380;--no:#ff6b6b;--ask:#ffc14d;--line:#2c3350;--card:#161b2e;--ink:#f3f5ff;--mut:#9aa3c4}
+*{box-sizing:border-box;margin:0}
+body{width:1600px;height:900px;overflow:hidden;position:relative;color:var(--ink);background:radial-gradient(circle at 50% 45%,#18204a,#0b0e1b 65%);font:32px/1.35 "Segoe UI","Microsoft JhengHei",sans-serif}
+body>*{position:absolute}
+#title{top:42px;width:1600px;text-align:center;font-size:52px;font-weight:700}
+.panel{background:var(--card);border:2px solid var(--line);border-radius:22px}
+.lab{color:var(--mut);font-size:26px}
+.mono{font-family:Consolas,"Microsoft JhengHei",monospace;font-weight:600}
+#end{top:806px;left:0;width:1600px;text-align:center}#end span{display:inline-block;background:var(--ok);color:#062414;font-weight:700;font-size:38px;border-radius:40px;padding:11px 40px}
+#gate{left:744px;top:160px;width:112px;height:610px;border-radius:26px;border:5px solid var(--blue);background:#10163a}
+.row{left:0;width:1600px;height:170px}.row>*{position:absolute}
+.src{left:90px;top:0;font-size:28px;color:var(--mut)}
+.chip{left:0;top:44px;height:82px;padding:0 28px;border-radius:16px;border:3px solid var(--blue);background:#1b2450;font-size:34px;line-height:76px;white-space:nowrap}
+.res{left:960px;top:44px;height:82px;line-height:82px;font-size:38px;font-weight:700}
+.bar{left:762px;top:80px;width:76px;height:12px;border-radius:6px}
+</style></head><body>
+<div id="title"></div>
+<div id="gate"></div><div id="rows" style="left:0;top:190px;width:1600px;height:560px"></div>
+<div id="end"><span id="es"></span></div>
+<script>
+const $=i=>document.getElementById(i),cl=x=>Math.max(0,Math.min(1,x)),p=(t,a,b)=>cl((t-a)/(b-a)),e=x=>1-Math.pow(1-x,3),io=x=>x<.5?2*x*x:1-Math.pow(-2*x+2,2)/2,mix=(a,b,x)=>a+(b-a)*x;
+let S;
+window.ready=fetch('strings.'+(new URLSearchParams(location.search).get('lang')||'en')+'.json').then(r=>r.json()).then(async s=>{S=s;$('title').textContent=s.title;$('es').textContent=s.end;build();await document.fonts.ready;return true});
+const end=(t,a)=>{const z=e(p(t,a,a+.4));$('end').style.opacity=z;$('end').style.transform=`translateY(${(1-z)*16}px)`};
+const R=[['a','read_file','--ok','✓'],['b','refund_order','--ask','?'],['c','crm:delete_customer','--no','✕']];
+function build(){$('rows').innerHTML=R.map(([k,n,c,m],i)=>`<div class="row" style="position:absolute;top:${i*185}px"><div class="src" id="s${i}">${S[k]}</div><div class="bar" id="b${i}"></div><div class="chip mono" id="c${i}">${n}</div><div class="res" id="r${i}" style="color:var(${c})">${m} ${S['r'+k]}</div></div>`).join('')}
+window.render=t=>{let g='--blue';R.forEach(([k,n,c],i)=>{const a=.4+i*2.1,h=a+1.15,x0=90,w=$('c'+i).offsetWidth,on=t>=h;
+ $('s'+i).style.opacity=e(p(t,a-.2,a+.1));
+ const hit=i==0?800-w/2:744-w-4;let x=mix(x0,hit,io(p(t,a+.35,h)));if(i==0)x=mix(x,960,io(p(t,h+.25,h+.7)));if(i==2)x=mix(x,x0,io(p(t,h+.35,h+.85)));
+ $('c'+i).style.transform=`translateX(${x}px)`;$('c'+i).style.opacity=e(p(t,a-.2,a+.1))*(i==2?1-.5*p(t,h+.35,h+.85):1);
+ $('c'+i).style.borderColor=on?`var(${c})`:'var(--blue)';$('c'+i).style.textDecoration=i==2&&on?'line-through':'none';
+ const col=on?`var(${c})`:'var(--blue)';$('b'+i).style.background=col;$('b'+i).style.opacity=i==0&&on?.0:1;
+ const rx=i==0?960+w+34:960;$('r'+i).style.left=rx+'px';$('r'+i).style.opacity=e(p(t,h+(i==0?.6:.15),h+(i==0?.85:.4)));
+ if(t>=h&&t<h+.9)g=c});
+ $('gate').style.borderColor=`var(${g})`;$('gate').style.boxShadow=`0 0 46px color-mix(in srgb,var(${g}) 55%,transparent)`;end(t,7.0)};
+</script></body></html>

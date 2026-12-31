@@ -1,0 +1,10 @@
+{
+ "title": "Your tools and MCP tools, one set of rules",
+ "a": "Built-in tool",
+ "b": "Your own tool",
+ "c": "MCP tool",
+ "ra": "runs",
+ "rb": "asks you first",
+ "rc": "blocked",
+ "end": "One policy covers all three"
+}

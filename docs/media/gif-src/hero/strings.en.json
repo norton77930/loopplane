@@ -1,0 +1,7 @@
+{"title": "Every tool call goes through one gate",
+ "you": "You", "agent": "Agent", "ask": "Tell all our customers the launch moved to June.",
+ "reply": "I did not send anything.",
+ "gate": "The gate", "allowed": "allowed by a rule", "asks": "asks you first", "denied": "denied",
+ "work": "What really happened", "found": "240 contacts found", "outbox": "Emails sent",
+ "wait": "Waiting for your approval", "allow": "Allow", "deny": "Deny", "to": "to",
+ "all": "all 240 contacts", "end": "Nothing was sent"}
