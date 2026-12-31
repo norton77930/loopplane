@@ -1102,7 +1102,7 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
     except (TypeError, ValueError):
         return
 
-    if init_request.get("method") != "initialize":
+    if not isinstance(init_request, dict) or init_request.get("method") != "initialize":
         return
 
     init_dispatcher = build_initialize_dispatcher()
