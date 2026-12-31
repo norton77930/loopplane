@@ -1,6 +1,6 @@
 # ADR 0034: Child runs share the budget of the run that started them
 
-- **Status**: **Proposed** (2027-01-01). Nothing is built.
+- **Status**: **Accepted** (2027-01-01) by the maintainer.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: none. It extends ADR **0005** (caps) and ADR **0010**
   (monthly ledger) to child runs.
@@ -39,7 +39,8 @@ default.
 - **D2: The message total belongs to the message that started the child.** Background tasks,
   schedules and swarm members can outlive that message. What they spend later still counts
   towards it, and not towards the message that is running by then. The session total and the
-  monthly total go up as usual.
+  monthly total go up as usual. This holds for a schedule that repeats, too: the message that
+  created it pays for all its runs.
 - **D3: A crossed cap stops the whole family.** Each run checks the shared totals after its own
   turn, as today, and before its first turn. For a child, that first check includes the message
   total. The parent already checks its caps after its tools have run, so it does not ask its
@@ -62,7 +63,8 @@ Without a cap there is no account, and nothing changes.
   turn of each run that is at work at that moment, because a cost is known only after a turn.
 - **A schedule that repeats ends up without a budget.** All its runs count towards the message
   that created it. Once they have used up `per_message_usd`, each later run is refused before
-  it asks the model, and is recorded as failed. See the first open question.
+  it asks the model, and is recorded as failed. A host that needs long schedules can use the
+  session cap or the monthly cap instead.
 - A child that crosses a cap with its last answer is reported as not completed, and its answer
   is lost. The parent would stop at that point anyway.
 - A child that is stopped in the middle of a turn has spent something that no provider has
@@ -78,16 +80,14 @@ Without a cap there is no account, and nothing changes.
   message and session totals, and the fairness gate could refuse the child (D4).
 - **A separate cap for child runs.** One more number to set, and the caps that exist would still
   not mean what they say.
+- **A message total of its own for each run of a schedule.** The schedule could go on, and only
+  the session cap and the monthly cap would end it. A host without either would have no limit.
 - **Only say it in the guide.** The caps would go on allowing more than they say.
 
-## Open questions
+## Not part of this decision
 
-- **Which cap should a repeating schedule have?** As decided here, the message that created it
-  pays for all its runs. The other way is to give each run a message total of its own, so that
-  only the session cap and the monthly cap end the schedule. A host without either would then
-  have no limit on it. The first way is proposed because it cannot overspend.
-- **Orchestration started by the host** (`Coordinator`, unit 013) has no parent run and is not
-  part of this decision. Each of its runs keeps its own budget.
+- **Orchestration started by the host** (`Coordinator`, unit 013) has no parent run. Each of
+  its runs keeps its own budget.
 
 ## Verification when built
 
