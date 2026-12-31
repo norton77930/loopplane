@@ -7,7 +7,8 @@ this overlay *tries* to put a model-written summary of the dropped conversation
 span before the mechanical excerpts. The single non-negotiable property is
 **FAIL-SAFE**: ANY failure — an exception (including ``ContextOverflowError``), a
 timeout, or empty output — falls back to the unchanged mechanical marker. The
-overlay never raises, so a summarizer can never break a run.
+overlay never raises for one, so a summarizer can never break a run. What the summary
+cost is handed to the caller, outside this guard.
 
 The summarizer is a single, plain model turn: it advertises no tools and uses no
 assembler, so it cannot recurse into compaction (FR-007).

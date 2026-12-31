@@ -79,7 +79,12 @@ def _said(text: str = "answer") -> ScriptedTurn:
 
 
 async def _run(
-    tmp_path: Path, summarizer: _Summarizer, *, small_price: str = "2", **over: Any
+    tmp_path: Path,
+    summarizer: _Summarizer,
+    *,
+    small_price: str = "2",
+    script: Any = None,
+    **over: Any,
 ) -> tuple[_Seen, Decimal | None, Any]:
     """Two short runs (1 USD each), then one that overflows and asks for a summary."""
 
@@ -97,7 +102,7 @@ async def _run(
     host = LoopPlaneHost(
         RuntimeConfig(
             model=ScriptedModel(
-                script=[_said(), _said(), ScriptedOverflow(), _said()],
+                script=script or [_said(), _said(), ScriptedOverflow(), _said()],
                 context_capacity=100_000,
             ),
             compaction_summarizer=summarizer,
@@ -139,6 +144,27 @@ async def test_a_summary_that_crosses_a_cap_ends_the_run_before_the_main_model(
     assert summarizer.calls == 1
     assert seen.ends[-1] == ("budget-exceeded", 0)
     assert cost == Decimal(2 + 10)  # the main model was not asked again
+
+
+async def test_a_summary_before_the_window_is_full_counts_too(tmp_path: Path) -> None:
+    """The other way to a summary: the request is over the compaction threshold."""
+    summarizer = _Summarizer()
+    seen, cost, _ = await _run(
+        tmp_path,
+        summarizer,
+        script=[_said()] * 5,
+        auto_compact_threshold=0.00001,
+        per_message_usd=Decimal(4),
+    )
+
+    assert summarizer.calls == 1
+    # The second message asks for the summary; the cap is per message, so the third runs.
+    assert seen.ends == [
+        ("natural-completion", 1),
+        ("budget-exceeded", 0),
+        ("natural-completion", 1),
+    ]
+    assert cost == Decimal(2 + 10)
 
 
 @pytest.mark.parametrize(

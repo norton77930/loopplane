@@ -443,8 +443,9 @@ class AgentLoop:
         marker is the first in-memory entry's first block (compaction placed it
         there via `replace_prefix`); the dropped span is what is no longer in the
         history. Any summarizer failure is swallowed by
-        `summarize_compaction`, so the mechanical marker stands and the run is
-        never affected. Returns whether a model summary landed.
+        `summarize_compaction`, so the mechanical marker stands and the run goes
+        on. Its cost counts all the same, and can cross a cap. Returns whether a
+        model summary landed.
         """
         if self._summarizer is None:
             return False

@@ -23,6 +23,9 @@ Semantic Versioning.
   `cached_tokens` and `cache_write_tokens`. If your provider reports them apart, add them, and
   do it before you set the cache rates: otherwise the cost comes out too low and a USD cap
   allows more than it says.
+- Hosts with a summary model (`compaction_summarizer`) and a USD cap: set
+  `compaction_summarizer_id` to its id in `pricing_table`. Without it every summary gives a
+  warning, and after the first one the budget state shows the limits as unknown.
 
 ### Added
 
