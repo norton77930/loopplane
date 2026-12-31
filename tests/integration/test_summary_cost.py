@@ -158,7 +158,7 @@ async def test_a_summary_before_the_window_is_full_counts_too(tmp_path: Path) ->
     )
 
     assert summarizer.calls == 1
-    # The second message asks for the summary; the cap is per message, so the third runs.
+    # The second message asks for the summary. The cap is per message: the third runs.
     assert seen.ends == [
         ("natural-completion", 1),
         ("budget-exceeded", 0),
