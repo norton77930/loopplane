@@ -154,9 +154,9 @@ class BackgroundTaskSupervisor:
                     budget,
                 )
             except Exception as exc:  # noqa: BLE001 - never raise across the Gateway
-                log_child_failure("background task", exc)
                 record.status = "failed"
                 record.result = _FAILED_MESSAGE
+                log_child_failure("background task", exc)
                 return
             if text:
                 record.status = "completed"

@@ -31,7 +31,7 @@ _LOCKS: dict[str, threading.Lock] = {}
 
 
 def _lock(path: Path) -> threading.Lock:
-    key = os.path.normcase(os.path.abspath(path))
+    key = os.path.normcase(os.path.realpath(path))
     return _LOCKS.setdefault(key, threading.Lock())
 
 

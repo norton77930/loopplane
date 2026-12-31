@@ -216,9 +216,9 @@ class ScheduleSupervisor:
                 instruction, allowed_tools, child_depth, working_scope, fanout, budget
             )
         except Exception as exc:  # noqa: BLE001 - never raise across the Gateway
-            log_child_failure("scheduled task", exc)
             record.occurrences += 1
             record.last_result = _FAILED_MESSAGE
+            log_child_failure("scheduled task", exc)
             return
         record.occurrences += 1
         record.last_result = text or _FAILED_MESSAGE

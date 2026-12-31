@@ -181,9 +181,9 @@ class SwarmSupervisor:
                     budget,
                 )
             except Exception as exc:  # noqa: BLE001 - never raise across the Gateway
-                log_child_failure("swarm member", exc)
                 record.status = "failed"
                 record.reply = _FAILED_MESSAGE
+                log_child_failure("swarm member", exc)
                 return
             record.status = "completed" if text else "failed"
             record.reply = text or _FAILED_MESSAGE

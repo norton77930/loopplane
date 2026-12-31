@@ -36,6 +36,8 @@ Semantic Versioning.
   `fanout`. The functions that build a child host, and your own `run_child` or `run_member`, get
   it too, as the last argument. It is passed also when no cap is set (it is `None` then), so a
   function without it makes every child run fail.
+- Hosts with their own `UsdLedger`: `add` has to end when it is cancelled. A run now stops waiting
+  for a write after five seconds, or one second after Stop, and does not ask again.
 
 ### Added
 
@@ -74,6 +76,13 @@ Semantic Versioning.
 
 ### Fixed
 
+- Hosts with a monthly USD cap (**062**, **063**): a write to the usage ledger that hangs no
+  longer holds a run up. The run goes on with the warning that the ledger is unavailable, and the
+  cost stays in the totals of the message and the conversation. `FileUsdLedger` and
+  `SqliteUsdLedger` now write in a worker thread and not on the event loop (#41).
+- Hosts with child runs (**043**, **048**, **049**, **050**): when an exception ends a child run,
+  the log names the class of the exception and the module and line that raised it. Its message is
+  left out, and the model and the events see the same sentence as before.
 - USD caps and costs with Anthropic (**055**, **063**): cache writes were not counted at all,
   and cache reads cost nothing, so a cap allowed more spending than it said (#41). Both are
   counted now, at the input rate unless you give their own rates. What was spent before is not
