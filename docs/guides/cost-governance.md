@@ -49,6 +49,12 @@ if the summarizer errors, compaction falls back to the deterministic path. Its s
 kept beside the short excerpts of the earliest messages, and a later summary replaces it.
 Unset means no extra model call.
 
+A summary is one more model request, and its cost counts towards the same USD caps. Give the
+model's id in `pricing_table` as `RuntimeConfig.compaction_summarizer_id`. Without the id or a
+price it does not count, and a warning says so. The caps are checked again after a summary, so
+one that crosses a cap ends the run before the main model is asked. A summary that is cut off
+before the provider reports its usage cannot be counted.
+
 Each compaction is announced with an `info` diagnostic, category `compaction`, whose text
 starts with `compacted earlier messages` and gives sizes only. The terminal prints it, and
 the web and desktop apps show it as a notice, once per run.
