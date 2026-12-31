@@ -49,20 +49,28 @@ permissions:
 jobs:
   source-gates:
     if: github.event_name != 'pull_request_review'
+    # Three parts that do not need each other, each on its own machine.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [python, desktop, web]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
+        if: matrix.part == 'python'
         with:
           python-version: "3.12"
       - uses: actions/setup-node@v5
+        if: matrix.part != 'python'
         with:
           node-version: "20"
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Python delivery contracts
+        if: matrix.part == 'python'
         shell: powershell
         run: |
           # `shell: powershell` reports only the last command's exit code, so a
@@ -79,10 +87,12 @@ jobs:
           Assert-Gate 'uv_sync' { uv sync --locked }
           Assert-Gate 'python_delivery_contracts' { uv run pytest tests/contract/test_desktop_delivery_gate.py tests/integration/test_desktop_packaged_smoke.py -q }
       - name: JavaScript clean install
+        if: matrix.part != 'python'
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: npm ci
-      - name: Shared, Web, and Desktop source gates
+      - name: Shared and Desktop source gates
+        if: matrix.part == 'desktop'
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         shell: powershell
@@ -98,12 +108,27 @@ jobs:
           }
           Assert-Gate 'presentation_typecheck' { npm run typecheck -w @loopplane/cowork-presentation }
           Assert-Gate 'presentation_tests' { npm test -w @loopplane/cowork-presentation -- --run }
-          Assert-Gate 'web_typecheck' { npm run typecheck -w @loopplane/web }
-          Assert-Gate 'web_tests' { npm test -w @loopplane/web -- --run }
-          Assert-Gate 'web_build' { npm run build -w @loopplane/web }
           Assert-Gate 'desktop_typecheck' { npm run typecheck -w @loopplane/desktop }
           Assert-Gate 'desktop_tests' { npm test -w @loopplane/desktop -- --run }
           Assert-Gate 'desktop_build' { npm run build -w @loopplane/desktop }
+      - name: Web source gates
+        if: matrix.part == 'web'
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        shell: powershell
+        run: |
+          # Every gate must fail the step; see the note on the Python step above.
+          function Assert-Gate {
+            param(
+              [Parameter(Mandatory)][string] $Label,
+              [Parameter(Mandatory)][scriptblock] $Gate
+            )
+            & $Gate
+            if ($LASTEXITCODE -ne 0) { throw ($Label + '_failed') }
+          }
+          Assert-Gate 'web_typecheck' { npm run typecheck -w @loopplane/web }
+          Assert-Gate 'web_tests' { npm test -w @loopplane/web -- --run }
+          Assert-Gate 'web_build' { npm run build -w @loopplane/web }
 
   delivery:
     if: >-

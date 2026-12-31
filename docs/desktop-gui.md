@@ -277,6 +277,7 @@ git diff <last release> HEAD -- package.json package-lock.json pyproject.toml uv
 - **source-gates** — runs on push and pull request over the delivery determinants: root npm
   and Python authorities, Desktop, Web, shared presentation, `src/`, `tests/`, all four
   delivery scripts, ADR 0015, ADR 0030, and the 078 spec tree. It never freezes, packages, or smokes.
+  Three parts (Python contracts, shared and Desktop, Web) run at the same time.
 - **delivery** — runs only on a `pull_request_review` whose state is approved. That one
   approval is enough. The approver is the account in the repository variable
   `LOOPPLANE_DESKTOP_EXPECTED_APPROVER`; the author of the pull request cannot approve it,
