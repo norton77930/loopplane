@@ -26,6 +26,9 @@ Semantic Versioning.
   permissions" has the details.
 - Policy authors (**039**): `PolicyAsk` has a new field `model_may_answer`. It is false by
   default, so your own asks always reach the person.
+- Desktop: when the model provider refuses the API key, the ending of the run offers
+  `Open provider settings`, before `Retry` (#81).
+- Web and desktop: a waiting approval says how long it has waited (#81).
 
 ### Fixed
 

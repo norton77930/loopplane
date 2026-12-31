@@ -73,6 +73,7 @@ describe("approval", () => {
     expect(run(asked).pendingApproval).toEqual({
       requestId: "r1",
       toolName: "publish_note",
+      askedAt: expect.any(Number),
       callId: "c1",
       inputSummary: { title: "t" },
     });

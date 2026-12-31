@@ -27,6 +27,7 @@ import {
   type ToolRecord,
 } from "../activity";
 import { formatMessageTime } from "../conversations";
+import { clock, useNow } from "../hooks/useNow";
 import { useTranslation } from "../i18n/i18n";
 import { chatRunState, runStateKey, ENDED_STATES, type RunState } from "../runState";
 import { isTimed, type ChatState } from "../state/chat";
@@ -86,29 +87,10 @@ export interface ActivityColumnProps {
   canRetry?: boolean;
   /** Carry on in the composer: the action of a run that hit a limit. Absent, the ending offers none. */
   onFollowUp?: () => void;
+  /** Open the settings that hold the provider's key: the first action when the provider refused it. */
+  onOpenProviderSettings?: () => void;
   /** What sits at the foot of the column, under the scrolling body: the inspection section. */
   children?: ReactNode;
-}
-
-/** The current time, ticking each second while something is running. */
-function useNow(running: boolean, fixed?: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!running || fixed !== undefined) return undefined;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running, fixed]);
-  return fixed ?? now;
-}
-
-/** 0:49, or 1:02:03 past the hour. */
-function clock(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = String(total % 60).padStart(2, "0");
-  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
 }
 
 /** How near the end counts as at the end: a person reading the last entry has not scrolled away. */
@@ -141,6 +123,7 @@ export function ActivityColumn({
   onRetry,
   canRetry,
   onFollowUp,
+  onOpenProviderSettings,
   children,
 }: ActivityColumnProps) {
   const { t, locale } = useTranslation();
@@ -219,7 +202,7 @@ export function ActivityColumn({
         />
       </li>
     ));
-  const drawnEnding = sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} canRetry={canRetry} onFollowUp={onFollowUp} /> : null;
+  const drawnEnding = sharedEnding ? <RunEnding chat={chat} onRetry={onRetry} canRetry={canRetry} onFollowUp={onFollowUp} onOpenProviderSettings={onOpenProviderSettings} /> : null;
   const lastRun = runs[runs.length - 1];
 
   return (

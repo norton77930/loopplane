@@ -199,6 +199,8 @@ export interface ChatState {
     requestId: string;
     toolName: string;
     callId?: string;
+    /** When the request arrived (ms). */
+    askedAt?: number;
     /**
      * The tool input for the dialog to list: the input a before-tool hook changed it to,
      * else the whole input the call started with when the client has it, else the approval
@@ -451,6 +453,8 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
         pendingApproval: {
           requestId: payload.request_id,
           toolName: payload.tool_name,
+          // The same request sent again (a reconnect) has waited since the first time.
+          askedAt: state.pendingApproval?.requestId === payload.request_id ? (state.pendingApproval?.askedAt ?? now) : now,
           ...(callId ? { callId } : {}),
           ...(summary !== undefined && summary !== "" ? { inputSummary: summary } : {}),
           ...(typeof offered === "boolean" ? { sessionGrantOffered: offered } : {}),

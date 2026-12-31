@@ -22,6 +22,8 @@ export interface RunEndingProps {
   canRetry?: boolean;
   /** Take the person to the composer to carry on; offered on a run that hit a limit. */
   onFollowUp?: () => void;
+  /** Open the settings that hold the provider's key; the first action when the provider refused it. */
+  onOpenProviderSettings?: () => void;
 }
 
 /** The ending of the run just shown, or nothing while a run is going or before the first one. */
@@ -60,7 +62,7 @@ function took(ms: number, t: (key: string) => string): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function RunEnding({ chat, onRetry, canRetry, onFollowUp }: RunEndingProps) {
+export function RunEnding({ chat, onRetry, canRetry, onFollowUp, onOpenProviderSettings }: RunEndingProps) {
   const { t } = useTranslation();
   const ending = endingOf(chat);
   if (!ending) return null;
@@ -76,6 +78,8 @@ export function RunEnding({ chat, onRetry, canRetry, onFollowUp }: RunEndingProp
   const line = [t(runStateKey(kind)), turns, duration].filter(Boolean).join(" · ");
   const reason = blockedReason(chat);
   const action = kind === "failed" ? onRetry : kind === "limited" ? onFollowUp : undefined;
+  // Sending again with a refused key fails again, so the key comes first and Retry second.
+  const openSettings = kind === "failed" && ending.cause === "auth-rejected" ? onOpenProviderSettings : undefined;
 
   return (
     <li className="timeline-entry run-ending" data-state={kind} data-testid="run-ending">
@@ -85,15 +89,24 @@ export function RunEnding({ chat, onRetry, canRetry, onFollowUp }: RunEndingProp
         {cause ? <p className="run-ending-cause">{t(cause)}</p> : null}
         {/* Replaced by a function, so a "$" in the host's words stays as written. */}
         {reason !== undefined ? <p className="run-ending-cause">{t("runEnding.reason").replace("{reason}", () => reason)}</p> : null}
-        {action ? (
-          <button
-            type="button"
-            className={`run-ending-action ${kind === "failed" ? "primary" : "warn"}`}
-            disabled={kind === "failed" && canRetry === false}
-            onClick={action}
-          >
-            {t(kind === "failed" ? "terminated.failed.retry" : "runEnding.followUp")}
-          </button>
+        {openSettings || action ? (
+          <div className="run-ending-actions">
+            {openSettings ? (
+              <button type="button" className="run-ending-action primary" onClick={openSettings}>
+                {t("runEnding.openProviderSettings")}
+              </button>
+            ) : null}
+            {action ? (
+              <button
+                type="button"
+                className={["run-ending-action", openSettings ? "" : kind === "failed" ? "primary" : "warn"].filter(Boolean).join(" ")}
+                disabled={kind === "failed" && canRetry === false}
+                onClick={action}
+              >
+                {t(kind === "failed" ? "terminated.failed.retry" : "runEnding.followUp")}
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </li>

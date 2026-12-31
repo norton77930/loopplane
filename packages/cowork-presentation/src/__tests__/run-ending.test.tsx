@@ -194,3 +194,37 @@ describe("the conversation does not repeat the ending", () => {
     }
   });
 });
+
+describe("a refused key's next step (#81)", () => {
+  const refused = chatOf([ev("run-terminated", { reason: "unrecoverable-error", turns_taken: 0, cause: "auth-rejected" })]);
+
+  it("offers the provider settings first and Retry second", () => {
+    const onOpenProviderSettings = vi.fn();
+    const onRetry = vi.fn();
+    show(refused, { onOpenProviderSettings, onRetry });
+
+    const [first, second] = within(ending()).getAllByRole("button");
+    expect(first).toHaveTextContent("Open provider settings");
+    expect(first).toHaveClass("primary");
+    expect(second).toHaveTextContent("Retry");
+    expect(second).not.toHaveClass("primary");
+    fireEvent.click(first!);
+    expect(onOpenProviderSettings).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+    fireEvent.click(second!);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Retry alone where the host has no provider settings", () => {
+    show(refused, { onRetry: vi.fn() });
+
+    expect(within(ending()).getAllByRole("button")).toHaveLength(1);
+    expect(within(ending()).getByRole("button", { name: "Retry" })).toHaveClass("primary");
+  });
+
+  it("does not send another failure to the provider settings", () => {
+    show(KINDS.failed!, { onOpenProviderSettings: vi.fn(), onRetry: vi.fn() });
+
+    expect(within(ending()).queryByRole("button", { name: "Open provider settings" })).toBeNull();
+  });
+});
