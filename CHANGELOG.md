@@ -88,6 +88,10 @@ Semantic Versioning.
   now, at any depth, and a crossed cap stops the parent and its child runs.
 - The monthly USD cap (**063**) no longer ends a run because of last month's total. This happened
   when a new month had begun and the ledger could not be reached or answered late.
+- Conversations (`host.session()`, `host.resume_session()`) no longer offer the model the tools
+  for background tasks, schedules, swarm and worktrees (**048**–**051**). They were offered when
+  the host had set the caps, but every call failed with `not enabled for this run`. They work in
+  `host.run()`, as before. The guide says where they work and that the work ends with the run.
 - A search that finds nothing no longer reads as a success (#42). In the CLI, `web_search`,
   `grep`, `search_files` and `glob_files` end as `nothing found`. The web and the desktop app
   now show `No matches` for `web_search` too, in the language of the window.

@@ -72,6 +72,18 @@ the same cap.
 
 ## Work that outlives a turn
 
+**Only in a run that owns the work.** The tools for background tasks, scheduling, swarm and
+worktrees are offered in one-shot runs (`host.run()`, and what is built on it: the one-shot CLI,
+the one-shot web stream and loop engineering). A conversation (`host.session()`,
+`host.resume_session()`: the interactive CLI, the web app and the desktop app) has nothing that
+could keep such work between its messages, so its model does not see these tools, also when the
+cap is set. `spawn_subagent` works in both.
+
+**The work ends with the run.** When a `host.run()` ends, tasks, schedules and members that are
+still at work are cancelled, and its worktrees are removed together with every change in them
+that is not committed. The model is not told, so ask it to collect the results, and to commit
+what should stay, before it answers.
+
 ### Background tasks (048)
 
 Long-running work is handed to a per-run supervisor and tracked by handle: the agent

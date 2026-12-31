@@ -10,13 +10,13 @@ formats, or authorizes (plan Architecture Boundaries).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import get_args
 
 from loopplane.budget import BudgetChecker, BudgetPostureSnapshot
-from loopplane.context import RunContext
+from loopplane.context import RunContext, RunService
 from loopplane.events.emitter import EventEmitter
 from loopplane.fairness import PlatformFairnessGate
 from loopplane.gateway.gateway import ToolGateway
@@ -222,6 +222,7 @@ class AgentLoop:
                     context.output_schema,
                     context.principal_id,
                     context.workspace_bound,
+                    context.missing_services,
                 )
                 # Proactive compaction (spec 041) happens inside the synchronous
                 # `assemble`; if a summarizer is configured and a compaction just
@@ -242,6 +243,7 @@ class AgentLoop:
                             context.output_schema,
                             context.principal_id,
                             context.workspace_bound,
+                            context.missing_services,
                         )
                     await self._announce_compaction(
                         len(before),
@@ -373,10 +375,14 @@ class AgentLoop:
         output_schema: dict[str, object] | None = None,
         principal_id: str | None = None,
         workspace_bound: bool = False,
+        missing_services: Collection[RunService] = (),
     ) -> ModelRequest:
-        # 095 (ADR 0023 D8): an unbound run is offered no workspace-bound tool.
+        # 095 (ADR 0023 D8): an unbound run is offered no workspace-bound tool, and
+        # no run is offered a tool whose service it does not have.
         tools = self._gateway.descriptors_for(
-            principal_id, workspace_bound=workspace_bound
+            principal_id,
+            workspace_bound=workspace_bound,
+            missing_services=missing_services,
         )
         if self._assembler is None:
             return ModelRequest(

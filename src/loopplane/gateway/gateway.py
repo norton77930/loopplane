@@ -13,7 +13,7 @@ the run.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
@@ -36,7 +36,7 @@ from loopplane.approval.escalation import (
     resolve_ask,
     review_call,
 )
-from loopplane.context import RunContext
+from loopplane.context import RunContext, RunService
 from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events.emitter import EventEmitter
 from loopplane.gateway.sizing import measure_outputs, reduce_outputs
@@ -187,7 +187,13 @@ class _ManagedAdapterEntry:
 
 
 class _RegisteredTool:
-    __slots__ = ("adapter", "descriptor", "managed", "workspace_bound_only")
+    __slots__ = (
+        "adapter",
+        "descriptor",
+        "managed",
+        "needs_service",
+        "workspace_bound_only",
+    )
 
     def __init__(
         self,
@@ -196,12 +202,15 @@ class _RegisteredTool:
         *,
         managed: _ManagedAdapterEntry | None = None,
         workspace_bound_only: bool = False,
+        needs_service: RunService | None = None,
     ) -> None:
         self.descriptor = descriptor
         self.adapter = adapter
         self.managed = managed
         # 095 (ADR 0023 D3/D8): offered only to runs with a bound workspace.
         self.workspace_bound_only = workspace_bound_only
+        # Offered only to runs that have this service.
+        self.needs_service = needs_service
 
 
 class ToolGateway:
@@ -231,7 +240,11 @@ class ToolGateway:
         self._add(descriptor, _HandlerAdapter(descriptor, handler))
 
     def register_adapter(
-        self, adapter: ToolAdapter, *, workspace_bound_only: bool = False
+        self,
+        adapter: ToolAdapter,
+        *,
+        workspace_bound_only: bool = False,
+        needs_service: RunService | None = None,
     ) -> None:
         """Register every tool the adapter describes.
 
@@ -239,9 +252,18 @@ class ToolGateway:
         tools: ``descriptors_for(workspace_bound=False)`` leaves them out, and a
         call on a run whose ``RunContext.workspace_bound`` is false is denied
         before the decider. Omitted, the tools are unmarked, as before.
+
+        ``needs_service`` names the run service the tools cannot work without:
+        ``descriptors_for`` leaves them out of a run that has none. A call that
+        comes anyway is refused by the tool itself.
         """
         for descriptor in adapter.describe():
-            self._add(descriptor, adapter, workspace_bound_only=workspace_bound_only)
+            self._add(
+                descriptor,
+                adapter,
+                workspace_bound_only=workspace_bound_only,
+                needs_service=needs_service,
+            )
 
     def _add(
         self,
@@ -249,6 +271,7 @@ class ToolGateway:
         adapter: ToolAdapter,
         *,
         workspace_bound_only: bool = False,
+        needs_service: RunService | None = None,
     ) -> None:
         if descriptor.name in self._registry:
             raise ValueError(f"tool already registered: {descriptor.name}")
@@ -259,7 +282,10 @@ class ToolGateway:
                 f"tool already registered in a scoped registry: {descriptor.name}"
             )
         self._registry[descriptor.name] = _RegisteredTool(
-            descriptor, adapter, workspace_bound_only=workspace_bound_only
+            descriptor,
+            adapter,
+            workspace_bound_only=workspace_bound_only,
+            needs_service=needs_service,
         )
 
     def descriptors(self, principal_id: str | None = None) -> list[ToolDescriptor]:
@@ -272,29 +298,40 @@ class ToolGateway:
         return descriptors
 
     def descriptors_for(
-        self, principal_id: str | None = None, *, workspace_bound: bool
+        self,
+        principal_id: str | None = None,
+        *,
+        workspace_bound: bool,
+        missing_services: Collection[RunService] = (),
     ) -> list[ToolDescriptor]:
         """The tools offered to one run (095; ADR 0023 D8).
 
         Lists ``self.descriptors(principal_id)``, so a subclass override of
         ``descriptors`` is honoured. When ``workspace_bound`` is false, tools
-        registered with ``workspace_bound_only=True`` are left out; the order of
+        registered with ``workspace_bound_only=True`` are left out, and so are
+        the tools whose ``needs_service`` is in ``missing_services``; the order of
         the rest is unchanged.
         """
-        descriptors = self.descriptors(principal_id)
-        if workspace_bound:
-            return descriptors
         return [
             descriptor
-            for descriptor in descriptors
-            if not self._is_workspace_bound_only(descriptor.name)
+            for descriptor in self.descriptors(principal_id)
+            if self._is_offered(descriptor.name, workspace_bound, missing_services)
         ]
 
-    def _is_workspace_bound_only(self, tool_name: str) -> bool:
+    def _is_offered(
+        self,
+        tool_name: str,
+        workspace_bound: bool,
+        missing_services: Collection[RunService],
+    ) -> bool:
         # Scoped tools cannot be marked, and a scoped name never shadows a
         # shared one (both registration paths refuse the collision).
         tool = self._registry.get(tool_name)
-        return tool is not None and tool.workspace_bound_only
+        if tool is None:
+            return True
+        if tool.workspace_bound_only and not workspace_bound:
+            return False
+        return tool.needs_service not in missing_services
 
     def is_concurrency_safe(
         self, tool_name: str, principal_id: str | None = None

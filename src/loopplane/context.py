@@ -252,6 +252,11 @@ class ApprovalJudge(Protocol):
     async def review(self, request: ApprovalReviewRequest) -> ApprovalReview: ...
 
 
+RunService = Literal["background_tasks", "schedules", "swarm", "worktrees"]
+"""A per-run service of the run's scope owner, by its :class:`RunContext` field. The
+tools that need one are offered only to a run that has it."""
+
+
 @dataclass
 class RunContext:
     session_id: str
@@ -326,3 +331,14 @@ class RunContext:
     # The approval model of this run (ADR 0032). ``None``: no approval model is
     # configured, or this is a child run, whose instructions come from an agent (D9).
     approval_judge: ApprovalJudge | None = None
+
+    @property
+    def missing_services(self) -> tuple[RunService, ...]:
+        """The run services this run does not have."""
+        services: dict[RunService, object | None] = {
+            "background_tasks": self.background_tasks,
+            "schedules": self.schedules,
+            "swarm": self.swarm,
+            "worktrees": self.worktrees,
+        }
+        return tuple(name for name, service in services.items() if service is None)
