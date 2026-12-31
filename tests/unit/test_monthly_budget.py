@@ -8,6 +8,7 @@ outage, and enforces on create AND resume. Offline (a ``FileUsdLedger`` + a mode
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -621,3 +622,126 @@ async def test_a_failed_write_of_a_child_shows_in_the_state_of_the_conversation(
 
     await root.record_turn(_usage(2000, 0))
     assert child.ledger_unavailable
+
+
+# --- A write that hangs, and Stop while a write is slow ------------------------
+
+
+class _SlowWrites(_Ledger):
+    """A write waits for ``answer``, which a test may never set."""
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.writing, self.answer = anyio.Event(), anyio.Event()
+        self.asked = 0
+
+    async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
+        self.asked += 1
+        self.writing.set()
+        await self.answer.wait()
+        return await super().add(principal_id, month, usd)
+
+
+async def test_a_write_that_hangs_does_not_hold_the_run_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("loopplane.budget._LEDGER_WRITE_SECONDS", 0.05)
+    ledger = _SlowWrites()
+    checker = _checker(ledger, principal_id="alice", cap=Decimal("0"))
+    chat = _Conversation(checker, tmp_path)
+
+    with anyio.fail_after(10):
+        assert await chat.say("one") == ("natural-completion", 1)
+
+    messages = [e.payload.message for e in chat.sink.events if e.type == "diagnostic"]
+    assert sum("ledger is unavailable" in message for message in messages) == 1
+    assert ledger.asked == 1  # its result is unknown, so it is not asked again
+    assert checker.spent == checker.session_spent == Decimal("0.003")
+    assert checker.guard_posture().tracking == "unavailable"
+
+
+async def _say_and_stop(
+    chat: _Conversation, ledger: _SlowWrites, tmp_path: Path, *, answers: bool
+) -> None:
+    context = RunContext(session_id="s", working_scope=tmp_path)
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            group.start_soon(chat._loop.run, [TextBlock(text="hi")], context)
+            await ledger.writing.wait()
+            context.cancellation.set()
+            if answers:
+                await anyio.wait_all_tasks_blocked()
+                ledger.answer.set()
+
+
+async def test_stop_ends_the_run_while_a_write_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("loopplane.budget._LEDGER_WRITE_SECONDS", 3600)
+    monkeypatch.setattr("loopplane.budget._LEDGER_SECONDS_AFTER_STOP", 0.05)
+    ledger = _SlowWrites()
+    checker = _checker(ledger, principal_id="alice", cap=Decimal(1))
+    chat = _Conversation(checker, tmp_path)
+
+    await _say_and_stop(chat, ledger, tmp_path, answers=False)
+
+    assert len(_reasons(chat.sink.events)) == 1
+    assert checker.ledger_unavailable
+    assert checker.session_spent == Decimal("0.003")
+
+
+async def test_an_answer_that_comes_soon_after_stop_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("loopplane.budget._LEDGER_SECONDS_AFTER_STOP", 3600)
+    ledger = _SlowWrites()
+    checker = _checker(ledger, principal_id="alice", cap=Decimal("0.002"))
+    chat = _Conversation(checker, tmp_path)
+
+    await _say_and_stop(chat, ledger, tmp_path, answers=True)
+
+    assert not checker.ledger_unavailable
+    assert checker.exceeded()
+
+
+async def test_a_child_that_is_cancelled_during_a_write_leaves_its_cost_behind() -> (
+    None
+):
+    ledger = _SlowWrites()
+    root = _checker(ledger, principal_id="alice", cap=Decimal(1))
+    child = root.for_child()
+
+    with anyio.fail_after(10):
+        write = asyncio.ensure_future(child.record_turn(_usage(1000, 0)))
+        await ledger.writing.wait()
+        write.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await write
+
+    assert root.spent == root.session_spent == Decimal("0.001")
+    # Whether the ledger has it is not known, and the conversation says so.
+    assert child.ledger_unavailable
+    assert root.guard_posture().tracking == "unavailable"
+
+
+@pytest.mark.parametrize("moment", range(8))
+async def test_a_task_cancelled_around_the_answer_stays_cancelled(moment: int) -> None:
+    ledger = _SlowWrites()
+    checker = _checker(ledger, principal_id="alice", cap=Decimal(1))
+    checker.start_run(anyio.Event())
+
+    async def record_and_go_on() -> None:
+        await checker.record_turn(_usage(1000, 0))
+        await anyio.sleep_forever()
+
+    run = asyncio.ensure_future(record_and_go_on())
+    await ledger.writing.wait()
+    ledger.answer.set()
+    for _ in range(moment):
+        await asyncio.sleep(0)
+    run.cancel()
+    await asyncio.wait([run], timeout=10)
+
+    assert run.cancelled()
+    # The state agrees with the ledger: an answer that came is kept.
+    assert checker.ledger_unavailable == (checker._account.month == "")

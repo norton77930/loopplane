@@ -153,7 +153,7 @@ class AgentLoop:
         # runs on the same session (spec 055). No-op when no checker is configured.
         # A child run starts from this message's total (ADR 0034).
         if self._budget_checker is not None:
-            self._budget_checker.start_run()
+            self._budget_checker.start_run(context.cancellation)
             context.subagent_budget = self._budget_checker.for_child()
 
         # user-prompt-submit hook (feature 015): fire before the prompt is
