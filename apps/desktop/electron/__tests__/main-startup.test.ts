@@ -447,6 +447,28 @@ describe("desktop main restart of a runtime that stopped (#58)", () => {
 
     expect(statusEvents().slice(before)).toEqual([{ state: "failed", recovery: "restart_runtime" }]);
   });
+
+  it("starts another attempt after a restart whose handshake the runtime refused", async () => {
+    await startReady();
+    h.children[0]!.emitExit(1);
+    const refused = h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(0);
+    const request = JSON.parse(h.children[1]!.written[0]!.trim()) as { id: string };
+    h.children[1]!.emitStdout(
+      JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "Internal error" } }),
+    );
+    await expect(refused).resolves.toEqual({ ok: false });
+    expect(statusEvents().at(-1)).toMatchObject({ state: "failed", reason: "other", recovery: "restart_runtime" });
+
+    const restarted = h.handlerOptions.at(-1)!.restartRuntime!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.children).toHaveLength(3);
+    // The one that refused does not stay behind, holding the profile.
+    expect(h.children[1]!.killed).toBe(true);
+    answerInitialize(h.children[2]!);
+    await expect(restarted).resolves.toEqual({ ok: true });
+    expect(statusEvents().at(-1)).toEqual({ state: "ready" });
+  });
 });
 
 describe("a page loaded after the local runtime stopped (#96)", () => {

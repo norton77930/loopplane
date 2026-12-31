@@ -1022,7 +1022,11 @@ export class SidecarRpcClient {
         this.cancelSchedule(this.initTimer);
         this.initTimer = null;
       }
-      if (err instanceof SidecarRpcClientError) throw err;
+      if (err instanceof SidecarRpcClientError) {
+        // A refused handshake ends this client too, so that a restart can replace it.
+        if (this.connectionState === "initializing") this.failConnection("init_refused");
+        throw err;
+      }
       this.failConnection("init_failed");
       throw new SidecarRpcClientError(
         {
