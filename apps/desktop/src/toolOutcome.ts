@@ -86,8 +86,8 @@ export function createToolRowDescriber(options: {
       ...(tool.outcome === "failure" && tool.result !== undefined ? { reason: tool.result } : {}),
       ...(tool.outOfScope ? { outOfScope: true } : {}),
       ...(tool.denied ? { denied: true } : {}),
-      // Stopped in this window, or the run ended `cancelled` with the step still open (as a reopened
-      // or remotely stopped conversation does): either way the stop cut it.
+      // Stopped in this window, or the run ended with the step still open (stopped remotely, failed
+      // or lost): either way no result is coming.
       ...(cancelledCalls.has(tool.callId) || context?.cancelled ? { cancelledHere: true } : {}),
     });
     switch (outcome) {

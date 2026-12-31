@@ -43,6 +43,9 @@ Semantic Versioning.
 - Web: when the host cannot be reached at log in, the login card now says so and what to do
   next, and you stay on it instead of getting into an app that cannot work. A refused token is
   now reported there at log in too. A kept message is still there for the next login (#85).
+- Desktop: a step that was still open when its run ended no longer says `Running` and says
+  `Cancelled`, also when the run failed or ended elsewhere. A run that ends for a reason the
+  window does not know now says `Failed` in the header too, as in the rest of the window (#86).
 
 ## [0.9.0] - 2026-12-31
 
