@@ -6,7 +6,7 @@
 // when the fixture has none yet), then `npm run capture -- --view <name>`.
 
 import type { RawEvent } from "../../state/chat";
-import { ADVANCE } from "./clock";
+import { ADVANCE, advanceClock } from "./clock";
 import { BRANCH_MESSAGE, NEXT_MESSAGE, NEXT_REPLY, OLD_CONVERSATION_TITLE } from "../oldConversation";
 import type { FixtureLocale, RedesignFixture } from "../redesign";
 
@@ -398,6 +398,18 @@ export const CAPTURE_STATES: CaptureState[] = [
   },
   { view: "approval", surfaces: BOTH, run: (fix) => approvalRun(fix, fix.current.approval.file) },
   {
+    // The person was away: the block says how long it has waited (#81).
+    view: "approval-waited",
+    surfaces: BOTH,
+    run: (fix) => approvalRun(fix, fix.current.approval.file),
+    // Only once the block is drawn: the web reads its events from a stream, a little later.
+    then: async (driver) => {
+      await driver.settle(500);
+      advanceClock(134_000);
+      await driver.settle(1_200);
+    },
+  },
+  {
     // The same after two finished turns, with more of the reply to come (#153).
     view: "approval-history",
     surfaces: BOTH,
@@ -680,6 +692,14 @@ export const CAPTURE_STATES: CaptureState[] = [
     view: "narrow-activity",
     surfaces: BOTH,
     run: (fix) => conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
+    then: (driver) => driver.click(ACTIVITY),
+  },
+  {
+    // Meant for narrow widths: the ending with two actions, in the opened activity column.
+    view: "narrow-auth-rejected",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [advance(2_000)], { reason: "unrecoverable-error", turns: 0, cause: "auth-rejected" }),
     then: (driver) => driver.click(ACTIVITY),
   },
   {

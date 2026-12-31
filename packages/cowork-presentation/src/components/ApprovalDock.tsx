@@ -3,6 +3,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { describeChange } from "../approvalChange";
 import { useAnnouncement, useDockFocus } from "../hooks/useDockFocus";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { clock, useNow } from "../hooks/useNow";
 import { useTranslation } from "../i18n/i18n";
 import { describeToolInput } from "../toolInput";
 import { toolConsequence } from "../vocabulary";
@@ -24,6 +25,8 @@ export type ApprovalDockProps = {
    */
   input?: unknown;
   onDecide: (decision: ApprovalDecision) => void;
+  /** When the request arrived (ms): the block says how long it has waited. Absent, it says nothing of it. */
+  askedAt?: number;
   /**
    * Offer "Allow for this conversation". Default true. A host turns it off for a tool whose
    * answer is never remembered, so the block offers allow and deny only.
@@ -108,6 +111,14 @@ function FilePath({ path, request }: { path: string; request: unknown }) {
   );
 }
 
+/** How long the request has waited. It is outside the block's live region: a count is not read out each second. */
+function Waited({ since }: { since: number }) {
+  const { t } = useTranslation();
+  const waited = useNow(true) - since;
+  if (waited < 1000) return null;
+  return <span className="dock-waited">{t("approval.waited").replace("{time}", clock(waited))}</span>;
+}
+
 /**
  * An approval waiting for the person, docked at the top of the activity column. It does not
  * cover the conversation: the transcript stays readable and scrollable while it waits.
@@ -116,6 +127,7 @@ export function ApprovalDock({
   toolName,
   input,
   onDecide,
+  askedAt,
   offerSessionScope = true,
   sessionGrant,
   initialFocus = "block",
@@ -171,6 +183,7 @@ export function ApprovalDock({
       <div className="dock-head">
         <code className="dock-tool">{toolName}</code>
         {consequenceKey ? <span>{t(consequenceKey)}</span> : null}
+        {askedAt !== undefined ? <Waited since={askedAt} /> : null}
       </div>
       <div className="dock-body">
         {change ? (

@@ -1302,6 +1302,7 @@ export function App({
     <ApprovalDock
       toolName={pendingApproval.toolName}
       input={pendingApproval.inputSummary}
+      askedAt={pendingApproval.askedAt}
       // The answer for a file change is never remembered (095, ADR 0023 D5).
       offerSessionScope={!FILE_CHANGE_TOOLS.has(pendingApproval.toolName)}
       // Enter on a freshly docked approval must not approve a file write.
@@ -1587,6 +1588,12 @@ export function App({
     catalog: async () =>
       (await window.loopplaneDesktop?.providers?.catalog()) ?? [],
   };
+
+  function openProviderSettings() {
+    setSettingsTabId("providers");
+    setShowBackupRestore(false);
+    setShowSettings(true);
+  }
 
   const rail = (
     <IconRail
@@ -1993,11 +2000,7 @@ export function App({
             <button
               type="button"
               className="primary"
-              onClick={() => {
-                setSettingsTabId("providers");
-                setShowBackupRestore(false);
-                setShowSettings(true);
-              }}
+              onClick={openProviderSettings}
             >
               {t("provider.bannerAction")}
             </button>
@@ -2202,6 +2205,7 @@ export function App({
                 : regenerate
             }
             onFollowUp={() => promptRef.current?.focus()}
+            onOpenProviderSettings={openProviderSettings}
           >
           <InspectionFoot
             model={providerView?.modelId}

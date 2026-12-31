@@ -1180,6 +1180,7 @@ export function App({
     <ApprovalDock
       toolName={pendingApproval.toolName}
       input={pendingApproval.inputSummary}
+      askedAt={pendingApproval.askedAt}
       onDecide={(decision) => void approve(pendingApproval.requestId, decision, pendingApproval.callId)}
       onStopRun={() => void stop()}
     />

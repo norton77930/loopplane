@@ -1282,6 +1282,7 @@ body {
   color: var(--ink);
 }
 .dock-tool { padding: 0; background: none; font-family: var(--mono); font-size: 13.5px; font-weight: 700; overflow-wrap: anywhere; }
+.dock-waited { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dock-label { font-size: 13.5px; font-weight: 700; }
 .dock-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
 .dock-prompt { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
@@ -1405,6 +1406,7 @@ body {
 .run-ending-line { font-size: 13.5px; font-weight: 700; color: var(--c); }
 .run-ending[data-state="stopped"] .run-ending-line { color: var(--ink); }
 .run-ending-cause { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.run-ending-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .run-ending-action { margin-top: 4px; min-height: 32px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; }
 .run-ending-action.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .run-ending-action.warn { background: var(--bg); border-color: var(--warn); color: var(--warn); }
