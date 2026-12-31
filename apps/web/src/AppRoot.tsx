@@ -5,17 +5,28 @@
 // login in the tab (#49, #50); a voluntary log out drops it. `makeClient` is injectable so tests stub the network.
 
 import { CONVERSATION_NOTES_KEY } from "@loopplane/cowork-presentation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiClient } from "./api/client";
+import { ApiClient, ApiError } from "./api/client";
 import { App } from "./App";
 import type { Attachment } from "./components/Attachments";
 import { Login } from "./components/Login";
 
 const TOKEN_KEY = "loopplane.token";
+const CHECK_TIMEOUT_MS = 10_000;
 
 function defaultMakeClient(token: string): ApiClient {
   return new ApiClient({ authHeader: `Bearer ${token}` });
+}
+
+/** Whether a request header can carry the token; `fetch` throws for one that it cannot. */
+function fitsInHeader(token: string): boolean {
+  try {
+    new Headers({ authorization: `Bearer ${token}` });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function AppRoot({
@@ -26,8 +37,13 @@ export function AppRoot({
   const [token, setToken] = useState<string | null>(() =>
     sessionStorage.getItem(TOKEN_KEY),
   );
-  // True only when the backend refused the token (a 401), not after a voluntary log out.
-  const [rejected, setRejected] = useState(false);
+  // Why the login card is back: the backend refused the token (a 401, not a voluntary log
+  // out), or the host could not be reached at log in.
+  const [cardError, setCardError] = useState<"rejected" | "unreachable" | null>(null);
+  const [checking, setChecking] = useState(false);
+  // Drops the check under way, if any: its timer stops and its answer is ignored.
+  const dropCheck = useRef<(() => void) | null>(null);
+  useEffect(() => () => dropCheck.current?.(), []);
   // The message the person had typed when the token was refused, in memory only.
   const [keptDraft, setKeptDraft] = useState("");
   const [keptFiles, setKeptFiles] = useState<Attachment[]>([]);
@@ -50,14 +66,53 @@ export function AppRoot({
   function login(next: string) {
     forgetConversationNotes();
     sessionStorage.setItem(TOKEN_KEY, next);
-    setRejected(false);
+    setCardError(null);
     setToken(next);
+  }
+
+  // #85: try the token once before showing the app, so that a refused one, or a host that
+  // cannot be reached, is said on the card.
+  function checkThenLogin(next: string) {
+    if (dropCheck.current !== null) return;
+    if (!fitsInHeader(next)) {
+      setCardError("rejected");
+      return;
+    }
+    setCardError(null);
+    setChecking(true);
+    const drop = () => {
+      clearTimeout(timer);
+      dropCheck.current = null;
+    };
+    // Only the first of the answer and the time limit counts.
+    const settle = (outcome: () => void) => {
+      if (dropCheck.current !== drop) return;
+      drop();
+      setChecking(false);
+      outcome();
+    };
+    const timer = setTimeout(() => settle(() => setCardError("unreachable")), CHECK_TIMEOUT_MS);
+    dropCheck.current = drop;
+    makeClient(next)
+      .listSessions()
+      .then(
+        () => settle(() => login(next)),
+        (error: unknown) =>
+          settle(() => {
+            // An error that is not an ApiError means the request got no answer; 502 to 504
+            // come from a proxy in front of a host that is down.
+            const status = error instanceof ApiError ? error.status : null;
+            if (status === 401) setCardError("rejected");
+            else if (status === null || [502, 503, 504].includes(status)) setCardError("unreachable");
+            else login(next);
+          }),
+      );
   }
 
   function logout(wasRejected = false, draft = "", files: Attachment[] = []) {
     sessionStorage.removeItem(TOKEN_KEY);
     forgetConversationNotes();
-    setRejected(wasRejected);
+    setCardError(wasRejected ? "rejected" : null);
     setKeptDraft(wasRejected ? draft : "");
     setKeptFiles(wasRejected ? files : []);
     setToken(null);
@@ -66,9 +121,11 @@ export function AppRoot({
   if (token === null || client === null) {
     return (
       <Login
-        onSubmit={login}
-        rejected={rejected}
-        messageKept={rejected && keptDraft.trim() !== ""}
+        onSubmit={checkThenLogin}
+        rejected={cardError === "rejected"}
+        unreachable={cardError === "unreachable"}
+        checking={checking}
+        messageKept={keptDraft.trim() !== ""}
       />
     );
   }

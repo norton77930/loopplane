@@ -40,6 +40,9 @@ Semantic Versioning.
 - `/cost` in the CLI, the web and the desktop app (**065**): with a model that has no price it
   no longer says `session: 0`, which read as free. It says that the cost is unknown, or that a
   part is not counted (#41).
+- Web: when the host cannot be reached at log in, the login card now says so and what to do
+  next, and you stay on it instead of getting into an app that cannot work. A refused token is
+  now reported there at log in too. A kept message is still there for the next login (#85).
 
 ## [0.9.0] - 2026-12-31
 

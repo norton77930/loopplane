@@ -1,7 +1,8 @@
 // The login screen: capture an access token for the unit-022 secured backend
 // (login-auth-gate.md). Redesign (#79): a brand panel beside the form. The token stays masked
 // and an empty value is rejected — the 023 behavior is unchanged. When the backend refused the
-// token the form says why and what to do next, and that a message typed before it is kept.
+// token the form says why and what to do next, and that a message typed before it is kept. It
+// says the same when the host cannot be reached at log in (#85), without blaming the token.
 
 import { useId, useState } from "react";
 
@@ -10,11 +11,17 @@ import { useTranslation } from "../i18n/i18n";
 export function Login({
   onSubmit,
   rejected = false,
+  unreachable = false,
+  checking = false,
   messageKept = false,
 }: {
   onSubmit: (token: string) => void;
   /** The backend refused the last token: say why and what to do next. */
   rejected?: boolean;
+  /** The host gave no answer at log in: say so and what to do next. */
+  unreachable?: boolean;
+  /** The token is being tried against the host. */
+  checking?: boolean;
   /** A message typed before the token was refused waits for the next login. */
   messageKept?: boolean;
 }) {
@@ -64,9 +71,10 @@ export function Login({
             value={value}
             onChange={(event) => setValue(event.target.value)}
           />
-          {rejected ? (
+          {rejected || unreachable ? (
             <div className="login-error" role="alert" id={noteId}>
-              <strong>{t("login.rejected")}</strong> {t("login.rejectedNext")}
+              <strong>{t(rejected ? "login.rejected" : "login.unreachable")}</strong>{" "}
+              {t(rejected ? "login.rejectedNext" : "login.unreachableNext")}
               {messageKept ? <> {t("login.messageKept")}</> : null}
             </div>
           ) : (
@@ -74,8 +82,8 @@ export function Login({
               {t("login.hint")}
             </small>
           )}
-          <button type="submit" className="primary">
-            {t("login.submit")}
+          <button type="submit" className="primary" disabled={checking}>
+            {t(checking ? "login.checking" : "login.submit")}
           </button>
         </form>
       </div>
