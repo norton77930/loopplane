@@ -452,6 +452,8 @@ export function App({
   const stopPressed = useRef(false);
   /** The local runtime stopped and has not come back; nothing from the old one is shown (#58). */
   const runtimeDown = useRef(false);
+  /** How often it has stopped: a run that started before the last time belongs to a lost runtime. */
+  const runtimeLosses = useRef(0);
   /**
    * How often main has said how the runtime is. Main says so at every change, so a status reply
    * that was asked for before the last time is out of date (#96).
@@ -691,6 +693,7 @@ export function App({
   const runtimeFailed = useCallback(
     (failure: { reason?: unknown; diagnostic?: unknown; recovery?: unknown }) => {
       runtimeDown.current = true;
+      runtimeLosses.current += 1;
       forgetFileChangeGrant();
       forgetCapabilities();
       giveUpLoadingLists();
@@ -1093,6 +1096,9 @@ export function App({
 
   /** The run of a message `send` took; it settles when the run has ended. */
   async function runMessage(transport: SidecarTransport, prompt: string): Promise<void> {
+    // Also once another runtime is ready: nothing this run still brings belongs there (#96).
+    const losses = runtimeLosses.current;
+    const lost = () => runtimeDown.current || runtimeLosses.current !== losses;
     // A folder found unusable is left out until it checks out again, so a
     // plain message still gets a reply (FR-006): the sidecar refuses to open a
     // conversation with a workspace whose folder is gone.
@@ -1118,7 +1124,7 @@ export function App({
           ? {}
           : { permissionMode: permissionModeDraft }),
       })) {
-        if (!mounted.current || runtimeDown.current) break;
+        if (!mounted.current || lost()) break;
         // The run's conversation exists from its first event: the list marks it as open
         // while it runs, not only once the run has ended.
         if (seen.lastEvent === null && transport.activeSessionId) {
@@ -1145,7 +1151,7 @@ export function App({
           !workspaceId ||
           seen.lastEvent !== null ||
           !mounted.current ||
-          runtimeDown.current ||
+          lost() ||
           (await checkWorkspace(workspaceId))
         ) {
           throw error;
@@ -1154,8 +1160,9 @@ export function App({
         await runOnce(undefined);
       }
       if (!mounted.current) return;
-      if (runtimeDown.current) {
-        endRunForLostRuntime();
+      if (lost()) {
+        // Its run was ended when the runtime stopped; one that goes on now is another.
+        if (runtimeDown.current) endRunForLostRuntime();
         return;
       }
       if (workspaceId && seen.toolStepFailed) await checkWorkspace(workspaceId);
@@ -1179,6 +1186,8 @@ export function App({
       await refreshLists();
     } catch {
       if (!mounted.current) return;
+      // Another runtime is ready: the failure is the lost one's, and was shown when it stopped.
+      if (lost() && !runtimeDown.current) return;
       // A request can fail before main's word that the runtime stopped arrives:
       // ask main, so a lost runtime is not shown as a retryable send (#58).
       if (!runtimeDown.current) {
