@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Literal
 
 import anyio
 
-from loopplane.context import RunContext, SubagentFanout
+from loopplane.context import RunContext, SubagentBudget, SubagentFanout
 from loopplane.context import SwarmSupervisor as _SwarmSupervisorProto
 from loopplane.errors import ErrorCategory
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
@@ -57,13 +57,14 @@ MemberHostFactory = Callable[
         "tuple[str, ...] | None",
         Path,
         SubagentFanout | None,
+        SubagentBudget | None,
     ],
     "LoopPlaneHost",
 ]
 
 # Runs one member child, returns its final text. The supervisor is passed so the run can
-# build the member's child host with the shared supervisor baked in. The last argument
-# is the spawn counter captured when the member was dispatched.
+# build the member's child host with the shared supervisor baked in. The last arguments
+# are the spawn counter and the budget of the run that dispatched the member.
 RunMember = Callable[
     [
         _SwarmSupervisorProto,
@@ -73,6 +74,7 @@ RunMember = Callable[
         int,
         Path,
         SubagentFanout | None,
+        SubagentBudget | None,
     ],
     Awaitable[str],
 ]
@@ -127,12 +129,14 @@ class SwarmSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None = None,
+        budget: SubagentBudget | None = None,
     ) -> str | None:
         """Launch a member child run + return its id; ``None`` at the team-size cap.
 
         Non-blocking: the member runs via ``task_group.start_soon``; its record is
         ``running`` until it finishes (``completed`` / ``failed``) or is cancelled.
-        ``fanout`` is the spawn counter captured at admit time.
+        ``fanout`` is the spawn counter captured at admit time, and ``budget`` that of
+        the message that dispatches the member (ADR 0034).
         """
 
         if len(self._members) >= self._max_members:
@@ -148,6 +152,7 @@ class SwarmSupervisor:
             child_depth,
             working_scope,
             fanout,
+            budget,
         )
         return member_id
 
@@ -159,6 +164,7 @@ class SwarmSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> None:
         record = self._members[member_id]
         with record.cancel_scope:
@@ -171,6 +177,7 @@ class SwarmSupervisor:
                     child_depth,
                     working_scope,
                     fanout,
+                    budget,
                 )
             except Exception:  # noqa: BLE001 - contained: never raise across the Gateway
                 record.status = "failed"
@@ -226,19 +233,21 @@ def _member_runner(build_member_host: MemberHostFactory) -> RunMember:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> str:
         def build(
             depth: int,
             allowed: tuple[str, ...] | None,
             scope: Path,
             child_fanout: SubagentFanout | None,
+            child_budget: SubagentBudget | None,
         ) -> LoopPlaneHost:
             return build_member_host(
-                supervisor, member_id, depth, allowed, scope, child_fanout
+                supervisor, member_id, depth, allowed, scope, child_fanout, child_budget
             )
 
         return await make_run_child(build)(
-            instruction, allowed_tools, child_depth, working_scope, fanout
+            instruction, allowed_tools, child_depth, working_scope, fanout, budget
         )
 
     return run_member
@@ -454,6 +463,7 @@ class SwarmToolsAdapter:
             child_depth=context.subagent_depth + 1,
             working_scope=context.working_scope,
             fanout=context.subagent_fanout,
+            budget=context.subagent_budget,
         )
         if member_id is None:
             yield ErrorOutput(

@@ -491,8 +491,9 @@ async def test_fanout_denial_builds_no_child_and_hides_the_task(tmp_path: Path) 
         allowed: tuple[str, ...] | None,
         scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> LoopPlaneHost:
-        del fanout
+        del fanout, budget
         calls.append(depth)
         return child_host(
             text_child_script("ok"), working_scope=scope, subagent_depth=depth
@@ -614,8 +615,9 @@ async def test_depth_denial_does_not_consume_a_spawn_slot(tmp_path: Path) -> Non
         allowed: tuple[str, ...] | None,
         scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> LoopPlaneHost:
-        del fanout
+        del fanout, budget
         calls.append(depth)
         return child_host(
             text_child_script("ok"), working_scope=scope, subagent_depth=depth
@@ -677,8 +679,9 @@ async def test_zero_fanout_denies_every_spawn_and_hides_the_task(
         allowed: tuple[str, ...] | None,
         scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> LoopPlaneHost:
-        del fanout
+        del fanout, budget
         calls.append(depth)
         return child_host(
             text_child_script("ok"), working_scope=scope, subagent_depth=depth

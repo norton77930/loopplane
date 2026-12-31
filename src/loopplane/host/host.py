@@ -23,7 +23,7 @@ from loopplane.approval.escalation import APPROVAL_RAISED_REASON
 from loopplane.artifacts import ArtifactsInUseError as ArtifactsInUseError
 from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.checkpoint.base import SessionSummary
-from loopplane.context import FileChangeGrant, SubagentFanout
+from loopplane.context import FileChangeGrant, SubagentBudget, SubagentFanout
 from loopplane.controller.controller import RunActiveError, RuntimeController
 from loopplane.events.emitter import EventSink
 from loopplane.events.envelope import (
@@ -223,6 +223,7 @@ class LoopPlaneHost:
         working_scope: Path | None = None,
         subagent_depth: int = 0,
         subagent_fanout: SubagentFanout | None = None,
+        subagent_budget: SubagentBudget | None = None,
         swarm_supervisor: SwarmSupervisor | None = None,
         swarm_member_id: str | None = None,
         portable_snapshot_provider: PortableSnapshotProvider | None = None,
@@ -234,6 +235,7 @@ class LoopPlaneHost:
             config,
             subagent_depth=subagent_depth,
             subagent_fanout=subagent_fanout,
+            subagent_budget=subagent_budget,
         )
         self._config = config
         self._working_scope = working_scope or Path.cwd()

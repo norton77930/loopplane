@@ -363,6 +363,83 @@ async def test_budget_checker_unpriced_is_fail_soft() -> None:
     assert not checker.exceeded()
 
 
+# --- a child run joins the budget of its parent (ADR 0034) --------------------
+
+
+async def test_a_child_keeps_the_message_it_was_started_by() -> None:
+    root = _checker(per_message=Decimal("0.01"), per_session=Decimal("0.02"))
+    root.start_run()
+    child = root.for_child()
+    grandchild = child.for_child()
+
+    root.start_run()  # the next message of the person
+    child.start_run()
+    await child.record_turn(_usage(4000, 0))
+    grandchild.start_run()
+    await grandchild.record_turn(_usage(7000, 0))
+
+    assert (root.spent, child.spent) == (Decimal(0), Decimal("0.011"))
+    assert root.session_spent == child.session_spent == Decimal("0.011")
+    assert not root.exceeded()
+    assert child.exceeded()
+    # What is refused before a first model call: the child, not the new message.
+    assert await child.used_up()
+    assert not await root.used_up()
+
+    await root.record_turn(_usage(10_000, 0))
+    assert child.session_spent == Decimal("0.021")
+    assert await root.used_up()
+
+
+async def test_the_estimate_of_a_child_counts_the_message_so_far() -> None:
+    root = _checker(per_message=Decimal("0.01"))
+    root.pre_turn_max_output_tokens = 0
+    root.start_run()
+    await root.record_turn(_usage(6000, 0))
+
+    assert root.for_child().pre_turn_exceeded(5000)
+    root.start_run()
+    assert not root.for_child().pre_turn_exceeded(5000)
+
+
+async def test_a_turn_without_a_price_warns_only_in_its_own_run() -> None:
+    root = _checker(per_message=Decimal("0.01"))
+    child = root.for_child()
+    await child.record_turn(_usage(1, 0), model_id="unpriced-model")
+
+    assert child.unpriced
+    assert not root.unpriced
+    assert root.guard_posture().pricing == "partially_unpriced"
+
+    await root.record_turn(_usage(1, 0))
+    assert child.unpriced
+
+
+async def test_the_loop_gives_child_runs_the_budget_of_its_own_message(
+    tmp_path: Path,
+) -> None:
+    checker = _checker(per_message=Decimal("0.01"))
+    contexts = []
+    for budget_checker in (checker, checker, None):
+        context = _context(tmp_path)
+        contexts.append(context)
+        await AgentLoop(
+            model=ScriptedModel(
+                script=[ScriptedTurn(usage=_usage(1000, 0))], context_capacity=1000
+            ),
+            gateway=ToolGateway(),
+            emitter=_emitter(_Collector()),
+            history=SessionHistory(),
+            budget_checker=budget_checker,
+        ).run([TextBlock(text="go")], context)
+
+    first, second, without_caps = (context.subagent_budget for context in contexts)
+    assert isinstance(first, BudgetChecker) and isinstance(second, BudgetChecker)
+    await first.record_turn(_usage(1000, 0))
+    assert (first.spent, second.spent) == (Decimal("0.002"), Decimal("0.001"))
+    assert without_caps is None
+
+
 # --- event vocabulary (additive, no SCHEMA_VERSION bump) ---------------------
 
 

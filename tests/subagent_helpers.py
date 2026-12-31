@@ -84,8 +84,9 @@ class CountingChildHostFactory:
         allowed_tools: tuple[str, ...] | None,
         working_scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> LoopPlaneHost:
-        del fanout
+        del fanout, budget
         self.calls.append((depth, allowed_tools))
         return child_host(
             self.child_script,

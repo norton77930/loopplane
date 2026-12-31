@@ -34,7 +34,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from loopplane.context import RunContext, SubagentFanout
+from loopplane.context import RunContext, SubagentBudget, SubagentFanout
 from loopplane.engineering import (
     HostRuntimeProfile,
     LoopDefinition,
@@ -63,11 +63,18 @@ if TYPE_CHECKING:
 
 
 # Builds a fresh child ``LoopPlaneHost`` for a one-shot subagent run: the child depth
-# (parent + 1), an optional restricted tool allowlist, and the working scope to inherit.
+# (parent + 1), an optional restricted tool allowlist, the working scope to inherit, and
+# the spawn counter and the budget of the run that starts it.
 # Injected by the host assembly (``host/assembly.py``) so this module never imports the
 # host facade at runtime (no ``tools -> host`` cycle); typed here under TYPE_CHECKING.
 ChildHostFactory = Callable[
-    [int, "tuple[str, ...] | None", Path, SubagentFanout | None],
+    [
+        int,
+        "tuple[str, ...] | None",
+        Path,
+        SubagentFanout | None,
+        SubagentBudget | None,
+    ],
     "LoopPlaneHost",
 ]
 
@@ -176,7 +183,11 @@ class SpawnSubagentAdapter:
 
         def selector() -> LoopPlaneHost:
             host = self._build_child_host(
-                child_depth, allowed_tools, working_scope, context.subagent_fanout
+                child_depth,
+                allowed_tools,
+                working_scope,
+                context.subagent_fanout,
+                context.subagent_budget,
             )
             holder["host"] = host
             return host

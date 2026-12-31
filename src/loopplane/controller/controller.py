@@ -239,6 +239,7 @@ class RuntimeController:
         subagent_depth: int = 0,
         max_subagent_fanout: int | None = None,
         shared_fanout: SubagentFanout | None = None,
+        shared_budget: BudgetChecker | None = None,
         background_supervisor_factory: BackgroundSupervisorFactory | None = None,
         max_background_tasks: int = 0,
         schedule_supervisor_factory: ScheduleSupervisorFactory | None = None,
@@ -282,6 +283,9 @@ class RuntimeController:
         # host later.
         self._fanout_limit = max_subagent_fanout
         self._shared_fanout = shared_fanout
+        # The budget of the message that started this child controller (ADR 0034);
+        # ``None`` for a root and where no USD cap is set.
+        self._shared_budget = shared_budget
         # Background tasks (spec 048; ADR 0002): an injected supervisor factory (built
         # by the host assembly, which owns the tools-layer import) + the count cap, to
         # build a per-run supervisor on demand; both off by default (None / 0) →
@@ -572,7 +576,11 @@ class RuntimeController:
             or self._per_session_usd is not None
             or self._per_user_monthly_usd is not None
         )
-        if _any_cap and (
+        if self._shared_budget is not None:
+            # A child run joins the totals of the run that started it. The session
+            # itself has no principal (ADR 0034 D4).
+            budget_checker = self._shared_budget.for_child()
+        elif _any_cap and (
             self._pricing_table is not None and self._budget_model_id is not None
         ):
             budget_checker = BudgetChecker(

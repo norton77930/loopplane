@@ -107,9 +107,10 @@ process; container-level isolation is not in scope
   may delegate, delegates may not.
 - **Cap before you enable.** Set the cap for the capability you want and leave the others
   at zero; each is independent.
-- **Watch the cost.** Children consume tokens against the same budget machinery — see
-  [Cost governance](cost-governance.md), particularly the per-session and per-user monthly
-  caps.
+- **Watch the cost.** Every child run that an agent starts counts towards the caps of the message
+  and the conversation that started it (ADR 0034). A schedule that repeats is paid for by the
+  message that created it, and no longer asks the model once that message has used up
+  `per_message_usd`. See [Cost governance](cost-governance.md).
 - **Execution is in-process.** Children run in the same process as the parent; distributed
   or remote execution is on the roadmap, not in the product
   ([`../gap-analysis.md`](../gap-analysis.md)).

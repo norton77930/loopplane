@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import anyio
 import pytest
 
 from loopplane.budget import BudgetChecker, UsdBudgetCaps
@@ -441,3 +442,138 @@ async def test_a_hanging_ledger_does_not_hold_the_answer_back(
         release.set()
     messages = [e.payload.message for e in chat.sink.events if e.type == "diagnostic"]
     assert any("ledger could not be read" in message for message in messages)
+
+
+# --- Runs at work at the same time share one month (ADR 0034) -----------------
+
+
+class _LateLedger(_Ledger):
+    """A write is done at once, but its answer can be held back."""
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.hold: dict[Decimal, anyio.Event] = {}
+
+    async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
+        total = await super().add(principal_id, month, usd)
+        if usd in self.hold:
+            await self.hold[usd].wait()
+        return total
+
+
+async def test_an_older_answer_of_the_ledger_does_not_lower_the_total() -> None:
+    ledger = _LateLedger()
+    root = _checker(ledger, principal_id="alice", cap=Decimal("0.002"))
+    child = root.for_child()
+    late = ledger.hold[Decimal("0.001")] = anyio.Event()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(child.record_turn, _usage(1000, 0))
+        await anyio.wait_all_tasks_blocked()
+        await root.record_turn(_usage(2000, 0))
+        assert root.exceeded()  # 0.001 + 0.002
+        late.set()
+
+    assert root.exceeded() and child.exceeded()
+
+
+async def test_an_answer_for_the_month_before_does_not_count_for_the_new_one() -> None:
+    ledger = _LateLedger()
+    root = _checker(ledger, principal_id="alice", cap=Decimal("0.002"))
+    months = ["2026-06"]
+    root.month = lambda: months[0]
+    child = root.for_child()
+    late = ledger.hold[Decimal("0.005")] = anyio.Event()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(child.record_turn, _usage(5000, 0))
+        await anyio.wait_all_tasks_blocked()
+        months[0] = "2026-07"
+        await root.record_turn(_usage(1000, 0))
+        late.set()
+
+    assert not root.exceeded()
+    assert not await child.used_up()
+
+
+async def test_a_new_month_starts_afresh_even_with_a_lower_total() -> None:
+    ledger = _LateLedger()
+    root = _checker(ledger, principal_id="alice", cap=Decimal("0.002"))
+    months = ["2026-06"]
+    root.month = lambda: months[0]
+    child = root.for_child()
+    june = ledger.hold[Decimal("0.005")] = anyio.Event()
+    july = ledger.hold[Decimal("0.001")] = anyio.Event()
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(child.record_turn, _usage(5000, 0))
+        await anyio.wait_all_tasks_blocked()
+        months[0] = "2026-07"
+        group.start_soon(root.record_turn, _usage(1000, 0))
+        await anyio.wait_all_tasks_blocked()
+        june.set()
+        await anyio.wait_all_tasks_blocked()
+        assert root.exceeded()  # nothing is known of July yet
+        july.set()
+
+    assert not root.exceeded()
+
+
+async def test_a_read_that_answers_late_does_not_hide_what_was_spent_since() -> None:
+    reading, answer = threading.Event(), threading.Event()
+
+    class _SlowRead(_Ledger):
+        def get(self, principal_id: str, month: str) -> Decimal:
+            total = super().get(principal_id, month)
+            reading.set()
+            assert answer.wait(30)
+            return total
+
+    root = _checker(_SlowRead({}), principal_id="alice", cap=Decimal("0.002"))
+    child = root.for_child()
+    refused: list[bool] = []
+
+    async def first_check() -> None:
+        refused.append(await child.used_up())
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(first_check)
+        await anyio.to_thread.run_sync(reading.wait, 30)
+        await root.record_turn(_usage(5000, 0))
+        answer.set()
+
+    assert refused == [True]
+    assert root.exceeded()
+
+
+async def test_a_ledger_that_was_lowered_by_hand_is_believed() -> None:
+    ledger = _Ledger({_MONTH: Decimal("0.005")})
+    checker = _checker(ledger, principal_id="alice", cap=Decimal("0.002"))
+    assert await checker.used_up()
+
+    ledger.totals[_MONTH] = Decimal(0)
+
+    assert not await checker.used_up()
+    await checker.record_turn(_usage(1000, 0))
+    assert not checker.exceeded()
+
+
+async def test_a_failed_write_of_a_child_shows_in_the_state_of_the_conversation() -> (
+    None
+):
+    class _DownForChild(_Ledger):
+        async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
+            if usd == Decimal("0.001"):
+                raise RuntimeError("ledger down")
+            return await super().add(principal_id, month, usd)
+
+    root = _checker(_DownForChild({}), principal_id="alice", cap=Decimal(1))
+    child = root.for_child()
+    await child.record_turn(_usage(1000, 0))
+
+    assert child.ledger_unavailable
+    assert not root.ledger_unavailable
+    assert root.guard_posture().tracking == "unavailable"
+
+    await root.record_turn(_usage(2000, 0))
+    assert child.ledger_unavailable

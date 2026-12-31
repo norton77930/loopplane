@@ -196,6 +196,8 @@ turn can be refused before the model call with the same `budget-exceeded` reason
 - `BudgetChecker` — the in-loop per-session USD accumulator + cap test, including the optional
   non-mutating pre-turn decision (specs 055 and 068). `record_turn(usage, model_id=…)` counts
   tokens of another model at that model's price, as the approval model needs (ADR 0032).
+  `for_child()` gives a child run a checker that shares the totals of the message that runs now
+  (ADR 0034).
 
 ### Platform fairness (unit 072)
 

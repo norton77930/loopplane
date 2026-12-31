@@ -26,6 +26,16 @@ Semantic Versioning.
 - Hosts with a summary model (`compaction_summarizer`) and a USD cap: set
   `compaction_summarizer_id` to its id in `pricing_table`. Without it every summary gives a
   warning, and after the first one the budget state shows the limits as unknown.
+- Hosts that turn on child runs (subagents, background tasks, schedules, swarm members) and set
+  a USD cap: what the child runs cost now counts towards the caps of the message and the
+  conversation that started them, so the caps are reached sooner and the cost that is shown
+  goes up (ADR 0034). A schedule that repeats is paid for by the message that created it: once
+  that message has used up `per_message_usd`, no later run of the schedule asks the model.
+- Hosts with their own background, schedule or swarm supervisor: `create` and `dispatch` get one
+  more optional argument, `budget`. Accept it and hand it to the child host, as you do with
+  `fanout`. The functions that build a child host, and your own `run_child` or `run_member`, get
+  it too, as the last argument. It is passed also when no cap is set (it is `None` then), so a
+  function without it makes every child run fail.
 
 ### Added
 
@@ -72,6 +82,10 @@ Semantic Versioning.
   no total. With `compaction_summarizer_id` and a price they are counted, and a run whose
   summary crosses a cap ends before the main model is asked. Without them a warning says that
   the summary is not counted, and the budget state shows as partly unpriced.
+- USD caps and costs with child runs (**043**, **048**, **049**, **050**, **055**, **063**): what
+  a child run spent was in no total of the run that started it and not in the monthly ledger, so
+  a conversation could spend far more than its caps allow (#41, ADR 0034). All of it is counted
+  now, at any depth, and a crossed cap stops the parent and its child runs.
 - A search that finds nothing no longer reads as a success (#42). In the CLI, `web_search`,
   `grep`, `search_files` and `glob_files` end as `nothing found`. The web and the desktop app
   now show `No matches` for `web_search` too, in the language of the window.
