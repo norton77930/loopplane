@@ -26,6 +26,7 @@ from loopplane.approval import (
     PolicyVerdict,
 )
 from loopplane.artifacts import ArtifactStore, make_artifact_handoff
+from loopplane.budget import BudgetChecker
 from loopplane.checkpoint import (
     CheckpointStore,
     FileCheckpointStore,
@@ -78,7 +79,7 @@ from loopplane.skills import SkillToolAdapter, load_skills, skill_profiles
 from loopplane.skills.loader import LoadedSkill
 
 if TYPE_CHECKING:
-    from loopplane.context import RunContext, SwarmSupervisor
+    from loopplane.context import RunContext, SubagentBudget, SwarmSupervisor
     from loopplane.events.emitter import EventEmitter
     from loopplane.host.host import LoopPlaneHost
     from loopplane.tools.messaging import MemberHostFactory
@@ -117,6 +118,7 @@ def assemble(
     *,
     subagent_depth: int = 0,
     subagent_fanout: object | None = None,
+    subagent_budget: object | None = None,
 ) -> AssembledRuntime:
     """Validate and wire a runtime from a configuration (FR-020, FR-005).
 
@@ -126,6 +128,8 @@ def assemble(
     ``spawn_subagent`` is capped one level deeper. Default ``0`` → unchanged.
     ``subagent_fanout`` is a parent run's counter when this host is a child.
     A root passes ``None``; ``drive`` creates that run's counter.
+    ``subagent_budget`` is the budget of the message that starts this child host
+    (ADR 0034), and ``None`` for a root.
     """
 
     validate_config(config)
@@ -141,6 +145,7 @@ def assemble(
             subagent_depth=subagent_depth,
             storage_lease=storage_lease,
             subagent_fanout=subagent_fanout,
+            subagent_budget=subagent_budget,
         )
     except BaseException:
         if storage_lease is not None:
@@ -154,6 +159,7 @@ def _assemble_validated(
     subagent_depth: int,
     storage_lease: StorageAuthorityLease | None,
     subagent_fanout: object | None = None,
+    subagent_budget: object | None = None,
 ) -> AssembledRuntime:
     # Durable backends — both or neither, wired together (FR-002).
     artifact_store: ArtifactStore | None = None
@@ -419,6 +425,7 @@ def _assemble_validated(
         subagent_depth=subagent_depth,
         max_subagent_fanout=config.max_subagent_fanout,
         shared_fanout=shared,
+        shared_budget=_shared_budget(subagent_budget),
         **controller_kwargs,
     )
     return AssembledRuntime(
@@ -742,6 +749,15 @@ def _shared_fanout(incoming: object | None) -> SubagentFanout | None:
     raise ConfigError("max_subagent_fanout counter is not usable")
 
 
+def _shared_budget(incoming: object | None) -> BudgetChecker | None:
+    """The budget of the parent run. ``None`` means no USD cap is set there. Anything
+    else fails closed."""
+
+    if incoming is None or isinstance(incoming, BudgetChecker):
+        return incoming
+    raise ConfigError("the budget of the parent run is not usable")
+
+
 def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
     """Build the closure the spawn tool uses to create a fresh child host (spec 043).
 
@@ -749,8 +765,8 @@ def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
     (same model + tools + storage), at ``subagent_depth = depth`` (parent + 1), with an
     optional ``allowed_tools`` restriction. Returning a fresh host per spawn means each
     child run is isolated and starts its own session — no cross-run state leakage.
-    ``fanout`` is the counter captured when the child was admitted (spec 090). This
-    builder does not create one.
+    ``fanout`` is the counter captured when the child was admitted (spec 090), and
+    ``budget`` the budget of its message (ADR 0034). This builder creates neither.
     """
 
     def build_child_host(
@@ -758,6 +774,7 @@ def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
         allowed_tools: tuple[str, ...] | None,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None = None,
     ) -> LoopPlaneHost:
         # Imported here (not at module scope) to break the
         # engineering → host → assembly import cycle.
@@ -769,6 +786,7 @@ def _make_child_host_builder(parent_config: RuntimeConfig) -> ChildHostFactory:
             working_scope=working_scope,
             subagent_depth=depth,
             subagent_fanout=fanout,
+            subagent_budget=budget,
         )
 
     return build_child_host
@@ -781,7 +799,8 @@ def _make_member_host_builder(parent_config: RuntimeConfig) -> MemberHostFactory
     member id into the child host, so the member's run uses the same in-run message
     registry and resolves "self" (ADR 0003). The supervisor passes itself + the id.
     ``fanout`` is the spawn counter captured when the member was dispatched
-    (spec 090). This builder does not create one.
+    (spec 090), and ``budget`` the budget of its message (ADR 0034). This builder
+    creates neither.
     """
 
     def build_member_host(
@@ -791,6 +810,7 @@ def _make_member_host_builder(parent_config: RuntimeConfig) -> MemberHostFactory
         allowed_tools: tuple[str, ...] | None,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None = None,
     ) -> LoopPlaneHost:
         from loopplane.host.host import LoopPlaneHost
 
@@ -802,6 +822,7 @@ def _make_member_host_builder(parent_config: RuntimeConfig) -> MemberHostFactory
             swarm_supervisor=supervisor,
             swarm_member_id=member_id,
             subagent_fanout=fanout,
+            subagent_budget=budget,
         )
 
     return build_member_host

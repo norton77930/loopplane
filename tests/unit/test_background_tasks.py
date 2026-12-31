@@ -29,8 +29,9 @@ def _completing(text: str = "done"):
         child_depth: int,
         working_scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> str:
-        del fanout
+        del fanout, budget
         return f"{text}:{instruction}"
 
     return run_child
@@ -43,8 +44,9 @@ def _gated(gate: anyio.Event):
         child_depth: int,
         working_scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> str:
-        del fanout
+        del fanout, budget
         await gate.wait()
         return f"done:{instruction}"
 
@@ -57,8 +59,9 @@ async def _raising(
     child_depth: int,
     working_scope: Path,
     fanout: object = None,
+    budget: object = None,
 ) -> str:
-    del fanout
+    del fanout, budget
     raise RuntimeError("boom in the child")
 
 

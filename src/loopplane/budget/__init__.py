@@ -7,6 +7,8 @@ turn's usage and reports when a cap is crossed; the loop then terminates with th
 ``budget-exceeded`` reason after the crossing turn (USD is knowable only post-turn, so
 spend is bounded to ≈ cap + one turn). A later run whose per-session or monthly cap is
 already crossed is refused before its first model call (:meth:`BudgetChecker.used_up`).
+Child runs count towards the totals of the run that started them
+(:meth:`BudgetChecker.for_child`; ADR 0034).
 
 **Default-off**: with no caps configured no ``BudgetChecker`` is built, the loop's
 optional collaborator stays ``None``, and the runtime is byte-identical. **Fail-soft**:
@@ -19,7 +21,7 @@ deferred (ADR 0005 D7).
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
@@ -80,12 +82,48 @@ def _cap_posture(spent: Decimal, cap: Decimal) -> Literal["within", "near", "exc
 
 
 @dataclass
+class _MessageTotal:
+    """What one message has cost with all the child runs that it started."""
+
+    spent: Decimal = Decimal(0)
+
+
+@dataclass
+class _Account:
+    """What one conversation has cost with all its child runs (ADR 0034 D1)."""
+
+    session_spent: Decimal = Decimal(0)
+    month: str = ""
+    monthly_total: Decimal = Decimal(0)
+    ledger_answers: int = 0
+    seen_priced: bool = False
+    seen_unpriced: bool = False
+    monthly_accounting_incomplete: bool = False
+
+    def take_monthly_total(self, month: str, total: Decimal, asked_after: int) -> None:
+        """Keep an answer of the ledger. ``asked_after`` is ``ledger_answers`` when it
+        was asked for: if another answer has arrived since then, from a run at work at
+        the same time, this one can be the older of the two and must not lower the
+        total. An answer that nothing overtook is always believed."""
+        overtaken = self.ledger_answers != asked_after
+        self.ledger_answers += 1
+        if overtaken:
+            if month < self.month:
+                return
+            if month == self.month:
+                total = max(total, self.monthly_total)
+        self.month, self.monthly_total = month, total
+
+
+@dataclass
 class BudgetChecker:
     """Per-session USD accumulator + cap test (ADR 0005).
 
     Built once per session-assembly and carried by the Agent Loop; the per-message total
     resets each run (:meth:`start_run`) while the per-session total persists across runs
-    (and resets only when the session is rebuilt on resume).
+    (and resets only when the session is rebuilt on resume). A child run gets a checker
+    of its own that shares these totals (:meth:`for_child`); only the two flags behind
+    the warnings of a run are its own.
     """
 
     caps: UsdBudgetCaps
@@ -102,14 +140,11 @@ class BudgetChecker:
     principal_id: str | None = None
     per_user_monthly_usd: Decimal | None = None
     month: Callable[[], str] = _utc_month_now
-    _message_spent: Decimal = field(default=Decimal(0), init=False)
-    _session_spent: Decimal = field(default=Decimal(0), init=False)
-    _monthly_total: Decimal = field(default=Decimal(0), init=False)
+    _account: _Account = field(default_factory=_Account, init=False)
+    _message: _MessageTotal = field(default_factory=_MessageTotal, init=False)
+    _is_child: bool = field(default=False, init=False)
     _unpriced: bool = field(default=False, init=False)
     _ledger_unavailable: bool = field(default=False, init=False)
-    _seen_priced: bool = field(default=False, init=False)
-    _seen_unpriced: bool = field(default=False, init=False)
-    _monthly_accounting_incomplete: bool = field(default=False, init=False)
 
     def _monthly_active(self) -> bool:
         return (
@@ -118,9 +153,23 @@ class BudgetChecker:
             and self.per_user_monthly_usd is not None
         )
 
+    def for_child(self) -> BudgetChecker:
+        """A checker for child runs of the message that runs now (ADR 0034).
+
+        It has the same caps and adds to the same totals. It stays with this message,
+        also when the conversation has gone on to the next one (D2).
+        """
+        child = replace(self)
+        child._account = self._account
+        child._message = self._message
+        child._is_child = True
+        return child
+
     def start_run(self) -> None:
-        """Reset the per-message accumulator; the per-session total persists."""
-        self._message_spent = Decimal(0)
+        """Start a new per-message total; the per-session total persists. Child runs
+        still at work keep the total they have, and a child run starts none."""
+        if not self._is_child:
+            self._message = _MessageTotal()
 
     def pre_turn_enabled(self) -> bool:
         """Whether enough local state exists to run a pre-turn estimate."""
@@ -154,16 +203,17 @@ class BudgetChecker:
             return False
         if (
             self.caps.per_message_usd is not None
-            and self._message_spent + cost > self.caps.per_message_usd
+            and self._message.spent + cost > self.caps.per_message_usd
         ):
             return True
         return (
             self.caps.per_session_usd is not None
-            and self._session_spent + cost > self.caps.per_session_usd
+            and self._account.session_spent + cost > self.caps.per_session_usd
         )
 
     async def used_up(self) -> bool:
-        """Whether a cap that outlives a message was crossed before this run (#41).
+        """Whether a cap was crossed before this run (#41). The message total is 0 at
+        the start of a message, but not at the start of a child run (ADR 0034 D3).
 
         The monthly total is read afresh, for the current month: another session may
         have spent it, and a new month starts at zero. A ledger that raises or hangs
@@ -171,10 +221,7 @@ class BudgetChecker:
         not held to the monthly cap, as in :meth:`record_turn`.
         """
         self._ledger_unavailable = False
-        if (
-            self.caps.per_session_usd is not None
-            and self._session_spent > self.caps.per_session_usd
-        ):
+        if self._message_or_session_exceeded():
             return True
         if (
             self.ledger is None
@@ -183,19 +230,19 @@ class BudgetChecker:
             or self.model_id not in self.pricing.rates
         ):
             return False
+        account = self._account
         try:
+            month, asked_after = self.month(), account.ledger_answers
             with anyio.fail_after(_LEDGER_READ_SECONDS):
                 # ``get`` is synchronous and may open a database connection.
-                self._monthly_total = await to_thread.run_sync(
-                    self.ledger.get,
-                    self.principal_id,
-                    self.month(),
-                    abandon_on_cancel=True,
+                total = await to_thread.run_sync(
+                    self.ledger.get, self.principal_id, month, abandon_on_cancel=True
                 )
         except Exception:
             self._ledger_unavailable = True
             return False
-        return self._monthly_total > self.per_user_monthly_usd
+        account.take_monthly_total(month, total, asked_after)
+        return account.monthly_total > self.per_user_monthly_usd
 
     async def record_turn(
         self, usage: TokenUsage, *, model_id: str | None = None
@@ -214,21 +261,22 @@ class BudgetChecker:
         ``model_id`` names another model than the session's own whose answer counts
         towards the same caps, such as the approval model (ADR 0032 D8).
         """
+        account = self._account
         cost = self.pricing.cost(usage, self.model_id if model_id is None else model_id)
         if cost is None:
             self._unpriced = True
-            self._seen_unpriced = True
+            account.seen_unpriced = True
             return None
         self._unpriced = False
-        self._seen_priced = True
-        self._message_spent += cost
-        self._session_spent += cost
+        account.seen_priced = True
+        self._message.spent += cost
+        account.session_spent += cost
         if self._monthly_active():
             assert self.ledger is not None and self.principal_id is not None
             try:
-                self._monthly_total = await self.ledger.add(
-                    self.principal_id, self.month(), cost
-                )
+                month, asked_after = self.month(), account.ledger_answers
+                total = await self.ledger.add(self.principal_id, month, cost)
+                account.take_monthly_total(month, total, asked_after)
                 self._ledger_unavailable = False
             except Exception:
                 # FAIL-OPEN: a ledger outage must not crash or deny the run; the monthly
@@ -236,15 +284,15 @@ class BudgetChecker:
                 # emitted by the loop). The projection remembers that accounting is no
                 # longer complete for this in-memory checker lifetime.
                 self._ledger_unavailable = True
-                self._monthly_accounting_incomplete = True
+                account.monthly_accounting_incomplete = True
         return cost
 
     def guard_posture(self) -> BudgetPostureSnapshot:
         """Return fail-soft enum-only diagnostics without changing enforcement."""
 
         rate_available = self.model_id in self.pricing.rates
-        has_priced = self._seen_priced or rate_available
-        has_unpriced = self._seen_unpriced or not rate_available
+        has_priced = self._account.seen_priced or rate_available
+        has_unpriced = self._account.seen_unpriced or not rate_available
         if has_priced and has_unpriced:
             pricing: Literal["priced", "partially_unpriced", "unpriced", "unknown"] = (
                 "partially_unpriced"
@@ -265,7 +313,9 @@ class BudgetChecker:
         if self.caps.per_session_usd is None:
             session_guard = "disabled"
         elif reliable_price:
-            session_guard = _cap_posture(self._session_spent, self.caps.per_session_usd)
+            session_guard = _cap_posture(
+                self._account.session_spent, self.caps.per_session_usd
+            )
         else:
             session_guard = "unknown"
 
@@ -281,7 +331,7 @@ class BudgetChecker:
             monthly_guard = "disabled"
         elif not self._monthly_active() or not reliable_price:
             monthly_guard = "unknown"
-        elif self._monthly_accounting_incomplete:
+        elif self._account.monthly_accounting_incomplete:
             tracking = "unavailable"
             monthly_guard = "unknown"
         else:
@@ -303,37 +353,37 @@ class BudgetChecker:
             pre_turn_guard=pre_turn_guard,
         )
 
+    def _message_or_session_exceeded(self) -> bool:
+        return (
+            self.caps.per_message_usd is not None
+            and self._message.spent > self.caps.per_message_usd
+        ) or (
+            self.caps.per_session_usd is not None
+            and self._account.session_spent > self.caps.per_session_usd
+        )
+
     def exceeded(self) -> bool:
         """Whether a configured per-message, per-session, OR per-user-monthly USD cap is
         now crossed."""
-        if (
-            self.caps.per_message_usd is not None
-            and self._message_spent > self.caps.per_message_usd
-        ):
-            return True
-        if (
-            self.caps.per_session_usd is not None
-            and self._session_spent > self.caps.per_session_usd
-        ):
-            return True
-        return (
+        return self._message_or_session_exceeded() or (
             self.per_user_monthly_usd is not None
-            and self._monthly_total > self.per_user_monthly_usd
+            and self._account.monthly_total > self.per_user_monthly_usd
         )
 
     @property
     def spent(self) -> Decimal:
-        """The current run's accumulated USD."""
-        return self._message_spent
+        """The USD of the current message, with the child runs that it started."""
+        return self._message.spent
 
     @property
     def session_spent(self) -> Decimal:
-        """The session's accumulated USD across runs (read-only; 064 cost surfacing)."""
-        return self._session_spent
+        """The session's accumulated USD across runs, with their child runs (read-only;
+        064 cost surfacing)."""
+        return self._account.session_spent
 
     @property
     def unpriced(self) -> bool:
-        """Whether the most recent recorded turn had no price (fail-soft)."""
+        """Whether the most recent turn recorded here had no price (fail-soft)."""
         return self._unpriced
 
     @property

@@ -151,8 +151,10 @@ class AgentLoop:
             return
         # Reset the per-message USD accumulator; the per-session total persists across
         # runs on the same session (spec 055). No-op when no checker is configured.
+        # A child run starts from this message's total (ADR 0034).
         if self._budget_checker is not None:
             self._budget_checker.start_run()
+            context.subagent_budget = self._budget_checker.for_child()
 
         # user-prompt-submit hook (feature 015): fire before the prompt is
         # recorded or sent. A block ends the run without a model call — the prompt
@@ -177,7 +179,8 @@ class AgentLoop:
         await self._emitter.user_input(input_blocks)
 
         # A session or monthly cap that an earlier run used up refuses this one before
-        # the model is asked (#41). The message stays, as with the pre-turn guard.
+        # the model is asked (#41), and a child run also the cap of its message (ADR
+        # 0034). The message stays, as with the pre-turn guard.
         if self._budget_checker is not None:
             if await self._budget_checker.used_up():
                 await self._emitter.run_terminated("budget-exceeded", 0)
@@ -195,8 +198,8 @@ class AgentLoop:
             if context.cancellation.is_set():
                 await self._terminate_cancelled(run_input, turns_completed)
                 return
-            # The approval model's answers count towards the same caps (ADR 0032 D8).
-            # Nothing else adds to them while tools run.
+            # The approval model's answers count towards the same caps (ADR 0032 D8),
+            # and so do child runs (ADR 0034).
             if (
                 turn_index > 0
                 and self._budget_checker is not None

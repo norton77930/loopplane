@@ -40,8 +40,9 @@ def _completing(text: str = "done"):
         child_depth: int,
         working_scope: Path,
         fanout: object = None,
+        budget: object = None,
     ) -> str:
-        del fanout
+        del fanout, budget
         return f"{text}:{instruction}"
 
     return run_member
@@ -55,8 +56,9 @@ async def _raising_member(
     child_depth: int,
     working_scope: Path,
     fanout: object = None,
+    budget: object = None,
 ) -> str:
-    del fanout
+    del fanout, budget
     raise RuntimeError("boom in the member run")
 
 
@@ -68,8 +70,9 @@ async def _hanging_member(
     child_depth: int,
     working_scope: Path,
     fanout: object = None,
+    budget: object = None,
 ) -> str:
-    del fanout
+    del fanout, budget
     await anyio.Event().wait()  # never returns until cancelled
     return ""
 

@@ -70,6 +70,16 @@ class SubagentFanout:
         return True
 
 
+class SubagentBudget(Protocol):
+    """The budget that a message shares with the child runs it starts (ADR 0034).
+
+    A tool only hands it on to the child, at the moment it starts one. The one that
+    the host accepts is a ``loopplane.budget.BudgetChecker``.
+    """
+
+    def exceeded(self) -> bool: ...
+
+
 class BackgroundSupervisor(Protocol):
     """The per-run background-task supervisor interface (spec 048; ADR 0002).
 
@@ -89,6 +99,7 @@ class BackgroundSupervisor(Protocol):
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None = None,
+        budget: SubagentBudget | None = None,
     ) -> str | None: ...
     def get(self, task_id: str) -> BackgroundTask | None: ...
     def list_tasks(self) -> list[BackgroundTask]: ...
@@ -123,6 +134,7 @@ class ScheduleSupervisor(Protocol):
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None = None,
+        budget: SubagentBudget | None = None,
     ) -> str | None: ...
     def get(self, schedule_id: str) -> Schedule | None: ...
     def list_schedules(self) -> list[Schedule]: ...
@@ -155,6 +167,7 @@ class SwarmSupervisor(Protocol):
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None = None,
+        budget: SubagentBudget | None = None,
     ) -> str | None: ...
     def get(self, member_id: str) -> Member | None: ...
     def list_members(self) -> list[Member]: ...
@@ -261,6 +274,10 @@ class RunContext:
     # creates a fresh counter when ``max_subagent_fanout`` is set. A child
     # ``drive`` reuses that object. Not a checkpoint field and not an event.
     subagent_fanout: SubagentFanout | None = None
+    # The budget for child runs of this message (ADR 0034). ``None``: no USD cap is
+    # set. The loop sets it when the message starts, because every message has a total
+    # of its own. Not a checkpoint field and not an event.
+    subagent_budget: SubagentBudget | None = None
     interactions: InteractionBroker | None = None
     # Per-run plan-mode holder (spec 038); ``None`` means the run is not in plan mode
     # (the plan-mode policy is then a no-op). Shared by reference with the decider and

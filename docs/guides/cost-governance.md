@@ -126,6 +126,28 @@ before the model is asked. The message stays in the conversation.
 The per-session cap counts from each time a conversation is opened. Opening an old one again
 starts it at zero (ADR 0029); the monthly cap goes on.
 
+### Child runs (ADR 0034)
+
+Subagents, background tasks, schedules and swarm members count towards the caps of the run that
+started them, at any depth. They get no caps of their own. So with child runs the caps are
+reached sooner, and the cost of the session includes them.
+
+- A child run counts towards the message that started it, also when it goes on working after that
+  message has ended. The message that runs by then is not charged. The session total and the
+  monthly total go up as usual.
+- Once a cap is crossed, the parent and all its child runs stop: each after the turn it is in, and
+  a child run that has not started yet does not ask the model. So the caps can be passed by one
+  turn of each run that is at work.
+- **A schedule that repeats is paid for by the message that created it.** Once its runs have used
+  up `per_message_usd`, each later run ends before it asks the model and is recorded as failed.
+  If you need long schedules, use the session cap or the monthly cap instead.
+- A child run that crosses a cap with its last answer is reported as not completed, and its answer
+  is lost.
+- The warnings of a child run are not shown. A child run without a price, or a ledger that fails
+  for one, shows in the budget state of the conversation.
+
+Runs that a host starts with a `Coordinator` have no parent run. Each keeps a budget of its own.
+
 ### The durable USD ledger (062)
 
 Enforcing a *monthly* cap requires memory across sessions and processes. `loopplane.ledger`

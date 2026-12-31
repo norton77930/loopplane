@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 import anyio
 
-from loopplane.context import RunContext, SubagentFanout
+from loopplane.context import RunContext, SubagentBudget, SubagentFanout
 from loopplane.context import ScheduleSupervisor as _ScheduleSupervisorProto
 from loopplane.errors import ErrorCategory
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
@@ -96,12 +96,14 @@ class ScheduleSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None = None,
+        budget: SubagentBudget | None = None,
     ) -> str | None:
         """Register a schedule + start its timer; ``None`` at the count cap.
 
         Assumes the adapter has validated exactly one positive cadence. Non-blocking:
         the timer runs via ``task_group.start_soon``. ``fanout`` is the spawn
-        counter captured at admit time.
+        counter captured at admit time, and ``budget`` that of the message that creates
+        the schedule: it pays for all its runs (ADR 0034 D2).
         """
 
         active = sum(1 for s in self._schedules.values() if s.status == "active")
@@ -121,6 +123,7 @@ class ScheduleSupervisor:
                 child_depth,
                 working_scope,
                 fanout,
+                budget,
             )
         else:
             assert delay_seconds is not None
@@ -136,6 +139,7 @@ class ScheduleSupervisor:
                 child_depth,
                 working_scope,
                 fanout,
+                budget,
             )
         return schedule_id
 
@@ -148,6 +152,7 @@ class ScheduleSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> None:
         record = self._schedules[schedule_id]
         with record.cancel_scope:
@@ -159,6 +164,7 @@ class ScheduleSupervisor:
                 child_depth,
                 working_scope,
                 fanout,
+                budget,
             )
             record.status = "completed"
             return
@@ -175,6 +181,7 @@ class ScheduleSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> None:
         record = self._schedules[schedule_id]
         with record.cancel_scope:
@@ -187,6 +194,7 @@ class ScheduleSupervisor:
                     child_depth,
                     working_scope,
                     fanout,
+                    budget,
                 )
         # Reached only on cancellation — an interval loop never ends on its own.
         if record.status == "active":
@@ -200,10 +208,11 @@ class ScheduleSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> None:
         try:
             text = await self._run_child(
-                instruction, allowed_tools, child_depth, working_scope, fanout
+                instruction, allowed_tools, child_depth, working_scope, fanout, budget
             )
         except Exception:  # noqa: BLE001 - contained: never raise across the Gateway
             record.occurrences += 1
@@ -438,6 +447,7 @@ class SchedulingToolsAdapter:
             child_depth=context.subagent_depth + 1,
             working_scope=context.working_scope,
             fanout=context.subagent_fanout,
+            budget=context.subagent_budget,
         )
         if schedule_id is None:
             yield ErrorOutput(

@@ -24,7 +24,12 @@ from typing import TYPE_CHECKING, Literal
 
 import anyio
 
-from loopplane.context import BackgroundSupervisor, RunContext, SubagentFanout
+from loopplane.context import (
+    BackgroundSupervisor,
+    RunContext,
+    SubagentBudget,
+    SubagentFanout,
+)
 from loopplane.engineering import (
     HostRuntimeProfile,
     LoopDefinition,
@@ -49,10 +54,17 @@ if TYPE_CHECKING:
 TaskStatus = Literal["running", "completed", "failed", "stopped"]
 
 # Runs one background child and returns its final text ("" = no usable result).
-# Signature: (instruction, allowed_tools, child_depth, working_scope, fanout) -> text.
-# ``fanout`` is the counter captured when the task was admitted.
+# Signature: (instruction, allowed_tools, child_depth, working_scope, fanout, budget) ->
+# text. ``fanout`` and ``budget`` are those of the run that admitted the task.
 RunChild = Callable[
-    [str, "tuple[str, ...] | None", int, Path, SubagentFanout | None],
+    [
+        str,
+        "tuple[str, ...] | None",
+        int,
+        Path,
+        SubagentFanout | None,
+        SubagentBudget | None,
+    ],
     Awaitable[str],
 ]
 
@@ -92,12 +104,14 @@ class BackgroundTaskSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None = None,
+        budget: SubagentBudget | None = None,
     ) -> str | None:
         """Launch a background child run and return its id; ``None`` at the count cap.
 
         Non-blocking: the child runs via ``task_group.start_soon``; the record is
         ``running`` until the child finishes (``completed`` / ``failed``) or is stopped.
-        ``fanout`` is the spawn counter captured at admit time.
+        ``fanout`` is the spawn counter captured at admit time, and ``budget`` that of
+        the message that starts the task (ADR 0034).
         """
 
         running = sum(1 for task in self._tasks.values() if task.status == "running")
@@ -113,6 +127,7 @@ class BackgroundTaskSupervisor:
             child_depth,
             working_scope,
             fanout,
+            budget,
         )
         return task_id
 
@@ -124,12 +139,18 @@ class BackgroundTaskSupervisor:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> None:
         record = self._tasks[task_id]
         with record.cancel_scope:
             try:
                 text = await self._run_child(
-                    instruction, allowed_tools, child_depth, working_scope, fanout
+                    instruction,
+                    allowed_tools,
+                    child_depth,
+                    working_scope,
+                    fanout,
+                    budget,
                 )
             except Exception:  # noqa: BLE001 - contained: never raise across the Gateway
                 record.status = "failed"
@@ -199,11 +220,14 @@ def make_run_child(build_child_host: ChildHostFactory) -> RunChild:
         child_depth: int,
         working_scope: Path,
         fanout: SubagentFanout | None,
+        budget: SubagentBudget | None,
     ) -> str:
         holder: dict[str, LoopPlaneHost] = {}
 
         def selector() -> LoopPlaneHost:
-            host = build_child_host(child_depth, allowed_tools, working_scope, fanout)
+            host = build_child_host(
+                child_depth, allowed_tools, working_scope, fanout, budget
+            )
             holder["host"] = host
             return host
 
@@ -424,6 +448,7 @@ class BackgroundTasksAdapter:
             child_depth=context.subagent_depth + 1,
             working_scope=context.working_scope,
             fanout=context.subagent_fanout,
+            budget=context.subagent_budget,
         )
         if task_id is None:
             yield ErrorOutput(
