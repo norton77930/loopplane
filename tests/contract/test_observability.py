@@ -304,7 +304,9 @@ async def test_token_usage_exports_as_low_cardinality_metrics(tmp_path: Path) ->
     script: list[ScriptEntry] = [
         ScriptedTurn(
             increments=[TextIncrement(text="hi")],
-            usage=TokenUsage(input_tokens=7, output_tokens=3, cached_tokens=2),
+            usage=TokenUsage(
+                input_tokens=7, output_tokens=3, cached_tokens=2, cache_write_tokens=1
+            ),
         )
     ]
     sink = EventCollector()
@@ -322,3 +324,9 @@ async def test_token_usage_exports_as_low_cardinality_metrics(tmp_path: Path) ->
     assert token_points, "token usage must export as metrics"
     for attrs, _ in token_points:
         assert set(attrs) <= {"kind"}  # no per-session label values (FR-102)
+    assert {attrs["kind"]: value for attrs, value in token_points} == {
+        "input": 7,
+        "output": 3,
+        "cached": 2,
+        "cache_write": 1,
+    }

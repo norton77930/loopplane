@@ -74,6 +74,7 @@ export interface GeneratedTokenUsage {
   output_tokens: number;
   cached_tokens: number;
   reasoning_tokens: number;
+  cache_write_tokens?: number;
 }
 
 export interface GeneratedTurnCompletedPayload {
@@ -599,6 +600,7 @@ export const generatedSessionEventFixtures = {
         output_tokens: 2,
         cached_tokens: 0,
         reasoning_tokens: 0,
+        cache_write_tokens: 0,
       },
     },
   },

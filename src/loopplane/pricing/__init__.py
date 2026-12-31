@@ -25,10 +25,16 @@ __all__ = ["PricingRate", "PricingTable"]
 
 @dataclass(frozen=True)
 class PricingRate:
-    """A model's per-token USD rates (exact decimals; input + output)."""
+    """A model's per-token USD rates (exact decimals).
+
+    ``cache_read_rate`` and ``cache_write_rate`` price the input tokens read from and
+    written to the provider's prompt cache (ADR 0033). ``None`` means the input rate.
+    """
 
     input_rate: Decimal
     output_rate: Decimal
+    cache_read_rate: Decimal | None = None
+    cache_write_rate: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -44,13 +50,33 @@ class PricingTable:
         """The exact USD cost of ``usage`` under ``model``'s rate, or ``None`` when the
         model has no price (never a guessed value, never a crash).
 
-        ``cost = input_tokens × input_rate + output_tokens × output_rate`` (exact).
+        ``input_tokens`` includes the cached and written tokens, so the ordinary input
+        is what is left, never below 0 (ADR 0033 D3). Exactly::
+
+            ordinary = input_tokens - cached_tokens - cache_write_tokens
+            cost = ordinary × input_rate
+                 + cached_tokens × cache_read_rate
+                 + cache_write_tokens × cache_write_rate
+                 + output_tokens × output_rate
+
+        A cache rate that is not given is the input rate; no discount is guessed.
         """
 
         rate = self.rates.get(model)
         if rate is None:
             return None
+        read_rate = rate.cache_read_rate
+        if read_rate is None:
+            read_rate = rate.input_rate
+        write_rate = rate.cache_write_rate
+        if write_rate is None:
+            write_rate = rate.input_rate
+        ordinary = max(
+            usage.input_tokens - usage.cached_tokens - usage.cache_write_tokens, 0
+        )
         return (
-            usage.input_tokens * rate.input_rate
+            ordinary * rate.input_rate
+            + usage.cached_tokens * read_rate
+            + usage.cache_write_tokens * write_rate
             + usage.output_tokens * rate.output_rate
         )

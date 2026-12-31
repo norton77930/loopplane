@@ -48,5 +48,6 @@ class AnthropicConfig:
     # request prefix (spec 040). When True (the default), repeated turns re-read
     # the cached prefix at ~0.1x instead of full price; when False, the assembled
     # request is byte-identical to the pre-caching request. Caching is observed
-    # through the existing TokenUsage.cached_tokens (cache_read_input_tokens).
+    # through TokenUsage.cached_tokens (cache_read_input_tokens) and
+    # cache_write_tokens (cache_creation_input_tokens), both parts of input_tokens.
     prompt_caching: bool = True

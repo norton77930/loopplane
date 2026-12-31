@@ -99,8 +99,9 @@ model = OpenAIModel(OpenAIConfig(model="<the served model name>", client=client)
   up during the reply) or `declined`; `stop_reason` stays the provider's own word.
 - **Cut-off tool calls** — when a tool call's arguments did not arrive whole, the
   adapter sets `ToolCallRequest.input_incomplete`, and the gateway refuses the call.
-- **Usage** — token usage (input/output/cached/reasoning, where the provider reports it)
-  is carried on the turn-completed event.
+- **Usage** — token usage (input/output/cached/cache write/reasoning, where the provider
+  reports it) is carried on the turn-completed event. `input_tokens` is everything that was
+  sent, and the cached and cache-written tokens are parts of it (ADR 0033).
 
 ## Configuration
 

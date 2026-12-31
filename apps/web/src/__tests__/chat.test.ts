@@ -98,7 +98,7 @@ describe("reduce (ordered entries)", () => {
       }),
     );
     expect(state.usage.last).toEqual({ input_tokens: 10, output_tokens: 5, cached_tokens: 1, reasoning_tokens: 2 });
-    expect(state.usage.total).toEqual({ input_tokens: 10, output_tokens: 5, cached_tokens: 1, reasoning_tokens: 2 });
+    expect(state.usage.total).toEqual({ input_tokens: 10, output_tokens: 5, cached_tokens: 1, reasoning_tokens: 2, cache_write_tokens: 0 });
     state = reduce(
       state,
       ev("turn-completed", {
@@ -108,7 +108,7 @@ describe("reduce (ordered entries)", () => {
       }),
     );
     expect(state.usage.last).toEqual({ input_tokens: 4, output_tokens: 6, cached_tokens: 0, reasoning_tokens: 0 });
-    expect(state.usage.total).toEqual({ input_tokens: 14, output_tokens: 11, cached_tokens: 1, reasoning_tokens: 2 });
+    expect(state.usage.total).toEqual({ input_tokens: 14, output_tokens: 11, cached_tokens: 1, reasoning_tokens: 2, cache_write_tokens: 0 });
   });
 
   it("appends a terminated marker, sets status, and clears pending dialogs", () => {

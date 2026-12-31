@@ -13,6 +13,11 @@ Semantic Versioning.
   fields or values has to accept them. The new source appears only where the host turns on
   the new permission mode, and then no `approval-requested` comes before it. Do not take it as
   the answer to another request that is still open.
+- Hosts that use Anthropic: `usage.input_tokens` now includes the tokens read from and written
+  to the prompt cache, so the counts and the costs go up and USD caps are reached sooner. Add
+  `cache_read_rate` and `cache_write_rate` to your `PricingRate` (ADR 0033).
+- Clients that read events: do not add `cached_tokens` to `input_tokens` yourself. It is a part
+  of `input_tokens`, for every provider. `usage` has one more field, `cache_write_tokens`.
 
 ### Added
 
@@ -29,9 +34,27 @@ Semantic Versioning.
 - Desktop: when the model provider refuses the API key, the ending of the run offers
   `Open provider settings`, before `Retry` (#81).
 - Web and desktop: a waiting approval says how long it has waited (#81).
+- Hosts with pricing (**053**): `PricingRate` takes two optional rates, `cache_read_rate` and
+  `cache_write_rate` (ADR 0033, #41). Without one, those tokens cost the input rate. LoopPlane
+  still ships no prices.
+- `TokenUsage.cache_write_tokens`: the tokens written to the provider's prompt cache, 0 where
+  none is reported. An event stored before has no such field and reads as 0. Telemetry counts
+  it as `cache_write` in `loopplane.tokens`.
+
+### Changed
+
+- Anthropic (**020**, **040**): `input_tokens` is now everything that was sent, as it already is
+  for OpenAI and Gemini; `cached_tokens` and `cache_write_tokens` are parts of it (ADR 0033,
+  #41).
+- The pre-turn cost guard (**068**) counts the estimated input at the higher of the input rate
+  and the cache write rate.
 
 ### Fixed
 
+- USD caps and costs with Anthropic (**055**, **063**): cache writes were not counted at all,
+  and cache reads cost nothing, so a cap allowed more spending than it said (#41). Both are
+  counted now, at the input rate unless you give their own rates. What was spent before is not
+  computed again.
 - A search that finds nothing no longer reads as a success (#42). In the CLI, `web_search`,
   `grep`, `search_files` and `glob_files` end as `nothing found`. The web and the desktop app
   now show `No matches` for `web_search` too, in the language of the window.

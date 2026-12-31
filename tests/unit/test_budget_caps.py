@@ -11,9 +11,11 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from loopplane.adapters.anthropic.mapping import AnthropicStreamDecoder
 from loopplane.budget import BudgetChecker, UsdBudgetCaps
 from loopplane.context import RunContext
 from loopplane.events import (
@@ -33,6 +35,7 @@ from loopplane.model import (
     TextBlock,
     TextIncrement,
     TokenUsage,
+    TurnEnd,
 )
 from loopplane.pricing import PricingRate, PricingTable
 
@@ -224,6 +227,37 @@ async def test_unpriced_model_is_fail_soft(tmp_path: Path) -> None:
         d.payload.severity == "warning" and d.payload.category == "budget"
         for d in diagnostics
     )
+
+
+async def test_anthropic_cache_writes_alone_cross_the_session_cap() -> None:
+    # 30,000 tokens written to the cache and nothing else (ADR 0033). At the input
+    # rate that is 0.12, over the 0.10 cap, even before a write rate is given.
+    ns = SimpleNamespace
+    decoder = AnthropicStreamDecoder()
+    decoder.feed(
+        ns(
+            type="message_start",
+            message=ns(
+                usage=ns(
+                    input_tokens=0,
+                    cache_read_input_tokens=0,
+                    cache_creation_input_tokens=30_000,
+                )
+            ),
+        )
+    )
+    end = decoder.feed(ns(type="message_stop"))[-1]
+    assert isinstance(end, TurnEnd)
+    checker = _checker(
+        per_session=Decimal("0.10"),
+        table=_table(input_rate="0.000004", output_rate="0.000020"),
+    )
+    checker.start_run()
+
+    await checker.record_turn(end.usage)
+
+    assert checker.exceeded()
+    assert checker.session_spent == Decimal("0.12")
 
 
 # --- the checker, unit -------------------------------------------------------

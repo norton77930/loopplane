@@ -241,6 +241,30 @@ def test_decoder_text_then_turn_end_with_usage() -> None:
     assert end.usage.reasoning_tokens == 2
 
 
+def test_decoder_cached_tokens_are_part_of_the_input() -> None:
+    ns = SimpleNamespace
+    decoder = GeminiStreamDecoder()
+    decoder.feed(
+        _chunk(
+            [ns(text="hi", thought=None, function_call=None)],
+            finish="STOP",
+            usage=ns(
+                prompt_token_count=100,
+                candidates_token_count=10,
+                cached_content_token_count=80,
+                thoughts_token_count=0,
+            ),
+        )
+    )
+
+    end = decoder.finish()[-1]
+
+    assert isinstance(end, TurnEnd)
+    assert end.usage.input_tokens == 100
+    assert end.usage.cached_tokens == 80
+    assert end.usage.cache_write_tokens == 0
+
+
 def test_decoder_thought_part_is_reasoning() -> None:
     ns = SimpleNamespace
     decoder = GeminiStreamDecoder()

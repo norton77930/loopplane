@@ -21,10 +21,19 @@ class _Shape(BaseModel):
 
 
 class TokenUsage(_Shape):
+    """The token counts of one model turn.
+
+    ``input_tokens`` is everything that was sent. ``cached_tokens`` (read from the
+    provider's cache) and ``cache_write_tokens`` (written to it) are parts of it, not
+    additions to it (ADR 0033 D2). ``reasoning_tokens`` is what the provider reports
+    for reasoning.
+    """
+
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
     reasoning_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 class GenerationLimits(_Shape):

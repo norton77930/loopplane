@@ -103,6 +103,7 @@ class ObservabilitySink:
                 ("input", usage.input_tokens),
                 ("output", usage.output_tokens),
                 ("cached", usage.cached_tokens),
+                ("cache_write", usage.cache_write_tokens),
                 ("reasoning", usage.reasoning_tokens),
             ):
                 if value:

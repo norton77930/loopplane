@@ -180,7 +180,7 @@ unit-018/025 UI ignored — **no backend change**:
   correctly (unit 018 mis-named the field `prompt`); `QuestionDialog` renders the options as a
   select-one-or-many choice group submitting the selection as `answers`, and falls back to the
   free-text field when there are no options.
-- **Token usage** — `turn-completed` carries `usage` (input / output / cached / reasoning); the
+- **Token usage** — `turn-completed` carries `usage` (input / output / cached / cache write / reasoning); the
   reducer keeps `{ last, total }` and `UsageIndicator` (in the header) shows the per-turn usage
   and a session total, hidden when all-zero.
 

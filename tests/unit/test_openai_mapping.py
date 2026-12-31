@@ -180,6 +180,9 @@ def test_decoder_reports_cached_tokens_from_usage_chunk() -> None:
     end = decoder.finish()[-1]
     assert isinstance(end, TurnEnd)
     assert end.usage.cached_tokens == 80
+    # The cached tokens are part of the input, not on top of it (ADR 0033 D2).
+    assert end.usage.input_tokens == 100
+    assert end.usage.cache_write_tokens == 0
 
 
 def test_decoder_tool_call_accumulates_arguments() -> None:

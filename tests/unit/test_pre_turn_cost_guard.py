@@ -185,6 +185,36 @@ def _request_with_context() -> ModelRequest:
     )
 
 
+@pytest.mark.parametrize(
+    ("write_rate", "cap", "refused"),
+    [
+        # 1,000 input tokens may all be written to the cache: 0.005, not 0.004.
+        ("0.000005", "0.0045", True),
+        ("0.000005", "0.0050", False),
+        # A write rate below the input rate does not lower the estimate.
+        ("0.000001", "0.0039", True),
+        (None, "0.0045", False),
+    ],
+)
+async def test_the_estimate_uses_the_higher_of_input_and_cache_write_rate(
+    write_rate: str | None, cap: str, refused: bool
+) -> None:
+    table = PricingTable(
+        rates={
+            _MODEL: PricingRate(
+                input_rate=Decimal("0.000004"),
+                output_rate=Decimal("0.000020"),
+                cache_write_rate=None if write_rate is None else Decimal(write_rate),
+            )
+        }
+    )
+    checker = _checker(
+        per_session=Decimal(cap), table=table, pre_turn_max_output_tokens=0
+    )
+
+    assert checker.pre_turn_exceeded(1_000) is refused
+
+
 async def test_estimate_request_tokens_reuses_assembly_text_heuristic() -> None:
     assert hasattr(assembly, "estimate_request_tokens")
     estimate = assembly.estimate_request_tokens(_request_with_context())
