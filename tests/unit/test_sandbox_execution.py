@@ -67,7 +67,7 @@ def test_default_executor_is_host() -> None:
 
 
 async def test_default_run_command_executes_real_command(tmp_path: Path) -> None:
-    # The default (host executor) runs a real benign command, byte-identical to pre-052.
+    # The default (the unconfined host shell) runs a real benign command.
     adapter = InternalToolAdapter()
     outputs = await _invoke(
         adapter, "run_command", {"command": "echo sandbox-ok"}, _ctx(tmp_path)

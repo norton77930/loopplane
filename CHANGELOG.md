@@ -29,6 +29,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- `run_command` (**052**): Stop and the time limit of a call now end everything the command
+  started, not only its shell, and the call returns at once. Before, a program the command had
+  started kept running, and Stop took effect only when it ended by itself (#96). A program that
+  made itself independent, such as a daemon, still goes on.
 - Hosts with USD caps (**055**, **063**): once the per-session or the monthly cap is used up,
   a new message no longer costs another turn. The run ends as `budget-exceeded` with no model
   call (#41). The turn that crosses a cap still runs to its end. A monthly ledger that does

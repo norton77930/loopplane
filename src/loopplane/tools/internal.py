@@ -599,7 +599,7 @@ class InternalToolAdapter:
         self._reads: dict[tuple[str, str], str] = {}
         self._memory = memory_store
         # The run_command execution seam (spec 052; ADR 0004): None -> the host executor
-        # (the current anyio.run_process call verbatim, byte-identical); a
+        # (the unconfined host shell; a stop ends what the command started); a
         # LocalJailCommandExecutor or DockerCommandExecutor sandboxes it.
         # Caller-injected like memory_store
         # (InternalToolAdapter is passed via RuntimeConfig.tool_adapters).
