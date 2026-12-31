@@ -17,6 +17,7 @@ from loopplane.context import (
     ApprovalJudge,
     ApprovalReview,
     ApprovalReviewReason,
+    ApprovalReviewRequest,
     RunContext,
 )
 from loopplane.events.emitter import EventEmitter
@@ -87,7 +88,9 @@ async def review_call(judge: ApprovalJudge, call: ToolCallRequest) -> ApprovalRe
     allows nothing (D4). ``call`` carries a copy of the input that will run."""
     try:
         return await judge.review(
-            call_id=call.call_id, tool_name=call.tool_name, tool_input=call.input
+            ApprovalReviewRequest(
+                call_id=call.call_id, tool_name=call.tool_name, tool_input=call.input
+            )
         )
     except Exception:
         return ApprovalReview("ask", "review-failed")

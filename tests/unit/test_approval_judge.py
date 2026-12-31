@@ -15,7 +15,11 @@ import pytest
 
 from loopplane.approval.escalation import REVIEW_REFUSALS
 from loopplane.budget import BudgetChecker, UsdBudgetCaps
-from loopplane.context import ApprovalReview, ApprovalReviewReason
+from loopplane.context import (
+    ApprovalReview,
+    ApprovalReviewReason,
+    ApprovalReviewRequest,
+)
 from loopplane.events import EventSequencer, RuntimeEvent, envelope
 from loopplane.events.emitter import EventEmitter
 from loopplane.loop import SessionHistory
@@ -87,7 +91,7 @@ class _Run:
         self, call_id: str = "c1", tool: str = "deploy", **given: Any
     ) -> ApprovalReview:
         return await self.judge.review(
-            call_id=call_id, tool_name=tool, tool_input=given
+            ApprovalReviewRequest(call_id=call_id, tool_name=tool, tool_input=given)
         )
 
     @property

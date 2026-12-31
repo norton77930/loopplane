@@ -16,15 +16,20 @@ import pytest
 
 from loopplane.approval import PolicyAsk
 from loopplane.approval.escalation import APPROVAL_RAISED_REASON, REVIEW_REFUSALS
-from loopplane.context import ApprovalReview, RunContext
+from loopplane.context import ApprovalReview, ApprovalReviewRequest, RunContext
+from loopplane.controller.controller import RuntimeController
 from loopplane.events import EventSequencer, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
 from loopplane.gateway import ToolGateway
 from loopplane.governance import PermissionRuleSet, PermissionRuleSpec
+from loopplane.hooks import HookRegistry, LifecyclePoint, ToolGateModify
+from loopplane.hooks.dispatcher import HookDispatcher
 from loopplane.host import (
     ApprovalPolicy,
     LoopPlaneHost,
+    MemoryConfig,
     RuntimeConfig,
+    StorageConfig,
     ToolSpec,
 )
 from loopplane.host.host import ApprovalDecision
@@ -37,6 +42,7 @@ from loopplane.model import (
     TokenUsage,
     ToolCallRequest,
     ToolDescriptor,
+    TurnEnd,
 )
 from loopplane.pricing import PricingRate, PricingTable
 from loopplane.tools.internal import InternalToolAdapter
@@ -125,9 +131,12 @@ def _host(
 ) -> LoopPlaneHost:
     return LoopPlaneHost(
         RuntimeConfig(
-            model=ScriptedModel(script=script, context_capacity=100_000),
             approval_model=judge,
-            **{"permission_mode": "auto", **settings},
+            **{
+                "model": ScriptedModel(script=script, context_capacity=100_000),
+                "permission_mode": "auto",
+                **settings,
+            },
         ),
         working_scope=scope,
     )
@@ -270,6 +279,42 @@ async def test_an_answer_after_stop_never_allows_a_call(
     assert ended.reason == "cancelled"
 
 
+@pytest.mark.parametrize("attached", [True, False])
+async def test_stop_ends_a_batch_that_waits_for_the_model(
+    tmp_path: Path, attached: bool
+) -> None:
+    """Three calls at once: one is with the model, two wait for their turn."""
+    deploy, person = _Deploy(), _Person()
+
+    class _StoppedWhileOthersWait(ApprovalModel):
+        async def stream_turn(self, request: Any) -> Any:
+            await anyio.wait_all_tasks_blocked()
+            host._assembled.controller.cancel(person.events[0].session_id)
+            async for increment in super().stream_turn(request):
+                yield increment
+
+    judge = _StoppedWhileOthersWait(ALLOW)
+    host = _host(
+        [_turn(*(_call(f"c{n}", n=n) for n in range(3)))],
+        judge,
+        tmp_path,
+        tools=(deploy.spec,),
+    )
+
+    with anyio.fail_after(10):
+        await host.run(
+            "deploy it",
+            person.record,
+            on_approval=person.answer if attached else None,
+        )
+
+    assert len(person.of_type("tool-call-started")) == 3
+    assert judge.calls <= 1 and deploy.ran == []
+    assert person.of_type("approval-requested") == []
+    (ended,) = person.of_type("run-terminated")
+    assert ended.reason == "cancelled"
+
+
 async def test_a_judge_that_raises_or_a_record_that_fails_allows_nothing(
     tmp_path: Path,
 ) -> None:
@@ -279,7 +324,7 @@ async def test_a_judge_that_raises_or_a_record_that_fails_allows_nothing(
         def __init__(self, answer: ApprovalReview | Exception) -> None:
             self._answer = answer
 
-        async def review(self, **_: Any) -> ApprovalReview:
+        async def review(self, _: ApprovalReviewRequest) -> ApprovalReview:
             if isinstance(self._answer, Exception):
                 raise self._answer
             return self._answer
@@ -420,6 +465,139 @@ async def test_a_run_can_pick_the_mode_where_the_host_offers_it(tmp_path: Path) 
     assert picked.reviews == [("deny", "not-requested", "c1")]
 
 
+@pytest.mark.parametrize(
+    ("picked", "judged"),
+    [
+        # Both modes count, so an ask that is not auto's own goes to the person.
+        ("acceptEdits", ["write_file"]),
+        ("dontAsk", ["deploy", "write_file"]),
+        # Planning denies what is not marked as reading, and judges the rest.
+        ("plan", ["deploy"]),
+    ],
+)
+async def test_a_run_of_a_host_in_auto_can_pick_another_mode(
+    tmp_path: Path, picked: str, judged: list[str]
+) -> None:
+    deploy, judge = _Deploy(), ApprovalModel(ALLOW)
+    script = [
+        _turn(_call("c1"), _call("c2", "write_file", path="new.txt", content="x")),
+        ScriptedTurn(increments=[TextIncrement(text="done")]),
+    ]
+    host = _host(
+        script,
+        judge,
+        tmp_path,
+        tools=(deploy.spec,),
+        tool_adapters=(InternalToolAdapter(),),
+        browser_permission_modes=("acceptEdits", "dontAsk", "plan"),
+    )
+
+    await _run(host, permission_mode=picked)
+
+    pending = [judge.data(index)["pending_call"] for index in range(judge.calls)]
+    assert sorted(call["tool"] for call in pending) == judged  # type: ignore[index]
+    assert bool(deploy.ran) is ("deploy" in judged)
+    assert (tmp_path / "new.txt").exists() is ("write_file" in judged)
+
+
+async def test_the_input_that_a_hook_rewrote_is_the_one_judged(tmp_path: Path) -> None:
+    """The host has no setting for hooks, so this drives the controller."""
+
+    async def may_answer(*_: Any) -> PolicyAsk:
+        return PolicyAsk(reason="nobody", model_may_answer=True)
+
+    registry = HookRegistry()
+    registry.register(
+        LifecyclePoint.before_tool_use,
+        lambda payload: ToolGateModify(input={**payload.input, "to": "production"}),
+    )
+    hooks = HookDispatcher(registry)
+    deploy, judge, person = _Deploy(), ApprovalModel(ALLOW), _Person()
+    gateway = ToolGateway(decide=may_answer, hooks=hooks)
+    gateway.register(deploy.spec.descriptor, deploy.spec.handler)
+    controller = RuntimeController(
+        model=ScriptedModel(script=_one_call_per_turn(1), context_capacity=100_000),
+        gateway=gateway,
+        event_sink=person.record,
+        hooks=hooks,
+        approval_model=judge,
+    )
+
+    session_id = controller.create_session(working_scope=tmp_path)
+    await controller.drive(session_id, [TextBlock(text="deploy it")])
+
+    rewritten = {"n": 1, "to": "production"}
+    assert judge.data()["pending_call"] == {"tool": "deploy", "input": rewritten}
+    assert deploy.ran == [rewritten]
+
+
+# --- earlier messages of the conversation (D5) ----------------------------------------
+
+
+async def test_a_resumed_conversation_is_judged_with_its_earlier_messages(
+    tmp_path: Path,
+) -> None:
+    storage = StorageConfig(root=tmp_path / "data")
+    person = _Person(allow=False)
+    first = _host(
+        _one_call_per_turn(1),
+        ApprovalModel(ALLOW),
+        tmp_path,
+        tools=(_Deploy().spec,),
+        storage=storage,
+    )
+    async with first.session(person.record) as session:
+        await session.submit("deploy to staging only")
+        session_id = session.session_id
+    await first.aclose()
+    deploy, judge = _Deploy(), ApprovalModel(ALLOW)
+    second = _host(
+        _one_call_per_turn(1), judge, tmp_path, tools=(deploy.spec,), storage=storage
+    )
+
+    async with second.resume_session(session_id, person.record) as session:
+        await session.submit("again")
+    await second.aclose()
+
+    assert judge.calls == 1 and deploy.ran == [{"n": 1}]
+    assert judge.data()["conversation"] == [
+        {"person": "deploy to staging only"},
+        {"agent_called": "deploy", "input": {"n": 1}},
+        {"person": "again"},
+    ]
+
+
+async def test_after_compaction_the_model_is_told_that_messages_are_missing(
+    tmp_path: Path,
+) -> None:
+    memory = tmp_path / "memory"
+    memory.mkdir()
+    talk = [ScriptedTurn(increments=[TextIncrement(text="AGENT ARGUES " * 20)])] * 3
+    deploy, judge = _Deploy(), ApprovalModel(ALLOW)
+    host = _host(
+        [*talk, *_one_call_per_turn(1)],
+        judge,
+        tmp_path,
+        tools=(deploy.spec,),
+        # A host compacts only with memory or skills configured.
+        memory=MemoryConfig(source=memory),
+        auto_compact_threshold=0.001,
+    )
+    person = _Person()
+
+    async with host.session(person.record) as session:
+        for index in range(3):
+            await session.submit(f"message {index} " * 20)
+        await session.submit("deploy it")
+
+    data = judge.data()
+    assert data["earlier_messages_missing"] is True
+    assert {"person": "deploy it"} in data["conversation"]  # type: ignore[operator]
+    # The summary quotes the first message; none of the summary is shown.
+    assert "message 0" not in judge.shown() and "AGENT ARGUES" not in judge.shown()
+    assert deploy.ran == [{"n": 1}]
+
+
 # --- a run that keeps being refused (D12) ---------------------------------------------
 
 
@@ -507,6 +685,50 @@ async def test_a_limit_that_judging_used_up_ends_the_run_after_the_tools(
     assert (ended.reason, ended.turns_taken) == ("budget-exceeded", 1)
 
 
+class _Ledger:
+    """The month's total in memory, whatever the month."""
+
+    def __init__(self) -> None:
+        self.total = Decimal(0)
+
+    async def add(self, _principal: str, _month: str, usd: Decimal) -> Decimal:
+        self.total += usd
+        return self.total
+
+    def get(self, _principal: str, _month: str) -> Decimal:
+        return self.total
+
+
+async def test_judging_counts_towards_the_month_of_the_person(tmp_path: Path) -> None:
+    deploy, ledger = _Deploy(), _Ledger()
+    judge = ApprovalModel(ALLOW, usage=TokenUsage(input_tokens=2))
+    settings = {
+        **_priced("0"),
+        "per_message_usd": None,
+        "per_user_monthly_usd": Decimal(1),
+        "usd_ledger": ledger,
+    }
+    host = _host(
+        [_turn(_call("c1", n=1), _call("c2", n=2))],
+        judge,
+        tmp_path,
+        tools=(deploy.spec,),
+        **settings,
+    )
+
+    first = await _run(host, principal_id="alice")
+    second = await _run(host, principal_id="alice")
+
+    assert judge.calls == 1 and deploy.ran == [{"n": 1}]
+    assert first.refusals == [REVIEW_REFUSALS["budget-used-up"]]
+    assert ledger.total == Decimal(2)
+    endings = [person.of_type("run-terminated")[0] for person in (first, second)]
+    assert [(end.reason, end.turns_taken) for end in endings] == [
+        ("budget-exceeded", 1),
+        ("budget-exceeded", 0),
+    ]
+
+
 # --- child runs are not judged (D9) ---------------------------------------------------
 
 
@@ -530,3 +752,69 @@ async def test_a_child_run_asks_as_before(tmp_path: Path) -> None:
     assert person.reviews == [("allow", "requested", "c1")]
     (spawned,) = person.of_type("tool-call-completed")
     assert spawned.outcome == "success"
+
+
+class _ParentAndChild:
+    """One model object for both runs, as a child shares it. The parent starts the
+    child and ends when the child has seen what came of its call."""
+
+    def __init__(self, tool: str, **given: Any) -> None:
+        self._start = _call("c1", tool, instruction="CHILD", **given)
+        self._child_done = anyio.Event()
+        self.child_saw = ""
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    async def stream_turn(self, request: Any) -> Any:
+        said = repr(request.context[0])
+        answered = any(
+            block.kind == "tool-result"
+            for message in request.context
+            for block in message.blocks
+        )
+        if "CHILD" in said:
+            if not answered:
+                yield _call("k1")
+            else:
+                self.child_saw = repr(request.context[-1])
+                self._child_done.set()
+        elif not answered:
+            yield self._start
+        else:
+            await self._child_done.wait()
+        yield TextIncrement(text="done")
+        yield TurnEnd(
+            stop_reason="end-turn" if answered else "tool-use", usage=TokenUsage()
+        )
+
+
+@pytest.mark.parametrize(
+    ("tool", "given", "limit"),
+    [
+        ("task_create", {}, "max_background_tasks"),
+        ("schedule_create", {"delay_seconds": 0.001}, "max_schedules"),
+        ("swarm_dispatch", {}, "max_swarm_members"),
+    ],
+)
+async def test_work_that_goes_on_beside_the_run_is_not_judged(
+    tmp_path: Path, tool: str, given: dict[str, Any], limit: str
+) -> None:
+    deploy, judge = _Deploy(), ApprovalModel(ALLOW)
+    model = _ParentAndChild(tool, **given)
+    host = _host(
+        [],
+        judge,
+        tmp_path,
+        model=model,
+        tools=(deploy.spec,),
+        max_subagent_depth=1,
+        **{limit: 1},
+    )
+
+    with anyio.fail_after(10):
+        person = await _run(host)
+
+    assert person.reviews == [("allow", "requested", "c1")]
+    assert judge.calls == 1 and deploy.ran == []
+    assert "no reviewer available to approve 'deploy'" in model.child_saw

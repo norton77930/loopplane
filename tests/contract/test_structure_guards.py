@@ -1,4 +1,4 @@
-"""Structural guards for three architecture rules that used to be prose only.
+"""Structural guards for four architecture rules that used to be prose only.
 
 1. The root package re-exports nothing: ``src/loopplane/__init__.py`` binds only
    ``__version__``.
@@ -10,6 +10,9 @@
 3. ``RuntimeConfig`` defaults are off (G5; RISK_REGISTER.md R5): every field
    defaults to None, False, 0 or an empty literal, or is pinned in
    ``DEFAULT_EXCEPTIONS`` below.
+4. Only ``permission_mode="auto"`` lets a model answer an ask (ADR 0032 D2;
+   §6): ``governance/modes.py`` alone sets ``model_may_answer``, and
+   ``governance/combine.py`` alone carries it over when asks combine.
 
 Each guard is a pure function over source text or a source tree; the checks
 read source with ``ast`` and never import an optional extra.
@@ -390,3 +393,63 @@ def test_defaults_guard_rejects_a_stale_exception() -> None:
     assert runtime_config_default_violations(source) == [
         "config.py: model: stale entry in DEFAULT_EXCEPTIONS"
     ]
+
+
+# --- Guard 4: who may let a model answer an ask --------------------------------
+
+
+def model_may_answer_setters(source_root: Path) -> list[tuple[str, str]]:
+    """Every place that gives ``model_may_answer`` a value other than ``False``: a
+    keyword, a key of a dict, or an assignment. The field's own default is none."""
+    name, found = "model_may_answer", []
+    for path in sorted(source_root.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            values: list[ast.expr | None] = []
+            if isinstance(node, ast.keyword) and node.arg == name:
+                values = [node.value]
+            elif isinstance(node, ast.Dict):
+                values = [
+                    value
+                    for key, value in zip(node.keys, node.values, strict=True)
+                    if isinstance(key, ast.Constant) and key.value == name
+                ]
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                )
+                if any(
+                    name in (getattr(t, "attr", ""), getattr(t, "id", ""))
+                    for t in targets
+                ):
+                    values = [node.value]
+            found += [
+                (path.relative_to(source_root).as_posix(), ast.unparse(value))
+                for value in values
+                if value is not None
+                and not (isinstance(value, ast.Constant) and value.value is False)
+            ]
+    return found
+
+
+def test_only_the_auto_mode_lets_a_model_answer() -> None:
+    assert model_may_answer_setters(SRC_ROOT) == [
+        (
+            "governance/combine.py",
+            "ask.model_may_answer and verdict.model_may_answer",
+        ),
+        ("governance/modes.py", "True"),
+    ]
+
+
+def test_the_model_may_answer_guard_sees_every_way_to_set_it(tmp_path: Path) -> None:
+    (tmp_path / "seeded.py").write_text(
+        "PolicyAsk(reason='x', model_may_answer=True)\n"
+        "ask.model_may_answer = yes\n"
+        "replace(ask, **{'model_may_answer': 1})\n"
+        "PolicyAsk(reason='x', model_may_answer=False)\n"
+        "class PolicyAsk:\n    model_may_answer: bool = False\n",
+        encoding="utf-8",
+    )
+
+    found = model_may_answer_setters(tmp_path)
+    assert sorted(value for _, value in found) == ["1", "True", "yes"]

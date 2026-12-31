@@ -669,7 +669,6 @@ Sandbox, policy, and cost governance.
 - `permission_mode_ruleset` — build the preset rule set for a named permission mode (unit 066).
 - `PERMISSION_MODES` — the known named permission modes: acceptEdits / auto / bypassPermissions / dontAsk / plan (unit 066; `auto` is ADR 0032).
 - `auto_mode_policy` — the policy behind `permission_mode="auto"`: the host's rules as written, the given runtime tools allowed, and an ask that a model may answer for everything else.
-- `wide_allow_rules` — the allow rules that cover every tool, or every input of a tool that runs commands. The host is warned about them in `auto` mode.
 
 ### `loopplane.inspect` (unit 010)
 

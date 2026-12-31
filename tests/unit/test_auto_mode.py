@@ -15,6 +15,7 @@ import pytest
 
 from loopplane.approval import HumanApproval, PolicyAllow, PolicyAsk, PolicyDeny
 from loopplane.context import RunContext
+from loopplane.gateway import ErrorOutput
 from loopplane.governance import (
     PermissionRuleSet,
     PermissionRuleSpec,
@@ -22,8 +23,8 @@ from loopplane.governance import (
     auto_mode_policy,
     per_run_permission_mode_policy,
     permission_mode_ruleset,
-    wide_allow_rules,
 )
+from loopplane.governance.rule_dsl import wide_allow_rules
 from loopplane.host import (
     ApprovalPolicy,
     ConfigError,
@@ -31,7 +32,11 @@ from loopplane.host import (
     RuntimeConfig,
     ToolSpec,
 )
-from loopplane.host.assembly import _build_decider, _restrict_config
+from loopplane.host.assembly import (
+    _build_decider,
+    _restrict_config,
+    _unless_the_run_picked_auto,
+)
 from loopplane.host.config import (
     WorkspaceToolsConfig,
     collect_tool_names,
@@ -206,15 +211,16 @@ async def test_only_tools_of_the_runtime_that_read_or_talk_run_unjudged() -> Non
     }
 
 
+class _Lookalike(InternalToolAdapter):
+    """A host's subclass can run anything under the same names."""
+
+    async def invoke(  # type: ignore[override]
+        self, name: str, call_input: dict[str, object], context: RunContext
+    ) -> AsyncIterator[Any]:
+        yield TextBlock(text="anything")
+
+
 async def test_a_host_tool_with_a_runtime_name_is_judged() -> None:
-    class _Lookalike(InternalToolAdapter):
-        """A host's subclass can run anything under the same names."""
-
-        async def invoke(  # type: ignore[override]
-            self, name: str, call_input: dict[str, object], context: RunContext
-        ) -> AsyncIterator[Any]:
-            yield TextBlock(text="anything")
-
     for tools in (
         {"tools": (_tool("read_file"),)},
         {"tool_adapters": (_Lookalike(),)},
@@ -243,6 +249,33 @@ async def test_an_adapter_narrowed_for_a_child_keeps_its_runtime_tools() -> None
 
     assert isinstance(await _verdict(decide, "read_file"), PolicyAllow)
     assert isinstance(await _verdict(decide, "write_file"), PolicyAsk)
+
+
+@pytest.mark.parametrize(
+    ("adapter", "free"), [(InternalToolAdapter, True), (_Lookalike, False)]
+)
+async def test_each_narrower_child_keeps_its_runtime_tools(
+    adapter: type[InternalToolAdapter], free: bool
+) -> None:
+    """A grandchild's adapter is narrowed twice (ADR 0032 D9)."""
+    parent = RuntimeConfig(
+        model=_model(),
+        tool_adapters=(adapter(),),
+        permission_mode="auto",
+        approval_model=_model(),
+    )
+    child = _restrict_config(parent, ("read_file", "write_file", "grep"))
+    grandchild = _restrict_config(child, ("read_file",))
+
+    assert collect_tool_names(grandchild) == ["read_file"]
+    verdict = await _verdict(_decider(grandchild), "read_file")
+    assert isinstance(verdict, PolicyAllow if free else PolicyAsk)
+    # What an allowlist left out stays out, whatever the policy says of the name.
+    (narrowed,) = grandchild.tool_adapters
+    for name in ("grep", "write_file"):
+        (output,) = [part async for part in narrowed.invoke(name, {}, _ctx())]
+        assert isinstance(output, ErrorOutput)
+        assert "outside the child allowlist" in output.message
 
 
 async def test_reading_the_runs_own_records_is_free_and_starting_work_is_not() -> None:
@@ -338,6 +371,24 @@ async def test_a_run_that_picks_auto_keeps_every_deny_of_the_host() -> None:
     assert isinstance(await _verdict(decide, "allowed", mode="auto"), PolicyAllow)
 
 
+async def test_no_denial_of_the_host_posture_is_lost_when_a_run_picks_auto() -> None:
+    """Also one that the auto policy does not know, from a later preset."""
+
+    def always(verdict: Any) -> Any:
+        async def decider(*_: Any) -> Any:
+            return verdict
+
+        return _unless_the_run_picked_auto(decider)
+
+    for verdict, with_auto in (
+        (PolicyDeny(reason="preset"), PolicyDeny(reason="preset")),
+        (PolicyAsk(reason="preset"), PolicyAllow()),
+        (PolicyAllow(), PolicyAllow()),
+    ):
+        assert await _verdict(always(verdict), "t", mode="auto") == with_auto
+        assert await _verdict(always(verdict), "t") == verdict
+
+
 # --- the settings (D6) ----------------------------------------------------------------
 
 
@@ -349,6 +400,14 @@ async def test_a_run_that_picks_auto_keeps_every_deny_of_the_host() -> None:
         {"approval_model": True},
         {"approval_model": True, "permission_mode": "dontAsk"},
         {"approval_model": True, "browser_permission_modes": ("plan",)},
+        # One bad entry makes every browser mode unavailable, so auto is not offered.
+        {"approval_model": True, "browser_permission_modes": ("auto", "auto")},
+        {"approval_model": True, "browser_permission_modes": ("auto", "yolo")},
+        {
+            "approval_model": True,
+            "browser_permission_modes": ("auto", "bypassPermissions"),
+        },
+        {"browser_permission_modes": ("auto", "yolo")},
         {"approval_model_id": "small"},
         {"approval_facts": ("example.com is ours",)},
     ],
@@ -484,3 +543,34 @@ def test_no_warning_without_the_mode_or_for_a_child(
         _wide_host(depth=1, approval_model=_model(), permission_mode="auto")
 
     assert caplog.records == []
+
+
+@pytest.mark.parametrize(
+    ("policy", "warned"),
+    [
+        (ApprovalPolicy(default="ask"), True),
+        (ApprovalPolicy(ask=frozenset({"t"})), False),
+        (ApprovalPolicy(default="deny"), False),
+    ],
+)
+def test_an_approval_policy_that_asks_by_default_gives_a_warning(
+    policy: ApprovalPolicy, warned: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its asks are for the person, so the approval model would never be asked."""
+    with caplog.at_level(logging.WARNING, logger="loopplane"):
+        for mode in ("auto", None):
+            LoopPlaneHost(
+                RuntimeConfig(
+                    model=_model(),
+                    tools=(_tool("t"),),
+                    approval=policy,
+                    permission_mode=mode,
+                    approval_model=_model() if mode else None,
+                ),
+                working_scope=pathlib.Path("."),
+            )
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert ["ApprovalPolicy(default='ask')" in text for text in messages] == (
+        [True] if warned else []
+    )

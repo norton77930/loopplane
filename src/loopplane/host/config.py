@@ -699,14 +699,26 @@ def validate_config(config: RuntimeConfig) -> None:
 def offers_auto_mode(config: RuntimeConfig) -> bool:
     """Whether a run of this host can be in ``permission_mode="auto"``."""
 
-    return config.permission_mode == "auto" or "auto" in config.browser_permission_modes
+    return config.permission_mode == "auto" or (
+        "auto" in config.browser_permission_modes and browser_modes_are_valid(config)
+    )
+
+
+def browser_modes_are_valid(config: RuntimeConfig) -> bool:
+    """Whether browsers may pick from ``browser_permission_modes``. One duplicate,
+    unknown or bypassing entry makes the whole selection unavailable (spec 077)."""
+
+    modes = config.browser_permission_modes
+    return len(set(modes)) == len(modes) and all(
+        mode in PERMISSION_MODES and mode != "bypassPermissions" for mode in modes
+    )
 
 
 def _validate_approval_model(config: RuntimeConfig) -> None:
     """ADR 0032 D6: the mode and the model need each other."""
 
     if config.approval_model is None:
-        if offers_auto_mode(config):
+        if "auto" in (config.permission_mode, *config.browser_permission_modes):
             raise ConfigError("permission mode 'auto' needs an approval_model")
         if config.approval_model_id is not None or config.approval_facts:
             raise ConfigError(
@@ -715,7 +727,7 @@ def _validate_approval_model(config: RuntimeConfig) -> None:
     elif not offers_auto_mode(config):
         raise ConfigError(
             "approval_model needs permission_mode 'auto', or 'auto' in "
-            "browser_permission_modes"
+            "browser_permission_modes without a duplicate, unknown or bypassing entry"
         )
     if not isinstance(config.approval_facts, tuple) or not all(
         isinstance(fact, str) and fact.strip() for fact in config.approval_facts

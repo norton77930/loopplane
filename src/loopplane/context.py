@@ -218,6 +218,16 @@ class ApprovalReview:
     reason: ApprovalReviewReason
 
 
+@dataclass(frozen=True)
+class ApprovalReviewRequest:
+    """The call to judge. ``tool_input`` is a copy of the input that will run. A
+    later field needs a default, so that a judge written before it still works."""
+
+    call_id: str
+    tool_name: str
+    tool_input: dict[str, object]
+
+
 class ApprovalJudge(Protocol):
     """The second model that may answer an ask in one run (ADR 0032).
 
@@ -226,9 +236,7 @@ class ApprovalJudge(Protocol):
     is declared here so that the gateway needs neither a model nor the history.
     """
 
-    async def review(
-        self, *, call_id: str, tool_name: str, tool_input: dict[str, object]
-    ) -> ApprovalReview: ...
+    async def review(self, request: ApprovalReviewRequest) -> ApprovalReview: ...
 
 
 @dataclass

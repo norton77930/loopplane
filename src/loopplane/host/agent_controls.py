@@ -10,8 +10,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from loopplane.budget import BudgetPostureSnapshot
-from loopplane.governance.modes import PERMISSION_MODES
-from loopplane.host.config import RuntimeConfig
+from loopplane.host.config import RuntimeConfig, browser_modes_are_valid
 
 _PUBLIC_MODE_SUMMARIES: dict[str, str] = {
     "acceptEdits": "permission.mode.accept_edits",
@@ -86,12 +85,7 @@ def selectable_browser_modes(config: RuntimeConfig) -> tuple[PermissionModeOptio
     complete browser selection read-only rather than guessing an effective policy.
     """
 
-    identifiers = config.browser_permission_modes
-    if (
-        len(set(identifiers)) != len(identifiers)
-        or any(mode not in PERMISSION_MODES for mode in identifiers)
-        or any(mode in _BYPASSING_MODES for mode in identifiers)
-    ):
+    if not browser_modes_are_valid(config):
         return ()
     return tuple(
         PermissionModeOption(
@@ -99,7 +93,7 @@ def selectable_browser_modes(config: RuntimeConfig) -> tuple[PermissionModeOptio
             kind="plan" if mode == "plan" else "standard",
             summary=_PUBLIC_MODE_SUMMARIES[mode],
         )
-        for mode in identifiers
+        for mode in config.browser_permission_modes
         if mode in _PUBLIC_MODE_SUMMARIES
     )
 

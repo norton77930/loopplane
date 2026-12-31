@@ -122,7 +122,8 @@ RuntimeConfig(
         rules=(
             PermissionRuleSpec(tool="send_email", decision="ask"),
             PermissionRuleSpec(
-                tool="run_command", match={"command": "git status"}, decision="allow"
+                # A pattern may match anywhere in the command, so close both ends.
+                tool="run_command", match={"command": "^git status$"}, decision="allow"
             ),
         )
     ),
@@ -131,6 +132,8 @@ RuntimeConfig(
 
 - The mode and `approval_model` need each other; one without the other is a `ConfigError`.
   To let a browser pick the mode for one run, list `"auto"` in `browser_permission_modes`.
+  If a run of a host in `auto` picks another mode there, both count: a call that would ask in
+  the other mode goes to the person, and planning still denies every change.
 - `workspace_tools` has fixed rules and does not combine with any mode, this one included.
 
 **This is not a security boundary.** A second model lowers the number of questions. It can
@@ -152,15 +155,21 @@ model.
 A name in `ApprovalPolicy(allow=…)` is not an allow rule for this mode. Write a
 `permission_rules` entry for a tool that should not be judged. An allow rule for every tool,
 or for every input of `run_command`, keeps those calls away from the model. Building the host
-then logs a warning that names the rule, and the rule still holds.
+then logs a warning that names the rule, and the rule still holds. `ApprovalPolicy(default="ask")`
+gives a warning too: it sends every tool that it does not name to the person, and the model is
+never asked.
 
 **What is sent to the provider of the approval model**, which may be a different company from
 the agent's: everything the person wrote in the conversation, the names and inputs of the
 earlier tool calls, the pending call, and your `approval_facts`. That includes file contents
 that the agent writes. Not sent are the agent's own text, tool results, attachments and
 summaries of older messages. If older messages were summarised, or older calls had to be left
-out, the request says so. Put no secrets in the facts. Whatever your host submits as the
-prompt of a run counts as the person's words, so do not paste text from outside into it.
+out, the request says so. Put no secrets in the facts.
+
+**What counts as the person's words.** Whatever your host submits as the prompt of a run does.
+That includes text that a `user_prompt_submit` hook adds, and the repair prompts that
+an engineering loop writes. Keep text from outside out of all three: the model takes it as what
+the person wants.
 
 **When the person is asked after all.** Besides the calls that the model passes on, this
 happens after an error, after 30 seconds without an answer, after an answer in any other form
@@ -174,7 +183,8 @@ model's own words.
 
 **Cost and delay.** Each judged call waits for one more model request. Its tokens count
 towards the same USD caps. Without a price for `approval_model_id` they do not count, and the
-run says so in a warning.
+run says so in a warning. The budget state in the browser then shows as partly unpriced, and
+the states of the limits as unknown. Judging does not take a turn at the platform-fairness gate.
 
 **Child runs are not judged.** In subagents, swarm members, background and scheduled work the
 same calls ask as before, and where nobody can answer they are refused. If the mode was only
@@ -184,7 +194,8 @@ the other modes.
 **Events.** When the model settles a call, `approval-resolved` arrives without an
 `approval-requested` before it: `resolution_source` is `"model"`, `call_id` names the call and
 `review_reason` holds a code from a fixed list. When the call is passed on to a person, the
-usual pair arrives instead.
+usual pair arrives instead. `decision` `"deny"` means that nobody was there to decide. The model
+may not have been asked at all, for example when a USD cap was used up; the code says why.
 
 ### Plan mode (038)
 

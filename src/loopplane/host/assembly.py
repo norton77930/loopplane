@@ -22,6 +22,7 @@ from loopplane.approval import (
     PermissionRule,
     PolicyAllow,
     PolicyAsk,
+    PolicyDeny,
     PolicyVerdict,
 )
 from loopplane.artifacts import ArtifactStore, make_artifact_handoff
@@ -52,8 +53,8 @@ from loopplane.governance import (
     plan_mode_policy,
     rule_dsl_policy,
     safe_failure,
-    wide_allow_rules,
 )
+from loopplane.governance.rule_dsl import wide_allow_rules
 from loopplane.host.agent_controls import selectable_browser_modes
 from loopplane.host.capability_manager import CapabilityManager
 from loopplane.host.capability_store import CapabilitySettingsStore
@@ -129,7 +130,7 @@ def assemble(
 
     validate_config(config)
     if subagent_depth == 0:
-        _warn_about_wide_allow_rules(config)
+        _warn_about_auto_mode(config)
     storage_lease: StorageAuthorityLease | None = None
     try:
         if config.storage is not None and config.storage.authority is not None:
@@ -455,11 +456,19 @@ def _resolve_permission_mode(
     return permission_mode_ruleset(mode, config.permission_rules), config.plan_mode
 
 
-def _warn_about_wide_allow_rules(config: RuntimeConfig) -> None:
-    """Name each allow rule that keeps too much from the approval model (ADR 0032
-    D13). The rule still holds."""
+def _warn_about_auto_mode(config: RuntimeConfig) -> None:
+    """Name the settings that keep too much from the approval model: each allow rule
+    that is too wide (ADR 0032 D13), and an approval policy that asks by default.
+    They still hold."""
 
-    if config.permission_rules is None or not offers_auto_mode(config):
+    if not offers_auto_mode(config):
+        return
+    if config.approval is not None and config.approval.default == "ask":
+        _log.warning(
+            "ApprovalPolicy(default='ask') sends every tool that it does not name to "
+            "the person, so the approval model is never asked about them"
+        )
+    if config.permission_rules is None:
         return
     for rule in wide_allow_rules(config.permission_rules):
         _log.warning(
@@ -495,7 +504,7 @@ def _unjudged_tools(
 
     names: set[str] = set()
     for adapter in config.tool_adapters:
-        supplier = adapter._adapter if type(adapter) is _AllowlistedAdapter else adapter
+        supplier = _supplier(adapter)
         # A subclass is a host's tool under the runtime's names.
         if type(supplier) is InternalToolAdapter:
             names.update(
@@ -518,8 +527,8 @@ def _unjudged_tools(
 
 
 def _unless_the_run_picked_auto(rules: PolicyDecider) -> PolicyDecider:
-    """The host's own posture, for every run but one that picked ``auto``. The
-    decider of that mode applies the same rules, and another default."""
+    """The host's own posture. In a run that picked ``auto`` only its denials count:
+    the decider of that mode applies the same rules, and another default."""
 
     async def decider(
         call: ToolCallRequest,
@@ -527,9 +536,12 @@ def _unless_the_run_picked_auto(rules: PolicyDecider) -> PolicyDecider:
         context: RunContext,
         emitter: EventEmitter,
     ) -> PolicyVerdict:
-        if context.permission_mode == "auto":
+        verdict = await rules(call, descriptor, context, emitter)
+        # An ask is a kind of deny, and it is the default that ``auto`` replaces.
+        denied = isinstance(verdict, PolicyDeny) and not isinstance(verdict, PolicyAsk)
+        if context.permission_mode == "auto" and not denied:
             return PolicyAllow()
-        return await rules(call, descriptor, context, emitter)
+        return verdict
 
     return decider
 
@@ -855,6 +867,15 @@ class _AllowlistedAdapter:
 
     async def shutdown(self) -> None:
         await self._adapter.shutdown()
+
+
+def _supplier(adapter: ToolAdapter) -> ToolAdapter:
+    """The adapter that runs the tools, below every allowlist around it. A child of
+    a child narrows an adapter that is narrowed already."""
+
+    while type(adapter) is _AllowlistedAdapter:
+        adapter = adapter._adapter
+    return adapter
 
 
 def _restrict_adapters(

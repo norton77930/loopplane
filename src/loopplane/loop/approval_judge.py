@@ -20,7 +20,11 @@ from typing import Any, get_args
 import anyio
 
 from loopplane.budget import BudgetChecker
-from loopplane.context import ApprovalReview, ApprovalReviewReason
+from loopplane.context import (
+    ApprovalReview,
+    ApprovalReviewReason,
+    ApprovalReviewRequest,
+)
 from loopplane.events.emitter import EventEmitter
 from loopplane.loop._stream import read_until_stopped
 from loopplane.loop.history import HistoryEntry, SessionHistory, is_tool_results_entry
@@ -142,9 +146,7 @@ class ApprovalModelJudge:
         self._refused_in_a_row = 0
         self._refused = 0
 
-    async def review(
-        self, *, call_id: str, tool_name: str, tool_input: dict[str, object]
-    ) -> ApprovalReview:
+    async def review(self, request: ApprovalReviewRequest) -> ApprovalReview:
         async with self._one_at_a_time:
             if self._cancellation.is_set():
                 return ApprovalReview("ask", "run-stopped")
@@ -156,13 +158,13 @@ class ApprovalModelJudge:
             if self._budget_checker is not None and self._budget_checker.exceeded():
                 return ApprovalReview("ask", "budget-used-up")
             try:
-                request = self._request(call_id, tool_name, tool_input)
+                question = self._question(request)
             except _TooLarge:
                 return ApprovalReview("ask", "input-too-large")
             except Exception:
                 # A before-tool hook may have put in a value that JSON cannot show.
                 return ApprovalReview("ask", "review-failed")
-            review = await self._ask_model(request)
+            review = await self._ask_model(question)
             if self._cancellation.is_set():
                 return ApprovalReview("ask", "run-stopped")
             if review.decision == "allow":
@@ -226,9 +228,7 @@ class ApprovalModelJudge:
                 "count this answer of the approval model",
             )
 
-    def _request(
-        self, call_id: str, tool_name: str, tool_input: dict[str, object]
-    ) -> ModelRequest:
+    def _question(self, request: ApprovalReviewRequest) -> ModelRequest:
         """The one message for the model: instructions, data, and the form of the
         answer. The pending call and everything the person wrote are in it in full,
         or :class:`_TooLarge` is raised; older calls give way, and are counted."""
@@ -237,11 +237,11 @@ class ApprovalModelJudge:
             facts = "\n".join(f"- {fact}" for fact in self._facts)
             instructions += f"\n\nFacts from whoever runs this system:\n{facts}"
         said_and_done, messages_missing = _conversation(
-            self._history.snapshot(), call_id
+            self._history.snapshot(), request.call_id
         )
         data: dict[str, object] = {
             "conversation": [],
-            "pending_call": {"tool": tool_name, "input": tool_input},
+            "pending_call": {"tool": request.tool_name, "input": request.tool_input},
         }
         if messages_missing:
             data["earlier_messages_missing"] = True

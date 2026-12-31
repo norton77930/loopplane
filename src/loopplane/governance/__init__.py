@@ -28,7 +28,6 @@ from loopplane.governance.rule_dsl import (
     PermissionRuleSet,
     PermissionRuleSpec,
     rule_dsl_policy,
-    wide_allow_rules,
 )
 from loopplane.governance.sandbox import sandbox_profile
 
@@ -56,5 +55,4 @@ __all__ = [
     "rule_dsl_policy",
     "safe_failure",
     "sandbox_profile",
-    "wide_allow_rules",
 ]

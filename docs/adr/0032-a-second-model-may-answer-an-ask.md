@@ -41,6 +41,8 @@ A second model lowers the number of questions. It is not a security boundary.
   the exit from plan mode and questions to the user therefore never go to the model.
   - *Clarified while building (2026-12-31).* `workspace_tools` refuses the mode, as it refuses
     every named mode. An `ask` in the host's `ApprovalPolicy` is an explicit ask.
+  - *Clarified while building.* When the model allows a call, the tool's precheck is skipped: it
+    belongs to asking a person (ADR 0024 D4), and the tool makes the same checks when it runs.
 - **D3 — Two answers: "allow" or "ask the person".** The model cannot deny. With a reviewer
   attached the person decides; without one the call is refused (D11).
 - **D4 — Every failure means "ask the person".** An error, a timeout, an unreadable answer, an
@@ -56,7 +58,8 @@ A second model lowers the number of questions. It is not a security boundary.
   - *Clarified while building.* A request holds at most 60,000 characters, less for a model with
     a small context. Older calls give way first, and the request says how many. The pending call
     and the person's messages are shown in full, or the person is asked. Attachments are named
-    but not sent. Whatever the host submits as the prompt counts as the person's words.
+    but not sent. Whatever the host submits as the prompt counts as the person's words. That
+    includes what a `user_prompt_submit` hook adds, and the repair prompts of an engineering loop.
 - **D6 — The host turns it on, with a model of its choice.** New setting `approval_model` and new
   mode `permission_mode="auto"`; one without the other is a configuration error. In this mode the
   built-in read-only tools and the host's own allow rules run, and everything else is judged. A
@@ -77,10 +80,17 @@ A second model lowers the number of questions. It is not a security boundary.
     `review-timed-out`, `answer-unreadable`, `input-too-large`, `budget-used-up`, `review-ended`
     and `run-stopped` from the runtime. A call that goes on to a person gets the usual two events
     and none with the source `model`.
+  - *Clarified while building.* `deny` with the source `model` means that nobody was there to
+    decide. It also covers calls that the model was not asked about, as with `budget-used-up`,
+    `review-ended`, `input-too-large` and `run-stopped`. Adding a reason later is a contract
+    change: an older Python reader drops an event with a code that it does not know.
 - **D8 — It counts as cost.** Its tokens count towards the same USD limits. When a limit is used
   up, the model is not called and the person is asked.
   - *Clarified while building.* If judging itself uses up a limit, the tool results are recorded
-    and the run ends as `budget-exceeded` without asking the agent's model again.
+    and the run ends as `budget-exceeded` without asking the agent's model again. An approval
+    model without a price makes the budget state in the browser show as partly unpriced, and the
+    states of the limits as unknown. Judging does not go through the platform-fairness gate, as
+    compaction summaries do not.
 - **D9 — Not in child runs at first.** Their instructions come from an agent, not from the person,
   so there is no trustworthy request to compare a call with. Subagents, swarm members, background
   and scheduled work ask as they do today.
@@ -103,6 +113,8 @@ A second model lowers the number of questions. It is not a security boundary.
 - **D13 — Allow rules that are too wide are pointed out.** An allow rule that covers every tool, or
   every input of a tool that runs commands, keeps those calls away from the model. The host's rule
   still holds, but building the runtime gives a warning that names the rule.
+  - *Clarified while building.* `ApprovalPolicy(default="ask")` gives a warning as well: those
+    asks are the person's, so the model would never be asked.
 
 ## Alternatives rejected
 
@@ -148,5 +160,6 @@ A second model lowers the number of questions. It is not a security boundary.
   only the row.
 - A rule that is too wide gives the warning, and the call still runs as the rule says.
 - The cost of a judged call appears in the total, and a used-up limit stops the judging.
-- Without the new settings, requests and events are unchanged.
+- Without the new settings, requests and events are unchanged, except for two null fields on
+  `approval-resolved`.
 - The measurement of D10, with its numbers.
