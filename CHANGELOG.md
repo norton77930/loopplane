@@ -29,6 +29,8 @@ Semantic Versioning.
 - Desktop: when the model provider refuses the API key, the ending of the run offers
   `Open provider settings`, before `Retry` (#81).
 - Web and desktop: a waiting approval says how long it has waited (#81).
+- Web and desktop: a conversation you open again offers `Retry` when its last run failed. The
+  desktop now also says there how the last run ended (#81).
 
 ### Fixed
 

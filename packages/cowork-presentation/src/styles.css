@@ -416,6 +416,7 @@ button.used-tools[data-waiting]:hover { background: var(--warn-soft); }
 .run-ended { display: flex; align-items: center; gap: 7px; width: min(var(--conversation-max-width), 100%); margin: 0 auto; font-size: 13.5px; color: var(--muted); }
 .run-ended[data-state="failed"] { color: var(--err); }
 .run-ended svg { flex: none; }
+.run-ended button { flex: none; }
 /* In the transcript's place: it could not be read, nothing was said, or nothing was kept. */
 .conversation-note { width: min(var(--conversation-max-width), 100%); margin: 0 auto; padding-top: 24px; }
 .conversation-note h2 { margin: 0 0 6px; font-size: 20px; line-height: 1.35; }

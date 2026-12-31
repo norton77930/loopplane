@@ -1514,6 +1514,7 @@ export function App({
             waitingFor={(pendingApproval ?? pendingQuestion)?.requestId}
             onRegenerate={live ? regenerate : undefined}
             canRegenerate={!busy}
+            onRetryFailed={writable && !busy && !conversationEnded ? regenerate : undefined}
             onFork={(index) => void forkFrom(index)}
             newFrom={newFromHere(activeSession, state.entries)}
             loading={stage === "loading"}
