@@ -242,7 +242,7 @@ class BudgetChecker:
             self._ledger_unavailable = True
             return False
         account.take_monthly_total(month, total, asked_after)
-        return account.monthly_total > self.per_user_monthly_usd
+        return self._month_exceeded()
 
     async def record_turn(
         self, usage: TokenUsage, *, model_id: str | None = None
@@ -362,13 +362,20 @@ class BudgetChecker:
             and self._account.session_spent > self.caps.per_session_usd
         )
 
+    def _month_exceeded(self) -> bool:
+        """Whether the total known for the current month is over the cap. A total kept
+        from an earlier month, because the ledger has not answered since, says nothing
+        about this one."""
+        return (
+            self.per_user_monthly_usd is not None
+            and self._account.monthly_total > self.per_user_monthly_usd
+            and self._account.month == self.month()
+        )
+
     def exceeded(self) -> bool:
         """Whether a configured per-message, per-session, OR per-user-monthly USD cap is
         now crossed."""
-        return self._message_or_session_exceeded() or (
-            self.per_user_monthly_usd is not None
-            and self._account.monthly_total > self.per_user_monthly_usd
-        )
+        return self._message_or_session_exceeded() or self._month_exceeded()
 
     @property
     def spent(self) -> Decimal:
