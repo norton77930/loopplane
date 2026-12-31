@@ -363,6 +363,19 @@ describe("desktop main start-up of a slow local runtime (#57)", () => {
     expect(h.showErrorBox[0]![1]).toMatch(/stopped while starting/);
   });
 
+  it("starts the runtime again when the first request meets a pipe the runtime has closed", async () => {
+    await loadMain();
+    h.children[0]!.emitStdinError(new Error("write EPIPE"));
+    h.children[0]!.emitExit(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.children).toHaveLength(2);
+
+    answerInitialize(h.children[1]!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statusEvents().at(-1)).toEqual({ state: "ready" });
+    expect(h.showErrorBox).toEqual([]);
+  });
+
   it("does not retry a runtime that answers with an incompatible protocol", async () => {
     await loadMain();
     const request = JSON.parse(h.children[0]!.written[0]!.trim()) as { id: string };
@@ -422,6 +435,17 @@ describe("desktop main restart of a runtime that stopped (#58)", () => {
     // The window stays open so the person can try again.
     expect(h.showErrorBox).toEqual([]);
     expect(h.quit).toBe(0);
+  });
+
+  it("reports the runtime lost once when a write to it fails before its exit is heard", async () => {
+    await startReady();
+    const before = statusEvents().length;
+
+    h.children[0]!.emitStdinError(new Error("write EPIPE"));
+    h.children[0]!.emitStdinError(new Error("write EPIPE"));
+    h.children[0]!.emitExit(1);
+
+    expect(statusEvents().slice(before)).toEqual([{ state: "failed", recovery: "restart_runtime" }]);
   });
 });
 
