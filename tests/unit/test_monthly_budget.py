@@ -416,6 +416,22 @@ async def test_the_total_of_last_month_ends_nothing_while_the_ledger_is_down(
     assert await chat.say("three") == ("natural-completion", 3)
 
 
+async def test_a_month_that_ends_during_the_read_does_not_refuse_the_new_one() -> None:
+    months = [_MONTH]
+
+    class _EndsWithTheRead(_Ledger):
+        def get(self, principal_id: str, month: str) -> Decimal:
+            total = super().get(principal_id, month)
+            months.append("2026-07")
+            return total
+
+    ledger = _EndsWithTheRead({_MONTH: Decimal("0.006")})
+    checker = _checker(ledger, principal_id="alice", cap=Decimal("0.005"))
+    checker.month = lambda: months[-1]
+
+    assert not await checker.used_up()
+
+
 async def test_an_unreadable_ledger_refuses_nobody(tmp_path: Path) -> None:
     ledger = _Ledger({_MONTH: Decimal("0.006")})
     ledger.down = True
@@ -540,6 +556,11 @@ async def test_a_new_month_starts_afresh_even_with_a_lower_total() -> None:
         july.set()
 
     assert not root.exceeded()
+    # The lower total of July was taken; the total of June was not merely ignored.
+    assert (root._account.month, root._account.monthly_total) == (
+        "2026-07",
+        Decimal("0.001"),
+    )
 
 
 async def test_a_read_that_answers_late_does_not_hide_what_was_spent_since() -> None:

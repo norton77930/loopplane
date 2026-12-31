@@ -87,7 +87,7 @@ Semantic Versioning.
   a conversation could spend far more than its caps allow (#41, ADR 0034). All of it is counted
   now, at any depth, and a crossed cap stops the parent and its child runs.
 - The monthly USD cap (**063**) no longer ends a run because of last month's total. This happened
-  when a new month had begun and the ledger could not be reached.
+  when a new month had begun and the ledger could not be reached or answered late.
 - A search that finds nothing no longer reads as a success (#42). In the CLI, `web_search`,
   `grep`, `search_files` and `glob_files` end as `nothing found`. The web and the desktop app
   now show `No matches` for `web_search` too, in the language of the window.
