@@ -26,11 +26,47 @@ _BY_REFUSAL: dict[str, str] = {
 _BY_CATEGORY: dict[str, str] = {
     "unknown-tool": "there is no such tool",
     "validation": "the tool did not accept the input",
-    "policy-denial": "a rule or a hook did not allow it",
+    "policy-denial": "it was not allowed",
     "timeout": "it took too long and was stopped",
     "execution": "the tool reported an error",
     "adapter-fault": "the tool's server or connection failed",
 }
+
+# What refused the call, from the event. A hook writes its own reason, so its text is
+# not looked at.
+_BY_HOOK = "a hook did not allow it"
+_BY_POLICY = "a policy of this app did not allow it"
+
+# The runtime's own fixed denials, read only from a ``policy-denial``. The web and the
+# desktop read the same sentences (``failureCause.ts`` in cowork-presentation).
+_BY_DENIAL: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"\S+ is denied by a permission rule"
+            r"|tool (['\"]).+\1 denied by permission rule"
+        ),
+        "a permission rule did not allow it",
+    ),
+    (
+        re.compile(r"plan mode is active: (['\"]).+\1 is not a read-only tool"),
+        "plan mode allows only tools that read",
+    ),
+    (
+        re.compile(
+            r"network egress is disabled: tool (['\"]).+\1 requires network access"
+        ),
+        "network access is turned off",
+    ),
+    (
+        re.compile(
+            r"(?:subagent|background task|schedule|swarm)"
+            r" (?:depth|fan-out|count|member) cap reached(?: \([0-9]+\))?;"
+            r" refusing to .+"
+            r"|message cap reached; message not sent"
+        ),
+        "the limit set for this tool was reached",
+    ),
+)
 
 # The runtime's own fixed refusals. ``tests/integration/test_cli_tool_outcome.py``
 # drives the real tools, so a reworded refusal shows up there.
@@ -129,6 +165,8 @@ def _failure_note(
     error = payload.error
     if error is None:
         return None
+    if payload.denied_by == "hook":
+        return _BY_HOOK
     if tool_name == "run_command":
         code = _EXIT_CODE.match(error.reason)
         if code is not None:
@@ -141,4 +179,10 @@ def _failure_note(
             return note
     if error.reason == f"{tool_name} was denied earlier in this session":
         return "permission was refused earlier in this session"
+    if error.category == "policy-denial":
+        for denial, note in _BY_DENIAL:
+            if denial.fullmatch(error.reason):
+                return note
+        if payload.denied_by == "policy":
+            return _BY_POLICY
     return _BY_CATEGORY.get(error.category)

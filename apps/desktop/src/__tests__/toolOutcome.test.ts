@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageListToolEntry } from "@loopplane/cowork-presentation";
+import { failureCauseOf, type MessageListToolEntry } from "@loopplane/cowork-presentation";
 
 import { createToolRowDescriber, toolOutcome } from "../toolOutcome";
+import runtimeReasons from "./fixtures/runtime-reasons.json";
 
 // The runtime's own words for the recorded reasons the rules read (research R1).
 const DENIED = "denied by reviewer";
@@ -130,6 +131,46 @@ describe("the tool row description (096 FR-005, FR-006)", () => {
     ["failed", { outcome: "failure", result: "cannot read a.txt: no such file or directory" }, "tool.outcome.failed"],
   ] as const)("shows the reason of a step that is %s once, as written, and hides its result in English", (_name, entry, label) => {
     expect(describe_("en", { ...entry })).toEqual({ label, reason: entry.result, result: null });
+  });
+
+  it("says why a step failed on the row itself, and keeps the reason in the detail (#42)", () => {
+    const blocked = { outcome: "failure", result: "blocked by the host" } as const;
+
+    expect(describe_("en", { ...blocked, failure: "hook" })).toEqual({
+      label: "toolRow.failed.hook",
+      reason: blocked.result,
+      result: null,
+    });
+    expect(describe_("en", { ...blocked, failure: { exitCode: 3 } }).label).toBe("toolRow.failed.exitCode");
+    // The person's own refusal and a cancel keep their words.
+    expect(describe_("en", { outcome: "failure", result: DENIED, failure: "reviewer" }).label).toBe("tool.outcome.refusedByYou");
+    expect(describe_("en", { outcome: "failure", result: DISCONNECTED, failure: "nobody" }).label).toBe("tool.outcome.cancelled");
+  });
+
+  // The samples are pinned to the runtime by tests/contract/test_desktop_reason_fixture.py.
+  it.each([
+    ["denied-by-permission-rule", "rule"],
+    ["denied-by-rule-named", "rule"],
+    ["denied-earlier", "earlier"],
+    ["network-disabled", "network"],
+    ["no-folder", "noFolder"],
+    ["no-person-reviewer", "nobody"],
+    ["no-person-reviewer-named", "nobody"],
+    ["cancelled-waiting", "nobody"],
+    ["refused-by-person", "reviewer"],
+    ["refused-by-person-named", "reviewer"],
+    ["tool-unavailable-autonomous", "autonomous"],
+    ["approval-handler-raised", "notAllowed"],
+    ["file-not-found-read", "fileNotFound"],
+    ["file-not-found-write", "fileNotFound"],
+    ["file-not-found-edit", "fileNotFound"],
+    ["changed-since-read-write", "fileChanged"],
+    ["changed-since-read-edit", "fileChanged"],
+  ])("knows the runtime's sentence %s as the cause %s", (id, cause) => {
+    const reason = runtimeReasons.samples.find((sample) => sample.id === id)!.text;
+    const category = id.startsWith("file-") ? "execution" : id.startsWith("changed-") ? "validation" : "policy-denial";
+
+    expect(failureCauseOf({ outcome: "failure", error: { category, reason } }, "write_file")).toBe(cause);
   });
 
   it("words a step cancelled while it waited for the person in English too (#33)", () => {

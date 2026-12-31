@@ -13,11 +13,17 @@ from pathlib import Path
 import anyio
 import pytest
 
-from loopplane.approval import HumanApproval, PolicyAllow, PolicyDeny, PolicyVerdict
+from loopplane.approval import (
+    HumanApproval,
+    PolicyAllow,
+    PolicyAsk,
+    PolicyDeny,
+    PolicyVerdict,
+)
 from loopplane.approval.interactions import InteractionBroker
 from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory, NormalizedError
-from loopplane.events import EventSequencer, RuntimeEvent
+from loopplane.events import EventSequencer, RuntimeEvent, ToolCallCompletedEvent
 from loopplane.events.emitter import EventEmitter
 from loopplane.gateway import WORKSPACE_NOT_BOUND_REASON, ToolGateway
 from loopplane.gateway.spi import AdapterOutput
@@ -219,6 +225,48 @@ async def test_policy_denial_carries_the_reason_and_its_own_category(
     assert result.error is not None
     assert result.error.category == "policy-denial"
     assert result.error.reason == "not today"
+
+
+@pytest.mark.parametrize(
+    ("verdict", "denied_by"),
+    [
+        (PolicyDeny(reason="no"), "policy"),
+        # Nobody was there to answer: no setting refused the call.
+        (PolicyAsk(reason="no"), None),
+    ],
+)
+async def test_only_the_event_says_that_a_policy_refused_the_call(
+    verdict: PolicyVerdict, denied_by: str | None, tmp_path: Path
+) -> None:
+    async def decide(
+        call: ToolCallRequest,
+        descriptor: ToolDescriptor,
+        context: RunContext,
+        emitter: EventEmitter,
+    ) -> PolicyVerdict:
+        return verdict
+
+    async def handler(
+        call_input: dict[str, object], context: RunContext
+    ) -> list[OutputBlock]:
+        return [TextBlock(text="ran")]
+
+    collector = _Collector()
+    gateway = ToolGateway(decide=decide)
+    gateway.register(_descriptor(), handler)
+    result = await _execute_one(
+        gateway,
+        ToolCallRequest(call_id="c1", tool_name="strict-tool", input={"text": "x"}),
+        tmp_path,
+        collector,
+    )
+
+    completed = collector.events[-1]
+    assert isinstance(completed, ToolCallCompletedEvent)
+    assert completed.payload.denied_by == denied_by
+    # The model and the checkpoint get the result as before.
+    assert result.error is not None
+    assert result.error.model_dump() == {"category": "policy-denial", "reason": "no"}
 
 
 async def test_every_failure_mode_shares_one_normalized_error_shape(

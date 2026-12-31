@@ -134,7 +134,10 @@ path.
 
 A failed tool says why in a fixed phrase after the outcome, for example
 `[tool run_command] failure: exit code 3` or
-`[tool read_file] failure: the path is outside the working folder`. The tool's own
+`[tool read_file] failure: the path is outside the working folder`. A call that was not
+allowed names what to change: `a permission rule did not allow it`, `a hook did not allow
+it`, `plan mode allows only tools that read` or `network access is turned off`. When the
+event does not say what refused it, the phrase is only `it was not allowed`. The tool's own
 error text is not shown, because it can quote a path or a command's output. An output
 that was cut for the model says so: `[tool read_file] success: output cut, the model
 got 65,536 of 70,000 bytes`. A plan that you turned down ends as

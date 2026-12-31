@@ -99,6 +99,11 @@ class ToolCallStartedEvent(_Envelope):
     payload: ToolCallStartedPayload
 
 
+# What refused a call before it ran, when no person was asked: a before-tool hook, or
+# the host's permission settings (rules, plan mode, network access, its own policy).
+type ToolDeniedBy = Literal["hook", "policy"]
+
+
 class ToolCallCompletedPayload(_EventModel):
     call_id: str
     outcome: Literal["success", "failure"]
@@ -106,6 +111,9 @@ class ToolCallCompletedPayload(_EventModel):
     artifact_reference: str | None = None
     error: NormalizedError | None = None
     duration_seconds: float
+    # Set only with a ``policy-denial`` error. Null when something else refused the
+    # call, in a replayed event, and in one stored before the field existed.
+    denied_by: ToolDeniedBy | None = None
 
 
 class ToolCallCompletedEvent(_Envelope):

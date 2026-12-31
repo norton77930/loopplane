@@ -38,6 +38,7 @@ from loopplane.events.envelope import (
     ToolCallCompletedPayload,
     ToolCallStartedEvent,
     ToolCallStartedPayload,
+    ToolDeniedBy,
     TurnCompletedEvent,
     TurnCompletedPayload,
     UserInputEvent,
@@ -135,6 +136,7 @@ class EventEmitter:
         duration_seconds: float,
         error: NormalizedError | None = None,
         artifact_reference: str | None = None,
+        denied_by: ToolDeniedBy | None = None,
     ) -> None:
         await self._sink(
             ToolCallCompletedEvent(
@@ -148,6 +150,7 @@ class EventEmitter:
                     artifact_reference=artifact_reference,
                     error=error,
                     duration_seconds=duration_seconds,
+                    denied_by=denied_by,
                 ),
             )
         )

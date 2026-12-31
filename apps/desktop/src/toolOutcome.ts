@@ -9,7 +9,12 @@
  * would give.
  */
 
-import type { DescribeToolRow, MessageListToolEntry, ToolRowContext } from "@loopplane/cowork-presentation";
+import {
+  failureWords,
+  type DescribeToolRow,
+  type MessageListToolEntry,
+  type ToolRowContext,
+} from "@loopplane/cowork-presentation";
 
 import { reasonId, translateReason } from "./reasons";
 
@@ -70,7 +75,7 @@ export function toolOutcome(step: ToolStep): ToolOutcome | "running" {
 type Translate = (key: string, values?: Record<string, string>) => string;
 
 /**
- * The `describeToolRow` the desktop gives the shared message list: the five words in the
+ * The `describeToolRow` the desktop gives the shared message list: the outcome in the
  * window's language and, for a step that did not complete, the runtime's reason in it.
  */
 export function createToolRowDescriber(options: {
@@ -100,7 +105,9 @@ export function createToolRowDescriber(options: {
           ...(tool.answer ? { reason: t("toolRow.answered", { answer: tool.answer.join(", ") }) } : {}),
         };
       default: {
-        const label = t(`tool.outcome.${outcome}`);
+        // A failed step says why in a few words, when there are words for it (#42).
+        const label =
+          outcome === "failed" && tool.failure !== undefined ? failureWords(tool.failure, t) : t(`tool.outcome.${outcome}`);
         // The reason line is the recorded sentence (translated in Traditional Chinese, as
         // written in English), so the result section would say it a second time, in English.
         return tool.outcome === "failure" && tool.result

@@ -10,12 +10,12 @@ import signal
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import get_args
+from typing import Literal, get_args
 
 import anyio
 import pytest
 
-from loopplane.cli import chat_loop, run_once
+from loopplane.cli import EventRenderer, chat_loop, run_once
 from loopplane.cli.tool_outcome import (
     _BY_CATEGORY,
     _BY_REASON,
@@ -26,7 +26,7 @@ from loopplane.cli.tool_outcome import (
     outcome_note,
     plan_not_approved,
 )
-from loopplane.errors import ErrorCategory
+from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events.envelope import (
     ApprovalResolvedPayload,
     ToolCallCompletedPayload,
@@ -37,6 +37,8 @@ from loopplane.gateway.gateway import (
     WORKSPACE_NOT_BOUND_REASON,
 )
 from loopplane.gateway.spi import AdapterOutput
+from loopplane.governance import PermissionRuleSet, PermissionRuleSpec
+from loopplane.hooks import HookRegistry, LifecyclePoint, ToolGateDeny
 from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
 from loopplane.model import ScriptedModel, ScriptedTurn, TextIncrement, ToolCallRequest
 from loopplane.model.content import TextBlock
@@ -48,6 +50,7 @@ from loopplane.tools.web import (
 )
 from tests.auto_mode_helpers import ALLOW, ASK, ApprovalModel
 from tests.cli_helpers import gated_host
+from tests.hooks_helpers import build_with_hooks, tool_script
 
 pytestmark = pytest.mark.anyio
 
@@ -182,8 +185,83 @@ async def test_a_permission_the_person_refuses() -> None:
 async def test_a_permission_rule_is_not_blamed_on_the_person() -> None:
     policy = ApprovalPolicy(deny=frozenset({"read_file"}))
     assert await _lines(_host(("read_file", {"path": "a"}), approval=policy)) == [
-        "[tool read_file] failure: a rule or a hook did not allow it"
+        "[tool read_file] failure: a permission rule did not allow it"
     ]
+
+
+async def test_a_rule_of_the_rule_language_is_named_too() -> None:
+    rule = PermissionRuleSpec(tool="read_file", decision="deny")
+    rules = PermissionRuleSet(rules=(rule,))
+    call = ("read_file", {"path": "a"})
+    assert await _lines(_host(call, permission_rules=rules)) == [
+        "[tool read_file] failure: a permission rule did not allow it"
+    ]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        MARKER,
+        # A hook's words are its own: they never move the blame to a rule.
+        "echo is denied by a permission rule",
+        "path resolves outside the working scope",
+    ],
+)
+async def test_a_hook_is_named_and_its_words_are_not_shown(
+    reason: str, tmp_path: Path
+) -> None:
+    hooks = HookRegistry()
+    hooks.register(
+        LifecyclePoint.before_tool_use, lambda _payload: ToolGateDeny(reason=reason)
+    )
+    out = io.StringIO()
+    controller, session_id, _ = build_with_hooks(
+        tool_script("echo", text="a"), EventRenderer(out), hooks, working_scope=tmp_path
+    )
+    await controller.drive(session_id, [TextBlock(text="go")])
+    assert "[tool echo] failure: a hook did not allow it\n" in out.getvalue()
+    assert reason not in out.getvalue()
+
+
+async def test_plan_mode_and_the_network_setting_are_not_blamed_on_a_rule() -> None:
+    write = ("write_file", {"path": "a", "content": "x"})
+    assert await _lines(_host(write, plan_mode=True)) == [
+        "[tool write_file] failure: plan mode allows only tools that read"
+    ]
+    adapter = WebToolAdapter(search_provider=_Search())
+    search = ("web_search", {"query": "a"})
+    assert await _lines(_host(search, tool_adapters=(adapter,))) == [
+        "[tool web_search] failure: network access is turned off"
+    ]
+
+
+async def test_a_subagent_limit_is_not_blamed_on_a_rule() -> None:
+    call = ("spawn_subagent", {"task": "a"})
+    lines = await _lines(_host(call, max_subagent_depth=1, max_subagent_fanout=0))
+    assert lines == [
+        "[tool spawn_subagent] failure: the limit set for this tool was reached"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("denied_by", "note"),
+    [
+        ("policy", "a policy of this app did not allow it"),
+        # An event stored before the field existed.
+        (None, "it was not allowed"),
+    ],
+)
+def test_a_denial_in_other_words_is_not_blamed_on_a_rule_or_a_hook(
+    denied_by: Literal["policy"] | None, note: str
+) -> None:
+    payload = ToolCallCompletedPayload(
+        call_id="c",
+        outcome="failure",
+        error=NormalizedError(category=ErrorCategory.POLICY_DENIAL, reason=MARKER),
+        duration_seconds=0.0,
+        denied_by=denied_by,
+    )
+    assert outcome_note(payload, tool_name="read_file", refusal=None) == note
 
 
 async def test_nobody_there_to_ask() -> None:

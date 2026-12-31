@@ -75,7 +75,7 @@ stream every consumer reads).
 - `AssistantReasoningIncrementPayload` — its payload.
 - `ToolCallStartedEvent` — a tool-call-started event.
 - `ToolCallStartedPayload` — its payload.
-- `ToolCallCompletedEvent` — a tool-call-completed event.
+- `ToolCallCompletedEvent` — a tool-call-completed event. Its optional `denied_by` says what refused the call before it ran, when no person was asked: `hook` for a `before_tool_use` hook, `policy` for the host's own settings (rules, plan mode, network access or its own policy). It is null otherwise, and in a replayed or older event.
 - `ToolCallCompletedPayload` — its payload.
 - `TurnCompletedEvent` — a turn-completed event.
 - `TurnCompletedPayload` — its payload.

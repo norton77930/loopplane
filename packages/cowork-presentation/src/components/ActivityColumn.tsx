@@ -28,6 +28,7 @@ import {
 } from "../activity";
 import { formatMessageTime } from "../conversations";
 import { clock, useNow } from "../hooks/useNow";
+import { failureWords, isGeneralCause } from "../failureCause";
 import { useTranslation } from "../i18n/i18n";
 import { chatRunState, runStateKey, ENDED_STATES, type RunState } from "../runState";
 import { isTimed, type ChatState } from "../state/chat";
@@ -322,6 +323,12 @@ function resultWords(summary: ResultSummary, t: (key: string) => string): string
   }
 }
 
+/** Why the call failed; the error's own first line says more than a general word does. */
+function failureStatus({ failure, result }: ToolRecord, t: (key: string) => string): string {
+  if (failure !== undefined && !isGeneralCause(failure)) return failureWords(failure, t);
+  return firstLine(result) ?? (failure === undefined ? t("toolRow.state.failure") : failureWords(failure, t));
+}
+
 function ToolEntry({
   entry,
   chat,
@@ -382,7 +389,7 @@ function ToolEntry({
       status = hostRow?.label ?? t("toolRow.state.outOfScope");
       break;
     case "failure":
-      status = hostRow?.label ?? firstLine(entry.result) ?? t("toolRow.state.failure");
+      status = hostRow?.label ?? failureStatus(entry, t);
       break;
     case "success": {
       const summary = summarizeResult(entry.name, entry.input, entry.result);

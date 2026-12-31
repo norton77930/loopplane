@@ -162,6 +162,14 @@ def _sample_events() -> list[RuntimeEvent]:
     ]
 
 
+def test_a_tool_result_stored_before_denied_by_still_loads() -> None:
+    event = _sample_events()[5]
+    document = json.loads(serialize_event(event))
+    assert document["type"] == "tool-call-completed"
+    assert document["payload"].pop("denied_by") is None
+    assert deserialize_event(json.dumps(document)) == event
+
+
 def test_vocabulary_is_closed() -> None:
     assert set(RUNTIME_EVENT_TYPES) == EXPECTED_VOCABULARY
     sample_types = {event.type for event in _sample_events()}

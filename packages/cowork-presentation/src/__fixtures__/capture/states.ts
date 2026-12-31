@@ -136,6 +136,16 @@ const completed = (
   payload: { call_id: `call-${index + 1}`, outcome, duration_seconds: seconds, outputs: [{ kind: "text", text: output }] },
 });
 
+/** A call that failed, or was refused, with what the runtime says of it. */
+const failedCall = (n: number, tool: string, input: unknown, category: string, reason: string, deniedBy: string | null = null): RawEvent[] => [
+  { type: "tool-call-started", payload: { call_id: `failed-${n}`, tool_name: tool, input } },
+  advance(300),
+  {
+    type: "tool-call-completed",
+    payload: { call_id: `failed-${n}`, outcome: "failure", duration_seconds: 0.3, outputs: [], error: { category, reason }, denied_by: deniedBy },
+  },
+];
+
 /** The two finished look-ups every run in the fixture starts with: about two seconds of work. */
 const lookups = (fix: RedesignFixture): RawEvent[] => [
   advance(600),
@@ -378,6 +388,27 @@ export const CAPTURE_STATES: CaptureState[] = [
       // Two seconds of look-ups, then the test run has been going for 47 s of its 120 s.
       conversation(fix, [text(fix.current.replyStart + "\n\n"), ...lookups(fix), ...runningTest(fix)]),
     then: (driver) => driver.clickIfExpanded(CONVERSATIONS),
+  },
+  {
+    // Why each call failed, on its closed row (issue #42).
+    view: "tool-failed",
+    surfaces: BOTH,
+    run: (fix) =>
+      conversation(fix, [
+        text(fix.current.replyStart + "\n\n"),
+        ...failedCall(1, "write_file", { path: "docs/notes.md" }, "policy-denial", "write_file is denied by a permission rule", "policy"),
+        ...failedCall(2, "run_command", { command: "git push" }, "policy-denial", "not in this repository", "hook"),
+        ...failedCall(3, "run_command", { command: "npm test" }, "execution", "command failed with exit code 1: 1 failed"),
+        ...failedCall(4, "edit_file", { path: "src/app.py" }, "validation", "stale edit rejected: src/app.py changed since it was last read in this session"),
+        ...failedCall(5, "write_file", { path: "a.txt" }, "policy-denial", "recorded before the field existed"),
+        ...failedCall(6, "web_fetch", { url: "https://example.com" }, "timeout", "web_fetch exceeded its 60.0s execution time limit"),
+        text(fix.current.replyMore),
+      ]),
+    then: async (driver) => {
+      await driver.clickIfExpanded(CONVERSATIONS);
+      // At a narrow width the column is folded away.
+      if (window.innerWidth < 800) await driver.click(ACTIVITY);
+    },
   },
   {
     // Not one of the design's states: the transcript scrolled up while a long reply streams,
