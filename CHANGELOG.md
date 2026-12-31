@@ -33,7 +33,9 @@ Semantic Versioning.
   that message has used up `per_message_usd`, no later run of the schedule asks the model.
 - Hosts with their own background, schedule or swarm supervisor: `create` and `dispatch` get one
   more optional argument, `budget`. Accept it and hand it to the child host, as you do with
-  `fanout`. The functions that build a child host get it too, as the last argument.
+  `fanout`. The functions that build a child host, and your own `run_child` or `run_member`, get
+  it too, as the last argument. It is passed also when no cap is set (it is `None` then), so a
+  function without it makes every child run fail.
 
 ### Added
 
