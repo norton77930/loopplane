@@ -168,6 +168,37 @@ describe("AppRoot", () => {
     expect(await screen.findByLabelText("prompt")).toHaveValue("please keep this");
   });
 
+  it("keeps the message when the event stream is refused before the send is", async () => {
+    let refuseSend!: () => void;
+    const sending = new Promise<never>((_resolve, reject) => {
+      refuseSend = () => reject(new ApiError(401));
+    });
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          token === "tok-wrong"
+            ? stubClient({
+                submit: () => sending,
+                // eslint-disable-next-line require-yield
+                streamSession: async function* (): AsyncGenerator<RawEvent> {
+                  throw new ApiError(401);
+                },
+              })
+            : stubClient()
+        }
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "please keep this" } });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByLabelText("access token");
+    await act(async () => refuseSend());
+
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    expect(await screen.findByLabelText("prompt")).toHaveValue("please keep this");
+  });
+
   it("tells the person their message is kept when the token was rejected", async () => {
     const alert = await sendWithWrongToken();
     expect(alert).toHaveTextContent(
