@@ -80,6 +80,10 @@ Both routes are owner-scoped and read-only: a caller sees only their own spend.
 dimension is off). When a cap is exceeded the run terminates with the existing
 `budget-exceeded` reason — no new event or record schema was introduced (ADR 0005).
 
+A cap is checked after a turn, so the turn that crosses it runs to its end. Once the
+per-session or the monthly cap is crossed, the next message ends with the same reason
+before the model is asked. The message stays in the conversation.
+
 The per-session cap counts from each time a conversation is opened. Opening an old one again
 starts it at zero (ADR 0029); the monthly cap goes on.
 
@@ -98,7 +102,8 @@ session state.
 
 `per_user_monthly_usd` plus a `usd_ledger` folds the ledger total into the same enforcement
 path, reusing the `budget-exceeded` reason. It **fails open**: if the ledger is
-unavailable, the run proceeds rather than being blocked by an infrastructure outage. Decide
+unavailable, or does not answer within five seconds before a run, the run proceeds rather
+than being blocked by an infrastructure outage, and a warning says so. Decide
 whether that trade-off is right for you before relying on it as a hard financial control.
 
 ### The pre-turn guard (068)

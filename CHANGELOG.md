@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Hosts with USD caps (**055**, **063**): once the per-session or the monthly cap is used up,
+  a new message no longer costs another turn. The run ends as `budget-exceeded` with no model
+  call (#41). The turn that crosses a cap still runs to its end. A monthly ledger that does
+  not answer within five seconds before a run lets the run go on, with a warning.
+
 ## [0.9.0] - 2026-12-31
 
 In the desktop app you can let one conversation change files without asking each time, a new

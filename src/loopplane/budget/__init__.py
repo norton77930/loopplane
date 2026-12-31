@@ -5,7 +5,8 @@ per-session USD caps INSIDE the Agent Loop turn cycle — the only place ``Token
 exists (on ``TurnEnd``). A :class:`BudgetChecker` accumulates a run's USD cost from each
 turn's usage and reports when a cap is crossed; the loop then terminates with the
 ``budget-exceeded`` reason after the crossing turn (USD is knowable only post-turn, so
-spend is bounded to ≈ cap + one turn, never pre-empted).
+spend is bounded to ≈ cap + one turn). A later run whose per-session or monthly cap is
+already crossed is refused before its first model call (:meth:`BudgetChecker.used_up`).
 
 **Default-off**: with no caps configured no ``BudgetChecker`` is built, the loop's
 optional collaborator stays ``None``, and the runtime is byte-identical. **Fail-soft**:
@@ -23,11 +24,19 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
+import anyio
+from anyio import to_thread
+
 from loopplane.ledger import UsdLedger
 from loopplane.model.boundary import TokenUsage
 from loopplane.pricing import PricingTable
 
 __all__ = ["BudgetPostureSnapshot", "UsdBudgetCaps", "BudgetChecker"]
+
+
+# How long a run waits for the ledger before its first turn. A ledger that hangs must
+# not hold the answer back: the run goes on as with one that raises (ADR 0010 D9).
+_LEDGER_READ_SECONDS = 5.0
 
 
 def _utc_month_now() -> str:
@@ -143,6 +152,41 @@ class BudgetChecker:
             self.caps.per_session_usd is not None
             and self._session_spent + cost > self.caps.per_session_usd
         )
+
+    async def used_up(self) -> bool:
+        """Whether a cap that outlives a message was crossed before this run (#41).
+
+        The monthly total is read afresh, for the current month: another session may
+        have spent it, and a new month starts at zero. A ledger that raises or hangs
+        refuses nobody and sets :attr:`ledger_unavailable`. A model without a price is
+        not held to the monthly cap, as in :meth:`record_turn`.
+        """
+        self._ledger_unavailable = False
+        if (
+            self.caps.per_session_usd is not None
+            and self._session_spent > self.caps.per_session_usd
+        ):
+            return True
+        if (
+            self.ledger is None
+            or self.principal_id is None
+            or self.per_user_monthly_usd is None
+            or self.model_id not in self.pricing.rates
+        ):
+            return False
+        try:
+            with anyio.fail_after(_LEDGER_READ_SECONDS):
+                # ``get`` is synchronous and may open a database connection.
+                self._monthly_total = await to_thread.run_sync(
+                    self.ledger.get,
+                    self.principal_id,
+                    self.month(),
+                    abandon_on_cancel=True,
+                )
+        except Exception:
+            self._ledger_unavailable = True
+            return False
+        return self._monthly_total > self.per_user_monthly_usd
 
     async def record_turn(self, usage: TokenUsage) -> Decimal | None:
         """Add this turn's USD cost to the per-message + per-session totals (and, when
@@ -279,6 +323,7 @@ class BudgetChecker:
 
     @property
     def ledger_unavailable(self) -> bool:
-        """Whether the most recent recorded turn could not reach the durable monthly
-        ledger (063; fail-open — the monthly cap was not enforced that turn)."""
+        """Whether the durable monthly ledger could not be reached the last time it was
+        needed, before a run or after a turn (063; fail-open — the monthly cap was not
+        enforced there)."""
         return self._ledger_unavailable

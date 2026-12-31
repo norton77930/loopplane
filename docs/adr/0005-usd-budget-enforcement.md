@@ -43,6 +43,8 @@ Event Bus `TerminationReason` vocabulary, VI), so it is ADR-gated.
   **after** the turn that crossed it; total spend is bounded to ≈ cap + one turn. It cannot
   pre-empt a single expensive turn (that would need a pre-turn token estimator the loop lacks and
   would blur the model boundary, IV). The spec/contract states this explicitly.
+  *Clarified 2026-12-31 (#41):* the extra turn is paid once. A later run whose per-session or
+  monthly cap is already crossed ends before its first model call.
 - **D4 — Fail-soft on unpriced models.** When `PricingTable.cost` returns `None` (the model has no
   price), the cap is **not enforced for that turn** and a diagnostic is emitted — never a crash,
   never a guessed/zero price (mirroring 053's pure-metadata stance). The residual "an unpriced
