@@ -15,7 +15,7 @@ caps / enforcement (G22 Phase B) build on it in :mod:`loopplane.budget` (spec 05
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from loopplane.model.boundary import TokenUsage
@@ -29,12 +29,13 @@ class PricingRate:
 
     ``cache_read_rate`` and ``cache_write_rate`` price the input tokens read from and
     written to the provider's prompt cache (ADR 0033). ``None`` means the input rate.
+    They are keyword-only, so that they cannot be given in the wrong order.
     """
 
     input_rate: Decimal
     output_rate: Decimal
-    cache_read_rate: Decimal | None = None
-    cache_write_rate: Decimal | None = None
+    cache_read_rate: Decimal | None = field(default=None, kw_only=True)
+    cache_write_rate: Decimal | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)

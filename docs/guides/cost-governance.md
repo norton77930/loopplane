@@ -86,6 +86,11 @@ Without a rate, those tokens cost the input rate. LoopPlane guesses no discount.
 Anthropic, where caching is on by default, add both rates: without them cache reads are
 counted too high, and cache writes that cost more than plain input are counted too low.
 
+After the upgrade to this version, the input counts of Anthropic go up and USD caps are
+reached sooner, because cached tokens were left out before. If you wrote your own model
+adapter, its `input_tokens` must include `cached_tokens` and `cache_write_tokens`; otherwise
+the cost comes out too low.
+
 Only the Anthropic adapter reports cache writes so far. Prices that depend on the length of
 the prompt do not fit one rate per model. What was spent before this change is not computed
 again.

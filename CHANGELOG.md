@@ -17,7 +17,12 @@ Semantic Versioning.
   to the prompt cache, so the counts and the costs go up and USD caps are reached sooner. Add
   `cache_read_rate` and `cache_write_rate` to your `PricingRate` (ADR 0033).
 - Clients that read events: do not add `cached_tokens` to `input_tokens` yourself. It is a part
-  of `input_tokens`, for every provider. `usage` has one more field, `cache_write_tokens`.
+  of `input_tokens`, for every provider. `usage` has one more field, `cache_write_tokens`. An
+  Anthropic event stored before the upgrade still has the old, smaller `input_tokens`.
+- Hosts with their own model adapter (`ModelBoundary`): `TokenUsage.input_tokens` must include
+  `cached_tokens` and `cache_write_tokens`. If your provider reports them apart, add them, and
+  do it before you set the cache rates: otherwise the cost comes out too low and a USD cap
+  allows more than it says.
 
 ### Added
 
@@ -39,7 +44,8 @@ Semantic Versioning.
   still ships no prices.
 - `TokenUsage.cache_write_tokens`: the tokens written to the provider's prompt cache, 0 where
   none is reported. An event stored before has no such field and reads as 0. Telemetry counts
-  it as `cache_write` in `loopplane.tokens`.
+  it as `cache_write` in `loopplane.tokens`. There, `cached` and `cache_write` are parts of
+  `input`, which goes up for Anthropic: do not add them together.
 
 ### Changed
 
