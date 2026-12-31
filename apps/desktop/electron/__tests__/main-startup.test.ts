@@ -204,7 +204,7 @@ vi.mock("../window-security", () => ({
   installDenyByDefaultPermissions: () => undefined,
 }));
 
-/** The handshake deadline main gives one attempt in development. */
+/** The handshake deadline main gives the first attempt in development. */
 const ATTEMPT_DEADLINE_MS = 7_000;
 
 function answerInitialize(child: ChildProcessDouble): void {
@@ -305,6 +305,36 @@ describe("desktop main start-up of a slow local runtime (#57)", () => {
     // The window's handlers talk to the runtime that answered, not the one killed.
     expect(h.handlerOptions.at(-1)!.rpc.connectionState).toBe("ready");
     expect(h.showErrorBox).toEqual([]);
+  });
+
+  it("gives each further attempt more time, so a slow start is not cut off at the same point (#93)", async () => {
+    await loadMain();
+    await vi.advanceTimersByTimeAsync(ATTEMPT_DEADLINE_MS);
+    expect(h.children).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(h.children).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.children).toHaveLength(3);
+
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(h.showErrorBox).toEqual([]);
+    answerInitialize(h.children[2]!);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(statusEvents().at(-1)).toEqual({ state: "ready" });
+    expect(h.quit).toBe(0);
+  });
+
+  it("gives a packaged smoke run one attempt, inside its ten seconds", async () => {
+    await inPackagedSmoke("happy", async () => {
+      await loadMain();
+      h.windows[0]?.webContents.emit("did-finish-load");
+      await vi.advanceTimersByTimeAsync(9_600);
+
+      expect(h.children).toHaveLength(1);
+      expect(statusEvents().at(-1)).toMatchObject({ state: "failed", reason: "timeout" });
+    });
   });
 
   it("gives up after a bounded number of attempts and says the runtime did not start in time", async () => {

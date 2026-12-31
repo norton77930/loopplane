@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
@@ -1077,11 +1077,21 @@ def select_desktop_model(env: Mapping[str, str]) -> Any:
     )
 
 
+def _answer_without_event_loop(
+    call: Coroutine[Any, Any, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Finish a call that never waits, as the handshake, without an event loop."""
+    try:
+        call.send(None)
+    except StopIteration as done:
+        return cast("list[dict[str, Any]]", done.value)
+    call.close()
+    raise RuntimeError("the call waited")
+
+
 def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
     import os
     import sys
-
-    import anyio
 
     init_line = sys.stdin.readline()
     if not init_line:
@@ -1096,7 +1106,9 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
         return
 
     init_dispatcher = build_initialize_dispatcher()
-    init_responses = anyio.run(init_dispatcher.handle_frame, init_line)  # type: ignore[attr-defined]
+    init_responses = _answer_without_event_loop(
+        init_dispatcher.handle_frame(init_line)  # type: ignore[attr-defined]
+    )
     if not init_responses:
         return
 
@@ -1104,6 +1116,10 @@ def main() -> None:  # pragma: no cover - real stdio entry (manual smoke)
     sys.stdout.flush()
     if "result" not in init_responses[0]:
         return
+
+    # Not before the answer: on a busy machine this import takes longer than all of
+    # the above, and main gives up on a runtime that does not answer in time (#93).
+    import anyio
 
     try:
         model = select_desktop_model(os.environ)

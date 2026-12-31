@@ -629,6 +629,43 @@ def test_entrypoint_negotiates_before_profile_bootstrap(tmp_path: Path) -> None:
     ]
 
 
+def test_the_handshake_is_answered_before_the_async_runtime_loads() -> None:
+    """Loading it takes most of a start, and main waits only so long (#93)."""
+    start = """
+import os, runpy, sys
+
+class Refuse:
+    def find_spec(self, name, path=None, target=None):
+        if name in ("anyio", "asyncio"):
+            raise ImportError("async runtime asked for: " + name)
+
+sys.meta_path.insert(0, Refuse())
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+runpy.run_path(sys.argv[1], run_name="__main__")
+"""
+    request = {
+        "jsonrpc": "2.0",
+        "id": "initialize-1",
+        "method": "initialize",
+        "params": _initialize_params(),
+    }
+
+    completed = subprocess.run(
+        [sys.executable, "-c", start, str(_BRIDGE_PATH)],
+        input=json.dumps(request) + "\n",
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+
+    # Asked for right after the answer: the refusal above was in force.
+    assert "async runtime asked for" in completed.stderr
+    answers = [json.loads(line) for line in completed.stdout.splitlines()]
+    assert [answer["id"] for answer in answers] == ["initialize-1"]
+    assert "result" in answers[0]
+
+
 # --- US2 T036: session / project / workspace over composed RPC dispatcher ---
 
 
