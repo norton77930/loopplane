@@ -21,6 +21,7 @@ from typing import TextIO
 
 from loopplane.cli.tool_outcome import (
     Refusal,
+    found_nothing,
     outcome_note,
     plan_not_approved,
     was_cancelled,
@@ -166,6 +167,9 @@ class EventRenderer:
             return
         if plan_not_approved(payload, tool_name=tool_name):
             self._out.write(" not approved, still in plan mode\n")
+            return
+        if found_nothing(payload, tool_name=tool_name):
+            self._out.write(" nothing found\n")
             return
         note = outcome_note(payload, tool_name=tool_name, refusal=refusal)
         self._out.write(f" {payload.outcome}{f': {note}' if note else ''}\n")

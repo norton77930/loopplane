@@ -159,6 +159,8 @@ describe("a tool entry", () => {
     ["edit_file", { path: "a.py" }, "edited a.py: replaced 1 occurrence", "Edited"],
     ["run_command", { command: "pytest -q" }, "collecting\n..........\n200 passed in 31.2s\n", "200 passed in 31.2s"],
     ["grep", { pattern: "zzz" }, "no matches for 'zzz'", "No matches"],
+    ["web_search", { query: "zzz" }, "no results for 'zzz'", "No matches"],
+    ["web_search", { query: "zzz" }, "no results for 'zzz' — https://example.com", "no results for 'zzz' — https://example.com"],
     ["publish_note", { title: "t" }, "Note published\nwith a second line", "Note published"],
     ["publish_note", { title: "t" }, "", "Done"],
   ])("reads the result of %s as one line (%#)", (name, input, output, line) => {

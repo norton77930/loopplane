@@ -58,6 +58,11 @@ _CUT = re.compile(
 )
 _FETCH_CUT = "\n\n[web_fetch response truncated]"
 
+_SEARCH_TOOLS = ("web_search", "grep", "search_files", "glob_files")
+_NOTHING_FOUND = re.compile(
+    r"no (?:results for|matches for|files match)(?: (['\"]).*\1)?"
+)
+
 
 def was_cancelled(payload: ToolCallCompletedPayload) -> bool:
     """Whether a cancel stopped the call: it did not fail, it was not let finish."""
@@ -78,6 +83,15 @@ def plan_not_approved(
         return False
     last = payload.outputs[-1] if payload.outputs else None
     return isinstance(last, TextBlock) and last.text == _PLAN_NOT_APPROVED
+
+
+def found_nothing(payload: ToolCallCompletedPayload, *, tool_name: str | None) -> bool:
+    """Whether a search ran well and found nothing (issue #42)."""
+
+    if tool_name not in _SEARCH_TOOLS or payload.outcome != "success":
+        return False
+    only = payload.outputs[0] if len(payload.outputs) == 1 else None
+    return isinstance(only, TextBlock) and bool(_NOTHING_FOUND.fullmatch(only.text))
 
 
 def outcome_note(

@@ -80,6 +80,8 @@ export function summarizeResult(name: string, input: Record<string, unknown> | u
     }
     case "glob_files":
       return /^no files\b/i.test(first) ? { kind: "none" } : { kind: "files", n: rows.length };
+    case "web_search":
+      return rows.length === 1 && /^no results for (['"]).*\1$/i.test(first) ? { kind: "none" } : { kind: "text", text: first };
     case "read_file":
       // Blank lines are part of a file, so count them; only the final newline is not a line.
       return { kind: "lines", n: (output as string).replace(/\r?\n$/, "").split(/\r?\n/).length };
