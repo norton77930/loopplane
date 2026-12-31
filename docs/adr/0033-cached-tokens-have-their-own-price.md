@@ -1,6 +1,6 @@
 # ADR 0033: Cached tokens are counted, and may have their own price
 
-- **Status**: **Proposed**. No product code yet.
+- **Status**: **Accepted** (2027-01-01) by the maintainer.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: none. It extends the cost formula of unit 053, which
   ADR **0005** (caps) and ADR **0010** (monthly ledger) use.
