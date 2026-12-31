@@ -66,6 +66,8 @@ separate package vs overload CheckpointStore; the enforcement seam; the backends
   this turn + emit a public-safe diagnostic (availability; mirrors 055's unpriced-model fail-soft) —
   never crash, never deny. (Fail-closed/deny was rejected: a ledger outage would otherwise become a
   service outage.)
+  *Clarified 2026-12-31 (#41):* the total is also read before a run, in a worker thread. A read that
+  fails, or takes longer than five seconds, lets the run go on with the same kind of diagnostic.
 - **D10 — Default-off byte-identity (X).** No `usd_ledger` AND no `per_user_monthly_usd` configured →
   no ledger built, the `BudgetChecker` path is byte-identical to 055; `record_turn` stays effectively
   sync (no ledger await). Importing `loopplane.ledger` needs no `postgres` extra (guarded).

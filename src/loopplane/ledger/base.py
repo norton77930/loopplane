@@ -30,5 +30,5 @@ class UsdLedger(Protocol):
 
     def get(self, principal_id: str, month: str) -> Decimal:
         """The accumulated USD for ``(principal_id, month)``; an unseen key yields
-        ``Decimal(0)``."""
+        ``Decimal(0)``. The budget check before a run calls it from a worker thread."""
         ...

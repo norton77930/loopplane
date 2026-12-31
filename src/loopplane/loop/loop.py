@@ -172,6 +172,20 @@ class AgentLoop:
         run_input = self._history.snapshot()[-1]
         await self._emitter.user_input(input_blocks)
 
+        # A session or monthly cap that an earlier run used up refuses this one before
+        # the model is asked (#41). The message stays, as with the pre-turn guard.
+        if self._budget_checker is not None:
+            if await self._budget_checker.used_up():
+                await self._emitter.run_terminated("budget-exceeded", 0)
+                return
+            if self._budget_checker.ledger_unavailable:
+                await self._emitter.diagnostic(
+                    "warning",
+                    "budget",
+                    "the usage ledger could not be read; whether the per-user "
+                    "monthly cap is used up is not known",
+                )
+
         turn_index = 0
         while True:
             if context.cancellation.is_set():

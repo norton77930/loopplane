@@ -8,6 +8,8 @@ outage, and enforces on create AND resume. Offline (a ``FileUsdLedger`` + a mode
 
 from __future__ import annotations
 
+import threading
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -25,6 +27,8 @@ from loopplane.ledger import FileUsdLedger
 from loopplane.ledger.base import UsdLedger
 from loopplane.loop import AgentLoop, SessionHistory
 from loopplane.model import (
+    ModelIncrement,
+    ModelRequest,
     ScriptedModel,
     ScriptedTurn,
     ScriptEntry,
@@ -271,3 +275,169 @@ async def test_monthly_cap_enforces_on_resume(tmp_path: Path) -> None:
     await second.drive(sid, [TextBlock(text="two")])  # +0.003 → 0.007 > 0.005
 
     assert "budget-exceeded" in _reasons(sink.events)
+
+
+# --- A cap that is already used up asks no model (#41) ------------------------
+
+
+class _CountingModel(ScriptedModel):
+    asked = 0
+
+    def stream_turn(self, request: ModelRequest) -> AsyncIterator[ModelIncrement]:
+        self.asked += 1
+        return super().stream_turn(request)
+
+
+class _Ledger:
+    """Totals by month; ``down`` makes a read fail."""
+
+    def __init__(self, totals: dict[str, Decimal]) -> None:
+        self.totals = totals
+        self.down = False
+        self.reads = 0
+
+    async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
+        self.totals[month] = self.totals.get(month, Decimal(0)) + usd
+        return self.totals[month]
+
+    def get(self, principal_id: str, month: str) -> Decimal:
+        self.reads += 1
+        if self.down:
+            raise RuntimeError("ledger down")
+        return self.totals.get(month, Decimal(0))
+
+
+class _Conversation:
+    """One loop, so one checker, for several messages."""
+
+    def __init__(self, checker: BudgetChecker, tmp_path: Path) -> None:
+        self.model = _CountingModel(
+            script=[
+                ScriptedTurn(
+                    increments=[TextIncrement(text="ok")], usage=_usage(1000, 1000)
+                )
+                for _ in range(4)
+            ],
+            context_capacity=100_000,
+        )
+        self.sink = _Collector()
+        self.history = SessionHistory()
+        self._tmp_path = tmp_path
+        self._loop = AgentLoop(
+            model=self.model,
+            gateway=ToolGateway(),
+            emitter=EventEmitter(
+                session_id="s", sequencer=EventSequencer(), sink=self.sink
+            ),
+            history=self.history,
+            budget_checker=checker,
+        )
+
+    async def say(self, text: str) -> tuple[str, int]:
+        """How the run ended, and how often the model was asked so far."""
+        await self._loop.run(
+            [TextBlock(text=text)],
+            RunContext(session_id="s", working_scope=self._tmp_path),
+        )
+        return _reasons(self.sink.events)[-1], self.model.asked
+
+
+async def test_a_used_up_session_cap_asks_no_model(tmp_path: Path) -> None:
+    checker = BudgetChecker(
+        caps=UsdBudgetCaps(per_session_usd=Decimal("0.002")),
+        pricing=_table(),
+        model_id=_MODEL,
+    )
+    chat = _Conversation(checker, tmp_path)
+
+    assert await chat.say("one") == ("budget-exceeded", 1)  # 0.003: it crosses the cap
+    assert await chat.say("two") == ("budget-exceeded", 1)
+    last = [e for e in chat.sink.events if e.type == "run-terminated"][-1]
+    assert last.payload.turns_taken == 0
+    # The refused message stays, as with the pre-turn guard.
+    assert chat.history.snapshot()[-1].blocks == (TextBlock(text="two"),)
+
+
+async def test_a_message_cap_does_not_refuse_the_next_message(tmp_path: Path) -> None:
+    checker = BudgetChecker(
+        caps=UsdBudgetCaps(per_message_usd=Decimal("0.002")),
+        pricing=_table(),
+        model_id=_MODEL,
+    )
+    chat = _Conversation(checker, tmp_path)
+
+    assert await chat.say("one") == ("budget-exceeded", 1)
+    assert await chat.say("two") == ("budget-exceeded", 2)
+
+
+async def test_a_used_up_month_asks_no_model_until_the_next_month(
+    tmp_path: Path,
+) -> None:
+    # Used up elsewhere: this checker has recorded nothing yet.
+    months = [_MONTH]
+    checker = BudgetChecker(
+        caps=UsdBudgetCaps(),
+        pricing=_table(),
+        model_id=_MODEL,
+        ledger=_Ledger({_MONTH: Decimal("0.006")}),
+        principal_id="alice",
+        per_user_monthly_usd=Decimal("0.005"),
+        month=lambda: months[-1],
+    )
+    chat = _Conversation(checker, tmp_path)
+
+    assert await chat.say("one") == ("budget-exceeded", 0)
+    months.append("2026-07")
+    assert await chat.say("two") == ("natural-completion", 1)
+    assert not any("alice" in repr(e.payload) for e in chat.sink.events)
+
+
+async def test_an_unreadable_ledger_refuses_nobody(tmp_path: Path) -> None:
+    ledger = _Ledger({_MONTH: Decimal("0.006")})
+    ledger.down = True
+    chat = _Conversation(
+        _checker(ledger, principal_id="alice", cap=Decimal("0.005")), tmp_path
+    )
+
+    # The model is asked; the turn's own record then sees the total.
+    assert await chat.say("one") == ("budget-exceeded", 1)
+    messages = [e.payload.message for e in chat.sink.events if e.type == "diagnostic"]
+    assert sum("ledger could not be read" in message for message in messages) == 1
+
+
+async def test_a_model_without_a_price_is_not_refused(tmp_path: Path) -> None:
+    ledger = _Ledger({_MONTH: Decimal("0.006")})
+    checker = BudgetChecker(
+        caps=UsdBudgetCaps(),
+        pricing=PricingTable(rates={}),
+        model_id=_MODEL,
+        ledger=ledger,
+        principal_id="alice",
+        per_user_monthly_usd=Decimal("0.005"),
+        month=lambda: _MONTH,
+    )
+    chat = _Conversation(checker, tmp_path)
+
+    assert await chat.say("one") == ("natural-completion", 1)
+    assert ledger.reads == 0
+
+
+async def test_a_hanging_ledger_does_not_hold_the_answer_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+
+    class _HangingLedger(_Ledger):
+        def get(self, principal_id: str, month: str) -> Decimal:
+            release.wait(30)
+            return Decimal(9)
+
+    monkeypatch.setattr("loopplane.budget._LEDGER_READ_SECONDS", 0.05)
+    checker = _checker(_HangingLedger({}), principal_id="alice", cap=Decimal("0.005"))
+    chat = _Conversation(checker, tmp_path)
+    try:
+        assert await chat.say("one") == ("natural-completion", 1)
+    finally:
+        release.set()
+    messages = [e.payload.message for e in chat.sink.events if e.type == "diagnostic"]
+    assert any("ledger could not be read" in message for message in messages)
