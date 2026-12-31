@@ -49,6 +49,9 @@ describe("permissionPostureLabel", () => {
     expect(
       permissionPostureLabel(controls({ defaultMode: "bypassPermissions" })),
     ).toBe("posture.bypassPermissions");
+    expect(permissionPostureLabel(controls({ defaultMode: "auto" }))).toBe(
+      "posture.auto",
+    );
   });
 
   it("prefers the active run over the default", () => {
@@ -134,6 +137,7 @@ describe("vocabulary coverage", () => {
       paneReadOnlyReason(false, false)!,
       permissionPostureLabel(controls({ defaultMode: "acceptEdits" }))!,
       permissionPostureLabel(controls({ defaultMode: "bypassPermissions" }))!,
+      permissionPostureLabel(controls({ defaultMode: "auto" }))!,
       permissionPostureLabel(
         controls({ activeRun: { mode: "x", state: "s", planActive: true } }),
       )!,

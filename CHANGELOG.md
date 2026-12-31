@@ -6,6 +6,27 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+**Read this before you upgrade:**
+
+- Clients that read events: `approval-resolved` has two new fields, `call_id` and
+  `review_reason`, and `resolution_source` can be `model`. A client that refuses unknown
+  fields or values has to accept them. The new source appears only where the host turns on
+  the new permission mode, and then no `approval-requested` comes before it. Do not take it as
+  the answer to another request that is still open.
+
+### Added
+
+- Hosts (**066**, **077**): with `permission_mode="auto"` a second model can answer a call that
+  no rule covers (ADR 0032). It can allow the call or pass it on to the person, never deny it.
+  Set `approval_model` to the model of your choice, and optionally `approval_model_id` for its
+  price and `approval_facts`. To let browsers pick the mode for one run, list it in
+  `browser_permission_modes`. It is off by default. The person's messages and the inputs of
+  tool calls go to the provider of that model. This lowers the number of questions and is not a
+  security boundary; its error rates have not been measured yet. The guide "Agent tools &
+  permissions" has the details.
+- Policy authors (**039**): `PolicyAsk` has a new field `model_may_answer`. It is false by
+  default, so your own asks always reach the person.
+
 ### Fixed
 
 - Hosts with USD caps (**055**, **063**): once the per-session or the monthly cap is used up,

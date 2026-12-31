@@ -20,6 +20,7 @@ const PERMISSION_POSTURE: Record<string, string> = {
   plan: "posture.plan",
   acceptEdits: "posture.acceptEdits",
   dontAsk: "posture.dontAsk",
+  auto: "posture.auto",
   bypassPermissions: "posture.bypassPermissions",
 };
 
@@ -140,6 +141,7 @@ export const VOCABULARY_EN: Record<string, string> = {
   "posture.plan": "Planning only — no changes",
   "posture.acceptEdits": "Edits files without asking",
   "posture.dontAsk": "Runs allowed tools without asking",
+  "posture.auto": "Asks only when a second model is unsure",
   "posture.bypassPermissions": "Approvals bypassed",
 
   "pane.driving": "Driving this conversation",
@@ -447,6 +449,7 @@ export const VOCABULARY_ZH_TW: Record<string, string> = {
   "posture.plan": "僅規劃，不做變更",
   "posture.acceptEdits": "不經詢問直接編輯檔案",
   "posture.dontAsk": "不經詢問直接執行已允許的工具",
+  "posture.auto": "只在第二個模型無法確定時才詢問",
   "posture.bypassPermissions": "已略過核可",
 
   "pane.driving": "正在操作此對話",

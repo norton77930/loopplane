@@ -188,7 +188,9 @@ class BudgetChecker:
             return False
         return self._monthly_total > self.per_user_monthly_usd
 
-    async def record_turn(self, usage: TokenUsage) -> Decimal | None:
+    async def record_turn(
+        self, usage: TokenUsage, *, model_id: str | None = None
+    ) -> Decimal | None:
         """Add this turn's USD cost to the per-message + per-session totals (and, when
         the monthly dimension is configured, to the durable per-user-monthly ledger).
 
@@ -198,8 +200,11 @@ class BudgetChecker:
         0010 D9): a ledger outage sets :attr:`ledger_unavailable` and skips the monthly
         accumulation for that turn — never a crash, never a denial. With no monthly
         dimension this awaits nothing new (byte-identical to 055).
+
+        ``model_id`` names another model than the session's own whose answer counts
+        towards the same caps, such as the approval model (ADR 0032 D8).
         """
-        cost = self.pricing.cost(usage, self.model_id)
+        cost = self.pricing.cost(usage, self.model_id if model_id is None else model_id)
         if cost is None:
             self._unpriced = True
             self._seen_unpriced = True

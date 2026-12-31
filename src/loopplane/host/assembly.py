@@ -11,6 +11,7 @@ components only through their declared interfaces and re-implements none of them
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
@@ -21,6 +22,7 @@ from loopplane.approval import (
     PermissionRule,
     PolicyAllow,
     PolicyAsk,
+    PolicyDeny,
     PolicyVerdict,
 )
 from loopplane.artifacts import ArtifactStore, make_artifact_handoff
@@ -44,6 +46,7 @@ from loopplane.gateway import (
 from loopplane.governance import (
     PermissionRuleSet,
     all_of,
+    auto_mode_policy,
     network_policy,
     per_run_permission_mode_policy,
     permission_mode_ruleset,
@@ -51,6 +54,7 @@ from loopplane.governance import (
     rule_dsl_policy,
     safe_failure,
 )
+from loopplane.governance.rule_dsl import wide_allow_rules
 from loopplane.host.agent_controls import selectable_browser_modes
 from loopplane.host.capability_manager import CapabilityManager
 from loopplane.host.capability_store import CapabilitySettingsStore
@@ -62,6 +66,7 @@ from loopplane.host.config import (
     RuntimeConfig,
     approval_effects,
     collect_tool_names,
+    offers_auto_mode,
     validate_config,
 )
 from loopplane.host.sink import RunSink
@@ -78,6 +83,9 @@ if TYPE_CHECKING:
     from loopplane.host.host import LoopPlaneHost
     from loopplane.tools.messaging import MemberHostFactory
     from loopplane.tools.subagent import ChildHostFactory
+
+
+_log = logging.getLogger(__name__)
 
 
 async def _noop_sink(event: RuntimeEvent) -> None:
@@ -121,6 +129,8 @@ def assemble(
     """
 
     validate_config(config)
+    if subagent_depth == 0:
+        _warn_about_auto_mode(config)
     storage_lease: StorageAuthorityLease | None = None
     try:
         if config.storage is not None and config.storage.authority is not None:
@@ -395,6 +405,11 @@ def _assemble_validated(
             config.workspace_tools.file_change_grant
         )
 
+    if config.approval_model is not None:
+        controller_kwargs["approval_model"] = config.approval_model
+        controller_kwargs["approval_model_id"] = config.approval_model_id
+        controller_kwargs["approval_facts"] = config.approval_facts
+
     controller = RuntimeController(
         model=config.model,
         gateway=gateway,
@@ -427,9 +442,10 @@ def _resolve_permission_mode(
 
     ``permission_mode is None`` returns the host's own ``permission_rules`` +
     ``plan_mode`` unchanged (byte-identical). ``plan`` forces plan mode on; the other
-    modes derive a preset ``PermissionRuleSet`` from the 039 DSL (``dontAsk`` folds in
-    any explicit rules; ``acceptEdits``/``bypassPermissions`` are standalone — the
-    combination is rejected by ``validate_config``). No new decider/stage.
+    modes derive a preset ``PermissionRuleSet`` from the 039 DSL (``auto`` and
+    ``dontAsk`` fold in any explicit rules; ``acceptEdits``/``bypassPermissions`` are
+    standalone — the combination is rejected by ``validate_config``). No new
+    decider/stage.
     """
 
     mode = config.permission_mode
@@ -438,6 +454,96 @@ def _resolve_permission_mode(
     if mode == "plan":
         return config.permission_rules, True
     return permission_mode_ruleset(mode, config.permission_rules), config.plan_mode
+
+
+def _warn_about_auto_mode(config: RuntimeConfig) -> None:
+    """Name the settings that keep too much from the approval model: each allow rule
+    that is too wide (ADR 0032 D13), and an approval policy that asks by default.
+    They still hold."""
+
+    if not offers_auto_mode(config):
+        return
+    if config.approval is not None and config.approval.default == "ask":
+        _log.warning(
+            "ApprovalPolicy(default='ask') sends every tool that it does not name to "
+            "the person, so the approval model is never asked about them"
+        )
+    if config.permission_rules is None:
+        return
+    for rule in wide_allow_rules(config.permission_rules):
+        _log.warning(
+            "permission rule %r allows more than the approval model gets to see: "
+            "it covers every tool, or every input of a tool that runs commands",
+            rule.model_dump(exclude_none=True),
+        )
+
+
+# The built-in file tools that only read, and the ones that only talk to the person or
+# keep the run's own notes. Web tools read too, but reach the network.
+_UNJUDGED_INTERNAL_TOOLS: frozenset[str] = frozenset(
+    {
+        "read_file",
+        "search_files",
+        "glob_files",
+        "grep",
+        "ask_user",
+        "exit_plan_mode",
+        "todo_write",
+    }
+)
+
+
+def _unjudged_tools(
+    config: RuntimeConfig, skills_map: Mapping[str, LoadedSkill] | None
+) -> frozenset[str]:
+    """The runtime's own tools that ``permission_mode="auto"`` runs without judging
+    (ADR 0032 D6): only names that the runtime's own adapters supply here. A host
+    tool is judged whatever it is called and whatever it says about itself."""
+
+    from loopplane.tools.internal import InternalToolAdapter
+
+    names: set[str] = set()
+    for adapter in config.tool_adapters:
+        supplier = _supplier(adapter)
+        # A subclass is a host's tool under the runtime's names.
+        if type(supplier) is InternalToolAdapter:
+            names.update(
+                descriptor.name
+                for descriptor in adapter.describe()
+                if descriptor.name in _UNJUDGED_INTERNAL_TOOLS
+            )
+    # Reading what this run itself started. Assembly registers these.
+    if config.max_background_tasks >= 1:
+        names |= {"task_get", "task_list", "task_output"}
+    if config.max_schedules >= 1:
+        names |= {"schedule_get", "schedule_list"}
+    if config.max_swarm_members >= 1:
+        names |= {"swarm_get", "swarm_list", "message_inbox"}
+    if config.max_worktrees >= 1:
+        names.add("worktree_list")
+    # A skill returns the text loaded when the host was built.
+    names.update(f"skill:{name}" for name in skills_map or ())
+    return frozenset(names)
+
+
+def _unless_the_run_picked_auto(rules: PolicyDecider) -> PolicyDecider:
+    """The host's own posture. In a run that picked ``auto`` only its denials count:
+    the decider of that mode applies the same rules, and another default."""
+
+    async def decider(
+        call: ToolCallRequest,
+        descriptor: ToolDescriptor,
+        context: RunContext,
+        emitter: EventEmitter,
+    ) -> PolicyVerdict:
+        verdict = await rules(call, descriptor, context, emitter)
+        # An ask is a kind of deny, and it is the default that ``auto`` replaces.
+        denied = isinstance(verdict, PolicyDeny) and not isinstance(verdict, PolicyAsk)
+        if context.permission_mode == "auto" and not denied:
+            return PolicyAllow()
+        return verdict
+
+    return decider
 
 
 def _build_decider(
@@ -480,6 +586,14 @@ def _build_decider(
     # the static host plan_mode remains off. The policy itself is a no-op for all
     # contexts without an active PlanModeState.
     plan_mode_needed = plan_mode or "plan" in browser_modes
+    auto_policy = (
+        auto_mode_policy(
+            config.permission_rules,
+            runtime_tools=_unjudged_tools(config, skills_map),
+        )
+        if offers_auto_mode(config)
+        else None
+    )
     # Empty + allow (and an unset set) stay allow-all. Empty + deny/ask still
     # applies that default to every unmatched call.
     rules_needed = permission_rules is not None and (
@@ -525,12 +639,20 @@ def _build_decider(
         # host's rules; the gateway puts an `ask` to the per-run RunContext's reviewer.
         # Regexes are compiled here, so a malformed rule fails the build (fail-closed).
         assert permission_rules is not None
-        deciders.append(rule_dsl_policy(permission_rules))
+        if config.permission_mode == "auto":
+            assert auto_policy is not None
+            deciders.append(auto_policy)
+        elif "auto" in browser_modes:
+            deciders.append(
+                _unless_the_run_picked_auto(rule_dsl_policy(permission_rules))
+            )
+        else:
+            deciders.append(rule_dsl_policy(permission_rules))
     if browser_mode_needed:
         # 077: a context-reading overlay for one accepted browser selection. It uses
         # the same decide stage and is composed below, so no selected mode can rescue
         # an explicit/safety deny from any existing decider.
-        deciders.append(per_run_permission_mode_policy(browser_modes))
+        deciders.append(per_run_permission_mode_policy(browser_modes, auto=auto_policy))
     if workspace_rules_needed:
         # 095 (ADR 0023 D5): the fixed workspace rules through the same 039 rule
         # policy. Its `ask` leaves the session approval memory alone.
@@ -745,6 +867,15 @@ class _AllowlistedAdapter:
 
     async def shutdown(self) -> None:
         await self._adapter.shutdown()
+
+
+def _supplier(adapter: ToolAdapter) -> ToolAdapter:
+    """The adapter that runs the tools, below every allowlist around it. A child of
+    a child narrows an adapter that is narrowed already."""
+
+    while type(adapter) is _AllowlistedAdapter:
+        adapter = adapter._adapter
+    return adapter
 
 
 def _restrict_adapters(

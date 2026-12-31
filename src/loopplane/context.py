@@ -188,6 +188,57 @@ class WorktreeManager(Protocol):
 WorktreeManagerFactory = Callable[["Path"], "WorktreeManager | None"]
 
 
+# Why the approval model allowed a call, or why the call goes to the person (ADR 0032
+# D7). The first two allow, the next four are the model's own reasons to ask, and the
+# rest are the runtime's. A list of its own is in ``events.envelope``, which this
+# module may not import and which may not import this one; a test compares them.
+ApprovalReviewReason = Literal[
+    "requested",
+    "low-risk",
+    "not-requested",
+    "destructive",
+    "exposes-data",
+    "unclear",
+    "review-failed",
+    "review-timed-out",
+    "answer-unreadable",
+    "input-too-large",
+    "budget-used-up",
+    "review-ended",
+    "run-stopped",
+]
+
+
+@dataclass(frozen=True)
+class ApprovalReview:
+    """What came of putting a call to the approval model: it may run, or the person
+    is asked. There is no third answer (ADR 0032 D3)."""
+
+    decision: Literal["allow", "ask"]
+    reason: ApprovalReviewReason
+
+
+@dataclass(frozen=True)
+class ApprovalReviewRequest:
+    """The call to judge. ``tool_input`` is a copy of the input that will run. A
+    later field needs a default, so that a judge written before it still works."""
+
+    call_id: str
+    tool_name: str
+    tool_input: dict[str, object]
+
+
+class ApprovalJudge(Protocol):
+    """The second model that may answer an ask in one run (ADR 0032).
+
+    The Tool Gateway calls it for an ask that says ``model_may_answer``. The concrete
+    judge (``loopplane.loop.approval_judge``) is built per run by the controller, and
+    is declared here so that the gateway needs neither a model nor the history.
+    """
+
+    async def review(self, request: ApprovalReviewRequest) -> ApprovalReview: ...
+
+
 @dataclass
 class RunContext:
     session_id: str
@@ -255,3 +306,6 @@ class RunContext:
     # The conversation's file-change grant (ADR 0031 D3). ``None`` means it cannot have
     # one: the host option is off, or the session has no bound folder.
     file_change_grant: FileChangeGrant | None = None
+    # The approval model of this run (ADR 0032). ``None``: no approval model is
+    # configured, or this is a child run, whose instructions come from an agent (D9).
+    approval_judge: ApprovalJudge | None = None

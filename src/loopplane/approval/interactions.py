@@ -19,7 +19,7 @@ from loopplane.context import FileChangeGrant
 from loopplane.events.emitter import EventEmitter
 from loopplane.events.envelope import Question
 
-ResolutionSource = Literal["reviewer", "rule", "session-memory", "disconnect"]
+ResolutionSource = Literal["reviewer", "rule", "session-memory", "disconnect", "model"]
 
 
 @dataclass(frozen=True)

@@ -14,12 +14,13 @@ from typing import Literal
 from loopplane.events.envelope import ToolCallCompletedPayload
 from loopplane.model import TextBlock
 
-type Refusal = Literal["reviewer", "disconnect"]
-"""Who turned a permission request down, from ``approval-resolved``."""
+type Refusal = Literal["reviewer", "disconnect", "model"]
+"""Who did not let a call run, from ``approval-resolved``."""
 
 _BY_REFUSAL: dict[str, str] = {
     "reviewer": "permission was not given",
     "disconnect": "nobody was there to allow it",
+    "model": "the approval model did not allow it, and nobody was there to ask",
 }
 
 _BY_CATEGORY: dict[str, str] = {

@@ -100,6 +100,103 @@ DSL: `acceptEdits`, `bypassPermissions`, `dontAsk`, `plan`. The default is `None
 is byte-identical to having no mode at all. Deny-wins still applies — a mode can never
 override an explicit deny.
 
+`dontAsk` **allows** what would have asked. Claude Code has a mode of the same name that
+**refuses** it, so do not carry a setting over without checking it.
+
+A fifth mode, `auto`, lets a second model answer. The next section describes it.
+
+### Let a second model answer (`auto`)
+
+With `permission_mode="auto"` a call that no rule covers goes to a model of your choice
+before it goes to a person (ADR 0032). The model can allow the call or pass it on to the
+person. It cannot deny one.
+
+```python
+RuntimeConfig(
+    model=agent_model,
+    permission_mode="auto",
+    approval_model=approval_model,          # a ModelBoundary, like `model`
+    approval_model_id="my-approval-model",  # its id in `pricing_table`
+    approval_facts=("example.com is our own site",),
+    permission_rules=PermissionRuleSet(
+        rules=(
+            PermissionRuleSpec(tool="send_email", decision="ask"),
+            PermissionRuleSpec(
+                # A pattern may match anywhere in the command, so close both ends.
+                tool="run_command", match={"command": "^git status$"}, decision="allow"
+            ),
+        )
+    ),
+)
+```
+
+- The mode and `approval_model` need each other; one without the other is a `ConfigError`.
+  To let a browser pick the mode for one run, list `"auto"` in `browser_permission_modes`.
+  If a run of a host in `auto` picks another mode there, both count: a call that would ask in
+  the other mode goes to the person, and planning still denies every change.
+- `workspace_tools` has fixed rules and does not combine with any mode, this one included.
+
+**This is not a security boundary.** A second model lowers the number of questions. It can
+let through a call that goes too far, and text that the agent read may mislead both models.
+Keep `deny` and `ask` rules, a sandbox and least privilege for whatever must not happen.
+**The error rates have not been measured yet**, so there are no numbers to give you for any
+model.
+
+**What decides what:**
+
+| Call | Answer |
+| --- | --- |
+| Your `deny` rules, and `default="deny"` in your rule set | denied, the model is not asked |
+| Your `allow` rules | run, the model is not asked |
+| Your `ask` rules, `ApprovalPolicy(ask=…)`, leaving plan mode | the person, never the model |
+| The runtime's own tools that only read files, talk to the person or show the run's own notes, and loading a skill of the host | run, the model is not asked |
+| Everything else: writes, commands, web tools, uploads, MCP tools and your own tools, also if they say that they only read | the model, then the person if it does not allow the call |
+
+A name in `ApprovalPolicy(allow=…)` is not an allow rule for this mode. Write a
+`permission_rules` entry for a tool that should not be judged. An allow rule for every tool,
+or for every input of `run_command`, keeps those calls away from the model. Building the host
+then logs a warning that names the rule, and the rule still holds. `ApprovalPolicy(default="ask")`
+gives a warning too: it sends every tool that it does not name to the person, and the model is
+never asked.
+
+**What is sent to the provider of the approval model**, which may be a different company from
+the agent's: everything the person wrote in the conversation, the names and inputs of the
+earlier tool calls, the pending call, and your `approval_facts`. That includes file contents
+that the agent writes. Not sent are the agent's own text, tool results, attachments and
+summaries of older messages. If older messages were summarised, or older calls had to be left
+out, the request says so. Put no secrets in the facts.
+
+**What counts as the person's words.** Whatever your host submits as the prompt of a run does.
+That includes text that a `user_prompt_submit` hook adds, and the repair prompts that
+an engineering loop writes. Keep text from outside out of all three: the model takes it as what
+the person wants.
+
+**When the person is asked after all.** Besides the calls that the model passes on, this
+happens after an error, after 30 seconds without an answer, after an answer in any other form
+than the one asked for, when the call or the person's messages are too long to show in full,
+and when a USD cap is used up. After 3 calls in a row, or 20 in one run, that the model did
+not allow, it is not asked again in that run.
+
+**When nobody is there to ask**, the call is refused. The agent gets a fixed sentence with the
+reason, such as "this call goes further than what the person asked for", and none of the
+model's own words.
+
+**Cost and delay.** Each judged call waits for one more model request. Its tokens count
+towards the same USD caps. Without a price for `approval_model_id` they do not count, and the
+run says so in a warning. The budget state in the browser then shows as partly unpriced, and
+the states of the limits as unknown. Judging does not take a turn at the platform-fairness gate.
+
+**Child runs are not judged.** In subagents, swarm members, background and scheduled work the
+same calls ask as before, and where nobody can answer they are refused. If the mode was only
+picked for one run in the browser, child runs follow the settings of the host, as they do for
+the other modes.
+
+**Events.** When the model settles a call, `approval-resolved` arrives without an
+`approval-requested` before it: `resolution_source` is `"model"`, `call_id` names the call and
+`review_reason` holds a code from a fixed list. When the call is passed on to a person, the
+usual pair arrives instead. `decision` `"deny"` means that nobody was there to decide. The model
+may not have been asked at all, for example when a USD cap was used up; the code says why.
+
 ### Plan mode (038)
 
 Plan mode makes the agent read-only until a human approves a plan: the agent investigates,

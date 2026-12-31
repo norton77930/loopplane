@@ -53,8 +53,10 @@ export interface GeneratedApprovalResolvedPayload {
   request_id: string;
   decision: "allow" | "deny";
   scope: "once" | "session";
-  resolution_source: "reviewer" | "rule" | "session-memory" | "disconnect";
+  resolution_source: "reviewer" | "rule" | "session-memory" | "disconnect" | "model";
   file_changes_granted?: boolean | null;
+  call_id?: string | null;
+  review_reason?: string | null;
 }
 
 export interface GeneratedQuestion {
@@ -576,6 +578,8 @@ export const generatedSessionEventFixtures = {
       scope: "once",
       resolution_source: "reviewer",
       file_changes_granted: null,
+      call_id: null,
+      review_reason: null,
     },
   },
   question_asked: {

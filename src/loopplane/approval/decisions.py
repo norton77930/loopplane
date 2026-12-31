@@ -34,11 +34,14 @@ class PolicyAsk(PolicyDeny):
     of the tool. ``offers_file_change_grant`` is set by a policy that knows the
     file-change grant (ADR 0031 D5): whether a session-scoped yes may give it.
     ``None``, the default, is a no from a policy that does not know it.
+    ``model_may_answer`` lets the run's approval model allow the call instead of the
+    person (ADR 0032 D2). Only the default of ``permission_mode="auto"`` sets it.
     """
 
     denied_reason: str = "denied by reviewer"
     remember: bool = False
     offers_file_change_grant: bool | None = None
+    model_may_answer: bool = False
 
 
 PolicyVerdict = PolicyAllow | PolicyDeny | PolicyAsk

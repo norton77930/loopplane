@@ -144,6 +144,18 @@ def test_the_approval_events_carry_the_file_change_grant() -> None:
         validate_session_event_fixture(name, fixtures[name])
 
 
+def test_the_resolution_says_what_the_approval_model_did() -> None:
+    """ADR 0032 D7: a new source, and two additive nullable fields."""
+    payload = session_event_contract_fixtures()["approval_resolved"]["payload"]
+    artifact = typescript_type_artifact()
+
+    assert isinstance(payload, dict)
+    for field in ("call_id", "review_reason"):
+        assert payload[field] is None
+        assert f"  {field}?: string | null;" in artifact
+    assert '"session-memory" | "disconnect" | "model";' in artifact
+
+
 def test_the_ending_carries_a_nullable_cause() -> None:
     """ADR 0026 D1: additive and nullable; the field set names it."""
     payload = session_event_contract_fixtures()["run_terminated"]["payload"]

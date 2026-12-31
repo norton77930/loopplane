@@ -152,8 +152,11 @@ class EventRenderer:
     def _write_outcome(self, payload: ToolCallCompletedPayload) -> None:
         tool_name = self._tool_names.pop(payload.call_id, None)
         refusal = self._refused.pop(payload.call_id, None)
-        # An interrupt answers a waiting permission request with a disconnect.
-        if was_cancelled(payload) or (self._text_stopped and refusal == "disconnect"):
+        # An interrupt answers a waiting permission request with a disconnect, and
+        # ends the wait for the approval model.
+        if was_cancelled(payload) or (
+            self._text_stopped and refusal in ("disconnect", "model")
+        ):
             self._out.write(" cancelled\n")
             return
         note = outcome_note(payload, tool_name=tool_name, refusal=refusal)
@@ -162,9 +165,12 @@ class EventRenderer:
     def _note_refusal(self, event: ApprovalResolvedEvent) -> None:
         call_id = self._asked.pop(event.payload.request_id, None)
         source = event.payload.resolution_source
+        if source == "model":
+            # The approval model settled it, so no request came before (ADR 0032 D7).
+            call_id = event.payload.call_id
         if call_id is None or event.payload.decision != "deny":
             return
-        if source == "reviewer" or source == "disconnect":
+        if source == "reviewer" or source == "disconnect" or source == "model":
             self._refused[call_id] = source
 
     def _ending_sentence(self, payload: RunTerminatedPayload) -> str | None:

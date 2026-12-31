@@ -25,7 +25,7 @@ time. Compose it through the **existing** combinators (``all_of`` deny-wins +
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from fnmatch import fnmatchcase, translate
 from typing import TYPE_CHECKING, Literal
 
@@ -125,6 +125,44 @@ def _combine(matched: Sequence[_CompiledRule], default: RuleDecision) -> RuleDec
     if "ask" in decisions:
         return "ask"
     return "allow"
+
+
+def any_rule_matches(rules: PermissionRuleSet) -> Callable[[ToolCallRequest], bool]:
+    """Whether a rule of the set, and not only its default, decides a call."""
+
+    compiled = [_CompiledRule(rule) for rule in rules.rules]
+    return lambda call: any(rule.matches(call) for rule in compiled)
+
+
+# The built-in tools that run commands.
+_COMMAND_TOOLS: tuple[str, ...] = ("run_command",)
+
+# What a pattern must match to count as one that matches everything: names and values
+# with nothing in common.
+_ANY_TOOL: tuple[str, ...] = ("a", "0", "read_file", "mcp:docs:search")
+_ANY_VALUE: tuple[str, ...] = ("a", "0", "-", "rm -rf /", "\u00e9")
+
+
+def wide_allow_rules(rules: PermissionRuleSet) -> tuple[PermissionRuleSpec, ...]:
+    """The allow rules that cover every tool, or every input of a tool that runs
+    commands (ADR 0032 D13). They keep those calls away from the approval model."""
+
+    return tuple(
+        rule
+        for rule in rules.rules
+        if rule.decision == "allow"
+        and (
+            all(fnmatchcase(name, rule.tool) for name in _ANY_TOOL)
+            or (
+                any(fnmatchcase(name, rule.tool) for name in _COMMAND_TOOLS)
+                and all(
+                    pattern.search(value) is not None
+                    for pattern, _ in _CompiledRule(rule).match.values()
+                    for value in _ANY_VALUE
+                )
+            )
+        )
+    )
 
 
 def rule_dsl_policy(rules: PermissionRuleSet) -> PolicyDecider:
