@@ -48,8 +48,8 @@ text, and failures surface as public-safe errors.
 
 ### Sandboxed command execution (052)
 
-`run_command` runs through an injectable `CommandExecutor`. The default is the verbatim
-host executor — byte-identical to running the command yourself. Opting into
+`run_command` runs through an injectable `CommandExecutor`. The default is the
+unconfined host shell; a stop ends what the command started. Opting into
 `LocalJailCommandExecutor` adds POSIX resource limits, an environment scrub, process-group
 isolation, and a wall-clock timeout. It is POSIX-only (it raises on Windows).
 `DockerCommandExecutor` is the opt-in container path: it needs `loopplane[docker]`,

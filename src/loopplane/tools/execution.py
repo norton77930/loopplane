@@ -1,8 +1,9 @@
 """Command-execution seam for the run_command tool (spec 052; ADR 0004).
 
 run_command dispatches shell execution through a ``CommandExecutor`` instead of inlining
-the subprocess spawn. The default ``HostCommandExecutor`` is the current call verbatim
-(``anyio.run_process``), so an unconfigured runtime is byte-identical.
+the subprocess spawn. The default ``HostCommandExecutor`` runs the command in an
+unconfined host shell; when the call is cancelled, it ends what the command started
+(#96).
 ``LocalJailCommandExecutor`` (POSIX) adds resource limits, env scrubbing, and cwd/
 process-group confinement; on a platform lacking them (Windows) it raises
 ``UnsupportedPlatformError`` (a ``ConfigError``) instead of a weaker path
@@ -15,14 +16,19 @@ in ``loopplane.tools.container`` and is opt-in (ADR 0022).
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import os
+import signal
 import subprocess  # noqa: S404 - the run_command tool's whole purpose is shell execution
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 import anyio
+import anyio.lowlevel
+from anyio.abc import ByteReceiveStream, Process
 
 try:  # ``resource`` is POSIX-only; absent on Windows.
     import resource
@@ -74,17 +80,258 @@ class CommandExecutor(Protocol):
     async def run(self, command: str, *, cwd: Path) -> CommandResult: ...
 
 
+# How long a stopped call waits for the ended processes to be gone. They normally are
+# within milliseconds; a process that left the tree may hold the output pipes for ever.
+_STOP_WAIT_SECONDS = 3.0
+
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    _CREATE_SUSPENDED = 0x00000004
+    _PROCESS_TERMINATE = 0x0001
+    _PROCESS_SET_QUOTA = 0x0100
+    _PROCESS_SUSPEND_RESUME = 0x0800
+    _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    _JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
+
+    class _JobLimits(ctypes.Structure):
+        """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION``, its nested structs inlined."""
+
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+            ("IoInfo", ctypes.c_uint64 * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    _kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    ]
+    _kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    _kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+    _ntdll.NtResumeProcess.restype = ctypes.c_long
+
+    # The shell starts suspended, so it cannot start a child before it is in the job.
+    _TREE_SPAWN: dict[str, Any] = {"creationflags": _CREATE_SUSPENDED}
+
+    class _ProcessTree:
+        """The shell and all it starts, held in a Job Object. A job also finds the
+        children of a process that has ended, and no pid is ever looked up again."""
+
+        def __init__(self, shell: Process) -> None:
+            self._shell = shell
+            self._job: int | None = None
+
+        def start(self) -> None:
+            """Put the suspended shell in the job and let it run."""
+            access = _PROCESS_TERMINATE | _PROCESS_SET_QUOTA | _PROCESS_SUSPEND_RESUME
+            handle = _kernel32.OpenProcess(access, False, self._shell.pid)
+            if not handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                self._job = _kernel32.CreateJobObjectW(None, None)
+                # A program that asks to leave its job would fail without this.
+                limits = _JobLimits(LimitFlags=_JOB_OBJECT_LIMIT_BREAKAWAY_OK)
+                _kernel32.SetInformationJobObject(
+                    self._job,
+                    _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                    ctypes.byref(limits),
+                    ctypes.sizeof(limits),
+                )
+                if not _kernel32.AssignProcessToJobObject(self._job, handle):
+                    # The command still runs; a stop then ends the shell only.
+                    self.close()
+                if _ntdll.NtResumeProcess(handle) < 0:
+                    raise OSError("the command shell could not be started")
+            finally:
+                _kernel32.CloseHandle(handle)
+
+        async def kill(self) -> None:
+            if self._job is None or not _kernel32.TerminateJobObject(self._job, 1):
+                with contextlib.suppress(OSError):
+                    self._shell.kill()
+
+        def close(self) -> None:
+            """Release the job; what still runs in it goes on."""
+            if self._job is not None:
+                _kernel32.CloseHandle(self._job)
+                self._job = None
+
+else:
+    # Started like any other child: in the session and process group of the host, so
+    # the terminal and its signals reach the command as they reach the host.
+    _TREE_SPAWN: dict[str, Any] = {}
+
+    _PROC = Path("/proc")
+    _LOOK_SECONDS = 3.0  # for all looks together; only ``ps`` takes noticeable time
+    _LOOK_PASSES = 50
+
+    def _parents_from_proc() -> dict[int, int]:
+        parents = {}
+        for entry in _PROC.iterdir():
+            if entry.name.isdigit():
+                # A process may end between the listing and the read.
+                with contextlib.suppress(OSError):
+                    stat = (entry / "stat").read_bytes()
+                    # "pid (name) state ppid ...": the name may hold ") (" itself.
+                    parents[int(entry.name)] = int(stat.rpartition(b")")[2].split()[1])
+        return parents
+
+    async def _parents_from_ps() -> dict[int, int]:
+        listing = await anyio.run_process(
+            ["/bin/ps", "-A", "-o", "pid=", "-o", "ppid="]
+        )
+        rows = (line.split() for line in listing.stdout.splitlines())
+        return {int(pid): int(parent) for pid, parent in rows}
+
+    def _descendants(root: int, parents: dict[int, int]) -> list[int]:
+        """Every process below ``root``, each one after its parent."""
+        children: dict[int, list[int]] = {}
+        for pid, parent in parents.items():
+            children.setdefault(parent, []).append(pid)
+        found = [root]
+        for pid in found:
+            found += children.pop(pid, [])
+        return found[1:]
+
+    def _signal(pid: int, number: signal.Signals) -> None:
+        if pid > 1 and pid != os.getpid():
+            with contextlib.suppress(OSError):
+                os.kill(pid, number)
+
+    class _ProcessTree:
+        """The shell and all it starts, found through the parent of each process."""
+
+        def __init__(self, shell: Process) -> None:
+            self._shell = shell
+
+        def start(self) -> None:
+            """The shell already runs."""
+
+        async def kill(self) -> None:
+            if self._shell.returncode is not None:
+                # Its children have another parent now and its pid may be reused, so
+                # nothing tells which processes were its own.
+                return
+            found = [self._shell.pid]
+            _signal(self._shell.pid, signal.SIGSTOP)
+            try:
+                # Every process is frozen before the next look, so it cannot start a
+                # child after that look. A look that finds nothing new has them all.
+                with (
+                    anyio.move_on_after(_LOOK_SECONDS, shield=True),
+                    contextlib.suppress(Exception),
+                ):
+                    for _ in range(_LOOK_PASSES):
+                        await anyio.lowlevel.checkpoint()  # lets the time limit act
+                        if (_PROC / "self" / "stat").exists():
+                            parents = _parents_from_proc()
+                        else:
+                            parents = await _parents_from_ps()
+                        below = _descendants(self._shell.pid, parents)
+                        new = [pid for pid in below if pid not in found]
+                        if not new:
+                            break
+                        found += new  # first: what is frozen must be in the list
+                        for pid in new:
+                            _signal(pid, signal.SIGSTOP)
+            finally:
+                # Children first: the kernel wakes a frozen process group when the
+                # parent that kept it from being orphaned ends.
+                for pid in reversed(found):
+                    _signal(pid, signal.SIGKILL)
+
+        def close(self) -> None:
+            """Nothing to release."""
+
+
+async def _read_to_end(
+    shell: Process, stdout: bytearray | None = None, stderr: bytearray | None = None
+) -> int:
+    """Read both pipes until they close, then wait for the shell's exit code."""
+
+    async def read(stream: ByteReceiveStream | None, into: bytearray | None) -> None:
+        assert stream is not None  # both are pipes
+        async for chunk in stream:
+            if into is not None:
+                into += chunk
+
+    async with anyio.create_task_group() as readers:
+        readers.start_soon(read, shell.stdout, stdout)
+        readers.start_soon(read, shell.stderr, stderr)
+    return await shell.wait()
+
+
+async def _let_go(shell: Process) -> None:
+    """Wait a bounded time for an ended tree to be gone, then close our pipe ends."""
+    try:
+        # Read on: with output left unread, the end of a pipe is never seen.
+        with (
+            anyio.move_on_after(_STOP_WAIT_SECONDS, shield=True),
+            contextlib.suppress(Exception),
+        ):
+            await _read_to_end(shell)
+    finally:
+        # A process that left the tree may still hold the pipes. anyio has no way to
+        # close our ends without waiting for it, so ask asyncio's transport.
+        transport = getattr(getattr(shell, "_process", None), "_transport", None)
+        if transport is not None:
+            transport.close()
+
+
 class HostCommandExecutor:
-    """The default executor: the current ``run_command`` call verbatim — an unconfined
-    host shell via ``anyio.run_process``. Byte-identical to pre-052."""
+    """The default executor: an unconfined host shell. It returns what the shell gave
+    once the shell has ended and its output pipes are closed. When it is cancelled, it
+    ends the shell and the processes started from it, then returns promptly.
+
+    A process that left the tree goes on. On Windows that takes an explicit job
+    breakaway. On POSIX it is a process whose parent has ended: a daemon, or what the
+    shell left in the background (``server &``) before it ended itself."""
 
     async def run(self, command: str, *, cwd: Path) -> CommandResult:
-        completed = await anyio.run_process(command, cwd=cwd, check=False)
-        return CommandResult(
-            returncode=completed.returncode,
-            stdout=completed.stdout,
-            stderr=completed.stderr,
-        )
+        await anyio.lowlevel.checkpoint_if_cancelled()
+        # Shielded, so a stop never comes while the shell runs but is not yet ours.
+        with anyio.CancelScope(shield=True):
+            shell = await anyio.open_process(
+                command, stdin=None, cwd=cwd, **_TREE_SPAWN
+            )
+        tree = _ProcessTree(shell)
+        stdout, stderr = bytearray(), bytearray()
+        try:
+            tree.start()
+            returncode = await _read_to_end(shell, stdout, stderr)
+        except BaseException:
+            try:
+                await tree.kill()
+            finally:
+                await _let_go(shell)
+            raise
+        finally:
+            tree.close()
+        return CommandResult(returncode, bytes(stdout), bytes(stderr))
 
 
 @dataclass
