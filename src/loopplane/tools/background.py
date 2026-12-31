@@ -46,6 +46,7 @@ from loopplane.errors import ErrorCategory
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
 from loopplane.model.boundary import ToolDescriptor
 from loopplane.model.content import TextBlock
+from loopplane.tools._child_failure import log_child_failure
 
 if TYPE_CHECKING:
     from loopplane.host import LoopPlaneHost
@@ -152,7 +153,8 @@ class BackgroundTaskSupervisor:
                     fanout,
                     budget,
                 )
-            except Exception:  # noqa: BLE001 - contained: never raise across the Gateway
+            except Exception as exc:  # noqa: BLE001 - never raise across the Gateway
+                log_child_failure("background task", exc)
                 record.status = "failed"
                 record.result = _FAILED_MESSAGE
                 return

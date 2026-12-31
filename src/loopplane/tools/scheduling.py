@@ -34,6 +34,7 @@ from loopplane.errors import ErrorCategory
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
 from loopplane.model.boundary import ToolDescriptor
 from loopplane.model.content import TextBlock
+from loopplane.tools._child_failure import log_child_failure
 from loopplane.tools.background import RunChild, make_run_child
 
 if TYPE_CHECKING:
@@ -214,7 +215,8 @@ class ScheduleSupervisor:
             text = await self._run_child(
                 instruction, allowed_tools, child_depth, working_scope, fanout, budget
             )
-        except Exception:  # noqa: BLE001 - contained: never raise across the Gateway
+        except Exception as exc:  # noqa: BLE001 - never raise across the Gateway
+            log_child_failure("scheduled task", exc)
             record.occurrences += 1
             record.last_result = _FAILED_MESSAGE
             return
