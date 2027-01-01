@@ -291,7 +291,7 @@ The MCP tool adapter boundary.
 The Anthropic (Claude) model-provider adapter.
 
 - `AnthropicModel` — a model boundary backed by the Anthropic messages API.
-- `AnthropicConfig` — configuration for the Anthropic adapter.
+- `AnthropicConfig` — configuration for the Anthropic adapter. `thinking_display="summarized"` asks for a readable summary of the model's thinking (default none).
 
 ### `loopplane.adapters.openai`
 
@@ -563,7 +563,7 @@ Reusable validators and evaluators.
 - `rule_validator` — a rule-based validator.
 - `text_validator` — a text validator.
 - `TextMode` — the text-validator match mode.
-- `json_schema_validator` — a JSON-schema validator.
+- `json_schema_validator` — a JSON-schema validator. A `$ref` may lead only to a place in the schema itself or to a published JSON Schema draft.
 - `artifact_presence_validator` — an artifact-presence validator.
 - `scoring_evaluator` — a scoring evaluator.
 - `label_evaluator` — a labeling evaluator.

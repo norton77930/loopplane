@@ -89,7 +89,7 @@ Pick LoopPlane when **you** must own the policy, the record and the storage.
 You need **Python 3.12 or newer**. LoopPlane is not on PyPI yet, so install it from GitHub:
 
 ```sh
-pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.9.0"
+pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.10.0"
 ```
 
 Replace `anthropic` with `openai`, `gemini`, `web` or another [extra](docs/getting-started.md#extras).
@@ -118,9 +118,9 @@ and a [desktop app](docs/desktop-gui.md).
 
 - **Tools are allowed by default** in a runtime you embed. Set an approval policy before you give it
   tools that change something.
-- **A USD limit is not a hard stop.** It is checked after a turn, so each new message can still cost
-  one more turn, and prompt-cache reads are priced wrongly
-  ([#41](https://github.com/norton77930/loopplane/issues/41)). Set a limit at your provider too.
+- **A USD limit is not a hard stop.** It is checked after a turn, so the turn that crosses it still
+  runs to its end and is billed ([#41](https://github.com/norton77930/loopplane/issues/41)).
+  Set a limit at your provider too.
 - **No packaged desktop download** yet; the app runs from the source.
 - **Before 1.0**, a minor version can change the API. Read the [changelog](CHANGELOG.md) before you upgrade.
 

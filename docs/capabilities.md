@@ -23,7 +23,10 @@ the chosen message on the web and the desktop
 fixes, no new unit; a session now refuses an output schema that its model cannot use.
 **v0.9.0** adds no numbered unit: one desktop conversation may change files without asking
 each time ([ADR 0031](adr/0031-one-conversation-may-change-files-without-asking.md)), and a
-new desktop conversation is named after its first message.
+new desktop conversation is named after its first message. **v0.10.0** adds no numbered unit
+either: a JSON Schema from outside can no longer make the host open an address or a file, and
+USD caps count prompt-cache tokens, summaries and child runs
+([ADR 0033](adr/0033-cached-tokens-have-their-own-price.md), [ADR 0034](adr/0034-child-runs-share-the-budget-of-their-parent.md)).
 [`../CHANGELOG.md`](../CHANGELOG.md) lists them per release.
 
 Unit 087 adds explicitly selected tenant-weighted model-start scheduling through

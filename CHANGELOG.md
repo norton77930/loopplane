@@ -6,8 +6,17 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+This release closes a security gap in how JSON Schemas are checked: upgrade if your host connects
+to MCP servers or lets others supply an `output_schema`. USD caps now count what they missed
+before, Stop ends everything a command started, and a failed tool says why. There is no new
+numbered unit.
+
 **Read this before you upgrade:**
 
+- Hosts with MCP servers or an `output_schema`: a schema that refers to another document by its
+  address no longer works. Copy that document into `$defs`.
 - Clients that read events: `approval-resolved` has two new fields, `call_id` and
   `review_reason`, and `resolution_source` can be `model`. A client that refuses unknown
   fields or values has to accept them. The new source appears only where the host turns on

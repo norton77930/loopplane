@@ -159,13 +159,13 @@ already covered it.
 
 ## Recommended next release
 
-`v0.9.0` (desktop improvements after `v0.8.0`, no new numbered unit) is the latest release. It
-is a MINOR because a conversation can now change files without asking each time. No next release
-is planned yet: use PATCH for fixes and MINOR for new capabilities or changed behavior.
+`v0.10.0` (a security fix, fuller USD caps and clearer failures after `v0.9.0`, no new numbered
+unit) is the latest release. It is a MINOR because it adds options to the CLI and the host and
+changes what the caps count. No next release is planned yet: use PATCH for fixes and MINOR for new capabilities or changed behavior.
 
-`LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2026-12-31, which means dry run: a tag
+`LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2027-01-01, which means dry run: a tag
 validates and builds, but publishes nothing to PyPI and creates no GitHub Release. For
-`v0.6.0` to `v0.8.0` the maintainer chose a GitHub-only release, so each GitHub
+`v0.6.0` to `v0.9.0` the maintainer chose a GitHub-only release, so each GitHub
 Release is created by hand from the changelog section after the tag's run passes. Do the one-time
 setup above first if the intent is a real publish.
 
