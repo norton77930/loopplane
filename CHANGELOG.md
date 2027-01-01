@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.1] - 2027-01-01
+
+This release closes a security gap: upgrade if your host connects to MCP servers or lets others
+supply an `output_schema`. It contains the fix for GHSA-2qxh-pxf3-rmwf, which affects 0.10.0 and
+older. There is no new unit: it corrects structured output (**045**) and the tools of MCP servers
+(**057**).
+
+**Read this before you upgrade:** some patterns in an `output_schema` are no longer supported, see
+"Changed".
+
 ### Security
 
 - A JSON Schema from outside can no longer hold up the whole host. A tool's input schema or an
