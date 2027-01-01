@@ -206,13 +206,13 @@ describe("a conversation the server does not hold open", () => {
 
   it("leaves what this device noted about it as it was", async () => {
     const notes = JSON.stringify({ old: { state: "failed", at: 5 } });
-    localStorage.setItem("loopplane-conversation-notes", notes);
+    sessionStorage.setItem("loopplane-conversation-notes", notes);
     start(network({ old: () => json(CLOSED) }));
     await open("Alpha");
     await screen.findByText(GOES_ON);
     await flush();
 
-    expect(localStorage.getItem("loopplane-conversation-notes")).toBe(notes);
+    expect(sessionStorage.getItem("loopplane-conversation-notes")).toBe(notes);
   });
 
   it("follows the language and stays while settings is open", async () => {

@@ -25,7 +25,7 @@ if (request.state.old) {
   const ended = request.state.old !== "empty" && !request.state.fork?.cutOff;
   Object.assign(conversations[OLD_INDEX]!, { title: OLD_CONVERSATION_TITLE[request.lang], state: ended ? "completed" : "" });
 }
-seedConversationNotes(request.fix.conversations, { folders: false });
+seedConversationNotes(request.fix.conversations, { folders: false, storage: sessionStorage });
 const scripted = fixtureFetch(request.fix, request.state.run?.(request.fix), { old: request.state.old, reopen: request.state.reopen, fork: request.state.fork, lang: request.lang });
 if (request.state.signedOut) sessionStorage.removeItem("loopplane.token");
 else sessionStorage.setItem("loopplane.token", "capture");

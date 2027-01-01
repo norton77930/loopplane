@@ -23,6 +23,12 @@ Semantic Versioning.
   `(...{4}){0,1000}`, is not used on a long text: that check fails.
 - The lowest supported version of `jsonschema` is 4.18.3.
 
+### Fixed
+
+- Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
+  its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
+  gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
+
 ## [0.10.0] - 2027-01-01
 
 This release closes a security gap in how JSON Schemas are checked: upgrade if your host connects
