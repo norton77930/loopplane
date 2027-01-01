@@ -9,6 +9,7 @@ re-emits no bus — it only renders the normalized event stream (Constitution V/
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Iterator, Sequence
@@ -24,8 +25,16 @@ from loopplane.cli.prompts import (
 )
 from loopplane.cli.providers import ModelConfigurationError, select_model
 from loopplane.cli.remote import RemoteEndpoint, remote_loop
-from loopplane.cli.session import INTERRUPTED_NOTICE, chat_loop, resume_loop, run_once
+from loopplane.cli.session import (
+    INTERRUPTED_NOTICE,
+    chat_loop,
+    resume_loop,
+    run_completed,
+    run_for_answer,
+    run_once,
+)
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
+from loopplane.host.host import NO_STRUCTURED_OUTPUT, output_schema_request_error
 
 TOKEN_ENV = "LOOPPLANE_TOKEN"
 
@@ -42,18 +51,71 @@ def build_host(store: str | None = None) -> LoopPlaneHost:
     return LoopPlaneHost(RuntimeConfig(model=select_model(os.environ), storage=storage))
 
 
+class _SchemaFileError(Exception):
+    """``--output-schema`` names a file that cannot be used. ``str()`` is a fixed
+    reason: never a line of the file."""
+
+
+def _load_output_schema(path: str) -> dict[str, object]:
+    """The JSON Schema in the UTF-8 file ``path``, with or without a byte order
+    mark. Checked here, so that a bad one stops before a model is built."""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        raise _SchemaFileError("it is not UTF-8 text") from None
+    except OSError:
+        raise _SchemaFileError("the file could not be read") from None
+    try:
+        schema = json.loads(text)
+    except (ValueError, RecursionError):
+        raise _SchemaFileError("it is not JSON") from None
+    if not isinstance(schema, dict):
+        raise _SchemaFileError("it is not a JSON object")
+    try:
+        # The host's own check; whether the model supports it, ``run`` says.
+        problem = output_schema_request_error(schema, supports=True)
+    except Exception:
+        # A "$schema" that is not text makes the validator itself fail.
+        problem = "malformed output_schema"
+    if problem is not None:
+        raise _SchemaFileError("it is not a valid JSON Schema")
+    return schema
+
+
+def _turn_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError:
+        count = 0
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of 1 or more")
+    return count
+
+
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="loopplane", description="Run the LoopPlane agent from the terminal."
     )
     parser.add_argument("--store", help="a directory for durable sessions")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("chat", help="hold an interactive chat")
+    chat_parser = sub.add_parser("chat", help="hold an interactive chat")
     run_parser = sub.add_parser("run", help="run one prompt and exit")
     run_parser.add_argument("prompt", help="the prompt to run")
+    run_parser.add_argument(
+        "--output-schema",
+        metavar="FILE",
+        help="a JSON Schema the answer must match; stdout then gets only the answer",
+    )
     sub.add_parser("sessions", help="list durable sessions")
     resume_parser = sub.add_parser("resume", help="resume a durable session")
     resume_parser.add_argument("session_id", help="the session to resume")
+    for command in (chat_parser, run_parser, resume_parser):
+        command.add_argument(
+            "--max-turns",
+            type=_turn_count,
+            metavar="N",
+            help="the most model turns for each message",
+        )
     remote_parser = sub.add_parser("remote", help="drive an agent on a remote server")
     remote_parser.add_argument("--url", help="the remote server root")
     remote_parser.add_argument(
@@ -89,14 +151,50 @@ def _stdin_lines(out: TextIO) -> Iterator[str]:
         yield line
 
 
-async def _run(args: argparse.Namespace, out: TextIO) -> int:
+async def _run_for_answer(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    try:
+        schema = _load_output_schema(args.output_schema)
+        answered = await run_for_answer(
+            build_host(args.store),
+            args.prompt,
+            out,
+            err,
+            output_schema=schema,
+            turn_budget=args.max_turns,
+            durable=bool(args.store),
+        )
+    except _SchemaFileError as error:
+        err.write(f"cannot use --output-schema: {error}\n")
+        return 2
+    except ValueError as error:
+        # The host refuses before any model call; anything else is not ours.
+        if str(error) != NO_STRUCTURED_OUTPUT:
+            raise
+        err.write(f"cannot use --output-schema: {error}\n")
+        return 2
+    return 0 if answered else 1
+
+
+async def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    if args.command == "run" and args.output_schema is not None:
+        return await _run_for_answer(args, out, err)
     if args.command == "run":
-        outcome = await run_once(build_host(args.store), args.prompt, out)
+        outcome = await run_once(
+            build_host(args.store),
+            args.prompt,
+            out,
+            turn_budget=args.max_turns,
+            durable=bool(args.store),
+        )
         # A script learns that the run failed or is incomplete (ADR 0026 D6).
-        complete = outcome.termination_reason == "natural-completion"
-        return 0 if complete and outcome.cause is None else 1
+        return 0 if run_completed(outcome) else 1
     if args.command == "chat":
-        await chat_loop(build_host(args.store), _stdin_lines(out), out)
+        await chat_loop(
+            build_host(args.store),
+            _stdin_lines(out),
+            out,
+            turn_budget=args.max_turns,
+        )
         return 0
     if args.command == "sessions":
         summaries = build_host(args.store).list_sessions()
@@ -112,7 +210,13 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
     if args.command == "resume":
         host = build_host(args.store)
         try:
-            await resume_loop(host, args.session_id, _stdin_lines(out), out)
+            await resume_loop(
+                host,
+                args.session_id,
+                _stdin_lines(out),
+                out,
+                turn_budget=args.max_turns,
+            )
         except (KeyError, RuntimeError):
             out.write(_RESUME_FAILED)
             return 1
@@ -130,24 +234,32 @@ async def _run(args: argparse.Namespace, out: TextIO) -> int:
     return 2
 
 
-def dispatch(argv: Sequence[str], out: TextIO | None = None) -> int:
-    """Parse ``argv`` and run the command; returns a process exit code."""
+def dispatch(
+    argv: Sequence[str], out: TextIO | None = None, *, err: TextIO | None = None
+) -> int:
+    """Parse ``argv`` and run the command; returns a process exit code.
+
+    ``err`` is used only by ``run --output-schema``, which keeps ``out`` for the
+    answer."""
     stream = out if out is not None else sys.stdout
+    errors = err if err is not None else sys.stderr
     args = make_parser().parse_args(list(argv))
     if args.command is None:
         make_parser().print_help(stream)
         return 2
+    # Where to say why nothing ran: not on a stdout that a script reads.
+    notices = errors if getattr(args, "output_schema", None) is not None else stream
     try:
-        return anyio.run(_run, args, stream)
+        return anyio.run(_run, args, stream, errors)
     except ModelConfigurationError as error:
         # The person named a model that cannot be built. Say so and stop: no turn
         # runs, so nothing can pass for an answer from that model.
-        stream.write(f"{error}\n")
+        notices.write(f"{error}\n")
         return 2
     except KeyboardInterrupt:
         if args.command == "run":
             # A script must not take a half-written answer for a finished one.
-            stream.write(INTERRUPTED_NOTICE)
+            notices.write(INTERRUPTED_NOTICE)
             return EXIT_INTERRUPTED
         # Ctrl-C at an idle prompt. The interactive loop installs its own
         # handler only while a turn is running, so this window belongs to the

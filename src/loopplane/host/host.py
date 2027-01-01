@@ -156,6 +156,19 @@ def _require_usable_output_schema(
         raise ValueError(detail)
 
 
+def _require_turn_budget(turn_budget: object) -> None:
+    """Raise ``ValueError`` unless ``turn_budget`` is ``None`` or a count of 1 or
+    more. ``bool`` is an ``int`` to Python and is refused all the same."""
+    if turn_budget is None:
+        return
+    if (
+        isinstance(turn_budget, bool)
+        or not isinstance(turn_budget, int)
+        or turn_budget < 1
+    ):
+        raise ValueError("turn_budget must be a whole number of 1 or more, or None")
+
+
 def _build_outcome(controller: RuntimeController, run: DrivenRun) -> RunOutcome:
     """Snapshot the run's outcome from its own fields, whatever is bound now.
 
@@ -279,12 +292,22 @@ class LoopPlaneHost:
         output_schema: dict[str, object] | None = None,
         model: str | None = None,
         permission_mode: str | None = None,
+        turn_budget: int | None = None,
     ) -> RunOutcome:
         """Start a run and return its outcome (FR-003). ``on_event`` receives
         every normalized event in order (FR-004). ``output_schema`` is an optional
         per-run JSON schema for structured output (spec 045; default None =
-        unconstrained)."""
+        unconstrained).
 
+        ``turn_budget`` limits the model turns of each message: a run that has used
+        them and still has tool results to answer ends ``turn-budget-exhausted``.
+        Default None: no limit. A value that is not a whole number of 1 or more is
+        refused with ``ValueError`` before anything is created. It does not limit
+        child runs (a subagent, a background task, a schedule, a swarm member) and
+        their turns do not count towards it, nor do the model requests made for a
+        compaction summary or by the ``auto`` approval model. It is not stored."""
+
+        _require_turn_budget(turn_budget)
         _require_usable_output_schema(output_schema, self._config.model)
         permission_mode = validate_browser_permission_mode(
             self._config, permission_mode
@@ -298,6 +321,7 @@ class LoopPlaneHost:
                 working_scope=working_scope or self._working_scope,
                 principal_id=principal_id,
                 model=self._effective_model(model, principal_id),
+                turn_budget=turn_budget,
             )
             binding = self._bind(sink, controller, session_id, on_event, on_approval)
             # Worktree isolation (spec 051): a per-session manager from the working
@@ -380,6 +404,7 @@ class LoopPlaneHost:
         principal_id: str | None = None,
         model: str | None = None,
         workspace_bound: bool = False,
+        turn_budget: int | None = None,
     ) -> AsyncIterator[Session]:
         """Open an interactive round-trip: submit input, answer approvals and
         questions, and cancel — over the Phase-1 controller (US3).
@@ -387,8 +412,13 @@ class LoopPlaneHost:
         ``workspace_bound`` (095; ADR 0023 D3): ``True`` only when the caller
         explicitly bound a workspace folder; omitted, the session's runs are
         offered no workspace-bound tool. Not checkpointed. ``True`` needs an
-        explicit ``working_scope``: the host fallback scope never grants tools."""
+        explicit ``working_scope``: the host fallback scope never grants tools.
 
+        ``turn_budget`` limits the model turns of each message submitted to this
+        session, as on :meth:`run`, with the same limits on what it covers. It is
+        not stored: a conversation opened again has it only if that call gives it."""
+
+        _require_turn_budget(turn_budget)
         _require_bound_scope(workspace_bound, working_scope)
         self._enter_run()
         controller = self._assembled.controller
@@ -401,6 +431,7 @@ class LoopPlaneHost:
                 principal_id=principal_id,
                 model=self._effective_model(model, principal_id),
                 workspace_bound=workspace_bound,
+                turn_budget=turn_budget,
             )
             controller.attach_reviewer(session_id)
             binding = self._bind(sink, controller, session_id, on_event, on_approval)
@@ -452,6 +483,7 @@ class LoopPlaneHost:
         principal_id: str | None = None,
         workspace_bound: bool = False,
         continues: Session | None = None,
+        turn_budget: int | None = None,
     ) -> AsyncIterator[Session]:
         """Resume a durable session into an interactive ``Session`` handle (078 T022).
 
@@ -470,8 +502,13 @@ class LoopPlaneHost:
         open on this host or is of another conversation, ``RunActiveError`` while a
         run is under way. A resume that fails after that ends the grant. Omitted, the
         new session starts without a grant.
+
+        ``turn_budget`` limits the model turns of each message, as on :meth:`run`.
+        It is not restored from the checkpoint, nor taken over from ``continues``
+        or from the source of a fork: omitted, the session has no limit.
         """
 
+        _require_turn_budget(turn_budget)
         _require_bound_scope(workspace_bound, working_scope)
         grant: FileChangeGrant | None = None
         if continues is not None:
@@ -504,6 +541,7 @@ class LoopPlaneHost:
                 working_scope=working_scope,
                 workspace_bound=workspace_bound,
                 file_change_grant=grant,
+                turn_budget=turn_budget,
             )
             controller.attach_reviewer(session_id)
             binding = self._bind(sink, controller, session_id, on_event, on_approval)

@@ -413,6 +413,7 @@ class RuntimeController:
         working_scope: Path | None = None,
         workspace_bound: bool = False,
         file_change_grant: FileChangeGrant | None = None,
+        turn_budget: int | None = None,
     ) -> None:
         """Reconstruct conversation state from durable records alone
         (FR-081); repairs and skipped records surface as diagnostics
@@ -425,6 +426,8 @@ class RuntimeController:
         ``file_change_grant`` is what :meth:`hand_over_file_change_grant` gave: the
         new session keeps it if it may have a grant and is bound to the same folder
         on disk. Without it the new session starts with none given.
+        ``turn_budget`` is as on :meth:`create_session`; it is not stored, so a
+        resume has only the one it is given.
         """
         if self._checkpoint is None:
             raise RuntimeError("resume requires a checkpoint store")
@@ -448,7 +451,7 @@ class RuntimeController:
             session_id=session_id,
             working_scope=folder,
             label=rebuilt.label,
-            turn_budget=None,
+            turn_budget=turn_budget,
             created_at=rebuilt.created_at or datetime.now(UTC),
             state="active",
             entries=rebuilt.entries,

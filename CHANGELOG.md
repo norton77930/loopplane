@@ -44,6 +44,13 @@ Semantic Versioning.
 
 ### Added
 
+- CLI: `loopplane run`, `chat` and `resume` take `--max-turns N`, the most model turns for each
+  message. In Python, `LoopPlaneHost.run`, `session` and `resume_session` take `turn_budget`.
+  There is no limit by default. It is not stored with a conversation, and it does not count the
+  turns of subagents or other child runs.
+- CLI: `loopplane run --output-schema FILE` asks for an answer that matches a JSON Schema.
+  Standard output gets only that answer, and only when the command exits 0. The model has to
+  support structured output.
 - Anthropic: `usage.reasoning_tokens` now says how many of the output tokens the model spent on
   thinking. It is a part of `output_tokens`: do not add the two. Costs do not change.
 - Anthropic: `AnthropicConfig(thinking_display="summarized")` asks for a readable summary of the

@@ -17,6 +17,7 @@ which is the component that holds the input source and the session handle.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TextIO
 
 from loopplane.cli.tool_outcome import (
@@ -76,9 +77,8 @@ _TOO_LONG_WITH_COMPACT = (
     "The conversation is too long for this model. "
     "Use /compact, or start a new conversation."
 )
-_TURN_BUDGET_SENTENCE = (
-    "The run used all the turns it was allowed. Send another message to carry on."
-)
+_TURNS_USED_UP = "The run used all the turns it was allowed."
+_SEND_ANOTHER = "Send another message to carry on."
 
 
 def command_reply(result: CommandResult, line: str) -> str:
@@ -100,12 +100,23 @@ class EventRenderer:
     """An ``EventSink`` writing metadata-safe terminal output to ``out``.
 
     ``can_compact`` says the caller accepts ``/compact``, which an ending for a
-    too-long conversation then offers.
+    too-long conversation then offers. ``carry_on`` is for a caller that takes no
+    further message: given the session id, it says how to go on after the turns
+    ran out. ``show_text=False`` leaves out the assistant text.
     """
 
-    def __init__(self, out: TextIO, *, can_compact: bool = False) -> None:
+    def __init__(
+        self,
+        out: TextIO,
+        *,
+        can_compact: bool = False,
+        carry_on: Callable[[str], str] | None = None,
+        show_text: bool = True,
+    ) -> None:
         self._out = out
         self._can_compact = can_compact
+        self._carry_on = carry_on
+        self._show_text = show_text
         self._tool_names: dict[str, str] = {}
         self._asked: dict[str, str] = {}  # request id -> call id
         self._refused: dict[str, Refusal] = {}  # by call id
@@ -121,7 +132,7 @@ class EventRenderer:
 
     async def __call__(self, event: RuntimeEvent) -> None:
         if isinstance(event, AssistantOutputIncrementEvent):
-            if not self._text_stopped:
+            if self._show_text and not self._text_stopped:
                 self._out.write(event.payload.text)
         elif isinstance(event, ToolCallStartedEvent):
             self._tool_names[event.payload.call_id] = event.payload.tool_name
@@ -149,7 +160,7 @@ class EventRenderer:
             self._out.write(
                 f"\n[run {payload.reason}, {payload.turns_taken} turn(s)]\n"
             )
-            sentence = self._ending_sentence(payload)
+            sentence = self._ending_sentence(payload, event.session_id)
             if sentence is not None:
                 self._out.write(f"{sentence}\n")
         elif isinstance(event, DiagnosticEvent):
@@ -185,10 +196,17 @@ class EventRenderer:
         if source == "reviewer" or source == "disconnect" or source == "model":
             self._refused[call_id] = source
 
-    def _ending_sentence(self, payload: RunTerminatedPayload) -> str | None:
+    def _ending_sentence(
+        self, payload: RunTerminatedPayload, session_id: str
+    ) -> str | None:
         if payload.cause is None:
             if payload.reason == "turn-budget-exhausted":
-                return _TURN_BUDGET_SENTENCE
+                advice = (
+                    _SEND_ANOTHER
+                    if self._carry_on is None
+                    else self._carry_on(session_id)
+                )
+                return f"{_TURNS_USED_UP} {advice}"
             return None
         if payload.cause == "context-too-long" and self._can_compact:
             return _TOO_LONG_WITH_COMPACT

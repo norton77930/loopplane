@@ -17,6 +17,7 @@ thin wrapper feeding real stdin lines in.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable, Iterable
 from typing import TextIO
 
@@ -34,6 +35,7 @@ from loopplane.cli.render import EventRenderer, command_reply
 from loopplane.commands import CommandContext, CommandRegistry, default_registry
 from loopplane.events.envelope import (
     ApprovalRequestedPayload,
+    DiagnosticEvent,
     QuestionAskedEvent,
     RuntimeEvent,
 )
@@ -43,6 +45,7 @@ from loopplane.host import (
     RunOutcome,
     Session,
 )
+from loopplane.model import TextBlock, ToolCallBlock
 
 # The host's approval-handler shape, spelled out here rather than imported: the
 # alias lives on a host module that is not part of the public surface.
@@ -56,9 +59,115 @@ INTERRUPTED_NOTICE = "\n[interrupted]\n"
 """Shown when an interrupt stops a turn; the conversation stays open."""
 
 
-async def run_once(host: LoopPlaneHost, prompt: str, out: TextIO) -> RunOutcome:
-    """Run one prompt and render it to ``out``; returns the run outcome."""
-    return await host.run(prompt, EventRenderer(out))
+_NOT_ON_STDOUT = (
+    "The answer does not match the schema, so it is not on standard output:"
+)
+_NOT_CHECKED = (
+    "The answer was not checked against the schema, so it is not on standard output:"
+)
+_NO_ANSWER = "No answer came, so nothing is on standard output."
+
+
+def _carry_on(durable: bool) -> Callable[[str], str]:
+    """How to go on after a one-shot run used up its turns."""
+
+    def advice(session_id: str) -> str:
+        if durable:
+            # The folder is not repeated: no private path goes into the output.
+            resume = f"loopplane --store <the same folder> resume {session_id}"
+            return f"Carry on with: {resume}"
+        return (
+            "Run it again with a larger --max-turns, "
+            "or with --store so that it can be resumed."
+        )
+
+    return advice
+
+
+async def run_once(
+    host: LoopPlaneHost,
+    prompt: str,
+    out: TextIO,
+    *,
+    turn_budget: int | None = None,
+    durable: bool = False,
+) -> RunOutcome:
+    """Run one prompt and render it to ``out``; returns the run outcome.
+
+    ``turn_budget`` limits the model turns; ``durable`` says the host stores the
+    conversation, so that it can be resumed after the turns ran out."""
+    renderer = EventRenderer(out, carry_on=_carry_on(durable))
+    return await host.run(prompt, renderer, turn_budget=turn_budget)
+
+
+def run_completed(outcome: RunOutcome) -> bool:
+    """Whether the run ended by itself, with a reply that is whole (ADR 0026 D6)."""
+    return outcome.termination_reason == "natural-completion" and outcome.cause is None
+
+
+def _final_answer(outcome: RunOutcome) -> str:
+    """The text the run ended with: that of the last history entry, when it is the
+    assistant's and asks for no tool; else empty. A turn that says nothing adds no
+    entry, so the text of an earlier turn is not the answer."""
+    last = outcome.history[-1] if outcome.history else None
+    if (
+        last is None
+        or last.role != "assistant"
+        or any(isinstance(b, ToolCallBlock) for b in last.blocks)
+    ):
+        return ""
+    return "".join(b.text for b in last.blocks if isinstance(b, TextBlock))
+
+
+async def run_for_answer(
+    host: LoopPlaneHost,
+    prompt: str,
+    out: TextIO,
+    err: TextIO,
+    *,
+    output_schema: dict[str, object],
+    turn_budget: int | None = None,
+    durable: bool = False,
+) -> bool:
+    """Run one prompt for an answer that matches ``output_schema``, for a script.
+
+    ``out`` gets the answer and nothing else, and only when the run completed and
+    the host said that the answer matches; everything else goes to ``err``. Returns
+    whether ``out`` got the answer. ``ValueError`` from the host, before any model
+    call, when the model cannot use the schema."""
+
+    renderer = EventRenderer(err, carry_on=_carry_on(durable), show_text=False)
+    # The host's verdict on the answer; None while it has given none.
+    passed: bool | None = None
+
+    async def sink(event: RuntimeEvent) -> None:
+        nonlocal passed
+        if (
+            isinstance(event, DiagnosticEvent)
+            and event.payload.category == "structured-output"
+        ):
+            passed = event.payload.severity == "info"
+        await renderer(event)
+
+    outcome = await host.run(
+        prompt, sink, output_schema=output_schema, turn_budget=turn_budget
+    )
+    answer = _final_answer(outcome)
+    if not answer:
+        err.write(f"{_NO_ANSWER}\n")
+        return False
+    if run_completed(outcome) and passed:
+        try:
+            out.write(f"{answer}\n")
+        except UnicodeEncodeError:
+            # A redirected Windows stream may not hold every character. The same
+            # JSON value with escapes always fits.
+            out.write(f"{json.dumps(json.loads(answer))}\n")
+        return True
+    if run_completed(outcome):
+        err.write(f"{_NOT_CHECKED if passed is None else _NOT_ON_STDOUT}\n")
+    err.write(f"{answer}\n")
+    return False
 
 
 class _InteractiveSink:
@@ -200,19 +309,27 @@ async def _converse(
         session.cancel()
 
 
-async def chat_loop(host: LoopPlaneHost, lines: Iterable[str], out: TextIO) -> None:
+async def chat_loop(
+    host: LoopPlaneHost,
+    lines: Iterable[str],
+    out: TextIO,
+    *,
+    turn_budget: int | None = None,
+) -> None:
     """Hold one conversation, running each input line as a turn in it.
 
     A leading ``/`` is intercepted as a backend command (065) and dispatched
     against the host's existing seams (never sent to the model); ordinary input
     is submitted as a turn. ``quit``/``exit`` or end of input closes the
-    conversation.
+    conversation. ``turn_budget`` limits the model turns of each message.
     """
 
     source = DetachedLines(LineSource(lines))
     sink = _InteractiveSink(EventRenderer(out, can_compact=True), source)
     try:
-        async with host.session(sink, on_approval=_approval_handler(sink)) as session:
+        async with host.session(
+            sink, on_approval=_approval_handler(sink), turn_budget=turn_budget
+        ) as session:
             sink.session = session
             await _converse(session, sink, source, out, host, default_registry())
     finally:
@@ -233,11 +350,17 @@ def _resumed_line(host: LoopPlaneHost, session_id: str) -> str:
 
 
 async def resume_loop(
-    host: LoopPlaneHost, session_id: str, lines: Iterable[str], out: TextIO
+    host: LoopPlaneHost,
+    session_id: str,
+    lines: Iterable[str],
+    out: TextIO,
+    *,
+    turn_budget: int | None = None,
 ) -> None:
     """Pick a stored conversation back up and continue it interactively.
 
-    Raises ``KeyError``/``RuntimeError`` when the conversation cannot be
+    ``turn_budget`` limits the model turns of each message; it is not stored with
+    the conversation. Raises ``KeyError``/``RuntimeError`` when it cannot be
     resumed; the caller renders that as a public-safe failure.
     """
 
@@ -245,7 +368,10 @@ async def resume_loop(
     sink = _InteractiveSink(EventRenderer(out, can_compact=True), source)
     try:
         async with host.resume_session(
-            session_id, sink, on_approval=_approval_handler(sink)
+            session_id,
+            sink,
+            on_approval=_approval_handler(sink),
+            turn_budget=turn_budget,
         ) as session:
             sink.session = session
             out.write(_resumed_line(host, session_id))
