@@ -15,6 +15,11 @@ Semantic Versioning.
   older: each time, one of the allowed turns can then stay unused for up to a minute, for all
   tenants. Workers with 0.10.2 are no problem. A permit that could not be given back is now free
   after at most a minute; before, the next turn of that tenant on that worker could take it over.
+- CLI (**079**): when the connection of `loopplane remote` is cut in the middle of an answer and
+  comes back, but nothing new arrives, it now says so after 5 seconds and how long it still waits.
+  Before, it was silent for up to 103 seconds and then said "could not reach the server". At the
+  end it now shows the command to look at the conversation again, because the turn may still be
+  running.
 
 ## [0.10.2] - 2027-01-02
 

@@ -146,6 +146,10 @@ Three things are worth knowing:
   few failures it stops and says so. (If the server keeps no replay buffer it sends no
   event ids, and a reconnect then resumes from wherever the server chooses — the
   no-loss guarantee is the server's, and it depends on the server's configuration.)
+  If your message's own request was cut off as well after part of the answer arrived, the
+  terminal waits up to about 100 seconds for the turn to end. When nothing new comes for
+  5 seconds, it says so and how long it still waits. At the end it shows the command to
+  look at the conversation again, because the turn may still be running.
 - **A turn takes as long as it takes.** There is no read deadline on a turn, so a long
   model call will not be mistaken for a lost connection. Connecting still fails fast.
 
