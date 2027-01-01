@@ -84,6 +84,11 @@ class AnthropicModel:
         }
         if tools:
             kwargs["tools"] = tools
+        if self._config.thinking_display is not None:
+            kwargs["thinking"] = {
+                "type": "adaptive",
+                "display": self._config.thinking_display,
+            }
 
         try:
             stream = await self._client.messages.create(**kwargs)
