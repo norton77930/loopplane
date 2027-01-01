@@ -65,7 +65,7 @@ export function fixtureConversationId(index: number): string {
  */
 export function seedConversationNotes(
   conversations: { group: string; state: string; folder: string | null }[],
-  options: { folders: boolean },
+  options: { folders: boolean; storage?: Storage },
 ): void {
   const notes: ConversationNotes = {};
   conversations.forEach((conversation, index) => {
@@ -76,5 +76,5 @@ export function seedConversationNotes(
       ...(options.folders && conversation.folder ? { folder: conversation.folder } : {}),
     };
   });
-  writeConversationNotes(notes);
+  writeConversationNotes(notes, options.storage);
 }

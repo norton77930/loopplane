@@ -8,32 +8,35 @@ import {
 } from "../conversations";
 import { isEndedState, type RunState } from "../runState";
 
-/** The device's notes about conversations, and a way to add to them. */
-export function useConversationNotes(): {
+/**
+ * The notes about conversations, and a way to add to them. They are kept in `storage`, which has
+ * to be the same object on every render; without one it is `localStorage`.
+ */
+export function useConversationNotes(storage?: Pick<Storage, "getItem" | "setItem">): {
   notes: ConversationNotes;
   note: (id: string, patch: ConversationNote | ((previous: ConversationNote) => ConversationNote)) => void;
   forget: (id: string) => void;
 } {
-  const [notes, setNotes] = useState<ConversationNotes>(() => readConversationNotes());
+  const [notes, setNotes] = useState<ConversationNotes>(() => readConversationNotes(storage));
 
   const note = useCallback<ReturnType<typeof useConversationNotes>["note"]>((id, patch) => {
     setNotes((current) => {
       const previous = current[id] ?? {};
       const next = { ...previous, ...(typeof patch === "function" ? patch(previous) : patch) };
       const all = { ...current, [id]: next };
-      writeConversationNotes(all);
+      writeConversationNotes(all, storage);
       return all;
     });
-  }, []);
+  }, [storage]);
 
   const forget = useCallback((id: string) => {
     setNotes((current) => {
       if (!(id in current)) return current;
       const { [id]: _gone, ...rest } = current;
-      writeConversationNotes(rest);
+      writeConversationNotes(rest, storage);
       return rest;
     });
-  }, []);
+  }, [storage]);
 
   return { notes, note, forget };
 }

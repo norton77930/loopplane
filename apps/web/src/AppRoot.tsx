@@ -56,12 +56,21 @@ export function AppRoot({
     [token, makeClient],
   );
 
-  // What this device noted about the conversations (when each ran, how it ended) belongs to
-  // the person who was logged in; the next one starts with none. The token goes with the tab but
-  // the notes do not, so a login clears them too, before the new person's notes are read.
-  function forgetConversationNotes() {
+  // An older version kept the notes in localStorage, for every tab: nothing reads them now.
+  useEffect(() => {
     try {
       localStorage.removeItem(CONVERSATION_NOTES_KEY);
+    } catch {
+      // Storage may be unavailable; then nothing was kept there.
+    }
+  }, []);
+
+  // What this tab noted about the conversations (when each ran, how it ended) belongs to
+  // the person who was logged in; the next one starts with none. A login clears the notes too,
+  // before the new person's are read.
+  function forgetConversationNotes() {
+    try {
+      sessionStorage.removeItem(CONVERSATION_NOTES_KEY);
     } catch {
       // Storage may be unavailable; the notes are optional.
     }

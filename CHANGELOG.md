@@ -6,6 +6,12 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
+  its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
+  gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
+
 ## [0.10.1] - 2027-01-01
 
 This release closes a security gap: upgrade if your host connects to MCP servers or lets others

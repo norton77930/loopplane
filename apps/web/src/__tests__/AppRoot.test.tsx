@@ -73,51 +73,56 @@ describe("AppRoot", () => {
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
   });
 
-  it("forgets what the device noted about conversations when logging out", async () => {
-    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
-    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "completed" } }));
-    render(<AppRoot makeClient={() => stubClient()} />);
-
-    await screen.findByLabelText("prompt");
-    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
-
-    expect(screen.getByLabelText("access token")).toBeInTheDocument();
-    expect(localStorage.getItem("loopplane-conversation-notes")).toBeNull();
-  });
-
-  it("drops notes a closed tab left behind before the next person's login reads them", async () => {
-    // The token lives in sessionStorage and goes with the tab; the notes do not.
-    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "completed" } }));
-    render(<AppRoot makeClient={() => stubClient()} />);
-
-    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-bob" } });
-    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-
-    await screen.findByLabelText("prompt");
-    expect(localStorage.getItem("loopplane-conversation-notes")).toBeNull();
-  });
-
-  it("shows no note of the person before in the list after a login (#86)", async () => {
-    const now = new Date().toISOString();
-    const client = stubClient({
+  // The notes are this tab's own, so that a log in or out here leaves another tab's alone (#86).
+  const NOTES_KEY = "loopplane-conversation-notes";
+  const failed = JSON.stringify({ s1: { state: "failed" } });
+  const now = new Date().toISOString();
+  const listed = () =>
+    stubClient({
       listSessions: async () => [
         { session_id: "s1", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
       ],
     });
-    const row = async () => (await screen.findByText("Alpha")).closest("li");
+  const row = async () => (await screen.findByText("Alpha")).closest("li");
+  function logIn(token: string) {
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+  }
+
+  it("forgets what this tab noted about conversations when logging out", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    sessionStorage.setItem(NOTES_KEY, failed);
+    render(<AppRoot makeClient={() => listed()} />);
+
+    expect(await row()).toHaveTextContent("Failed");
+    fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+
+    expect(screen.getByLabelText("access token")).toBeInTheDocument();
+    expect(sessionStorage.getItem(NOTES_KEY)).toBeNull();
+  });
+
+  it("shows no note of the person before in the list after a login (#86)", async () => {
     sessionStorage.setItem(TOKEN_KEY, "tok-alice");
-    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "failed" } }));
-    const before = render(<AppRoot makeClient={() => client} />);
+    sessionStorage.setItem(NOTES_KEY, failed);
+    const before = render(<AppRoot makeClient={() => listed()} />);
     expect(await row()).toHaveTextContent("Failed");
 
-    // Alice closes the tab: her token goes with it, the notes stay.
+    // The token is gone without a log out; the notes are still in the tab.
     before.unmount();
-    sessionStorage.clear();
-    render(<AppRoot makeClient={() => client} />);
-    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-bob" } });
-    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+    sessionStorage.removeItem(TOKEN_KEY);
+    render(<AppRoot makeClient={() => listed()} />);
+    logIn("tok-bob");
 
     expect(await row()).not.toHaveTextContent("Failed");
+  });
+
+  it("removes the notes an older version left for every tab, and reads none of them (#86)", async () => {
+    sessionStorage.setItem(TOKEN_KEY, "tok-stored");
+    localStorage.setItem(NOTES_KEY, failed);
+    render(<AppRoot makeClient={() => listed()} />);
+
+    expect(await row()).not.toHaveTextContent("Failed");
+    expect(localStorage.getItem(NOTES_KEY)).toBeNull();
   });
 
   it("renders Log out inside the app shell, not above it", async () => {
@@ -410,13 +415,13 @@ describe("AppRoot", () => {
       const { refuse, logInNext } = await aliceWaitsForARefusal(nextToken);
       fireEvent.click(screen.getByRole("button", { name: "Log out" }));
       await logInNext();
-      localStorage.setItem("loopplane-conversation-notes", "{}");
+      sessionStorage.setItem("loopplane-conversation-notes", "{}");
 
       await refuse();
 
       expect(screen.getByLabelText("prompt")).toHaveValue("");
       expect(sessionStorage.getItem(TOKEN_KEY)).toBe(nextToken);
-      expect(localStorage.getItem("loopplane-conversation-notes")).not.toBeNull();
+      expect(sessionStorage.getItem("loopplane-conversation-notes")).not.toBeNull();
     },
   );
 
@@ -521,7 +526,7 @@ describe("AppRoot at log in", () => {
     ["a proxy answers 503", new ApiError(503)],
     ["a proxy answers 504", new ApiError(504)],
   ])("stays on the card and does not store the token when %s", async (_, error) => {
-    localStorage.setItem("loopplane-conversation-notes", "{}");
+    sessionStorage.setItem("loopplane-conversation-notes", "{}");
     render(<AppRoot makeClient={failing(error)} />);
 
     submitToken("tok-alice");
@@ -531,7 +536,7 @@ describe("AppRoot at log in", () => {
     expect(card()).toHaveValue("tok-alice");
     expect(screen.queryByLabelText("prompt")).not.toBeInTheDocument();
     expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
-    expect(localStorage.getItem("loopplane-conversation-notes")).toBe("{}");
+    expect(sessionStorage.getItem("loopplane-conversation-notes")).toBe("{}");
     expect(document.body.textContent).not.toContain("tok-alice");
   });
 
