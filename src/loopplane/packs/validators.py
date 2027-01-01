@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 import jsonschema
+from jsonschema.validators import SPECIFICATIONS
 
 from loopplane.engineering import ValidationResult
 from loopplane.packs.reader import OutcomeView, read_outcome
@@ -95,10 +96,18 @@ def json_schema_validator(*, schema: Mapping[str, Any]) -> Validator:
                 status="fail", reason=f"output is not valid JSON: {exc}"
             )
         try:
-            jsonschema.validate(data, schema_dict)
+            # A "$ref" may lead only to a place in the schema or to a published
+            # JSON Schema draft. Without ``registry`` jsonschema opens the address
+            # or file that the schema names.
+            jsonschema.validate(data, schema_dict, registry=SPECIFICATIONS)
         except jsonschema.ValidationError as exc:
             return ValidationResult(
                 status="fail", reason=f"schema violation: {exc.message}"
+            )
+        except Exception:
+            # Most often a reference that leads nowhere, or in a circle.
+            return ValidationResult(
+                status="fail", reason="the schema cannot be used to check the output"
             )
         return ValidationResult(status="pass")
 

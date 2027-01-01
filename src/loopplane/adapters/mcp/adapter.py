@@ -245,6 +245,18 @@ class MCPToolAdapter:
 
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
+        from mcp.types import ListToolsResult
+
+        class Session(ClientSession):
+            """Keeps no output schema. The SDK checks structured content, which this
+            adapter does not read, against it, and opens any address it names."""
+
+            async def send_request(self, *args: Any, **kwargs: Any) -> Any:
+                result = await super().send_request(*args, **kwargs)
+                if isinstance(result, ListToolsResult):
+                    for tool in result.tools:
+                        tool.outputSchema = None
+                return result
 
         if config.transport == "stdio":
             assert config.command is not None
@@ -283,7 +295,7 @@ class MCPToolAdapter:
                 websocket_client(config.url)
             )
 
-        session = await server_stack.enter_async_context(ClientSession(read, write))
+        session = await server_stack.enter_async_context(Session(read, write))
         # The timeout may only wrap plain awaits: wrapping the context
         # entries above would interleave cancel scopes across the exit stack.
         # 084 — an interactive server needs the wider budget, because the OAuth

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import jsonschema
+from jsonschema.validators import SPECIFICATIONS
 
 
 def _declared_properties(schema: dict[str, object]) -> set[str] | None:
@@ -44,11 +45,17 @@ def validate_input(
     schemas whose properties are nested under JSON Schema composition.
     """
     try:
-        jsonschema.validate(call_input, schema)
+        # A "$ref" may lead only to a place in the schema or to a published JSON
+        # Schema draft, which jsonschema brings along. Without ``registry``
+        # jsonschema opens the address or file that the schema names.
+        jsonschema.validate(call_input, schema, registry=SPECIFICATIONS)
     except jsonschema.ValidationError as exc:
         return f"input does not match the declared schema: {exc.message}"
     except jsonschema.SchemaError as exc:
         return f"the declared schema is invalid: {exc.message}"
+    except Exception:
+        # Most often a reference that leads nowhere, or in a circle.
+        return "the declared schema cannot be used to check the input"
     declared = _declared_properties(schema)
     if declared is not None:
         undeclared = sorted(set(call_input) - declared)

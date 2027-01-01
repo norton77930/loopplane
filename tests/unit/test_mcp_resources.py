@@ -106,7 +106,9 @@ def _patch(monkeypatch: pytest.MonkeyPatch, session: _FakeSession) -> dict[str, 
     import mcp.client.streamable_http as http_mod
 
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(mcp, "ClientSession", lambda read, write: session)
+    # A class, because the adapter extends it.
+    fake = type("ClientSession", (), {"__new__": lambda cls, read, write: session})
+    monkeypatch.setattr(mcp, "ClientSession", fake)
     monkeypatch.setattr(
         stdio_mod, "stdio_client", lambda params: _CM((_OpenStream(), _OpenStream()))
     )
