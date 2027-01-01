@@ -164,13 +164,15 @@ async def test_a_file_search_that_finds_nothing_says_so(tmp_path: Path) -> None:
     ]
 
 
-async def test_a_file_search_that_left_a_line_out_did_not_find_nothing(
+async def test_a_file_search_that_left_a_line_out_says_so(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "a.txt").write_text("a" * 70_000, encoding="utf-8")
-    assert await _lines(_host(("grep", {"pattern": "a{1000}b"}))) == [
-        "[tool grep] success"
-    ]
+    (tmp_path / "b.txt").write_text("a" * 1_000 + "b", encoding="utf-8")
+    left_out = "[tool grep] success: some lines were too long to search"
+    nothing = ("grep", {"pattern": "a{1000}c"})
+    found = ("grep", {"pattern": "a{1000}b"})
+    assert await _lines(_host(nothing, found)) == [left_out, left_out]
 
 
 async def test_an_output_over_the_limit_says_it_was_cut(tmp_path: Path) -> None:
