@@ -6,6 +6,17 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.2] - 2027-01-02
+
+This release closes a security gap: upgrade if your host gives the model the built-in file tools
+and other people can influence what it searches for. It contains the fix for GHSA-m8r9-m7h7-9xjm,
+which affects 0.10.1 and older. Stop now also ends commands in a container or jail at once. There
+is no new unit.
+
+**Read this before you upgrade:** some patterns no longer work in `grep`, `\b` can match differently
+beside combining marks, and a client that reads the event stream with its own parser has to skip
+comment lines, see "Changed".
+
 ### Security
 
 - `grep` (**033**): a pattern from the model can no longer hold up the whole host. Before, one short
@@ -17,11 +28,17 @@ Semantic Versioning.
 - `grep` (**033**): patterns no longer support look-around, back-references, conditionals, possessive
   repeats and atomic groups, have at most 4096 characters, and large repeat counts such as
   `.{0,10000}` are refused. The message to the model says why. A line that is too long for its
-  pattern is left out; the result, the CLI and the apps say so.
+  pattern is left out. The result and the CLI say so; the one-line summary in the apps says so only
+  when nothing else was found.
+- `grep` (**033**): without `(?a)`, `\b` and `\B` can fall in another place beside combining marks,
+  joiners and a few other characters. `\bcafe\b` no longer matches `cafe` with a combining accent
+  after it, and `\bm\b` now matches in `m²`.
 - Hosts with the web API (**011**, **058**, **071**): an event stream that is silent for 15
   seconds now sends the comment line `: keepalive`, so that a proxy does not close it. It is no
   event and has no `id`. A client that reads the stream with its own parser has to skip lines
-  that start with `:`, as the SSE standard says.
+  that start with `:`, and a block that then has no `data`, as the SSE standard says.
+- Hosts with a `TurnPermitStore` or a fairness gate of their own (**086**): Stop now cancels a wait
+  in `take` or `model_turn()`. A turn waits up to 2 seconds for `release`, then cancels it.
 
 ### Fixed
 
