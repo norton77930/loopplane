@@ -57,6 +57,7 @@ from loopplane.orchestration import (
     SubagentResult,
     aggregate_events,
 )
+from loopplane.tools._child_failure import log_child_failure
 
 if TYPE_CHECKING:
     from loopplane.host import LoopPlaneHost
@@ -207,7 +208,8 @@ class SpawnSubagentAdapter:
         # sink (Constitution VI): the child's events stay captured in the outcome.
         try:
             outcome = await run_loop(definition)
-        except Exception:  # noqa: BLE001 - fail safe, mirror the 013 coordinator
+        except Exception as exc:  # noqa: BLE001 - fail safe, mirror the 013 coordinator
+            log_child_failure("subagent", exc)
             yield ErrorOutput(message="subagent run failed")
             return
 

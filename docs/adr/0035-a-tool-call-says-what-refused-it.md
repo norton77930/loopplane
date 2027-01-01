@@ -1,6 +1,6 @@
 # ADR 0035: A tool call says what refused it
 
-- **Status**: **Proposed**. Only the maintainer accepts it.
+- **Status**: **Accepted** (2027-01-01) by the maintainer.
 - **Deciders**: LoopPlane maintainer.
 - **Supersedes / superseded by**: none. It adds one optional field to
   `tool-call-completed` in 001's `runtime-events.md`. Units already Verified are

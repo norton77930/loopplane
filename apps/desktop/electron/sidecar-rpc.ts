@@ -24,6 +24,7 @@ export type SidecarStdioChild = {
   stdin: {
     write: (data: string | Buffer) => boolean;
     end?: () => void;
+    on: (event: string, cb: (...args: unknown[]) => void) => void;
   };
   stdout: {
     on: (event: string, cb: (chunk: Buffer) => void) => void;
@@ -941,6 +942,12 @@ export class SidecarRpcClient {
     this.child.on("error", () => {
       this.failConnection("child_error");
     });
+    // A child that died during a write is heard here first (EPIPE), and with no listener that
+    // would end the main process. A child that is draining stopped reading on its own way out:
+    // its exit, or the deadline, ends the connection.
+    this.child.stdin.on("error", () => {
+      if (this.state !== "draining") this.failConnection("stdin_error");
+    });
     this.child.on("exit", () => {
       if (this.state === "draining" || this.state === "closed") {
         this.finishClosed();
@@ -955,7 +962,7 @@ export class SidecarRpcClient {
   }
 
   /**
-   * Why the connection failed (`init_timeout`, `child_exit`, `stdout_eof`, ...),
+   * Why the connection failed (`init_timeout`, `child_exit`, `stdin_error`, ...),
    * or null while it has not. Main-process only: it picks the public wording,
    * and this value never crosses to the renderer.
    */
@@ -1015,7 +1022,11 @@ export class SidecarRpcClient {
         this.cancelSchedule(this.initTimer);
         this.initTimer = null;
       }
-      if (err instanceof SidecarRpcClientError) throw err;
+      if (err instanceof SidecarRpcClientError) {
+        // A refused handshake ends this client too, so that a restart can replace it.
+        if (this.connectionState === "initializing") this.failConnection("init_refused");
+        throw err;
+      }
       this.failConnection("init_failed");
       throw new SidecarRpcClientError(
         {

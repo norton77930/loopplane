@@ -97,6 +97,29 @@ describe("AppRoot", () => {
     expect(localStorage.getItem("loopplane-conversation-notes")).toBeNull();
   });
 
+  it("shows no note of the person before in the list after a login (#86)", async () => {
+    const now = new Date().toISOString();
+    const client = stubClient({
+      listSessions: async () => [
+        { session_id: "s1", label: "Alpha", last_active_at: now, created_at: now, starred: false, model: null },
+      ],
+    });
+    const row = async () => (await screen.findByText("Alpha")).closest("li");
+    sessionStorage.setItem(TOKEN_KEY, "tok-alice");
+    localStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { state: "failed" } }));
+    const before = render(<AppRoot makeClient={() => client} />);
+    expect(await row()).toHaveTextContent("Failed");
+
+    // Alice closes the tab: her token goes with it, the notes stay.
+    before.unmount();
+    sessionStorage.clear();
+    render(<AppRoot makeClient={() => client} />);
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-bob" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+
+    expect(await row()).not.toHaveTextContent("Failed");
+  });
+
   it("renders Log out inside the app shell, not above it", async () => {
     sessionStorage.setItem(TOKEN_KEY, "tok-stored");
     render(<AppRoot makeClient={() => stubClient()} />);
@@ -165,6 +188,37 @@ describe("AppRoot", () => {
     fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-right" } });
     fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 
+    expect(await screen.findByLabelText("prompt")).toHaveValue("please keep this");
+  });
+
+  it("keeps the message when the event stream is refused before the send is", async () => {
+    let refuseSend!: () => void;
+    const sending = new Promise<never>((_resolve, reject) => {
+      refuseSend = () => reject(new ApiError(401));
+    });
+    sessionStorage.setItem(TOKEN_KEY, "tok-wrong");
+    render(
+      <AppRoot
+        makeClient={(token) =>
+          token === "tok-wrong"
+            ? stubClient({
+                submit: () => sending,
+                // eslint-disable-next-line require-yield
+                streamSession: async function* (): AsyncGenerator<RawEvent> {
+                  throw new ApiError(401);
+                },
+              })
+            : stubClient()
+        }
+      />,
+    );
+    fireEvent.change(await screen.findByLabelText("prompt"), { target: { value: "please keep this" } });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByLabelText("access token");
+    await act(async () => refuseSend());
+
+    fireEvent.change(screen.getByLabelText("access token"), { target: { value: "tok-right" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log in" }));
     expect(await screen.findByLabelText("prompt")).toHaveValue("please keep this");
   });
 

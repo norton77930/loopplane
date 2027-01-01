@@ -4443,6 +4443,32 @@ async def test_the_request_loop_outlives_its_mcp_connections(
     _result(frames, "sessions")
 
 
+# --- a first line that is no request ---
+
+
+@pytest.mark.parametrize(
+    "first_line",
+    ['["initialize"]', '"initialize"', "7", "null", '{"jsonrpc":"2.0"', '{"method":1}'],
+)
+def test_a_first_line_that_asks_for_nothing_ends_the_process_quietly(
+    first_line: str, tmp_path: Path
+) -> None:
+    """Valid JSON that is no object is as unusable as text that is no JSON."""
+
+    completed = subprocess.run(
+        [sys.executable, str(_BRIDGE_PATH.with_name("__main__.py"))],
+        input=first_line + "\n",
+        text=True,
+        capture_output=True,
+        env={**os.environ, "LOOPPLANE_PROFILE_ROOT": str(tmp_path / "profile")},
+        timeout=30,
+        check=False,
+    )
+
+    assert (completed.returncode, completed.stdout, completed.stderr) == (0, "", "")
+    assert not (tmp_path / "profile").exists()
+
+
 # --- #94: the provider SDK loads beside the requests ---
 
 

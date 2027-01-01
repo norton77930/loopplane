@@ -180,7 +180,11 @@ export function createIpcSenderFrom(
 export type ChildProcessDouble = {
   pid: number;
   killed: boolean;
-  stdin: { write: (data: string | Buffer) => boolean; end: () => void };
+  stdin: {
+    write: (data: string | Buffer) => boolean;
+    end: () => void;
+    on: (event: string, cb: (...args: unknown[]) => void) => void;
+  };
   stdout: { on: (event: string, cb: (chunk: Buffer) => void) => void };
   stderr: { on: (event: string, cb: (chunk: Buffer) => void) => void };
   on: (event: string, cb: (...args: unknown[]) => void) => void;
@@ -189,12 +193,15 @@ export type ChildProcessDouble = {
   emitStdout: (line: string) => void;
   emitExit: (code: number | null, signal?: string | null) => void;
   emitError: (err: Error) => void;
+  /** A write that failed; as on a real stream, with no "error" listener it is thrown. */
+  emitStdinError: (err: Error) => void;
   written: string[];
 };
 
 export function createChildProcessDouble(pid = 4242): ChildProcessDouble {
   const written: string[] = [];
   const handlers = new Map<string, Array<(...args: unknown[]) => void>>();
+  const stdinErrorHandlers: Array<(...args: unknown[]) => void> = [];
   const stdoutHandlers: Array<(chunk: Buffer) => void> = [];
   const stderrHandlers: Array<(chunk: Buffer) => void> = [];
 
@@ -219,6 +226,9 @@ export function createChildProcessDouble(pid = 4242): ChildProcessDouble {
       },
       end() {
         /* no-op */
+      },
+      on(event: string, cb: (...args: unknown[]) => void) {
+        if (event === "error") stdinErrorHandlers.push(cb);
       },
     },
     stdout: {
@@ -245,6 +255,10 @@ export function createChildProcessDouble(pid = 4242): ChildProcessDouble {
     },
     emitError(err: Error) {
       emit("error", err);
+    },
+    emitStdinError(err: Error) {
+      if (stdinErrorHandlers.length === 0) throw err;
+      for (const cb of stdinErrorHandlers) cb(err);
     },
   };
 }

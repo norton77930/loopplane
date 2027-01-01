@@ -39,6 +39,8 @@ Semantic Versioning.
 - Clients that read events: `tool-call-completed` has one new field, `denied_by`. It is `hook`
   when a hook refused the call, `policy` when the host's own settings refused it without asking
   anyone, and null otherwise (ADR 0035). A client that refuses unknown fields has to accept it.
+- Hosts with their own `UsdLedger`: `add` has to end when it is cancelled. A run now stops waiting
+  for a write after five seconds, or one second after Stop, and does not ask again.
 
 ### Added
 
@@ -83,6 +85,25 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: when the local runtime stops while the app is writing to it, the window says so and
+  offers `Restart`. Before, it could end in an uncaught error of the app (#96).
+- Desktop: `Restart` works again after a start that the runtime refused. Before, the button did
+  nothing (#96).
+- Desktop: after a restart, late output of the run that was lost is no longer added to the next
+  reply, and no longer marks the run that is going on as disconnected (#96).
+- Desktop: the local runtime ends without a traceback when its first input line is valid JSON
+  but no request (#96).
+- Hosts with a monthly USD cap (**062**, **063**): a write to the usage ledger that hangs no
+  longer holds a run up. The run goes on with the warning that the ledger is unavailable, and the
+  cost stays in the totals of the message and the conversation. `FileUsdLedger` and
+  `SqliteUsdLedger` now write in a worker thread and not on the event loop (#41).
+- Hosts with child runs (**043**, **048**, **049**, **050**): when an exception ends a child run,
+  the log names the class of the exception and the module and line that raised it. Its message is
+  left out, and the model and the events see the same sentence as before.
+- Windows: tool results and conversations in the file store also work when the storage folder has
+  a long path. Before, a result could not be stored below a folder of 174 characters or more, and
+  one that was there was reported as missing; conversations had the same limit at 213 characters.
+  What is stored does not change. The desktop app still needs a shorter profile path (#34).
 - USD caps and costs with Anthropic (**055**, **063**): cache writes were not counted at all,
   and cache reads cost nothing, so a cap allowed more spending than it said (#41). Both are
   counted now, at the input rate unless you give their own rates. What was spent before is not

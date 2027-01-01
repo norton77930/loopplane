@@ -12,7 +12,7 @@ import stat
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
@@ -21,6 +21,7 @@ import anyio
 
 from loopplane.context import RunContext
 from loopplane.gateway.gateway import ArtifactHandoff
+from loopplane.long_paths import openable_path, plain_error_paths
 from loopplane.model.boundary import ToolCallRequest
 from loopplane.model.content import OutputBlock, TextBlock
 
@@ -28,6 +29,9 @@ _ARTIFACT_DIR = "artifacts"
 _DELETION_DIR = ".d"
 _REFERENCE_LENGTH = 32
 _REFERENCE_CHARS = frozenset("0123456789abcdef")
+# The longest names below an ``artifacts`` directory and below the deletion root.
+_ARTIFACT_ROOM = len("/.meta.json") + _REFERENCE_LENGTH
+_DELETION_ROOM = len(f"/{'0' * 16}/{_ARTIFACT_DIR}") + _ARTIFACT_ROOM
 # How Windows says that another program has a file open: access denied (moving a
 # directory with an open file in it), sharing and lock violation, and directory
 # not empty (a deleted file keeps its name until its last handle is closed).
@@ -55,7 +59,8 @@ def _in_use_reported() -> Iterator[None]:
     """Give a move or a removal that met an open file its own error type."""
 
     try:
-        yield
+        with plain_error_paths():
+            yield
     except OSError as exc:
         if getattr(exc, "winerror", None) in _IN_USE_WINERRORS:
             raise ArtifactsInUseError(str(exc)) from exc
@@ -114,8 +119,14 @@ class _DirectoryAnchor:
 
 @dataclass(frozen=True)
 class ArtifactSessionDeletion:
-    original: Path
-    staged: Path
+    """A deletion to hand back to the store that prepared it.
+
+    The paths are for that store alone: below a long root on Windows they have the
+    form that the system needs, which must not be shown (``loopplane.long_paths``).
+    """
+
+    original: Path = field(repr=False)
+    staged: Path = field(repr=False)
     shared_session_directory: bool
     original_parent_anchor: _DirectoryAnchor
     quarantine_root_anchor: _DirectoryAnchor
@@ -212,7 +223,25 @@ class ArtifactStore:
 
     def _directory(self, session_id: str) -> Path:
         self._require_root()
-        return self._base / session_id / _ARTIFACT_DIR
+        return self._artifacts_path(session_id)
+
+    def _artifacts_path(self, session_id: str) -> Path:
+        # Joined before it is made openable, so the system reads a session id in the
+        # same way below a short and a long root.
+        return self._openable(
+            self._base / session_id / _ARTIFACT_DIR, room=_ARTIFACT_ROOM
+        )
+
+    def _deletion_path(self) -> Path:
+        return self._openable(self._base / _DELETION_DIR, room=_DELETION_ROOM)
+
+    def _openable(self, path: Path, *, room: int) -> Path:
+        # Who validates the root also checks and backs up the files below it, by
+        # their usual paths (``loopplane.host.snapshot``). It refuses to start over
+        # a file that it cannot open, so none may be written there.
+        if self._validate_root is not None:
+            return path
+        return openable_path(path, room=room)
 
     async def offload(
         self, *, session_id: str, call_id: str, outputs: Sequence[OutputBlock]
@@ -226,8 +255,6 @@ class ArtifactStore:
         data = content.encode("utf-8")
         reference = uuid.uuid4().hex
         directory = self._directory(session_id)
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / f"{reference}.txt").write_bytes(data)
         metadata = {
             "reference": reference,
             "session_id": session_id,
@@ -236,9 +263,12 @@ class ArtifactStore:
             "media_kind": "text",
             "created_at": datetime.now(UTC).isoformat(),
         }
-        (directory / f"{reference}.meta.json").write_text(
-            json.dumps(metadata), encoding="utf-8"
-        )
+        with plain_error_paths():
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / f"{reference}.txt").write_bytes(data)
+            (directory / f"{reference}.meta.json").write_text(
+                json.dumps(metadata), encoding="utf-8"
+            )
         preview = content[: self._preview_chars]
         if len(content) > self._preview_chars:
             preview += (
@@ -247,6 +277,7 @@ class ArtifactStore:
             )
         return reference, preview
 
+    @plain_error_paths()
     def retrieve(self, session_id: str, reference: str) -> str | None:
         """Content by reference; unknown references are a normal not-found,
         never a crash (FR-093).
@@ -260,6 +291,7 @@ class ArtifactStore:
         except FileNotFoundError:
             return None
 
+    @plain_error_paths()
     def metadata(self, session_id: str, reference: str) -> ArtifactMeta | None:
         directory = self._directory(session_id)
         if not _is_artifact_reference(reference):
@@ -293,15 +325,18 @@ class ArtifactStore:
             source = self._directory(source_session_id)
             target = self._directory(target_session_id)
             if _is_artifact_reference(reference):
-                await anyio.to_thread.run_sync(
-                    _copy_artifact, source, target, reference, target_session_id
-                )
+                with plain_error_paths():
+                    await anyio.to_thread.run_sync(
+                        _copy_artifact, source, target, reference, target_session_id
+                    )
 
+    @plain_error_paths()
     def validate_session_deletion(self, session_id: str) -> None:
         """Reject deletion unless the session tree is entirely store-owned."""
 
         self._deletion_members(session_id)
 
+    @plain_error_paths()
     def prepare_session_deletion(
         self, session_id: str
     ) -> ArtifactSessionDeletion | None:
@@ -502,6 +537,7 @@ class ArtifactStore:
             member_descriptors=member_descriptors,
         )
 
+    @plain_error_paths()
     def rollback_session_deletion(self, deletion: ArtifactSessionDeletion) -> None:
         """Restore a detached tree when durable record deletion did not apply."""
 
@@ -617,6 +653,7 @@ class ArtifactStore:
         object.__setattr__(deletion, "rollback_required", False)
         self._remove_empty_deletion_root()
 
+    @plain_error_paths()
     def commit_session_deletion(self, deletion: ArtifactSessionDeletion) -> None:
         """Erase retained artifacts and release deletion authority."""
 
@@ -634,6 +671,7 @@ class ArtifactStore:
         self._close_deletion_anchors(deletion)
         self._remove_empty_deletion_root()
 
+    @plain_error_paths()
     def retry_session_deletion(self, deletion: ArtifactSessionDeletion) -> None:
         """Retry retained rollback or post-checkpoint artifact erasure."""
 
@@ -647,6 +685,7 @@ class ArtifactStore:
             return
         self.commit_session_deletion(deletion)
 
+    @plain_error_paths()
     def retry_pending_authority_cleanups(self) -> None:
         """Release retained authority from failed prepare cleanup."""
 
@@ -661,6 +700,7 @@ class ArtifactStore:
         if had_pending_cleanup:
             self._remove_empty_deletion_root()
 
+    @plain_error_paths()
     def delete_session(self, session_id: str) -> None:
         """Delete one store-owned session tree without following links."""
 
@@ -674,7 +714,8 @@ class ArtifactStore:
         self._require_root()
         if not session_id or Path(session_id).name != session_id:
             raise ValueError("invalid artifact session")
-        session_dir = self._base / session_id
+        artifacts = self._artifacts_path(session_id)
+        session_dir = artifacts.parent
         try:
             session_info = os.lstat(session_dir)
         except FileNotFoundError:
@@ -684,7 +725,6 @@ class ArtifactStore:
             getattr(session_info, "st_file_attributes", 0) & reparse
         ):
             raise RuntimeError("artifact session layout invalid")
-        artifacts = session_dir / _ARTIFACT_DIR
         try:
             artifact_info = os.lstat(artifacts)
         except FileNotFoundError:
@@ -1021,7 +1061,7 @@ class ArtifactStore:
 
     def _deletion_root(self) -> Path:
         self._require_root()
-        root = self._base / _DELETION_DIR
+        root = self._deletion_path()
         try:
             os.mkdir(root, 0o700)
         except FileExistsError:
@@ -1036,7 +1076,7 @@ class ArtifactStore:
 
     def _remove_empty_deletion_root(self) -> None:
         self._require_root()
-        root = self._base / _DELETION_DIR
+        root = self._deletion_path()
         try:
             root.rmdir()
         except (FileNotFoundError, OSError):

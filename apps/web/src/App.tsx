@@ -255,11 +255,21 @@ export function App({
   // A new transcript for each conversation opened: it starts at its end, wherever the last one was left.
   const [transcriptKey, setTranscriptKey] = useState(0);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   // `draft` is what the composer holds now; a send that failed passes its own message and files.
+  // A refused token is passed on after this view is gone too: when the event stream hears of it
+  // first, the message of the send refused after it is still to be kept (#49).
   function fail(error: unknown, draft = latestDraft.current, sent: Attachment[] = []) {
     // Web-only auth status remains classified by the host; the UI owns only its safe outcome.
     if (host.isUnauthorized(error)) leaveForLogin(draft, sent);
-    else setState(errored);
+    else if (mounted.current) setState(errored);
   }
 
   // The composer goes away with this view. An upload that is still running cannot end in the
