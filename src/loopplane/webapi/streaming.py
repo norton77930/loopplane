@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, nullcontext, suppress
 
 import anyio
+from anyio.streams.memory import MemoryObjectReceiveStream
 
 from loopplane.events import RuntimeEvent, serialize_event
 from loopplane.host import LoopPlaneHost, PlatformFairnessRejected, Prompt
@@ -23,6 +24,25 @@ from loopplane.webapi.admission import AdmissionRejected
 from loopplane.webapi.models import ErrorResponse, RunResult
 
 _STREAM_CLOSED = (anyio.BrokenResourceError, anyio.ClosedResourceError)
+
+# A silent stream sends a comment line this often, so that nothing between the server
+# and the client takes the connection for a dead one. SSE clients ignore comments.
+KEEPALIVE_SECONDS = 15.0
+KEEPALIVE_FRAME = ": keepalive\n\n"
+
+
+async def next_frame(frames: AsyncIterator[str]) -> str:
+    """The next of ``frames``, or a comment line when none came for
+    ``KEEPALIVE_SECONDS``. The comment line is made here, for this client only: it is
+    no event, has no sequence and is not kept for a replay.
+
+    A frame that comes as the wait ends is not lost: an anyio channel gives it to the
+    receiver or keeps it. Any other iterator would end with the wait, so its wait has
+    no limit."""
+    channel = isinstance(frames, MemoryObjectReceiveStream)
+    with anyio.move_on_after(KEEPALIVE_SECONDS if channel else math.inf):
+        return await anext(frames)
+    return KEEPALIVE_FRAME
 
 
 def _frame(data_json: str, *, event: str | None = None) -> str:
@@ -106,5 +126,6 @@ async def run_event_stream(
     async with anyio.create_task_group() as task_group:
         task_group.start_soon(drive)
         async with receive:
-            async for frame in receive:
-                yield frame
+            with suppress(StopAsyncIteration):
+                while True:
+                    yield await next_frame(receive)

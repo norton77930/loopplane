@@ -22,6 +22,8 @@ import os
 import signal
 import subprocess  # noqa: S404 - the run_command tool's whole purpose is shell execution
 import sys
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -334,6 +336,51 @@ class HostCommandExecutor:
         return CommandResult(returncode, bytes(stdout), bytes(stderr))
 
 
+async def _run_in_thread(
+    work: Callable[[], CommandResult], stop: Callable[[], None]
+) -> CommandResult:
+    """Run the blocking ``work`` in a worker thread. When this is cancelled, call
+    ``stop``, which has to make ``work`` end, and wait a bounded time for that.
+
+    Only ``work`` cleans up after itself, also when the wait for it is given up: then
+    its thread goes on, and nobody takes its result."""
+    results: list[CommandResult] = []
+    failures: list[Exception] = []
+    ended = anyio.Event()
+    thread = anyio.CancelScope(shield=True)
+
+    async def call() -> None:
+        with thread:
+            try:
+                results.append(
+                    await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+                )
+            except Exception as exc:
+                failures.append(exc)
+        ended.set()
+
+    await anyio.lowlevel.checkpoint_if_cancelled()
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(call)
+        try:
+            await ended.wait()
+        except BaseException:
+            with (
+                anyio.move_on_after(_STOP_WAIT_SECONDS, shield=True),
+                contextlib.suppress(Exception),
+            ):
+                # Its own limiter: the commands may hold all threads of the shared one.
+                await anyio.to_thread.run_sync(
+                    stop, abandon_on_cancel=True, limiter=anyio.CapacityLimiter(1)
+                )
+                await ended.wait()
+            thread.cancel()
+            raise
+    if failures:
+        raise failures[0]
+    return results[0]
+
+
 @dataclass
 class ResourceLimits:
     cpu_seconds: int = 10
@@ -343,13 +390,23 @@ class ResourceLimits:
     max_processes: int = 64
 
 
+def _end_group(shell: subprocess.Popen[bytes]) -> None:
+    """End the jailed shell and all that runs in its process group. Not once the shell
+    is reaped: until then its number cannot belong to another group."""
+    killpg = getattr(os, "killpg", None)  # POSIX only, like the jail
+    if killpg is not None and shell.returncode is None:
+        with contextlib.suppress(OSError):
+            killpg(shell.pid, getattr(signal, "SIGKILL", 9))
+
+
 class LocalJailCommandExecutor:
     """A POSIX local-subprocess jail (ADR 0004 D3): the command runs with resource
     limits (CPU / address space / file size / process count), a scrubbed environment
     (a minimal allowlist), and cwd + process-group (``setsid``) confinement. A limit
     violation terminates the process and is surfaced as a contained, non-zero result —
-    never a hang or a host crash. Construction raises ``UnsupportedPlatformError`` off
-    POSIX."""
+    never a hang or a host crash. The wall-clock limit and a cancel end the whole
+    process group; a process that moved itself to another group goes on. Construction
+    raises ``UnsupportedPlatformError`` off POSIX."""
 
     def __init__(
         self,
@@ -408,32 +465,45 @@ class LocalJailCommandExecutor:
 
     async def run(self, command: str, *, cwd: Path) -> CommandResult:
         env = self._scrubbed_env()
+        shells: list[subprocess.Popen[bytes]] = []
+        stopped = threading.Event()
 
-        def _spawn() -> CommandResult:
+        def stop() -> None:
+            stopped.set()
+            for shell in shells:
+                _end_group(shell)
+
+        def work() -> CommandResult:
             # A wall-clock timeout IN ADDITION to RLIMIT_CPU: RLIMIT_CPU bounds only CPU
-            # time, so a sleeping / IO-blocked command would not be capped — and the
-            # subprocess runs in a worker thread the Gateway timeout cannot cancel.
-            # So the jail bounds wall-clock itself (kills the process on expiry) and
-            # surfaces a contained, non-zero result rather than hanging.
-            try:
-                completed = subprocess.run(  # noqa: S602 - a shell tool, jailed here
-                    command,
-                    shell=True,
-                    cwd=cwd,
-                    env=env,
-                    preexec_fn=self._apply_limits,
-                    capture_output=True,
-                    check=False,
-                    timeout=self._limits.wall_seconds,
-                )
-            except subprocess.TimeoutExpired as exc:
-                out = exc.stdout if isinstance(exc.stdout, bytes) else b""
-                err = exc.stderr if isinstance(exc.stderr, bytes) else b""
-                return CommandResult(
-                    124, out, err + b"\n[command timed out and was terminated]"
-                )
-            return CommandResult(
-                completed.returncode, completed.stdout, completed.stderr
-            )
+            # time, so a sleeping / IO-blocked command would not be capped. So the jail
+            # bounds wall-clock itself (kills the process group on expiry) and surfaces
+            # a contained, non-zero result rather than hanging.
+            with subprocess.Popen(  # noqa: S602 - a shell tool, jailed here
+                command,
+                shell=True,
+                cwd=cwd,
+                env=env,
+                preexec_fn=self._apply_limits,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as shell:
+                shells.append(shell)
+                if stopped.is_set():  # the stop may have come before the shell
+                    _end_group(shell)
+                try:
+                    stdout, stderr = shell.communicate(
+                        timeout=self._limits.wall_seconds
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    _end_group(shell)
+                    out = exc.stdout if isinstance(exc.stdout, bytes) else b""
+                    err = exc.stderr if isinstance(exc.stderr, bytes) else b""
+                    return CommandResult(
+                        124, out, err + b"\n[command timed out and was terminated]"
+                    )
+                except BaseException:
+                    _end_group(shell)
+                    raise
+            return CommandResult(shell.returncode, stdout, stderr)
 
-        return await anyio.to_thread.run_sync(_spawn)
+        return await _run_in_thread(work, stop)

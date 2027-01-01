@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -1168,6 +1169,64 @@ async def test_glob_walk_with_no_match_stops_on_cancel(
 
     assert len(seen) < 20
     assert result.outcome == "failure"
+
+
+async def test_listing_one_huge_directory_stops_on_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No entry has been visited yet: the cancel comes while the directory is listed.
+    for index in range(100):
+        (tmp_path / f"f{index:03}.txt").write_text("hay", encoding="utf-8")
+    context = _context(tmp_path)
+    listed: list[str] = []
+    real_scandir = os.scandir
+
+    @contextmanager
+    def scandir(path: Path) -> Iterator[Iterator[os.DirEntry[str]]]:
+        def entries() -> Iterator[os.DirEntry[str]]:
+            for entry in found:
+                listed.append(entry.name)
+                if len(listed) == 15:
+                    context.cancellation.set()
+                yield entry
+
+        with real_scandir(path) as found:
+            yield entries()
+
+    monkeypatch.setattr(internal_tools, "_LISTING_STEP", 10)
+    monkeypatch.setattr(os, "scandir", scandir)
+    gateway = ToolGateway()
+    gateway.register_adapter(InternalToolAdapter())
+
+    (result,) = await gateway.execute_batch(
+        [
+            ToolCallRequest(
+                call_id="c1", tool_name="search_files", input={"pattern": "needle"}
+            )
+        ],
+        parallel=False,
+        context=context,
+        emitter=EventEmitter(
+            session_id="session-1", sequencer=EventSequencer(), sink=_discard
+        ),
+    )
+
+    assert 15 <= len(listed) < 50
+    assert result.outcome == "failure"
+
+
+@pytest.mark.parametrize("step", [1, 4, 1000])
+def test_listing_in_steps_keeps_the_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: int
+) -> None:
+    monkeypatch.setattr(internal_tools, "_LISTING_STEP", step)
+    (tmp_path / "m").mkdir()
+    for name in ("b", "B2", "a10", "a9", "é", "z.txt", "m/2", "m/1", "m/3", "_", "~"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+
+    walked = [hit[0] for hit in internal_tools._walk_scope(tmp_path, tmp_path) if hit]
+
+    assert walked == sorted(path for path in tmp_path.rglob("*") if path.is_file())
 
 
 # --- the precheck gives the refusal invoke would give (ADR 0024 D4, D5) -------

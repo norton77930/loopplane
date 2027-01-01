@@ -8,6 +8,65 @@ Semantic Versioning.
 
 ### Security
 
+- `grep` (**033**): a pattern from the model can no longer hold up the whole host. Before, one short
+  pattern could take hours on a single line of a file, while every other conversation and Stop
+  waited. The time now grows only with the size of the pattern and the length of the line.
+
+### Changed
+
+- `grep` (**033**): patterns no longer support look-around, back-references, conditionals, possessive
+  repeats and atomic groups, have at most 4096 characters, and large repeat counts such as
+  `.{0,10000}` are refused. The message to the model says why. A line that is too long for its
+  pattern is left out; the result, the CLI and the apps say so.
+- Hosts with the web API (**011**, **058**, **071**): an event stream that is silent for 15
+  seconds now sends the comment line `: keepalive`, so that a proxy does not close it. It is no
+  event and has no `id`. A client that reads the stream with its own parser has to skip lines
+  that start with `:`, as the SSE standard says.
+
+### Fixed
+
+- Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
+  its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
+  gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
+- Windows: the stores also work when their folder has a long path (#34). Before, a path of 260
+  characters or more failed or read as missing, and a SQLite database already failed at 252. This
+  covers events, uploads, memory entries, the usage ledger and SQLite conversations (**001**,
+  **021**, **028**, **062**, **071**), and in the desktop app large tool results and their backup
+  (**078**). A SQLite database that cannot be used is also closed again. In the desktop app the
+  profile folder itself still needs a path of less than about 180 characters, and less for a
+  restore; the folder for the backup file still needs a shorter path too. Earlier versions do not
+  start with a profile that holds a large result with a path of 260 characters or more.
+- With tenant fairness (`platform_fairness`), a Stop or a cancelled request now always gives back
+  the turn it held or waited for. Before, the tenant could stay blocked. Stop also ends the wait
+  for a turn that another tenant holds, and a model error keeps its cause when workers share their
+  turns. After Stop, the connection to Gemini closes at once.
+- `run_command` in a container or in the POSIX jail (**052**, **089**): Stop now ends the command
+  at once. Before, Stop waited until the command ended or its time limit passed. Stop also
+  returns after a few seconds when the container runtime does not answer; the container is then
+  removed if the runtime answers again within the time limit of the command.
+- `run_command` in the POSIX jail (**052**): the time limit now also ends the processes that the
+  command started, no longer only its shell.
+- `search_files`, `glob_files` and `grep` (**033**): Stop now also works while one very large
+  folder is being listed.
+- CLI (**079**): `loopplane remote` no longer reads an endless answer when the server refuses the
+  event stream.
+- CLI: the exit code stays right when the output cannot be written any more as the program ends
+  at a waiting prompt.
+- Desktop: the line that no model provider is set up no longer shows up when the app could not yet
+  ask whether the running runtime has one.
+
+## [0.10.1] - 2027-01-01
+
+This release closes a security gap: upgrade if your host connects to MCP servers or lets others
+supply an `output_schema`. It contains the fix for GHSA-2qxh-pxf3-rmwf, which affects 0.10.0 and
+older. There is no new unit: it corrects structured output (**045**) and the tools of MCP servers
+(**057**).
+
+**Read this before you upgrade:** some patterns in an `output_schema` are no longer supported, see
+"Changed".
+
+### Security
+
 - A JSON Schema from outside can no longer hold up the whole host. A tool's input schema or an
   `output_schema` could be written so that checking against it took hours, while every other
   conversation and Stop waited. A check now ends after about a second of work and fails.

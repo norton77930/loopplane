@@ -60,6 +60,7 @@ function shell(): HTMLElement {
 describe("App chat stage", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: () => undefined,

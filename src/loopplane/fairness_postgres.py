@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,6 +14,7 @@ from loopplane.fairness_permits import (
     PermitWaiter,
     TurnPermit,
     TurnPermitUnavailable,
+    _give_back,
     schedule,
 )
 
@@ -178,12 +179,15 @@ class PostgresTurnPermitStore:
         active_cap: int,
         consecutive_cap: int,
         ttl: timedelta,
+        given_up: threading.Event,
     ) -> TurnPermit:
         now = datetime.now(UTC)
         connection = self._connect()
         try:
             with connection.transaction():
                 book = self._load_book(connection)
+                if given_up.is_set():  # asked under the lock that cancelling takes
+                    raise _WouldWait
                 claimed = next(
                     (
                         permit
@@ -231,6 +235,7 @@ class PostgresTurnPermitStore:
         raise _WouldWait
 
     def _cancel_waiter_sync(self, waiter_id: str) -> None:
+        """Remove the waiter, or the permit it was granted and has not taken yet."""
         connection = self._connect()
         try:
             with connection.transaction():
@@ -238,6 +243,7 @@ class PostgresTurnPermitStore:
                 book.waiters = [
                     waiter for waiter in book.waiters if waiter.waiter_id != waiter_id
                 ]
+                book.permits.pop(waiter_id, None)
                 schedule(book, datetime.now(UTC))
                 self._save_book(connection, book)
         except TurnPermitUnavailable:
@@ -259,6 +265,9 @@ class PostgresTurnPermitStore:
         if active_cap < 1 or consecutive_cap < 1:
             raise ValueError("caps must be >= 1")
         waiter_id = uuid.uuid4().hex
+        # A call to a database that hangs is left behind when the wait ends. Should it
+        # go on later, it sees this and takes nothing.
+        given_up = threading.Event()
         try:
             while True:
                 try:
@@ -270,12 +279,18 @@ class PostgresTurnPermitStore:
                         active_cap,
                         consecutive_cap,
                         ttl,
+                        given_up,
+                        abandon_on_cancel=True,
                     )
                 except _WouldWait:
                     await anyio.sleep(0.02)
         except BaseException:
-            with suppress(TurnPermitUnavailable):
-                await anyio.to_thread.run_sync(self._cancel_waiter_sync, waiter_id)
+            given_up.set()
+            await _give_back(
+                lambda: anyio.to_thread.run_sync(
+                    self._cancel_waiter_sync, waiter_id, abandon_on_cancel=True
+                )
+            )
             raise
 
     def _heartbeat_sync(self, permit_id: str, holder_id: str, ttl: timedelta) -> bool:
@@ -301,7 +316,7 @@ class PostgresTurnPermitStore:
         self, permit_id: str, holder_id: str, *, ttl: timedelta
     ) -> bool:
         return await anyio.to_thread.run_sync(
-            self._heartbeat_sync, permit_id, holder_id, ttl
+            self._heartbeat_sync, permit_id, holder_id, ttl, abandon_on_cancel=True
         )
 
     def _release_sync(self, permit_id: str, holder_id: str) -> None:
@@ -323,4 +338,6 @@ class PostgresTurnPermitStore:
             connection.close()
 
     async def release(self, permit_id: str, holder_id: str) -> None:
-        await anyio.to_thread.run_sync(self._release_sync, permit_id, holder_id)
+        await anyio.to_thread.run_sync(
+            self._release_sync, permit_id, holder_id, abandon_on_cancel=True
+        )

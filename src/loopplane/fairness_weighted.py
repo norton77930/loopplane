@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import MappingProxyType
 from typing import Protocol, TypeVar
 
 import anyio
+import anyio.lowlevel
 
 from loopplane.fairness import PlatformFairness, PlatformFairnessPolicy
 from loopplane.fairness_permits import (
     TurnPermit,
     TurnPermitStore,
     TurnPermitUnavailable,
+    _give_back,
+    _held,
 )
 
 __all__ = [
@@ -150,7 +154,11 @@ class _PollingStore:
         if ttl <= timedelta(0):
             raise ValueError("turn lease must be positive")
 
+        given_up = False
+
         def acquire(book: _Book, now: datetime) -> TurnPermit | None:
+            if given_up:  # a call that was left behind in its thread takes nothing
+                return None
             _prune(book, now)
             for permit in book.permits.values():
                 if permit.holder_id == holder_id:
@@ -177,6 +185,7 @@ class _PollingStore:
                 None,
             )
 
+        await anyio.lowlevel.checkpoint()  # a cancelled task takes nothing
         try:
             while True:
                 permit = await self._mutate(acquire)
@@ -184,13 +193,12 @@ class _PollingStore:
                     return permit
                 await anyio.sleep(min(0.02, ttl.total_seconds() / 3))
         except BaseException:
-            with anyio.CancelScope(shield=True):
-                with suppress(TurnPermitUnavailable):
-                    await self._mutate(
-                        lambda book, now: self._cancel(
-                            book, now, holder_id, principal_id
-                        )
-                    )
+            given_up = True
+            await _give_back(
+                lambda: self._mutate(
+                    lambda book, now: self._cancel(book, now, holder_id, principal_id)
+                )
+            )
             raise
 
     def _cancel(self, book: _Book, now: datetime, holder: str, principal: str) -> None:
@@ -242,14 +250,13 @@ class WeightedInMemoryTurnPermitStore(_PollingStore):
         super().__init__(policy)
         self._clock = clock or (lambda: datetime.now(UTC))
         self._book = _Book()
-        self._lock = anyio.Lock()
 
     def __repr__(self) -> str:
         return "WeightedInMemoryTurnPermitStore()"
 
     async def _mutate(self, operation: Callable[[_Book, datetime], _T]) -> _T:
-        async with self._lock:
-            return operation(self._book, self._clock())
+        # Without an ``await`` no other task can come in between: no lock is needed.
+        return operation(self._book, self._clock())
 
 
 async def _renew(store: TurnPermitStore, permit: TurnPermit) -> None:
@@ -261,26 +268,6 @@ async def _renew(store: TurnPermitStore, permit: TurnPermit) -> None:
             raise RuntimeError("turn lease lost") from exc
         if not alive:
             raise RuntimeError("turn lease lost")
-
-
-@asynccontextmanager
-async def _held(store: TurnPermitStore, permit: TurnPermit) -> AsyncIterator[None]:
-    body_error: BaseException | None = None
-    try:
-        async with anyio.create_task_group() as group:
-            group.start_soon(_renew, store, permit)
-            try:
-                yield
-            except BaseException as exc:
-                body_error = exc
-            finally:
-                group.cancel_scope.cancel()
-    finally:
-        with anyio.CancelScope(shield=True):
-            with suppress(TurnPermitUnavailable):
-                await store.release(permit.permit_id, permit.holder_id)
-    if body_error is not None:
-        raise body_error
 
 
 class WeightedPlatformFairness:
@@ -327,6 +314,9 @@ class WeightedPlatformFairness:
             ttl=_TTL,
         )
 
+    async def _release(self, permit: TurnPermit) -> None:
+        await self._store.release(permit.permit_id, permit.holder_id)
+
     def _claim_local(self) -> bool:
         try:
             self._local_slots.acquire_nowait()
@@ -345,12 +335,15 @@ class WeightedPlatformFairness:
                         yield
                 return
             if not self._claim_local():
-                await self._store.release(permit.permit_id, permit.holder_id)
+                await _give_back(partial(self._release, permit))
                 await self._local_slots.acquire()
                 self._local_slots.release()
                 continue
             try:
-                async with _held(self._store, permit):
+                async with _held(
+                    renew=partial(_renew, self._store, permit),
+                    release=partial(self._release, permit),
+                ):
                     yield
             finally:
                 self._local_slots.release()

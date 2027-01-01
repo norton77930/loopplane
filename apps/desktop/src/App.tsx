@@ -416,8 +416,11 @@ export function App({
   const [settingsTabId, setSettingsTabId] = useState("capabilities");
   const [providerView, setProviderView] = useState<ProviderView | null>(null);
   const [providerLoaded, setProviderLoaded] = useState(false);
-  /** The running runtime keeps the provider it was started with, whatever is stored since (#96). */
-  const [startedWithProvider, setStartedWithProvider] = useState(false);
+  /**
+   * The running runtime keeps the provider it was started with, whatever is stored since (#96).
+   * Null until main has answered a status; a later one that fails changes nothing.
+   */
+  const [startedWithProvider, setStartedWithProvider] = useState<boolean | null>(null);
   const [showBackupRestore, setShowBackupRestore] = useState(false);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -632,23 +635,17 @@ export function App({
       setProviderLoaded(true);
       return;
     }
-    try {
-      const [view, status] = await Promise.all([
-        providers.get(),
-        transport?.status?.().catch(() => null),
-      ]);
-      if (mounted.current) {
-        setProviderView(view);
-        if (typeof status?.startedWithProvider === "boolean") {
-          setStartedWithProvider(status.startedWithProvider);
-        }
-      }
-    } catch {
-      // An unreadable setting reads the same as none, unless main could not answer yet: right
-      // after a reload its handlers are bound again only once the page has loaded (#180).
-      if (!mainAnswers) return;
+    const [view, status] = await Promise.allSettled([providers.get(), transport?.status?.()]);
+    if (!mounted.current) return;
+    if (status.status === "fulfilled" && status.value) {
+      const answer = status.value.startedWithProvider;
+      setStartedWithProvider((known) => answer ?? known ?? false);
     }
-    if (mounted.current) setProviderLoaded(true);
+    if (view.status === "fulfilled") setProviderView(view.value);
+    // An unreadable setting reads the same as none, unless main could not answer yet: right
+    // after a reload its handlers are bound again only once the page has loaded (#180).
+    else if (!mainAnswers) return;
+    setProviderLoaded(true);
   }, [transport]);
 
   useEffect(() => {
@@ -2006,7 +2003,7 @@ export function App({
             </div>
           </div>
         )}
-        {providerLoaded && providerView === null && !startedWithProvider && (
+        {providerLoaded && providerView === null && startedWithProvider === false && (
           // A banner, never a replacement for the conversation: the packaged
           // smoke reads its success marker out of this pane's accessibility
           // subtree, so the message list has to keep rendering here.

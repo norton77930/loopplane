@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import anyio
 import pytest
 
 from loopplane.context import RunContext
@@ -20,6 +22,7 @@ from loopplane.tools.execution import (
     CommandResult,
     HostCommandExecutor,
     LocalJailCommandExecutor,
+    ResourceLimits,
     UnsupportedPlatformError,
 )
 from loopplane.tools.internal import InternalToolAdapter
@@ -137,17 +140,14 @@ async def test_local_jail_does_not_run_when_limits_cannot_be_applied(
     )
     monkeypatch.setattr("loopplane.tools.execution._POSIX", True)
 
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def fake_popen(*args: object, **kwargs: object) -> _FakeShell:
         preexec = kwargs.get("preexec_fn")
         if callable(preexec):
             preexec()
-        command = str(args[0]) if args else ""
-        ran.append(command)
-        return subprocess.CompletedProcess(
-            args=command, returncode=0, stdout=b"ran", stderr=b""
-        )
+        ran.append(str(args[0]) if args else "")
+        return _FakeShell()
 
-    monkeypatch.setattr("loopplane.tools.execution.subprocess.run", fake_run)
+    monkeypatch.setattr("loopplane.tools.execution.subprocess.Popen", fake_popen)
     jail = LocalJailCommandExecutor()
     try:
         await jail.run("echo should-not-run", cwd=tmp_path)
@@ -155,6 +155,97 @@ async def test_local_jail_does_not_run_when_limits_cannot_be_applied(
         pass
     assert probed["n"] >= 1
     assert ran == []
+
+
+class _FakeShell:
+    """A jailed shell whose child holds the output pipes: only the end of the whole
+    process group lets the reading end. It runs on every platform."""
+
+    pid = 4321
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        self.returncode: int | None = None
+        self.reading = threading.Event()
+        self.group_ended = threading.Event()
+        self.time_limit_passed = False
+
+    def __enter__(self) -> _FakeShell:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.wait()
+
+    def communicate(
+        self, _input: object = None, timeout: float | None = None
+    ) -> tuple[bytes, bytes]:
+        self.reading.set()
+        if timeout is not None and not self.group_ended.wait(timeout):
+            self.time_limit_passed = True
+            raise subprocess.TimeoutExpired("x", timeout, b"part", b"err")
+        self.returncode = -9
+        return b"", b""
+
+    def kill(self) -> None:
+        """Ends the shell only."""
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.returncode = -9
+        return -9
+
+
+@pytest.fixture
+def jailed(monkeypatch: pytest.MonkeyPatch) -> tuple[_FakeShell, list[int]]:
+    """A fake jailed shell, and the process groups that were killed."""
+    shell = _FakeShell()
+    killed: list[int] = []
+
+    def killpg(group: int, _number: int) -> None:
+        killed.append(group)
+        shell.group_ended.set()
+
+    monkeypatch.setattr("loopplane.tools.execution._POSIX", True)
+    monkeypatch.setattr(
+        "loopplane.tools.execution.subprocess.Popen", lambda *_a, **_k: shell
+    )
+    monkeypatch.setattr(os, "killpg", killpg, raising=False)
+    return shell, killed
+
+
+async def test_local_jail_stop_ends_the_process_group(
+    tmp_path: Path, jailed: tuple[_FakeShell, list[int]]
+) -> None:
+    shell, killed = jailed
+    jail = LocalJailCommandExecutor(limits=ResourceLimits(wall_seconds=3))
+    scope = anyio.CancelScope()
+
+    async def run() -> None:
+        with scope:
+            await jail.run("sleep 30; true", cwd=tmp_path)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(run)
+        with anyio.fail_after(30):
+            while not shell.reading.is_set():
+                await anyio.sleep(0.01)
+        scope.cancel()
+
+    assert scope.cancelled_caught
+    assert killed == [shell.pid]
+    assert not shell.time_limit_passed
+
+
+async def test_local_jail_time_limit_ends_the_process_group(
+    tmp_path: Path, jailed: tuple[_FakeShell, list[int]]
+) -> None:
+    shell, killed = jailed
+    jail = LocalJailCommandExecutor(limits=ResourceLimits(wall_seconds=0))
+
+    result = await jail.run("sleep 30; true", cwd=tmp_path)
+
+    assert killed == [shell.pid]
+    assert result == CommandResult(
+        124, b"part", b"err\n[command timed out and was terminated]"
+    )
 
 
 @pytest.mark.skipif(not _POSIX, reason="POSIX local jail")
@@ -178,8 +269,6 @@ async def test_local_jail_runs_normal_command(tmp_path: Path) -> None:
 async def test_local_jail_contains_over_limit_command(tmp_path: Path) -> None:
     # A tiny file-size rlimit: writing a large file is terminated (SIGXFSZ) -> non-zero,
     # contained (no hang, no raise-through).
-    from loopplane.tools.execution import ResourceLimits  # noqa: PLC0415
-
     jail = LocalJailCommandExecutor(
         limits=ResourceLimits(file_size_bytes=1024),
     )
@@ -191,8 +280,6 @@ async def test_local_jail_contains_over_limit_command(tmp_path: Path) -> None:
 async def test_local_jail_wall_clock_timeout(tmp_path: Path) -> None:
     # A sleeping command is NOT bounded by RLIMIT_CPU; the wall-clock timeout terminates
     # it -> a contained non-zero result, never a hang past the Gateway's call timeout.
-    from loopplane.tools.execution import ResourceLimits  # noqa: PLC0415
-
     jail = LocalJailCommandExecutor(limits=ResourceLimits(wall_seconds=1))
     result = await jail.run("sleep 30", cwd=tmp_path)
     assert result.returncode != 0

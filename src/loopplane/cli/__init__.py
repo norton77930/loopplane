@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import suppress
 
 from loopplane.cli.app import build_host, dispatch, make_parser
 from loopplane.cli.prompts import (
@@ -35,9 +36,12 @@ def main() -> None:
         # away. Nothing can interrupt that read, and the interpreter's shutdown
         # would trip over it, so leave without that shutdown. The event loop has
         # already unwound, so the host is closed and nothing is left to save.
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(code)
+        try:
+            for stream in (sys.stdout, sys.stderr):
+                with suppress(Exception):  # nobody reads the output any more
+                    stream.flush()
+        finally:
+            os._exit(code)
     raise SystemExit(code)
 
 
