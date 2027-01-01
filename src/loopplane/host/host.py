@@ -138,7 +138,8 @@ def output_schema_request_error(
 
     try:
         jsonschema.validators.validator_for(output_schema).check_schema(output_schema)
-    except jsonschema.SchemaError:
+    except Exception:
+        # Not only SchemaError: a "$schema" that is not text raises other errors.
         return "malformed output_schema"
     if not supports:
         return NO_STRUCTURED_OUTPUT

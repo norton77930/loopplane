@@ -95,6 +95,14 @@ Semantic Versioning.
 - The pre-turn cost guard (**068**) counts the estimated input at the higher of the input rate
   and the cache write rate.
 
+### Security
+
+- A JSON Schema that comes from a request or from an MCP server can no longer make the host open
+  an address or a file. A `$ref` may lead only to a place in the schema itself or to a published
+  JSON Schema draft; any other reference makes the check fail. LoopPlane now needs
+  `jsonschema` 4.18 or later. The check of an MCP tool's structured content by the MCP SDK no
+  longer takes place; LoopPlane does not read that content.
+
 ### Fixed
 
 - Web: a request that the host refuses only after its sender logged out no longer logs the next
