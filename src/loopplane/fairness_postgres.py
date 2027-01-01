@@ -188,15 +188,9 @@ class PostgresTurnPermitStore:
                 book = self._load_book(connection)
                 if given_up.is_set():  # asked under the lock that cancelling takes
                     raise _WouldWait
-                claimed = next(
-                    (
-                        permit
-                        for permit in book.permits.values()
-                        if permit.principal_id == principal_id
-                        and permit.holder_id == holder_id
-                    ),
-                    None,
-                )
+                # By the wait, not by the holder: a worker has one holder id for all
+                # its turns, and two of them must not share a permit.
+                claimed = book.permits.get(waiter_id)
                 if claimed is not None:
                     return claimed
                 mine = next(
