@@ -118,6 +118,7 @@ CORE_ENTRIES = frozenset(
         "memory",
         "controller",
         "fairness",
+        "line_patterns",
     }
 )
 

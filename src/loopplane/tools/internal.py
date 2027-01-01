@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PureWindowsPath
@@ -21,12 +22,15 @@ from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import Question
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
+from loopplane.line_patterns import UnsupportedPatternError, compile_pattern
 from loopplane.memory.store import MemoryEntry, MemoryStore
 from loopplane.model.boundary import ToolDescriptor
 from loopplane.model.content import TextBlock
 from loopplane.tools.execution import CommandExecutor, HostCommandExecutor
 
 _SEARCH_MATCH_LIMIT = 100
+# How long grep reads the lines of one file before it lets other tasks run.
+_SECONDS_BETWEEN_YIELDS = 0.05
 
 # read_file and edit_file refuse bytes that are not UTF-8 text; the sentence
 # names no path (maintainer ruling, 2026-12-04).
@@ -173,7 +177,8 @@ _DESCRIPTORS = [
         name="grep",
         description=(
             "Search file contents by regular expression within the working "
-            "scope. output_mode is one of 'content' (matching lines), "
+            "scope; look-around and back-references are not supported. "
+            "output_mode is one of 'content' (matching lines), "
             "'files_with_matches' (matching paths), or 'count' (number of "
             "matching lines per file); it defaults to 'content'."
         ),
@@ -1013,7 +1018,10 @@ class InternalToolAdapter:
             )
             return
         try:
-            regex = re.compile(raw_pattern)
+            regex = compile_pattern(raw_pattern)
+        except UnsupportedPatternError as exc:
+            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+            return
         except re.error as exc:
             yield ErrorOutput(
                 category=ErrorCategory.VALIDATION,
@@ -1034,6 +1042,7 @@ class InternalToolAdapter:
         capped = False
         for hit in _walk_scope(root, scope):
             await _yield_to_cancel()
+            yielded = time.monotonic()
             if hit is None:
                 continue
             resolved = hit[1]
@@ -1044,7 +1053,19 @@ class InternalToolAdapter:
             relative = resolved.relative_to(scope).as_posix()
             per_file = 0
             for line_number, line in enumerate(text.splitlines(), start=1):
-                if regex.search(line):
+                if time.monotonic() - yielded >= _SECONDS_BETWEEN_YIELDS:
+                    await _yield_to_cancel()
+                    yielded = time.monotonic()
+                try:
+                    found = regex.matches(line)
+                except UnsupportedPatternError as exc:
+                    # Leaving the line out would pass for "no match".
+                    yield ErrorOutput(
+                        category=ErrorCategory.VALIDATION,
+                        message=f"{exc} in {relative}",
+                    )
+                    return
+                if found:
                     per_file += 1
                     if mode == "content":
                         content_lines.append(

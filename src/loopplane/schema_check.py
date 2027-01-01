@@ -17,22 +17,22 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from functools import lru_cache
-from typing import Annotated, Any
+from typing import Any
 
 import jsonschema
 from jsonschema.validators import SPECIFICATIONS
-from pydantic import StringConstraints, TypeAdapter, ValidationError
+from pydantic import TypeAdapter
+
+from loopplane.line_patterns import (
+    LONGEST_PATTERN,
+    MATCH_WORK,
+    engine,
+    pattern_size,
+    search,
+)
 
 # Processor time of this thread, so a busy machine does not refuse a good schema.
 CHECK_SECONDS = 1.0
-
-# The most work for one pattern on one text: the size of the pattern with its
-# counted repeats, times the bytes of the text. It is a few seconds at most.
-_MATCH_WORK = 150_000_000
-
-# Reading a pattern takes time and memory too, up to 0.3 s for one this long.
-_LONGEST_PATTERN = 4096
 
 
 class SchemaMismatchError(Exception):
@@ -112,50 +112,23 @@ def _values(schema: object, keyword: str) -> Iterator[object]:
 _VERBOSE = re.compile(r"(?<!\\)(?:\\\\)*\(\?[A-Za-z]*x")
 
 
-# One engine can take megabytes, so only a few are kept.
-@lru_cache(maxsize=64)
 def _engine(pattern: str) -> TypeAdapter[str] | None:
     """``pattern`` ready for use, or ``None`` when it is not supported."""
-    if len(pattern) > _LONGEST_PATTERN or _VERBOSE.search(pattern):
+    if len(pattern) > LONGEST_PATTERN or _VERBOSE.search(pattern):
         return None
-    try:
-        return TypeAdapter(Annotated[str, StringConstraints(pattern=pattern)])
-    except Exception:  # Pydantic does not export the class it raises here.
-        return None
-
-
-# The engine allows spaces here.
-_COUNT = re.compile(r"(.?)\{\s*(?:([0-9]+)\s*)?(?:,\s*(?:([0-9]+)\s*)?)?\}", re.DOTALL)
-
-
-@lru_cache(maxsize=256)
-def _pattern_size(pattern: str) -> int:
-    """At least how many places of the pattern can be active at once."""
-    size, times = len(pattern), 1
-    for before, least, most in _COUNT.findall(pattern):
-        count = max(int(least or 0), int(most or 0), 1)
-        if before and before not in ")}?*+" and not before.isspace():
-            size += count
-        else:
-            # It repeats a group, or something that is repeated already.
-            times *= count
-    return size * times
+    return engine(pattern)
 
 
 def _found(pattern: str, text: str) -> bool:
     check = _current.get()
     check.go_on()
-    engine = _engine(pattern)
-    if engine is None:
+    ready = _engine(pattern)
+    if ready is None:
         check.skip()
         return True
-    if _pattern_size(pattern) * len(text.encode(errors="replace")) > _MATCH_WORK:
+    if pattern_size(pattern) * len(text.encode(errors="replace")) > MATCH_WORK:
         raise SchemaUnusableError(_TOO_MUCH_WORK)
-    try:
-        engine.validate_python(text)
-    except ValidationError:
-        return False
-    return True
+    return search(ready, text)
 
 
 def _pattern(

@@ -1,0 +1,252 @@
+"""``grep`` patterns run on another engine; they must keep Python's meaning."""
+
+from __future__ import annotations
+
+import random
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+
+import loopplane.tools.internal as internal_tools
+from loopplane.context import RunContext
+from loopplane.gateway.spi import AdapterOutput, ErrorOutput
+from loopplane.line_patterns import (
+    UnsupportedPatternError,
+    compile_pattern,
+)
+from loopplane.model.content import TextBlock
+from loopplane.tools import InternalToolAdapter
+
+_PATTERNS = [
+    # Code searches that the engine refuses or reads differently as written.
+    *[r"foo\(\) {", r'{"a"', "x{}", "a{,3}b", "[[]", r"end\Z", "{", "}", "a{"],
+    *["a{1", "a{1,", "a{x}", "[a&&b]", "[+--]", "[a-z--x]", "[a~~b]", "[&&]", "a--b"],
+    *[r"[\[\]]", "[]a]", "[^]a]", "[a-]", r"[^\n]"],
+    # Code points and escapes.
+    *[r"\x41", r"\101", r"\N{EM DASH}", "é", "中", "😀", "[中-龥]", r"\t"],
+    *["\\ud800", "[\\ud800-\\udfff]", r"[^\ud800]", "[\x00-\uffff]", "[^\x00-\x7f]"],
+    # Categories.
+    *[r"\w+", r"\d+", r"\s", r"\W", r"\D", r"\S", r"[\W\d]", r"[^\s\w]"],
+    # Flags.
+    *["(?i)straße", "(?i)istanbul", "(?i)k", "(?i)s", "(?i)µ", "(?i)σ", "(?i)ß"],
+    *["(?i)ẞ", "(?i)[ẞ1]", "(?i)[a-z]+", "(?i)[^a-z]", "(?i)[^k]", "(?i)abc"],
+    *["(?i:a)b", "(?i)a(?-i:b)c", r"(?a)\w+", r"(?ai)k", r"(?a)\d\s", r"(?a:\w)\w"],
+    *["(?s)a.b", "a.b", "(?m)^b$", "(?m:b$)", "^b$", "a$", "$", "^", "^$"],
+    "(?x) a \\  b # comment\n c {2}",
+    # Boundaries.
+    *[r"\bfoo\b", r"\Bfoo\B", r"\B", r"\b", r"(?a)\bfoo\b", r"(?a)\B", r"(?a)é\b"],
+    # Ordinary searches.
+    *[r"def \w+\(self", r"^\s*(class|def)\s", "TODO|FIXME", "a+?b*?c??"],
+    *["(?:ab){2,3}", "(?P<n>a)b", r"\.py$", "(|a)b", "a|", "(?#c)a"],
+    *[r"->\s*None:", r"import\s+(\w+)", r"[A-Z][a-z0-9_]*\.[a-z]+\(\)"],
+]
+
+_LINES = [
+    *["", " ", "foo() {", '{"a": 1}', "x{}", "b", "aaab", "[", "]", "\\", "end"],
+    *["end\n", "a", "&", "-", "~", "a--b", "{", "}", "a{1", "a{x}", "ABC", "AbC"],
+    *["aBc", "café é", "中文 字", "😀", "STRASSE straße", "İstanbul", "ISTANBUL"],
+    *["ıstanbul", "\u212a", "ſ", "μ Μ µ", "ς Σ σ", "ẞ", "ß", "Foo foo_bar"],
+    *["foofoo", "a foo b", "a\nb", "a\nb\nc", "b\n", "ab\n\n", "\x1c", "\x85"],
+    *["\u2028", "\t\x0b\x0c", "١٢٣ ٤", "a1_ ", "abab abababab", "def run(self):"],
+    *["    class A:", "# TODO: x", "main.py", "x = Foo.bar()", "-> None:"],
+    *["import os", "abcc", "a b cc", "\x00", "\U0010ffff", "—"],
+]
+
+
+def _differences(pattern: str, lines: list[str]) -> list[tuple[str, str]]:
+    ours, theirs = compile_pattern(pattern), re.compile(pattern)
+    return [
+        (pattern, line)
+        for line in lines
+        if ours.matches(line) != bool(theirs.search(line))
+    ]
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+def test_matches_what_re_finds() -> None:
+    assert [d for p in _PATTERNS for d in _differences(p, _LINES)] == []
+
+
+_ALPHABET = "aAbBkK\u212asSſiİıµμσς1٣_ \t\x1c.-&~[]{}()^$é中ẞß😀"
+
+
+def _item(rng: random.Random) -> str:
+    kind = rng.randrange(5)
+    if kind == 0:
+        return rng.choice([r"\d", r"\w", r"\s", r"\D", r"\W", r"\S"])
+    if kind == 1:
+        low, high = sorted(rng.choices(_ALPHABET, k=2))
+        return f"{re.escape(low)}-{re.escape(high)}"
+    return re.escape(rng.choice(_ALPHABET))
+
+
+def _atom(rng: random.Random, depth: int) -> str:
+    kind = rng.randrange(10 if depth < 2 else 5)
+    if kind == 0:
+        return "."
+    if kind == 1:
+        negate = rng.choice(["", "^"])
+        return f"[{negate}{''.join(_item(rng) for _ in range(rng.randint(1, 3)))}]"
+    if kind == 2:
+        return rng.choice([r"\d", r"\w", r"\s", r"\D", r"\W", r"\S"])
+    if kind < 5:
+        return re.escape(rng.choice(_ALPHABET))
+    opening = rng.choice(["(?:", "(", "(?i:", "(?-i:", "(?s:", "(?m:", "(?a:"])
+    parts = [_sequence(rng, depth + 1) for _ in range(rng.randint(1, 3))]
+    return f"{opening}{'|'.join(parts)})"
+
+
+def _sequence(rng: random.Random, depth: int) -> str:
+    written = []
+    for _ in range(rng.randint(0, 3)):
+        if rng.random() < 0.15:
+            written.append(rng.choice(["^", "$", r"\b", r"\B", r"\A", r"\Z"]))
+            continue
+        repeat = ""
+        if rng.random() < 0.3:
+            repeat = rng.choice(["*", "+", "?", "{2}", "{1,3}", "{,2}", "{2,}"])
+            repeat += rng.choice(["", "?"])
+        written.append(_atom(rng, depth) + repeat)
+    return "".join(written)
+
+
+def test_matches_what_re_finds_for_random_patterns() -> None:
+    rng = random.Random(20270101)
+    differences: list[tuple[str, str]] = []
+    for _ in range(3_000):
+        flags = rng.choice(["", "", "(?i)", "(?a)", "(?s)", "(?m)", "(?ai)", "(?im)"])
+        pattern = flags + _sequence(rng, 0)
+        # Nothing after a ``$`` can match a final newline: a line has none.
+        alphabet = _ALPHABET + ("" if "$" in pattern else "\n\n\n")
+        lines = ["".join(rng.choices(alphabet, k=rng.randint(0, 6))) for _ in range(12)]
+        differences += _differences(pattern, ["", *lines])
+    assert differences[:10] == []
+
+
+def test_a_flag_for_one_group_holds_where_search_loses_it() -> None:
+    # ``re.search`` picks the start by the flags outside the group.
+    assert re.match(r"(?a:\W)", "μ")
+    assert compile_pattern(r"(?a:\W)").matches("μ")
+
+
+@pytest.mark.parametrize("flags", ["", "(?i)", "(?a)", "(?ai)"])
+def test_sets_hold_the_same_characters(flags: str) -> None:
+    """Every character there is, but those that Python does not know yet."""
+    every = [chr(c) for c in range(0x110000) if not 0xD800 <= c < 0xE000]
+    known = [c for c in every if c.isprintable() or c.isspace()]
+    for part in (r"\d", r"\w", r"\s", "[a-z]", "[^a-z]", "[À-ſ]", "[Ͱ-ӿ]", "ǅ"):
+        assert _differences(flags + rf"\A{part}\Z", known) == [], part
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        *["a(?=b)", "a(?!b)", "(?<=a)b", "(?<!a)b"],
+        *[r"(a)\1", "(?P<n>a)(?P=n)", "(a)?(?(1)b|c)"],
+        *["a*+", "a++", "a{2}+", "(?>a)"],
+        "a" * 4097,
+        "[" * 100_000,
+        # Too deep for Python's parser, and for the engine.
+        "(" * 2_000 + ")" * 2_000,
+        "(?:" * 600 + "a" + ")*" * 600,
+        "(" * 260 + "a" + ")" * 260,
+        # Too large.
+        "a{99999999999}",
+        "(?:(?:a{1000}){1000}){1000}",
+        "(?i)" + "[\x00-\U0010ffff]" * 800,
+        r"\w" * 2_000,
+    ],
+    ids=lambda pattern: pattern[:24],
+)
+def test_an_unsupported_pattern_is_refused_soon(pattern: str) -> None:
+    start = time.thread_time()
+    with pytest.raises(UnsupportedPatternError):
+        compile_pattern(pattern)
+    assert time.thread_time() - start < 2
+
+
+@pytest.mark.parametrize("pattern", ["(", "a{2,1}", "(?L)a", "(?a)(?u)a", r"\q"])
+def test_an_invalid_pattern(pattern: str) -> None:
+    with pytest.raises(re.error):
+        compile_pattern(pattern)
+
+
+def test_a_line_that_is_too_much_work() -> None:
+    pattern = compile_pattern("a" * 1_000)
+
+    assert not pattern.matches("b" * 150_000)
+    with pytest.raises(UnsupportedPatternError, match="too large"):
+        pattern.matches("é" * 76_000)
+
+
+# --- grep ---------------------------------------------------------------------
+
+
+async def _grep(root: Path, pattern: str) -> list[AdapterOutput]:
+    context = RunContext(session_id="session-1", working_scope=root)
+    call: dict[str, object] = {"pattern": pattern}
+    return [o async for o in InternalToolAdapter().invoke("grep", call, context)]
+
+
+@pytest.mark.anyio
+async def test_grep_says_what_is_not_supported(tmp_path: Path) -> None:
+    (error,) = await _grep(tmp_path, "a(?=b)")
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    for word in ("look-around", "back-references", "possessive", "atomic", "4096"):
+        assert word in error.message
+
+
+@pytest.mark.anyio
+async def test_grep_names_the_file_with_a_line_too_large(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a" * 10, encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "big.txt").write_text("a" * 200_000, encoding="utf-8")
+
+    (error,) = await _grep(tmp_path, "a{1000}")
+
+    assert isinstance(error, ErrorOutput)
+    assert error.category == "validation"
+    assert error.message == "the pattern is too large for a line in sub/big.txt"
+
+
+@pytest.mark.anyio
+async def test_a_cancel_arrives_in_the_middle_of_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "many.txt").write_text("x\n" * 5_000, encoding="utf-8")
+    read: list[str] = []
+
+    class Slow:
+        def matches(self, line: str) -> bool:
+            time.sleep(0.001)
+            read.append(line)
+            return False
+
+    def slow(_pattern: str) -> Any:
+        return Slow()
+
+    monkeypatch.setattr(internal_tools, "compile_pattern", slow)
+    outputs: list[AdapterOutput] = []
+
+    with anyio.move_on_after(0.2) as scope:
+        outputs = await _grep(tmp_path, "x")
+
+    assert scope.cancelled_caught
+    assert outputs == []
+    assert 0 < len(read) < 2_000
+
+
+@pytest.mark.anyio
+async def test_grep_keeps_its_results_format(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x = 1\n  def f() {\n", encoding="utf-8")
+
+    (block,) = await _grep(tmp_path, r"f\(\) {")
+
+    assert isinstance(block, TextBlock)
+    assert block.text == "a.py:2: def f() {"

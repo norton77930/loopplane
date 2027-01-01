@@ -36,6 +36,8 @@ RUNTIME_ALLOWED_PREFIXES = (
     "loopplane.model",
     "loopplane.context",
     "loopplane.errors",
+    # Patterns from the model, matched in a limited time.
+    "loopplane.line_patterns",
     # Phase-1 public payload/store surfaces used by the internal tools
     # (ask_question's Question envelope; the memory tools' backing store).
     "loopplane.events.envelope",
