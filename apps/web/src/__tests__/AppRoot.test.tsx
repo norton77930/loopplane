@@ -379,7 +379,7 @@ describe("AppRoot", () => {
   });
 
   // Alice sends a message, and its answer, a 401, comes only later.
-  async function aliceWaitsForARefusal(nextToken: string) {
+  async function aliceWaitsForARefusal(nextToken: string, overrides: Partial<ApiClient> = {}) {
     let refuse!: () => void;
     const sending = new Promise<never>((_resolve, reject) => {
       refuse = () => reject(new ApiError(401));
@@ -387,7 +387,7 @@ describe("AppRoot", () => {
     let clients = 0;
     const makeClient = () => {
       clients += 1;
-      return clients === 1 ? stubClient({ submit: () => sending }) : stubClient();
+      return clients === 1 ? stubClient({ submit: () => sending, ...overrides }) : stubClient();
     };
     sessionStorage.setItem(TOKEN_KEY, "tok-alice");
     render(<AppRoot makeClient={makeClient} />);
@@ -419,6 +419,22 @@ describe("AppRoot", () => {
       expect(localStorage.getItem("loopplane-conversation-notes")).not.toBeNull();
     },
   );
+
+  it("does not log the next person out when the stream was refused first and the send after the log in", async () => {
+    const { refuse, logInNext } = await aliceWaitsForARefusal("tok-bob", {
+      // eslint-disable-next-line require-yield
+      streamSession: async function* (): AsyncGenerator<RawEvent> {
+        throw new ApiError(401);
+      },
+    });
+    await screen.findByLabelText("access token");
+    await logInNext();
+
+    await refuse();
+
+    expect(screen.getByLabelText("prompt")).toHaveValue("");
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe("tok-bob");
+  });
 
   it("keeps nothing of a request that is refused after a voluntary log out", async () => {
     const { refuse, logInNext } = await aliceWaitsForARefusal("tok-bob");
