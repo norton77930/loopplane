@@ -44,6 +44,11 @@ Semantic Versioning.
 
 ### Added
 
+- Anthropic: `usage.reasoning_tokens` now says how many of the output tokens the model spent on
+  thinking. It is a part of `output_tokens`: do not add the two. Costs do not change.
+- Anthropic: `AnthropicConfig(thinking_display="summarized")` asks for a readable summary of the
+  model's thinking. It is off by default. Claude Haiku 4.5 refuses it, and on a model that
+  leaves thinking off by default it turns thinking on, which is billed.
 - Hosts (**066**, **077**): with `permission_mode="auto"` a second model can answer a call that
   no rule covers (ADR 0032). It can allow the call or pass it on to the person, never deny it.
   Set `approval_model` to the model of your choice, and optionally `approval_model_id` for its

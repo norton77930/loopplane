@@ -119,8 +119,8 @@ model that does not know adaptive thinking (Claude Haiku 4.5) refuses the reques
 setting is opt-in. `max_output_tokens` includes thinking, so a low limit leaves less room
 for the answer. The summary is not part of the conversation history and is not sent back
 to the model, but a web/API host with an event replay buffer or store keeps it with the
-other events. The CLI does not print it. A turn's `reasoning_tokens` is the part of
-`output_tokens` spent on thinking, where the provider reports it.
+other events. The CLI does not print it. For Anthropic, a turn's `reasoning_tokens` is the
+part of `output_tokens` spent on thinking: do not add the two.
 
 ## Testing
 
