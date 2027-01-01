@@ -14,10 +14,14 @@ Semantic Versioning.
 
 ### Changed
 
-- Patterns in an `output_schema` no longer support look-around and back-references, and
-  `patternProperties` no longer works together with `unevaluatedProperties`. Such a schema is refused before the model is called, and the message says why. In a tool's input schema only
-  that one rule is skipped, because the tool checks its own input. `$` in a pattern now means the
-  very end of the text, no longer also the place before a last line break.
+- Patterns in an `output_schema` no longer support look-around and back-references, have at most
+  4096 characters, and `patternProperties` no longer works together with `unevaluatedProperties`.
+  Such a schema is refused before the model is called, and the message says why. In a tool's input
+  schema only that one rule is skipped, because the tool checks its own input.
+- Patterns in a JSON Schema follow the rules of Rust's `regex`. `$` means the very end of the
+  text, no longer also the place before a last line break. A pattern with large counts, such as
+  `(...{4}){0,1000}`, is not used on a long text: that check fails.
+- The lowest supported version of `jsonschema` is 4.18.3.
 
 ## [0.10.0] - 2027-01-01
 

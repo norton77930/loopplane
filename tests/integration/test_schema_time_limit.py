@@ -114,6 +114,22 @@ _SLOW: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         {"properties": {"q": {"pattern": "^[01]*1[01]{9000}2"}}},
         {"q": "01" * 500_000},
     ),
+    "spaces-in-a-count": (
+        {"properties": {"q": {"pattern": "^[01]*1[01]{ 9000 }2"}}},
+        {"q": "01" * 200_000},
+    ),
+    "verbose-pattern": (
+        {"properties": {"q": {"pattern": "(?x)^[01]*1[01]{9 0 0 0 }2"}}},
+        {"q": "01" * 200_000},
+    ),
+    "written-out": (
+        {"properties": {"q": {"pattern": "^.*1" + "." * 1_900 + "2"}}},
+        {"q": "01" * 500_000},
+    ),
+    "long-pattern": (
+        {"properties": {"q": {"pattern": r"(?i)" + r"\pL" * 100_000}}},
+        {"q": "a"},
+    ),
     "schema-itself": ({"$schema": _DRAFT_4, "enum": _OBJECTS}, {}),
 }
 
@@ -269,6 +285,49 @@ def test_an_unsupported_pattern(pattern: str) -> None:
     assert validate_input(schema, {"q": 1}) is not None
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"items": {"pattern": "(?!x)"}},
+        {"patternProperties": {"(?!x)": {}}},
+    ],
+)
+def test_an_older_draft_names_the_pattern_too(rule: dict[str, Any]) -> None:
+    schema = {"$schema": _DRAFT_4, **rule}
+
+    assert output_schema_request_error(schema, supports=True) == PATTERN_UNSUPPORTED
+
+
+def test_unevaluated_items_do_not_concern_an_object() -> None:
+    schema = {
+        "unevaluatedItems": False,
+        "patternProperties": {"^x": {"type": "integer"}},
+    }
+
+    assert _verdict(schema, {"x": 1}).status == "pass"
+    assert _verdict(schema, {"x": "1"}).status == "fail"
+
+
+def test_keywords_beside_a_reference_are_ignored_in_draft_7() -> None:
+    schema = {
+        "$schema": _DRAFT_7,
+        "definitions": {"t": {"type": "string"}},
+        "properties": {"q": {"$ref": "#/definitions/t", "maxLength": 1}},
+    }
+
+    assert validate_input(schema, {"q": "abc"}) is None
+
+
+def test_ordinary_patterns_work_on_long_text() -> None:
+    def ok(pattern: str, text: str) -> bool:
+        schema = {"properties": {"q": {"pattern": pattern}}}
+        return validate_input(schema, {"q": text}) is None
+
+    assert ok("^[A-Za-z0-9+/=]*$", "QUJD" * 250_000)
+    assert ok(r"^[\s\S]{1,10000}$", "a" * 10_000)
+    assert ok(r"^(\d{4}-\d{2}-\d{2}[,]?){1,100}$", "2027-01-01," * 100)
+
+
 def test_patterns_with_unevaluated_names_are_refused_before_the_run() -> None:
     schema = {"patternProperties": {"^x": {}}, "unevaluatedProperties": False}
 
@@ -280,6 +339,7 @@ def test_patterns_with_unevaluated_names_are_refused_before_the_run() -> None:
     "rule",
     [
         {"not": {"pattern": "^(?!x)"}},
+        {"pattern": "^(?!y)", "not": {"pattern": "^(?!x)"}},
         {"patternProperties": {"^(?!x)": {"type": "integer"}}},
         {"patternProperties": {"^(?!x)": {}}, "additionalProperties": False},
         {"patternProperties": {"^(?!x)": {}}, "unevaluatedProperties": False},
