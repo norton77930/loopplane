@@ -160,8 +160,9 @@ already covered it.
 ## Recommended next release
 
 `v0.10.2` (one security fix and fixes for Stop after `v0.10.1`, no new numbered unit) is the
-latest release. It is a PATCH because it only fixes. No next release is planned yet: use PATCH for
-fixes and MINOR for new capabilities or changed behavior.
+latest release. It is a PATCH because it is a security fix, although it changes which patterns
+`grep` accepts. No next release is planned yet: use PATCH for fixes and MINOR for new capabilities
+or changed behavior.
 
 `LOOPPLANE_RELEASE_DRY_RUN` is **unset** as of 2027-01-01, which means dry run: a tag
 validates and builds, but publishes nothing to PyPI and creates no GitHub Release. For
