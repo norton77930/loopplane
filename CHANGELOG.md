@@ -22,6 +22,10 @@ Semantic Versioning.
   text, no longer also the place before a last line break. A pattern with large counts, such as
   `(...{4}){0,1000}`, is not used on a long text: that check fails.
 - The lowest supported version of `jsonschema` is 4.18.3.
+- Hosts with the web API (**011**, **058**, **071**): an event stream that is silent for 15
+  seconds now sends the comment line `: keepalive`, so that a proxy does not close it. It is no
+  event and has no `id`. A client that reads the stream with its own parser has to skip lines
+  that start with `:`, as the SSE standard says.
 
 ### Fixed
 
@@ -33,6 +37,10 @@ Semantic Versioning.
   command started, no longer only its shell.
 - `search_files`, `glob_files` and `grep` (**033**): Stop now also works while one very large
   folder is being listed.
+- CLI (**079**): `loopplane remote` no longer reads an endless answer when the server refuses the
+  event stream.
+- CLI: the exit code stays right when the output cannot be written any more as the program ends
+  at a waiting prompt.
 
 ## [0.10.0] - 2027-01-01
 

@@ -37,4 +37,16 @@ describe("streamEvents", () => {
     for await (const event of streamEvents(stream)) types.push(event.type);
     expect(types).toEqual(["tool-call-started", "run-terminated"]);
   });
+
+  it("ignores the comment lines of a silent stream", async () => {
+    const stream = streamOf([
+      ": keepalive\n\n",
+      'data: {"type":"tool-call-started","payload":{"call_id":"c1","tool_name":"echo"}}\n\n: keep',
+      "alive\n\n: keepalive\n\n",
+      'data: {"type":"run-terminated","payload":{"reason":"natural-completion","turns_taken":1}}\n\n',
+    ]);
+    const types: string[] = [];
+    for await (const event of streamEvents(stream)) types.push(event.type);
+    expect(types).toEqual(["tool-call-started", "run-terminated"]);
+  });
 });

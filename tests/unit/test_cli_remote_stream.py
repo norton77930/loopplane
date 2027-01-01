@@ -25,7 +25,9 @@ from loopplane.cli.remote import (  # noqa: E402
     RECONNECTING_NOTICE,
     RECONNECTING_UNSEQUENCED_NOTICE,
     REMOTE_ENDED_NOTICE,
+    RemoteClient,
     RemoteEndpoint,
+    RemoteUnavailable,
     StreamCursor,
     frames_from_lines,
     parse_frame,
@@ -231,6 +233,30 @@ async def test_a_remote_turn_streams_through_the_shared_renderer() -> None:
     assert "[run natural-completion, 1 turn(s)]" in text
     assert ("POST", "/v1/sessions") in server.requests
     assert ("POST", "/v1/sessions/s1/submit") in server.requests
+
+
+async def test_comment_lines_between_the_events_are_ignored() -> None:
+    """A server sends them while a stream is silent (#96)."""
+
+    comment = ": keepalive\n\n"
+    server = _Server(
+        [
+            comment,
+            _frame(_text_event(1, "one ")),
+            comment,
+            comment,
+            _frame(_text_event(2, "two")),
+            _frame(_terminated(3)),
+            comment,
+        ]
+    )
+    out = io.StringIO()
+    code = await remote_loop(
+        _endpoint("s1"), ["hello", "quit"], out, transport=server.transport()
+    )
+    assert code == 0
+    assert "one two" in out.getvalue()
+    assert "keepalive" not in out.getvalue()
 
 
 async def test_attaching_uses_the_supplied_conversation_and_opens_none() -> None:
@@ -892,6 +918,85 @@ async def test_a_stream_that_resumes_after_a_failed_submit_does_not_wait_it_out(
     assert "could not reach the server" in text
     assert streams >= 2  # it really did resume
     assert submits == 1  # never resubmitted
+
+
+async def test_a_submit_that_fails_during_a_reconnect_waits_for_the_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stream dropped before the submit failed, so its silence says nothing:
+    the turn arrives once the stream is back, however long that takes."""
+
+    monkeypatch.setattr("loopplane.cli.remote._DROP_GRACE_SECONDS", 0.5)
+    submitted = anyio.Event()
+    out = io.StringIO()
+    streams = 0
+
+    async def drop_after_submit() -> AsyncIterator[bytes]:
+        await submitted.wait()
+        yield b""
+
+    async def the_turn_then_silence() -> AsyncIterator[bytes]:
+        yield (_frame(_text_event(1, "it ran")) + _frame(_terminated(2))).encode()
+        await anyio.sleep_forever()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal streams
+        if request.url.path.endswith("/events"):
+            streams += 1
+            return httpx.Response(
+                200,
+                content=drop_after_submit()
+                if streams == 1
+                else the_turn_then_silence(),
+                headers={"content-type": "text/event-stream"},
+            )
+        submitted.set()
+        while "[reconnecting" not in out.getvalue():
+            await anyio.sleep(0.001)
+        raise httpx.ConnectError("refused", request=request)
+
+    with anyio.fail_after(30):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["hello", "quit"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.8,  # longer than the silence of a connected stream
+        )
+    assert "it ran" in out.getvalue()
+    assert "could not reach the server" not in out.getvalue()
+    assert code == 0
+
+
+async def _refused_stream(body: AsyncIterator[bytes] | bytes) -> str:
+    """What the client says when the server answers the stream with a 409."""
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(409, content=body))
+    async with RemoteClient(_endpoint("s1"), transport=transport) as client:
+        with pytest.raises(RemoteUnavailable) as caught:
+            async for _ in client.stream("s1", None):
+                pass
+    return str(caught.value)
+
+
+async def test_a_refused_stream_carries_the_servers_reason() -> None:
+    assert (
+        await _refused_stream(b'{"detail": "a run is already active"}')
+        == "the server refused that operation: a run is already active"
+    )
+
+
+async def test_a_refused_stream_does_not_read_an_endless_body() -> None:
+    sent = 0
+
+    async def endless() -> AsyncIterator[bytes]:
+        nonlocal sent
+        for _ in range(1000):
+            sent += 1
+            yield b"x" * 32_768
+
+    assert await _refused_stream(endless()) == "the server refused that operation"
+    assert sent < 10
 
 
 async def test_a_refusal_carries_the_servers_reason() -> None:
