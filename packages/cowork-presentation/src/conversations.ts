@@ -80,6 +80,7 @@ export function formatReopenedAt(at: number, locale: string): string {
 }
 
 // ---- What this device remembers ------------------------------------------------
+// The desktop app keeps it in `localStorage`, the web app in the tab's `sessionStorage` (#86).
 
 export const CONVERSATION_NOTES_KEY = "loopplane-conversation-notes";
 

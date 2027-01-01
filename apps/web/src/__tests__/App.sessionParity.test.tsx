@@ -39,6 +39,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
 describe("App session parity wiring", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: () => undefined,
@@ -93,8 +94,8 @@ describe("App session parity wiring", () => {
   describe("what this device remembers about a deleted conversation", () => {
     const NOTES_KEY = "loopplane-conversation-notes";
     const seed = () =>
-      localStorage.setItem(NOTES_KEY, JSON.stringify({ s1: { state: "completed" }, s2: { state: "failed" } }));
-    const kept = () => Object.keys(JSON.parse(localStorage.getItem(NOTES_KEY) ?? "{}"));
+      sessionStorage.setItem(NOTES_KEY, JSON.stringify({ s1: { state: "completed" }, s2: { state: "failed" } }));
+    const kept = () => Object.keys(JSON.parse(sessionStorage.getItem(NOTES_KEY) ?? "{}"));
 
     it("is forgotten when one conversation is deleted", async () => {
       seed();

@@ -45,6 +45,7 @@ const PLAN = "Approve this plan?\n\n1. Read the config\n2. Edit the file\n3. Run
 describe("web dialogs", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: () => undefined,
