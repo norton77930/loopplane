@@ -138,6 +138,8 @@ describe("the run state in words", () => {
   });
 });
 
+const LEFT_OUT = "not searched, too long for this pattern: min.js:1, min.js:2";
+
 describe("a tool entry", () => {
   it("shows purpose, target, time and result without being opened", () => {
     show(chatOf([started("c1", "grep", { pattern: "os.replace", path: "apps/sidecar" }), done("c1", GREP, 0.84)]));
@@ -159,6 +161,9 @@ describe("a tool entry", () => {
     ["edit_file", { path: "a.py" }, "edited a.py: replaced 1 occurrence", "Edited"],
     ["run_command", { command: "pytest -q" }, "collecting\n..........\n200 passed in 31.2s\n", "200 passed in 31.2s"],
     ["grep", { pattern: "zzz" }, "no matches for 'zzz'", "No matches"],
+    ["grep", { pattern: "zzz" }, `${LEFT_OUT}\nno matches for 'zzz'`, LEFT_OUT],
+    ["grep", { pattern: "a" }, `${LEFT_OUT}\na.py:1: a\na.py:2: a\nb.py:3: a`, "3 matches in 2 files"],
+    ["grep", { pattern: "a", output_mode: "files_with_matches" }, `${LEFT_OUT}\na.py\nb.py`, "2 files"],
     ["web_search", { query: "zzz" }, "no results for 'zzz'", "No matches"],
     ["web_search", { query: "zzz" }, "no results for 'zzz' — https://example.com", "no results for 'zzz' — https://example.com"],
     ["publish_note", { title: "t" }, "Note published\nwith a second line", "Note published"],

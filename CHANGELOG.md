@@ -6,8 +6,18 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Security
+
+- `grep` (**033**): a pattern from the model can no longer hold up the whole host. Before, one short
+  pattern could take hours on a single line of a file, while every other conversation and Stop
+  waited. The time now grows only with the size of the pattern and the length of the line.
+
 ### Changed
 
+- `grep` (**033**): patterns no longer support look-around, back-references, conditionals, possessive
+  repeats and atomic groups, have at most 4096 characters, and large repeat counts such as
+  `.{0,10000}` are refused. The message to the model says why. A line that is too long for its
+  pattern is left out; the result, the CLI and the apps say so.
 - Hosts with the web API (**011**, **058**, **071**): an event stream that is silent for 15
   seconds now sends the comment line `: keepalive`, so that a proxy does not close it. It is no
   event and has no `id`. A client that reads the stream with its own parser has to skip lines

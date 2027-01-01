@@ -107,6 +107,9 @@ _NOTHING_FOUND = re.compile(
     r"no (?:results for|matches for|files match)(?: (['\"]).*\1)?"
 )
 
+# The first line of a ``grep`` result whose search went past a line.
+_LINES_LEFT_OUT = "not searched, too long for this pattern: "
+
 
 def was_cancelled(payload: ToolCallCompletedPayload) -> bool:
     """Whether a cancel stopped the call: it did not fail, it was not let finish."""
@@ -144,11 +147,18 @@ def outcome_note(
     tool_name: str | None,
     refusal: Refusal | None,
 ) -> str | None:
-    """Why the call failed, or that its output was cut; ``None`` when a success
-    needs no note."""
+    """Why the call failed, or that its search or output is not complete; ``None``
+    when a success needs no note."""
 
     if payload.outcome == "failure":
         return _failure_note(payload, tool_name, refusal)
+    first = payload.outputs[0] if payload.outputs else None
+    if (
+        tool_name == "grep"
+        and isinstance(first, TextBlock)
+        and first.text.startswith(_LINES_LEFT_OUT)
+    ):
+        return "some lines were too long to search"
     if payload.artifact_reference is not None:
         return "output shortened for the model, the full output is stored"
     last = payload.outputs[-1] if payload.outputs else None

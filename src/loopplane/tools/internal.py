@@ -12,6 +12,7 @@ import heapq
 import json
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PureWindowsPath
@@ -22,12 +23,21 @@ from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import Question
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
+from loopplane.line_patterns import (
+    LineTooLargeError,
+    UnsupportedPatternError,
+    compile_pattern,
+)
 from loopplane.memory.store import MemoryEntry, MemoryStore
 from loopplane.model.boundary import ToolDescriptor
 from loopplane.model.content import TextBlock
 from loopplane.tools.execution import CommandExecutor, HostCommandExecutor
 
 _SEARCH_MATCH_LIMIT = 100
+# How long grep reads the lines of one file before it lets other tasks run.
+_SECONDS_BETWEEN_YIELDS = 0.05
+# How many of the lines that ``grep`` could not search it names.
+_LINES_NAMED = 5
 
 # read_file and edit_file refuse bytes that are not UTF-8 text; the sentence
 # names no path (maintainer ruling, 2026-12-04).
@@ -174,7 +184,8 @@ _DESCRIPTORS = [
         name="grep",
         description=(
             "Search file contents by regular expression within the working "
-            "scope. output_mode is one of 'content' (matching lines), "
+            "scope; look-around and back-references are not supported. "
+            "output_mode is one of 'content' (matching lines), "
             "'files_with_matches' (matching paths), or 'count' (number of "
             "matching lines per file); it defaults to 'content'."
         ),
@@ -1042,7 +1053,10 @@ class InternalToolAdapter:
             )
             return
         try:
-            regex = re.compile(raw_pattern)
+            regex = compile_pattern(raw_pattern)
+        except UnsupportedPatternError as exc:
+            yield ErrorOutput(category=ErrorCategory.VALIDATION, message=str(exc))
+            return
         except re.error as exc:
             yield ErrorOutput(
                 category=ErrorCategory.VALIDATION,
@@ -1061,8 +1075,13 @@ class InternalToolAdapter:
         file_matches: list[str] = []
         counts: list[str] = []
         capped = False
+        # Lines too long for the pattern: the result says that they were left
+        # out, so that it does not pass for "no match" in them.
+        left_out: list[str] = []
+        left_out_count = 0
         for hit in _walk_scope(root, scope):
             await _yield_to_cancel()
+            yielded = time.monotonic()
             if hit is None:
                 continue
             resolved = hit[1]
@@ -1073,7 +1092,17 @@ class InternalToolAdapter:
             relative = resolved.relative_to(scope).as_posix()
             per_file = 0
             for line_number, line in enumerate(text.splitlines(), start=1):
-                if regex.search(line):
+                if time.monotonic() - yielded >= _SECONDS_BETWEEN_YIELDS:
+                    await _yield_to_cancel()
+                    yielded = time.monotonic()
+                try:
+                    found = regex.matches(line)
+                except LineTooLargeError:
+                    left_out_count += 1
+                    if len(left_out) < _LINES_NAMED:
+                        left_out.append(f"{relative}:{line_number}")
+                    continue
+                if found:
                     per_file += 1
                     if mode == "content":
                         content_lines.append(
@@ -1098,7 +1127,14 @@ class InternalToolAdapter:
             results, empty = counts, f"no matches for {raw_pattern!r}"
         else:
             results, empty = content_lines, f"no matches for {raw_pattern!r}"
-        yield TextBlock(text="\n".join(results) if results else empty)
+        text = "\n".join(results) if results else empty
+        if left_out:
+            note = f"not searched, too long for this pattern: {', '.join(left_out)}"
+            if left_out_count > len(left_out):
+                note += f" and {left_out_count - len(left_out)} more"
+            # First, because a result over the size limit keeps only its beginning.
+            text = f"{note}\n{text}"
+        yield TextBlock(text=text)
 
     async def _run_command(
         self, call_input: dict[str, object], context: RunContext

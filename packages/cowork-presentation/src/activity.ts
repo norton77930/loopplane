@@ -59,12 +59,19 @@ const lines = (output: string): string[] =>
 
 const CONTENT_LINE = /^(.+?):(\d+): /;
 const COUNT_LINE = /^(.+): (\d+)$/;
+// The first line of a grep result whose search went past a line.
+const LINES_LEFT_OUT = "not searched, too long for this pattern: ";
 
 /** One line for what a successful call returned; the rules follow what each tool writes. */
 export function summarizeResult(name: string, input: Record<string, unknown> | undefined, output: string | undefined): ResultSummary {
   const rows = output ? lines(output) : [];
   if (rows.length === 0) return { kind: "done" };
   const first = rows[0] as string;
+  if (name === "grep" && rows.length > 1 && first.startsWith(LINES_LEFT_OUT)) {
+    const rest = summarizeResult(name, input, rows.slice(1).join("\n"));
+    // "No matches" would claim too much here.
+    return rest.kind === "none" ? { kind: "text", text: first } : rest;
+  }
   switch (name) {
     case "grep":
     case "search_files": {

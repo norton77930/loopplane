@@ -37,6 +37,15 @@ what they are for:
 File tools operate inside the run's working scope; `glob_files` and `grep` are read-only,
 so they are cheap to allow even under a restrictive policy.
 
+`grep` reads Python's regular-expression syntax but matches on an engine whose time grows
+only with the size of the pattern times the length of the line. It has no look-around,
+back-references, conditionals, possessive repeats or atomic groups, takes a pattern of at
+most 4096 characters, and refuses one that large repeat counts make too big (such as
+`.{0,10000}`). It leaves out a line that is too long for its pattern, and the result then
+starts by naming such lines.
+Without `(?a)`, `\b` and `\B` can differ from Python beside combining marks, joiners and a
+few other characters.
+
 ### Web tools and network egress (034, 047)
 
 Network access is **default-deny**. `web_fetch` and `web_search` only work when the host

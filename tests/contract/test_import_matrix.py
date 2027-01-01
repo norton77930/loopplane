@@ -297,6 +297,9 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         function_scoped=(),
         notes="TARGET §11 / G3",
     ),
+    "line_patterns": _entry(
+        runtime=(), type_checking=(), function_scoped=(), notes="TARGET §1"
+    ),
     "long_paths": _entry(
         runtime=(), type_checking=(), function_scoped=(), notes="TARGET §1"
     ),
@@ -391,7 +394,10 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         notes="TARGET §5; test_scheduling_boundary.py",
     ),
     "schema_check": _entry(
-        runtime=(), type_checking=(), function_scoped=(), notes="TARGET §1"
+        runtime=("loopplane.line_patterns",),
+        type_checking=(),
+        function_scoped=(),
+        notes="TARGET §1",
     ),
     "skills": _entry(
         runtime=(
@@ -423,6 +429,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.errors",
             "loopplane.events.envelope",
             "loopplane.gateway.spi",
+            "loopplane.line_patterns",
             "loopplane.memory.store",
             "loopplane.model",
             "loopplane.orchestration",

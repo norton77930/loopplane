@@ -192,7 +192,7 @@ registers no tool, as before, and the runtime additions stay unused.
 | `edit_file` | Replace a uniquely-occurring substring in a file. | no |
 | `search_files` | Substring search for lines under a directory. | yes |
 | `glob_files` | List files matching a glob within the working scope. | yes |
-| `grep` | Regex content search (`content` / `files_with_matches` / `count`). | yes |
+| `grep` | Regex content search (`content` / `files_with_matches` / `count`): Python's syntax without look-around, back-references, conditionals, possessive repeats or atomic groups. | yes |
 | `run_command` | Run a shell command inside the working scope. | no |
 | `ask_user` | Ask the user structured question(s). | no |
 | `exit_plan_mode` | Submit a plan for approval to leave plan mode. | no |
