@@ -74,6 +74,10 @@ Semantic Versioning.
 
 ### Fixed
 
+- Windows: tool results and conversations in the file store also work when the storage folder has
+  a long path. Before, a result could not be stored below a folder of 174 characters or more, and
+  one that was there was reported as missing; conversations had the same limit at 213 characters.
+  What is stored does not change. The desktop app still needs a shorter profile path (#34).
 - USD caps and costs with Anthropic (**055**, **063**): cache writes were not counted at all,
   and cache reads cost nothing, so a cap allowed more spending than it said (#41). Both are
   counted now, at the input rate unless you give their own rates. What was spent before is not

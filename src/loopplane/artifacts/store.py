@@ -12,7 +12,7 @@ import stat
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Literal, cast
@@ -119,8 +119,14 @@ class _DirectoryAnchor:
 
 @dataclass(frozen=True)
 class ArtifactSessionDeletion:
-    original: Path
-    staged: Path
+    """A deletion to hand back to the store that prepared it.
+
+    The paths are for that store alone: below a long root on Windows they have the
+    form that the system needs, which must not be shown (``loopplane.long_paths``).
+    """
+
+    original: Path = field(repr=False)
+    staged: Path = field(repr=False)
     shared_session_directory: bool
     original_parent_anchor: _DirectoryAnchor
     quarantine_root_anchor: _DirectoryAnchor

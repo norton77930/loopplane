@@ -33,6 +33,9 @@ from loopplane.checkpoint.records import (
 from loopplane.long_paths import openable_path, plain_error_paths
 
 _RECORD_FILE = "records.jsonl"
+# Room for what other stores keep in a session's directory: the artifact store uses
+# 53 characters. All of it is removed with the session.
+_SESSION_ROOM = 100
 _REPLACE_ATTEMPTS = 6
 
 
@@ -275,7 +278,7 @@ class FileCheckpointStore:
     @plain_error_paths()
     def delete_session(self, session_id: str) -> None:
         """Remove the session's directory; idempotent if absent (030)."""
-        directory = self._record_file(session_id).parent
+        directory = openable_path(self._base / session_id, room=_SESSION_ROOM)
         if directory.is_dir():
             shutil.rmtree(directory)
 

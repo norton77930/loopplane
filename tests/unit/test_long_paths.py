@@ -28,9 +28,9 @@ _WINDOWS = os.name == "nt"
 _VERBATIM = "\\\\?\\"
 _SESSION = "a" * 32
 _OTHER = "b" * 32
-# The files of the artifact store, then its directories, and then the root itself
-# are over the limit.
-_LENGTHS = (200, 235, 300)
+# Some paths of the artifact store need the other form, then its files, then its
+# directories, and then the root itself are over the limit.
+_LENGTHS = (165, 200, 235, 300)
 
 
 def _reach(path: Path) -> Path:
@@ -226,6 +226,34 @@ async def test_file_checkpoints_work_below_a_long_root(
     assert [summary.session_id for summary in store.list_sessions()] == [_OTHER]
 
 
+@pytest.mark.parametrize("length", [150, 190, 235])
+async def test_a_deleted_session_takes_its_artifacts_along(
+    long_root: Callable[[int], Path], length: int
+) -> None:
+    root = long_root(length)
+    checkpoints = FileCheckpointStore(root)
+    await checkpoints.append(_record(_SESSION))
+    await _offload(ArtifactStore(root))
+
+    checkpoints.delete_session(_SESSION)
+
+    assert not (_reach(root) / _SESSION).exists()
+
+
+async def test_a_prepared_deletion_does_not_print_its_paths(
+    long_root: Callable[[int], Path],
+) -> None:
+    store = ArtifactStore(long_root(300))
+    await _offload(store)
+
+    deletion = store.prepare_session_deletion(_SESSION)
+    assert deletion is not None
+    shown = repr(deletion)
+    store.commit_session_deletion(deletion)
+
+    assert "ddd" not in shown
+
+
 @pytest.mark.skipif(not _WINDOWS, reason="only Windows refuses to move an open file")
 async def test_a_checkpoint_error_below_a_long_root_names_the_plain_path(
     long_root: Callable[[int], Path],
@@ -245,7 +273,7 @@ async def test_a_checkpoint_error_below_a_long_root_names_the_plain_path(
 
 
 def test_a_path_that_opens_as_it_is_stays_the_same() -> None:
-    for path in (Path("sessions"), Path("sessions", "..", "x" * 100)):
+    for path in (Path("sessions"), Path("sessions", "..", "x" * 20)):
         assert openable_path(path, room=20) is path
 
 
