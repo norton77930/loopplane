@@ -147,3 +147,33 @@ async def test_a_budget_that_is_not_a_count_is_refused_before_anything_exists(
         again = await session.submit("still open")
 
     assert again.termination_reason == "turn-budget-exhausted"
+
+
+async def test_the_budget_of_the_source_is_not_taken_over(tmp_path: Path) -> None:
+    model = ScriptedModel(
+        script=[_tool_turn("a"), *_three_turns("b"), *_three_turns("c")],
+        context_capacity=100_000,
+    )
+    host = _host(tmp_path, model)
+    async with host.session(EventCollector(), turn_budget=1) as session:
+        await session.submit("one")
+        session_id = session.session_id
+        # Forked while the source still has its budget.
+        fork_id = await host.fork_session(
+            session_id, principal_id=None, source_sequence=0
+        )
+        async with host.resume_session(
+            session_id, EventCollector(), continues=session
+        ) as follow_up:
+            continued = await follow_up.submit("two")
+    async with host.resume_session(fork_id, EventCollector()) as fork:
+        forked = await fork.submit("three")
+
+    assert (continued.termination_reason, continued.turns_taken) == (
+        "natural-completion",
+        3,
+    )
+    assert (forked.termination_reason, forked.turns_taken) == (
+        "natural-completion",
+        3,
+    )

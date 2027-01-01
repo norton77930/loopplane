@@ -315,3 +315,31 @@ def build_mismatching_model() -> StructuredModel:
 
 def build_non_ascii_model() -> StructuredModel:
     return _structured(_text_turn('{"answer": "caf\u00e9"}'))
+
+
+def build_stale_draft_model() -> StructuredModel:
+    """Text that matches the schema beside a tool call, then an empty last turn."""
+    return _structured(
+        ScriptedTurn(
+            increments=[
+                TextIncrement(text='{"answer": "draft"}'),
+                ToolCallRequest(call_id="d1", tool_name="absent", input={}),
+            ],
+            stop_reason="tool-use",
+        ),
+        ScriptedTurn(),
+    )
+
+
+def build_empty_answer_model() -> StructuredModel:
+    return _structured(_text_turn(""))
+
+
+class StructuredSigintModel(_SigintModel):
+    def supports_structured_output(self) -> bool:
+        return True
+
+
+def build_sigint_model() -> StructuredSigintModel:
+    """Presses Ctrl-C during its first turn."""
+    return StructuredSigintModel(then='{"answer": "too late"}')

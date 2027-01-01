@@ -45,7 +45,7 @@ from loopplane.host import (
     RunOutcome,
     Session,
 )
-from loopplane.model import TextBlock
+from loopplane.model import TextBlock, ToolCallBlock
 
 # The host's approval-handler shape, spelled out here rather than imported: the
 # alias lives on a host module that is not part of the public surface.
@@ -62,6 +62,10 @@ INTERRUPTED_NOTICE = "\n[interrupted]\n"
 _NOT_ON_STDOUT = (
     "The answer does not match the schema, so it is not on standard output:"
 )
+_NOT_CHECKED = (
+    "The answer was not checked against the schema, so it is not on standard output:"
+)
+_NO_ANSWER = "No answer came, so nothing is on standard output."
 
 
 def _carry_on(durable: bool) -> Callable[[str], str]:
@@ -102,11 +106,17 @@ def run_completed(outcome: RunOutcome) -> bool:
 
 
 def _final_answer(outcome: RunOutcome) -> str:
-    """The text the host checks against the schema: the last assistant message."""
-    for entry in reversed(outcome.history):
-        if entry.role == "assistant":
-            return "".join(b.text for b in entry.blocks if isinstance(b, TextBlock))
-    return ""
+    """The text the run ended with: that of the last history entry, when it is the
+    assistant's and asks for no tool; else empty. A turn that says nothing adds no
+    entry, so the text of an earlier turn is not the answer."""
+    last = outcome.history[-1] if outcome.history else None
+    if (
+        last is None
+        or last.role != "assistant"
+        or any(isinstance(b, ToolCallBlock) for b in last.blocks)
+    ):
+        return ""
+    return "".join(b.text for b in last.blocks if isinstance(b, TextBlock))
 
 
 async def run_for_answer(
@@ -122,28 +132,31 @@ async def run_for_answer(
     """Run one prompt for an answer that matches ``output_schema``, for a script.
 
     ``out`` gets the answer and nothing else, and only when the run completed and
-    the answer matches; everything there is to read goes to ``err``. Returns
+    the host said that the answer matches; everything else goes to ``err``. Returns
     whether ``out`` got the answer. ``ValueError`` from the host, before any model
     call, when the model cannot use the schema."""
 
     renderer = EventRenderer(err, carry_on=_carry_on(durable), show_text=False)
-    mismatched = False
+    # The host's verdict on the answer; None while it has given none.
+    passed: bool | None = None
 
     async def sink(event: RuntimeEvent) -> None:
-        nonlocal mismatched
+        nonlocal passed
         if (
             isinstance(event, DiagnosticEvent)
             and event.payload.category == "structured-output"
-            and event.payload.severity == "error"
         ):
-            mismatched = True
+            passed = event.payload.severity == "info"
         await renderer(event)
 
     outcome = await host.run(
         prompt, sink, output_schema=output_schema, turn_budget=turn_budget
     )
     answer = _final_answer(outcome)
-    if run_completed(outcome) and not mismatched:
+    if not answer:
+        err.write(f"{_NO_ANSWER}\n")
+        return False
+    if run_completed(outcome) and passed:
         try:
             out.write(f"{answer}\n")
         except UnicodeEncodeError:
@@ -151,10 +164,9 @@ async def run_for_answer(
             # JSON value with escapes always fits.
             out.write(f"{json.dumps(json.loads(answer))}\n")
         return True
-    if answer:
-        if run_completed(outcome):
-            err.write(f"{_NOT_ON_STDOUT}\n")
-        err.write(f"{answer}\n")
+    if run_completed(outcome):
+        err.write(f"{_NOT_CHECKED if passed is None else _NOT_ON_STDOUT}\n")
+    err.write(f"{answer}\n")
     return False
 
 

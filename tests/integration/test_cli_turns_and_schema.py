@@ -11,6 +11,10 @@ from pathlib import Path
 import pytest
 
 from loopplane.cli import dispatch
+from loopplane.cli.session import run_for_answer
+from loopplane.host import ApprovalPolicy, LoopPlaneHost, RuntimeConfig
+from loopplane.model import ScriptedTurn, TextIncrement, ToolCallRequest
+from tests.cli_helpers import ASKING_TOOL, GATED_TOOL, StructuredModel
 
 _LIMIT_LINE = "[run turn-budget-exhausted, 1 turn(s)]\n"
 _SCHEMA = {
@@ -217,3 +221,113 @@ def test_a_model_without_structured_output_is_one_line(
     assert err.getvalue() == (
         "cannot use --output-schema: model does not support structured output\n"
     )
+
+
+_NO_ANSWER_LINE = "No answer came, so nothing is on standard output.\n"
+
+
+def _run_for_schema(tmp_path: Path) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    code = dispatch(
+        ["run", "--output-schema", _schema_file(tmp_path), "go"], out, err=err
+    )
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "builder", ["build_stale_draft_model", "build_empty_answer_model"]
+)
+def test_text_from_before_the_last_turn_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, builder: str
+) -> None:
+    _model(monkeypatch, builder)
+
+    code, out, err = _run_for_schema(tmp_path)
+
+    assert (code, out) == (1, "")
+    assert err.endswith(_NO_ANSWER_LINE)
+    assert '"draft"' not in err
+
+
+def test_an_answer_the_host_did_not_check_is_not_printed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def no_verdict(*args: object) -> None:
+        return None
+
+    monkeypatch.setattr("loopplane.host.host._report_structured_output", no_verdict)
+    _model(monkeypatch, "build_matching_model")
+
+    code, out, err = _run_for_schema(tmp_path)
+
+    assert (code, out) == (1, "")
+    assert err.endswith(
+        "The answer was not checked against the schema, "
+        'so it is not on standard output:\n{"answer": "yes"}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("builder", "expected_code", "on_stderr"),
+    [
+        ("build_sigint_model", 130, "\n[interrupted]\n"),
+        ("build_raising_model", 2, "cannot use LOOPPLANE_MODEL="),
+        ("build_rejected_key_model", 1, "rejected the API key"),
+    ],
+)
+def test_a_run_that_fails_says_so_on_stderr_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    builder: str,
+    expected_code: int,
+    on_stderr: str,
+) -> None:
+    _model(monkeypatch, builder)
+
+    code, out, err = _run_for_schema(tmp_path)
+
+    assert (code, out) == (expected_code, "")
+    assert on_stderr in err
+
+
+@pytest.mark.anyio
+async def test_run_asks_nobody_and_a_refused_call_stays_on_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``run`` has nobody to ask: a gated call is refused and a question goes
+    unanswered, with no prompt and nothing read from standard input."""
+
+    def no_input(*args: object) -> str:
+        raise AssertionError("run read standard input")
+
+    monkeypatch.setattr("builtins.input", no_input)
+    model = StructuredModel(
+        script=[
+            ScriptedTurn(
+                increments=[
+                    ToolCallRequest(call_id="g1", tool_name="gated", input={}),
+                    ToolCallRequest(call_id="q1", tool_name="asking", input={}),
+                ],
+                stop_reason="tool-use",
+            ),
+            ScriptedTurn(increments=[TextIncrement(text="I could not do that.")]),
+        ],
+        context_capacity=100_000,
+    )
+    host = LoopPlaneHost(
+        RuntimeConfig(
+            model=model,
+            tools=(GATED_TOOL, ASKING_TOOL),
+            approval=ApprovalPolicy(ask=frozenset({"gated"})),
+        )
+    )
+    out, err = io.StringIO(), io.StringIO()
+
+    answered = await run_for_answer(host, "go", out, err, output_schema=_SCHEMA)
+
+    assert (answered, out.getvalue()) == (False, "")
+    assert "[tool gated] failure: it needs permission" in err.getvalue()
+    assert "[tool asking] success\n" in err.getvalue()
+    assert "[approve]" not in err.getvalue()
+    assert "[question]" not in err.getvalue()
+    assert err.getvalue().endswith("I could not do that.\n")
