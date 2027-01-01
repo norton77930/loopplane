@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import builtins
 import sys
+import threading
 from pathlib import Path
 
+import anyio
 import pytest
 
 from loopplane.host.config import ConfigError
 from loopplane.model.content import TextBlock
+from loopplane.tools import execution
 from loopplane.tools.container import (
     ContainerLaunch,
     DockerCommandExecutor,
@@ -121,6 +124,115 @@ async def test_wall_clock_expiry_kills_the_container(tmp_path: Path) -> None:
     assert result.returncode == 124
     assert result.stdout == b"partial"
     assert b"[command timed out and was terminated]" in result.stderr
+
+
+# --- a stop (#96) -------------------------------------------------------------
+
+
+class _RunningHandle(_Handle):
+    """A container that runs until it is killed, or until its time limit."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.waiting = threading.Event()
+        self.ended = threading.Event()
+        self.time_limit_passed = False
+
+    def wait(self, timeout: float) -> int:
+        self.waiting.set()
+        if not self.ended.wait(timeout):
+            self.time_limit_passed = True
+            raise TimeoutError
+        return 137
+
+    def kill(self) -> None:
+        super().kill()
+        self.ended.set()
+
+
+async def _until(event: threading.Event) -> None:
+    with anyio.fail_after(30):
+        while not event.is_set():
+            await anyio.sleep(0.01)
+
+
+async def _stop_when(event: threading.Event, engine: object, folder: Path) -> None:
+    """Run a command, and stop it once ``event`` is set."""
+    executor = DockerCommandExecutor(
+        "python:3.12-alpine",
+        engine=engine,  # type: ignore[arg-type]
+        limits=ResourceLimits(wall_seconds=5),
+    )
+    scope = anyio.CancelScope()
+
+    async def run() -> None:
+        with scope:
+            await executor.run("sleep 100", cwd=folder)
+
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(run)
+        await _until(event)
+        scope.cancel()
+    assert scope.cancelled_caught
+
+
+async def test_stop_kills_and_removes_the_container(tmp_path: Path) -> None:
+    handle = _RunningHandle()
+
+    await _stop_when(handle.waiting, _Engine(handle), tmp_path)
+
+    assert handle.killed
+    assert handle.removed
+    assert not handle.time_limit_passed
+
+
+async def test_stop_returns_when_the_kill_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(execution, "_STOP_WAIT_SECONDS", 0.05)
+    answered = threading.Event()
+
+    class _Unanswered(_RunningHandle):
+        def kill(self) -> None:
+            answered.wait(30)
+            super().kill()
+
+    handle = _Unanswered()
+    try:
+        await _stop_when(handle.waiting, _Engine(handle), tmp_path)
+        assert not handle.time_limit_passed
+        assert not handle.killed
+    finally:
+        answered.set()
+
+    # The worker thread still cleans up when the engine answers after all.
+    with anyio.fail_after(30):
+        while not handle.removed:
+            await anyio.sleep(0.01)
+
+
+async def test_stop_while_the_container_starts_removes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(execution, "_STOP_WAIT_SECONDS", 0.05)
+    starting, started = threading.Event(), threading.Event()
+    handle = _RunningHandle()
+
+    class _SlowEngine:
+        def start(self, launch: ContainerLaunch) -> _Handle:
+            starting.set()
+            started.wait(5)
+            return handle
+
+    await _stop_when(starting, _SlowEngine(), tmp_path)
+    stopped_before_start = not started.is_set() and not handle.removed
+    started.set()
+
+    with anyio.fail_after(30):
+        while not handle.removed:
+            await anyio.sleep(0.01)
+    assert stopped_before_start
+    assert not handle.waiting.is_set()
 
 
 @pytest.mark.parametrize(

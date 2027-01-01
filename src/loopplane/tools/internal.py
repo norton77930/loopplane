@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import heapq
 import json
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PureWindowsPath
 
@@ -504,6 +505,33 @@ async def _yield_to_cancel() -> None:
     await anyio.lowlevel.checkpoint()
 
 
+# How many entries of one directory are listed or put in order between two pauses.
+_LISTING_STEP = 256
+
+
+def _sorted_entries(directory: Path) -> Generator[None, None, list[Path]]:
+    """``sorted(directory.iterdir())``, pausing every ``_LISTING_STEP`` entries so a
+    huge directory does not hold up a cancel (#96); empty when it cannot be listed."""
+    parts: list[list[Path]] = [[]]
+    try:
+        with os.scandir(directory) as found:
+            for entry in found:
+                if len(parts[-1]) >= _LISTING_STEP:
+                    parts[-1].sort()
+                    yield
+                    parts.append([])
+                parts[-1].append(directory / entry.name)
+    except OSError:
+        return []
+    parts[-1].sort()
+    entries: list[Path] = []
+    for path in heapq.merge(*parts):
+        entries.append(path)
+        if len(entries) % _LISTING_STEP == 0:
+            yield
+    return entries
+
+
 def _walk_scope(
     root: Path, scope: Path, glob: _GlobPattern | None = None
 ) -> Iterator[tuple[Path, Path] | None]:
@@ -514,6 +542,7 @@ def _walk_scope(
 
     The ``None`` visits exist so a caller can yield to the event loop per
     entry (#68): a walk that finds nothing still reaches the caller each step.
+    Listing a large directory yields ``None`` in between as well.
 
     The walk enters only real child directories — a child whose resolved path
     is its parent's resolved path joined with its name. A directory link
@@ -529,15 +558,15 @@ def _walk_scope(
     """
     no_glob: _GlobState = frozenset()
     yielded: set[Path] = set()
+    stack: list[tuple[Path, _GlobState]] = []
 
-    def children(directory: Path, state: _GlobState) -> list[tuple[Path, _GlobState]]:
-        try:
-            entries = sorted(directory.iterdir())
-        except OSError:
-            return []
-        return [(entry, state) for entry in reversed(entries)]
+    def enter(directory: Path, state: _GlobState) -> Generator[None, None, None]:
+        entries = yield from _sorted_entries(directory)
+        stack.extend((entry, state) for entry in reversed(entries))
 
-    def visit(path: Path, parent_state: _GlobState) -> tuple[Path, Path] | None:
+    def visit(
+        path: Path, parent_state: _GlobState
+    ) -> Generator[None, None, tuple[Path, Path] | None]:
         try:
             resolved = path.resolve()
         except (OSError, RuntimeError):
@@ -549,7 +578,7 @@ def _walk_scope(
             # ``path`` is built from a resolved directory, so it equals its own
             # resolved form exactly when it is a real child, not a link.
             if resolved == path and (glob is None or glob.may_descend(state)):
-                stack.extend(children(resolved, state))
+                yield from enter(resolved, state)
         elif (
             resolved.is_file()
             and resolved not in yielded
@@ -559,9 +588,9 @@ def _walk_scope(
             return path, resolved
         return None
 
-    stack = children(root, glob.start if glob is not None else no_glob)
+    yield from enter(root, glob.start if glob is not None else no_glob)
     while stack:
-        yield visit(*stack.pop())
+        yield (yield from visit(*stack.pop()))
 
 
 @dataclass(frozen=True)

@@ -30,6 +30,7 @@ rendered, logged, or included in a failure message.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field
@@ -112,6 +113,8 @@ _REJECTED = "the server rejected the credential"
 _REFUSED_OPERATION = "the server refused that operation"
 _REASON_LIMIT = 120
 """The longest refusal reason from the server that is shown to the operator."""
+_ERROR_BODY_LIMIT = 64 * 1024
+"""The most bytes read from the answer that refuses a stream."""
 
 
 class RemoteUnavailable(Exception):
@@ -230,6 +233,17 @@ async def frames_from_lines(lines: AsyncIterator[str]) -> AsyncIterator[str]:
         yield "\n".join(buffer)
 
 
+async def _error_body(response: Any) -> bytes:
+    """The body of a refused stream, or nothing when it is too long for a reason."""
+
+    body = b""
+    async for chunk in response.aiter_bytes():
+        body += chunk
+        if len(body) > _ERROR_BODY_LIMIT:
+            return b""
+    return body
+
+
 def _httpx() -> Any:
     """The HTTP client module, or a public-safe explanation of its absence."""
 
@@ -333,17 +347,20 @@ class RemoteClient:
             raise RemoteUnavailable(_REFUSED_OPERATION)
         return body
 
-    def _checked(self, response: Any) -> Any:
+    def _checked(self, response: Any, body: bytes | None = None) -> Any:
+        """The response, unless it is a refusal. ``body`` is that of a streamed
+        response, which cannot be asked for it."""
+
         status = response.status_code
         if status in (401, 403):
             raise RemoteUnavailable(_REJECTED)
         if status == 404:
             raise RemoteGone(REMOTE_ENDED_NOTICE.strip().strip("[]"))
         if status >= 400:
-            raise self._refusal(response)
+            raise self._refusal(response.content if body is None else body)
         return response
 
-    def _refusal(self, response: Any) -> RemoteUnavailable:
+    def _refusal(self, answer: bytes) -> RemoteUnavailable:
         """A refusal that carries the server's reason when it is safe to show.
 
         The host answers a refusal with a short public-safe ``detail`` ("a run
@@ -356,7 +373,7 @@ class RemoteClient:
         """
 
         try:
-            body = response.json()
+            body = json.loads(answer)
         except Exception:  # noqa: BLE001 - any parse failure is the same
             body = None
         detail = body.get("detail") if isinstance(body, dict) else None
@@ -458,8 +475,7 @@ class RemoteClient:
                 if response.status_code >= 400:
                     # A streamed response's body is not read yet, and the
                     # refusal reason lives there.
-                    await response.aread()
-                self._checked(response)
+                    self._checked(response, await _error_body(response))
                 if on_open is not None:
                     on_open()
                 # `aiter_text` decodes incrementally, so a multi-byte character

@@ -6,6 +6,13 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Hosts with the web API (**011**, **058**, **071**): an event stream that is silent for 15
+  seconds now sends the comment line `: keepalive`, so that a proxy does not close it. It is no
+  event and has no `id`. A client that reads the stream with its own parser has to skip lines
+  that start with `:`, as the SSE standard says.
+
 ### Fixed
 
 - Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
@@ -23,6 +30,20 @@ Semantic Versioning.
   the turn it held or waited for. Before, the tenant could stay blocked. Stop also ends the wait
   for a turn that another tenant holds, and a model error keeps its cause when workers share their
   turns. After Stop, the connection to Gemini closes at once.
+- `run_command` in a container or in the POSIX jail (**052**, **089**): Stop now ends the command
+  at once. Before, Stop waited until the command ended or its time limit passed. Stop also
+  returns after a few seconds when the container runtime does not answer; the container is then
+  removed if the runtime answers again within the time limit of the command.
+- `run_command` in the POSIX jail (**052**): the time limit now also ends the processes that the
+  command started, no longer only its shell.
+- `search_files`, `glob_files` and `grep` (**033**): Stop now also works while one very large
+  folder is being listed.
+- CLI (**079**): `loopplane remote` no longer reads an endless answer when the server refuses the
+  event stream.
+- CLI: the exit code stays right when the output cannot be written any more as the program ends
+  at a waiting prompt.
+- Desktop: the line that no model provider is set up no longer shows up when the app could not yet
+  ask whether the running runtime has one.
 
 ## [0.10.1] - 2027-01-01
 

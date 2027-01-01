@@ -28,6 +28,7 @@ from anyio.streams.memory import MemoryObjectReceiveStream
 
 from loopplane.events import RuntimeEvent, serialize_event
 from loopplane.host import LoopPlaneHost, RunActiveError, Session
+from loopplane.webapi import streaming
 from loopplane.webapi.admission import AdmissionRejected
 from loopplane.webapi.replay import EventReplayRecord, EventReplayStore
 
@@ -127,6 +128,8 @@ async def reconnect_stream(
 ) -> AsyncIterator[str]:
     """The session SSE stream with 058 reconnect support.
 
+    While it is silent, comment lines go out in between (``streaming.next_frame``).
+
     With no buffer / no (or malformed) ``Last-Event-ID`` this is the byte-identical
     live pass-through. On a valid reconnect it delivers every frame after
     ``last_event_id`` exactly once, in sequence order: the retained buffer (frames
@@ -148,8 +151,9 @@ async def reconnect_stream(
 
     if last_id is None:
         # No buffer / no (or malformed) Last-Event-ID: byte-identical pass-through.
-        async for frame in live:
-            yield frame
+        with suppress(StopAsyncIteration):
+            while True:
+                yield await streaming.next_frame(live)
         return
 
     # Merge the retained buffer with the live frames already queued (both after
@@ -175,13 +179,15 @@ async def reconnect_stream(
         yield merged[seq]
         max_yielded = seq
     # Continue with new live frames, skipping any already delivered above.
-    async for frame in live:
-        seq = frame_sequence(frame)
-        if seq is not None and seq <= max_yielded:
-            continue
-        yield frame
-        if seq is not None:
-            max_yielded = max(max_yielded, seq)
+    with suppress(StopAsyncIteration):
+        while True:
+            frame = await streaming.next_frame(live)
+            seq = frame_sequence(frame)
+            if seq is not None and seq <= max_yielded:
+                continue
+            yield frame
+            if seq is not None:
+                max_yielded = max(max_yielded, seq)
 
 
 async def replay_store_stream(
@@ -194,13 +200,15 @@ async def replay_store_stream(
     poll_interval_seconds: float,
     idle_polls: int | None = None,
 ) -> AsyncIterator[str]:
-    """Replay frames from a durable store and tail until no more frames arrive."""
+    """Replay frames from a durable store and tail until no more frames arrive, with
+    comment lines while there are none."""
 
     try:
         last_seen = int(last_event_id) if last_event_id is not None else -1
     except ValueError:
         last_seen = -1
     idle_count = 0
+    last_sent = anyio.current_time()
     while True:
         records, _problems = store.load_after(
             session_id, principal_id, last_seen, limit=limit
@@ -210,11 +218,15 @@ async def replay_store_stream(
             for record in records:
                 yield record.frame
                 last_seen = max(last_seen, record.sequence)
+            last_sent = anyio.current_time()
             continue
         if idle_polls is not None:
             idle_count += 1
             if idle_count >= idle_polls:
                 return
+        if anyio.current_time() - last_sent >= streaming.KEEPALIVE_SECONDS:
+            yield streaming.KEEPALIVE_FRAME
+            last_sent = anyio.current_time()
         await anyio.sleep(poll_interval_seconds)
 
 

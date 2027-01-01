@@ -300,6 +300,36 @@ describe("the first message after a restart (#58)", () => {
       api.restore();
     }
   });
+
+  it("is the lost one again when Retry is pressed on its ending (#96)", async () => {
+    const api = installDesktopApi({ restartRuntime: async () => ({ ok: true }) });
+    const lost = streamingRun();
+    const { transport, resume } = restartableTransport([
+      lost.run,
+      async function* () {
+        yield { type: "assistant-output-increment", payload: { text: "The whole essay.", turn_index: 0 } } as RawEvent;
+        yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } } as RawEvent;
+      },
+    ]);
+    const run = vi.spyOn(transport, "run");
+    try {
+      render(<App transport={transport} />);
+      await sendPrompt("Write a long essay.");
+      await screen.findByText("partial");
+      api.emit({ state: "failed", recovery: "restart_runtime" });
+      lost.cut();
+      api.emit({ state: "ready" });
+
+      fireEvent.click(await within(screen.getByTestId("run-ending")).findByRole("button", { name: "Retry" }));
+
+      await waitFor(() => expect(document.body).toHaveTextContent("The whole essay."));
+      expect(run.mock.calls.map(([prompt]) => prompt)).toEqual(["Write a long essay.", "Write a long essay."]);
+      expect(resume).toHaveBeenCalledWith("session-1", undefined);
+      await waitFor(() => expect(screen.getByTestId("run-ending")).toHaveAttribute("data-state", "completed"));
+    } finally {
+      api.restore();
+    }
+  });
 });
 
 describe("what the lost run still brings once the runtime is ready again (#96)", () => {

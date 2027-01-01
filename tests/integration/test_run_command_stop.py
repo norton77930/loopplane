@@ -23,7 +23,13 @@ from loopplane.events.emitter import EventEmitter
 from loopplane.gateway import ToolGateway
 from loopplane.model import ToolCallRequest, ToolResultBlock
 from loopplane.tools import InternalToolAdapter, execution
-from loopplane.tools.execution import CommandResult, HostCommandExecutor
+from loopplane.tools.execution import (
+    CommandExecutor,
+    CommandResult,
+    HostCommandExecutor,
+    LocalJailCommandExecutor,
+    ResourceLimits,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -102,13 +108,15 @@ async def _assert_no_more_beats(folder: Path) -> None:
     assert _beats(folder) == before
 
 
-async def _stop_once_beating(command: str, folder: Path) -> float:
+async def _stop_once_beating(
+    command: str, folder: Path, executor: CommandExecutor | None = None
+) -> float:
     """Run ``command``, stop it once the kid beats; how long the stop took."""
     scope = anyio.CancelScope()
 
     async def run() -> None:
         with scope:
-            await HostCommandExecutor().run(command, cwd=folder)
+            await (executor or HostCommandExecutor()).run(command, cwd=folder)
 
     async with anyio.create_task_group() as tasks:
         tasks.start_soon(run)
@@ -261,6 +269,39 @@ async def test_stop_before_the_start_runs_nothing(folder: Path) -> None:
     assert scope.cancelled_caught
     await anyio.sleep(0.5)
     assert not (folder / "ran").exists()
+
+
+# --- the local jail -----------------------------------------------------------
+
+
+def _jail(wall_seconds: int) -> LocalJailCommandExecutor:
+    # The process limit counts all processes of the user, not only the jailed ones.
+    return LocalJailCommandExecutor(
+        limits=ResourceLimits(wall_seconds=wall_seconds, max_processes=4096)
+    )
+
+
+@posix_only
+async def test_stop_ends_what_runs_in_the_jail(folder: Path) -> None:
+    took = await _stop_once_beating(
+        f"{_python('parent.py')}; true", folder, _jail(_KID_SECONDS)
+    )
+
+    assert took < _PROMPT_SECONDS
+    await _assert_no_more_beats(folder)
+
+
+@posix_only
+@pytest.mark.parametrize("ending", ["; true", " &"], ids=["shell-waits", "shell-ended"])
+async def test_the_jail_time_limit_ends_the_child_processes(
+    folder: Path, ending: str
+) -> None:
+    result = await _jail(5).run(f"{_python('parent.py')}{ending}", cwd=folder)
+
+    assert result.returncode == 124
+    assert result.stderr.endswith(b"[command timed out and was terminated]")
+    assert _beats(folder) > 0
+    await _assert_no_more_beats(folder)
 
 
 # --- through the Gateway ------------------------------------------------------

@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from loopplane.cli import dispatch
+from loopplane.cli import dispatch, main
 from loopplane.cli.app import _stdin_lines
 from loopplane.cli.prompts import interrupt_watch
 from loopplane.cli.providers import DemoModel, ModelConfigurationError, select_model
@@ -90,6 +90,38 @@ def test_dispatch_reports_an_interrupted_run_to_the_script(
     out = io.StringIO()
     assert dispatch(["run", "hi"], out) == 130
     assert out.getvalue() == "\n[interrupted]\n"
+
+
+class _BrokenOutput(io.StringIO):
+    def flush(self) -> None:
+        raise BrokenPipeError
+
+
+def test_output_that_cannot_be_flushed_does_not_change_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read still waits on the terminal, so the normal shutdown must not run."""
+
+    class Left(BaseException):
+        pass
+
+    def leave(code: int) -> None:
+        raise Left(code)
+
+    flushed: list[str] = []
+    errors = io.StringIO()
+    monkeypatch.setattr(errors, "flush", lambda: flushed.append("stderr"))
+    monkeypatch.setattr("loopplane.cli.dispatch", lambda _argv: 3)
+    monkeypatch.setattr("loopplane.cli.input_abandoned", lambda: True)
+    monkeypatch.setattr("loopplane.cli.os._exit", leave)
+    monkeypatch.setattr("sys.stdout", _BrokenOutput())
+    monkeypatch.setattr("sys.stderr", errors)
+
+    with pytest.raises(Left) as left:
+        main()
+
+    assert left.value.args == (3,)
+    assert flushed == ["stderr"]
 
 
 _IDLE_INTERRUPT = """
