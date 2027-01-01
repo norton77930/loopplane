@@ -32,10 +32,12 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Literal, TextIO
+from urllib.parse import urlsplit
 
 import anyio
 import anyio.to_thread
@@ -95,6 +97,10 @@ RECONNECT_DELAY_SECONDS = 1.0
 _DROP_GRACE_SECONDS = 1.0
 """How long a failed submit waits for a connected stream to show the turn,
 or to drop with the server, before the failure is reported."""
+
+_NEWS_GRACE_SECONDS = 5.0
+"""How long a connected stream may be silent in such a turn before the operator is
+told that the wait goes on."""
 
 RECONNECTING_NOTICE = "\n[reconnecting…]\n"
 RECONNECTING_UNSEQUENCED_NOTICE = (
@@ -515,6 +521,7 @@ class _Remote:
     out: TextIO
     renderer: EventRenderer
     registry: CommandRegistry
+    base_url: str
     cursor: StreamCursor = field(default_factory=StreamCursor)
     reconnect_delay: float = field(default_factory=lambda: RECONNECT_DELAY_SECONDS)
     # How many turns the stream has seen end. The prompt waits for this to move
@@ -531,7 +538,9 @@ class _Remote:
     # connected, and whether anything has arrived since the submit went out.
     stream_open: bool = False
     events_seen: int = 0
-    # Released (and replaced) whenever either of the two changes.
+    # Whether the operator is being asked something: then the turn waits for them.
+    asking: bool = False
+    # Released (and replaced) whenever one of them changes.
     stream_moved: anyio.Event = field(default_factory=anyio.Event)
 
 
@@ -583,12 +592,18 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
                     continue
                 remote.cursor.attempts = 0
                 remote.events_seen += 1
+                remote.asking = isinstance(
+                    event, ApprovalRequestedEvent | QuestionAskedEvent
+                )
                 _stream_moved(remote)
                 await remote.renderer(event)
                 if isinstance(event, RunTerminatedEvent):
                     remote.turns_ended += 1
                     remote.turn_done.set()
                 await _answer_pending(remote, event)
+                if remote.asking:
+                    remote.asking = False
+                    _stream_moved(remote)
                 # The cursor advances only once the frame is fully handled. If
                 # answering a request failed, the frame is not marked seen, so
                 # the reconnect replays it and the operator is asked again —
@@ -603,6 +618,7 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
         except RemoteUnavailable:
             pass
         finally:
+            remote.asking = False
             if remote.stream_open:
                 remote.stream_open = False
                 _stream_moved(remote)
@@ -710,7 +726,11 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
                     and not interrupt_requested.is_set()
                 ):
                     if not stop.is_set():
-                        remote.out.write(f"{exc}\n")
+                        remote.out.write(
+                            _gave_up_notice(remote)
+                            if _may_still_run(remote, events_before)
+                            else f"{exc}\n"
+                        )
                     return 1
             except RemoteUnavailable as exc:
                 remote.out.write(f"{exc}\n")
@@ -835,27 +855,73 @@ async def _settle_failed_submit(
     replays nothing of the turn shows it was never accepted. The prompt is never
     resubmitted here, since the turn may have run after all.
 
+    Once something of the turn has arrived, the wait lasts until the window ends. A
+    connected stream that is silent meanwhile is explained to the operator, once.
+
     Returns when the turn ended, the stream gave up, the operator interrupted,
     or the stream showed no sign of the turn; the caller tells which.
     """
 
-    with anyio.move_on_after(_reconnect_window(remote)):
-        while (
-            remote.turns_ended == ended_before
-            and not stop.is_set()
-            and not interrupt_requested.is_set()
-        ):
+    def settled() -> bool:
+        return (
+            remote.turns_ended != ended_before
+            or stop.is_set()
+            or interrupt_requested.is_set()
+        )
+
+    told = False
+    with anyio.move_on_after(_reconnect_window(remote)) as window:
+        while not settled():
             moved = remote.stream_moved
             silent = remote.stream_open and remote.events_seen == events_before
-            await _wait_any(
-                _DROP_GRACE_SECONDS if silent else math.inf,
-                moved,
-                remote.turn_done,
-                stop,
-                interrupt_requested,
-            )
-            if not moved.is_set():
+            if silent:
+                grace = _DROP_GRACE_SECONDS
+            elif _may_still_run(remote, events_before) and not told:
+                grace = _NEWS_GRACE_SECONDS
+            else:
+                grace = math.inf
+            await _wait_any(grace, moved, remote.turn_done, stop, interrupt_requested)
+            if moved.is_set():
+                continue
+            if silent or settled():
                 return
+            told = True
+            remote.out.write(
+                _still_waiting_notice(
+                    remote, math.ceil(window.deadline - anyio.current_time())
+                )
+            )
+
+
+def _may_still_run(remote: _Remote, events_before: int) -> bool:
+    """Whether a turn with a failed submit was accepted and can still go on: part of
+    it arrived, the stream is connected, and it does not wait for the operator."""
+
+    return (
+        remote.stream_open and remote.events_seen != events_before and not remote.asking
+    )
+
+
+def _still_waiting_notice(remote: _Remote, seconds: int) -> str:
+    connected = "connected again" if remote.cursor.attempts else "connected"
+    return (
+        f"\n[{connected}, but no news yet; the turn may still be running."
+        f" Waiting up to {seconds} s more; Ctrl-C stops the turn]\n"
+    )
+
+
+def _gave_up_notice(remote: _Remote) -> str:
+    """Says how to come back. The operator may paste the command into a shell, so it
+    holds no password from the address and no odd session id from the server."""
+
+    url = urlsplit(remote.base_url)
+    address = f"{url.scheme}://{url.netloc.rpartition('@')[2]}{url.path}"
+    known = re.fullmatch(r"[\w.:-]+", remote.session_id, re.ASCII)
+    return (
+        "\n[giving up; the turn may still be running. To look again:]\n"
+        f"loopplane remote --url {address}"
+        f" --session {remote.session_id if known else '<id>'}\n"
+    )
 
 
 def _reconnect_window(remote: _Remote) -> float:
@@ -940,6 +1006,7 @@ async def remote_loop(
                 out=out,
                 renderer=EventRenderer(out),
                 registry=default_registry(),
+                base_url=endpoint.base_url,
                 reconnect_delay=(
                     RECONNECT_DELAY_SECONDS
                     if reconnect_delay is None

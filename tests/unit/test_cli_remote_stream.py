@@ -968,6 +968,155 @@ async def test_a_submit_that_fails_during_a_reconnect_waits_for_the_stream(
     assert code == 0
 
 
+class _ResumingServer(httpx.AsyncBaseTransport):
+    """Shows the start of a turn, drops it with its submit, and takes the stream back.
+    What the stream then sends is ``later``, and after that it is silent."""
+
+    def __init__(self, *later: str, drops: bool = True) -> None:
+        self.later = later
+        self.drops = drops
+        self.streams = 0
+        self.submitted = anyio.Event()
+        self.shown = anyio.Event()
+        self.answered: list[str] = []
+
+    async def _first(self) -> AsyncIterator[bytes]:
+        await self.submitted.wait()
+        yield _frame(_text_event(1, "half a sentence")).encode()
+        self.shown.set()
+        if not self.drops:
+            await anyio.sleep_forever()
+
+    async def _resumed(self) -> AsyncIterator[bytes]:
+        for frame in self.later:
+            yield frame.encode()
+        await anyio.sleep_forever()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/events"):
+            self.streams += 1
+            return httpx.Response(
+                200,
+                content=self._first() if self.streams == 1 else self._resumed(),
+                headers={"content-type": "text/event-stream"},
+            )
+        if path.endswith("/submit"):
+            self.submitted.set()
+            await self.shown.wait()
+            await anyio.sleep(0.01)
+            raise httpx.ReadError("server closed the connection")
+        self.answered.append(path)
+        return httpx.Response(200, json={"resolved": True})
+
+
+@pytest.fixture
+def short_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("loopplane.cli.remote._NEWS_GRACE_SECONDS", 0.05)
+    monkeypatch.setattr("loopplane.cli.remote._reconnect_window", lambda _remote: 0.5)
+
+
+async def _after_a_resume(
+    server: _ResumingServer, url: str = "http://server.invalid", session: str = "s1"
+) -> tuple[int, str]:
+    out = io.StringIO()
+    with anyio.fail_after(30):
+        code = await remote_loop(
+            RemoteEndpoint(base_url=url, token=CREDENTIAL, session_id=session),
+            ["hello", "quit"],
+            out,
+            transport=server,
+            reconnect_delay=0.01,
+        )
+    return code, out.getvalue()
+
+
+async def test_a_resumed_but_silent_turn_says_that_it_may_still_run(
+    short_waits: None,
+) -> None:
+    code, text = await _after_a_resume(_ResumingServer())
+    assert text.count("connected again, but no news yet") == 1
+    assert " s more; Ctrl-C stops the turn]\n" in text
+    assert text.endswith(
+        "\n[giving up; the turn may still be running. To look again:]\n"
+        "loopplane remote --url http://server.invalid --session s1\n"
+    )
+    assert "could not reach the server" not in text
+    assert code == 1
+
+
+async def test_a_turn_that_goes_on_after_a_resume_says_nothing_about_waiting() -> None:
+    server = _ResumingServer(
+        _frame(_text_event(2, ", and the rest")), _frame(_terminated(3))
+    )
+    code, text = await _after_a_resume(server)
+    assert ", and the rest" in text
+    assert "no news" not in text
+    assert code == 0
+
+
+async def test_a_stream_that_never_dropped_is_not_connected_again(
+    short_waits: None,
+) -> None:
+    _code, text = await _after_a_resume(_ResumingServer(drops=False))
+    assert "[connected, but no news yet" in text
+    assert "again, but" not in text
+
+
+async def test_a_wait_that_ends_while_the_turn_shows_news_does_not_deny_them(
+    short_waits: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("loopplane.cli.remote._NEWS_GRACE_SECONDS", 5.0)
+
+    class Talking(_ResumingServer):
+        async def _resumed(self) -> AsyncIterator[bytes]:
+            for sequence in range(2, 10_000):
+                yield _frame(_text_event(sequence, ".")).encode()
+                await anyio.sleep(0.01)
+
+    code, text = await _after_a_resume(Talking())
+    assert "no news" not in text
+    assert "[giving up; the turn may still be running." in text
+    assert code == 1
+
+
+async def test_a_turn_that_waits_for_the_operator_is_not_called_silent(
+    short_waits: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("loopplane.cli.remote._reconnect_window", lambda _remote: 3.0)
+    server = _ResumingServer(_approval_frame(2))
+    out = io.StringIO()
+    while_asked: list[str] = []
+
+    def operator() -> Iterator[str]:
+        yield "hello"
+        time.sleep(0.5)  # ten times the silence that is explained
+        while_asked.append(out.getvalue())
+        yield "y"
+
+    with anyio.fail_after(30):
+        await remote_loop(
+            _endpoint("s1"), operator(), out, transport=server, reconnect_delay=0.01
+        )
+    assert "[approve] write_file" in while_asked[0]
+    assert "no news" not in while_asked[0]
+    assert server.answered  # and from then on it is silent
+    assert out.getvalue().count("no news yet") == 1
+
+
+async def test_the_command_to_look_again_is_safe_to_show_and_to_paste(
+    short_waits: None,
+) -> None:
+    _code, text = await _after_a_resume(
+        _ResumingServer(),
+        url=f"http://someone:{CREDENTIAL}@server.invalid/base",
+        session="s1; reboot",
+    )
+    assert "--url http://server.invalid/base --session <id>\n" in text
+    assert CREDENTIAL not in text
+    assert "reboot" not in text
+
+
 async def _refused_stream(body: AsyncIterator[bytes] | bytes) -> str:
     """What the client says when the server answers the stream with a 409."""
 
