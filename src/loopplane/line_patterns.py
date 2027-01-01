@@ -106,11 +106,14 @@ UNSUPPORTED = (
     "conditionals, possessive repeats or atomic groups, at most "
     f"{LONGEST_PATTERN} characters, and not too large or deeply nested"
 )
-TOO_LARGE = "the pattern is too large for a line"
 
 
 class UnsupportedPatternError(Exception):
-    """The pattern, or a line for it, is more than this search can do."""
+    """The pattern is more than this search can do."""
+
+
+class LineTooLargeError(Exception):
+    """A line is too long for this pattern to be matched in it."""
 
 
 @dataclass(frozen=True)
@@ -124,16 +127,18 @@ class LinePattern:
     _cost: int
 
     def matches(self, line: str) -> bool:
-        """Whether ``re.search`` would find the pattern in ``line``."""
+        """Whether ``re.search`` would find the pattern in ``line``. Raise
+        ``LineTooLargeError`` when that would take too long."""
         if self._cost * len(line.encode(errors="replace")) > GREP_WORK:
-            raise UnsupportedPatternError(TOO_LARGE)
+            raise LineTooLargeError
         ready = self._engine if line else self._on_empty
         return search(ready, line)
 
 
 def compile_pattern(pattern: str) -> LinePattern:
     """Raise ``re.error`` for a pattern that is not valid, and
-    ``UnsupportedPatternError`` for one that this search cannot serve."""
+    ``UnsupportedPatternError`` for one that this search cannot serve. A line
+    can still be too long for the pattern that this returns."""
     if len(pattern) > LONGEST_PATTERN:
         raise UnsupportedPatternError(UNSUPPORTED)
     try:

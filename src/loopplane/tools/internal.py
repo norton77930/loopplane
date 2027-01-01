@@ -22,7 +22,11 @@ from loopplane.context import RunContext
 from loopplane.errors import ErrorCategory
 from loopplane.events.envelope import Question
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
-from loopplane.line_patterns import UnsupportedPatternError, compile_pattern
+from loopplane.line_patterns import (
+    LineTooLargeError,
+    UnsupportedPatternError,
+    compile_pattern,
+)
 from loopplane.memory.store import MemoryEntry, MemoryStore
 from loopplane.model.boundary import ToolDescriptor
 from loopplane.model.content import TextBlock
@@ -31,6 +35,8 @@ from loopplane.tools.execution import CommandExecutor, HostCommandExecutor
 _SEARCH_MATCH_LIMIT = 100
 # How long grep reads the lines of one file before it lets other tasks run.
 _SECONDS_BETWEEN_YIELDS = 0.05
+# How many of the lines that ``grep`` could not search it names.
+_LINES_NAMED = 5
 
 # read_file and edit_file refuse bytes that are not UTF-8 text; the sentence
 # names no path (maintainer ruling, 2026-12-04).
@@ -1040,6 +1046,10 @@ class InternalToolAdapter:
         file_matches: list[str] = []
         counts: list[str] = []
         capped = False
+        # Lines too long for the pattern: the result says that they were left
+        # out, so that it does not pass for "no match" in them.
+        left_out: list[str] = []
+        left_out_count = 0
         for hit in _walk_scope(root, scope):
             await _yield_to_cancel()
             yielded = time.monotonic()
@@ -1058,13 +1068,11 @@ class InternalToolAdapter:
                     yielded = time.monotonic()
                 try:
                     found = regex.matches(line)
-                except UnsupportedPatternError as exc:
-                    # Leaving the line out would pass for "no match".
-                    yield ErrorOutput(
-                        category=ErrorCategory.VALIDATION,
-                        message=f"{exc} in {relative}",
-                    )
-                    return
+                except LineTooLargeError:
+                    left_out_count += 1
+                    if len(left_out) < _LINES_NAMED:
+                        left_out.append(f"{relative}:{line_number}")
+                    continue
                 if found:
                     per_file += 1
                     if mode == "content":
@@ -1090,7 +1098,12 @@ class InternalToolAdapter:
             results, empty = counts, f"no matches for {raw_pattern!r}"
         else:
             results, empty = content_lines, f"no matches for {raw_pattern!r}"
-        yield TextBlock(text="\n".join(results) if results else empty)
+        text = "\n".join(results) if results else empty
+        if left_out:
+            text += f"\nnot searched, too long for this pattern: {', '.join(left_out)}"
+            if left_out_count > len(left_out):
+                text += f" and {left_out_count - len(left_out)} more"
+        yield TextBlock(text=text)
 
     async def _run_command(
         self, call_input: dict[str, object], context: RunContext

@@ -15,6 +15,7 @@ import loopplane.tools.internal as internal_tools
 from loopplane.context import RunContext
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
 from loopplane.line_patterns import (
+    LineTooLargeError,
     UnsupportedPatternError,
     compile_pattern,
 )
@@ -185,7 +186,7 @@ def test_a_line_that_is_too_much_work() -> None:
     pattern = compile_pattern("a" * 1_000)
 
     assert not pattern.matches("b" * 60_000)
-    with pytest.raises(UnsupportedPatternError, match="too large"):
+    with pytest.raises(LineTooLargeError):
         pattern.matches("é" * 31_000)
 
 
@@ -215,7 +216,7 @@ def test_the_longest_line_for_a_pattern_is_matched_soon(
     started = time.thread_time()
     assert not regex.matches(line)
     assert time.thread_time() - started < 5
-    with pytest.raises(UnsupportedPatternError, match="too large"):
+    with pytest.raises(LineTooLargeError):
         regex.matches(line + " ")
 
 
@@ -230,16 +231,16 @@ def test_an_escaped_brace_is_no_repeat() -> None:
 
 @pytest.mark.parametrize("pattern", ["(?:){100000}", "(?:|){100000}"])
 def test_a_repeat_of_nothing_still_costs(pattern: str) -> None:
-    with pytest.raises(UnsupportedPatternError, match="too large"):
+    with pytest.raises(LineTooLargeError):
         compile_pattern(pattern).matches("b" * 1_000)
 
 
 # --- grep ---------------------------------------------------------------------
 
 
-async def _grep(root: Path, pattern: str) -> list[AdapterOutput]:
+async def _grep(root: Path, pattern: str, **more: object) -> list[AdapterOutput]:
     context = RunContext(session_id="session-1", working_scope=root)
-    call: dict[str, object] = {"pattern": pattern}
+    call: dict[str, object] = {"pattern": pattern, **more}
     return [o async for o in InternalToolAdapter().invoke("grep", call, context)]
 
 
@@ -253,17 +254,90 @@ async def test_grep_says_what_is_not_supported(tmp_path: Path) -> None:
         assert word in error.message
 
 
+async def _grep_text(root: Path, pattern: str, **more: object) -> str:
+    (block,) = await _grep(root, pattern, **more)
+    assert isinstance(block, TextBlock)
+    return block.text
+
+
+# ``a{1000}`` costs 1,000 a byte, so a line over 60,000 bytes is too long for it.
+_LONG = "a" * 70_000
+_HIT = "a" * 1_000
+_LEFT_OUT = "not searched, too long for this pattern: "
+
+
 @pytest.mark.anyio
-async def test_grep_names_the_file_with_a_line_too_large(tmp_path: Path) -> None:
-    (tmp_path / "a.txt").write_text("a" * 10, encoding="utf-8")
+@pytest.mark.parametrize(
+    "mode, found",
+    [
+        ("content", f"b.txt:1: {_HIT}"),
+        ("files_with_matches", "b.txt"),
+        ("count", "b.txt: 1"),
+    ],
+)
+async def test_grep_goes_on_past_a_line_too_long(
+    tmp_path: Path, mode: str, found: str
+) -> None:
+    (tmp_path / "a.txt").write_text(_LONG, encoding="utf-8")
+    (tmp_path / "b.txt").write_text(_HIT, encoding="utf-8")
+
+    text = await _grep_text(tmp_path, "a{1000}", output_mode=mode)
+
+    assert text == f"{found}\n{_LEFT_OUT}a.txt:1"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "mode, empty",
+    [
+        ("content", "no matches for 'a{1000}'"),
+        ("files_with_matches", "no files match 'a{1000}'"),
+        ("count", "no matches for 'a{1000}'"),
+    ],
+)
+async def test_grep_with_no_match_still_says_what_it_left_out(
+    tmp_path: Path, mode: str, empty: str
+) -> None:
     (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "big.txt").write_text("a" * 200_000, encoding="utf-8")
+    (tmp_path / "sub" / "big.txt").write_text(_LONG, encoding="utf-8")
 
-    (error,) = await _grep(tmp_path, "a{1000}")
+    text = await _grep_text(tmp_path, "a{1000}", output_mode=mode)
 
-    assert isinstance(error, ErrorOutput)
-    assert error.category == "validation"
-    assert error.message == "the pattern is too large for a line in sub/big.txt"
+    assert text == f"{empty}\n{_LEFT_OUT}sub/big.txt:1"
+
+
+@pytest.mark.anyio
+async def test_grep_finds_a_later_line_of_the_same_file(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text(f"{_LONG}\n{_HIT}\n", encoding="utf-8")
+
+    text = await _grep_text(tmp_path, "a{1000}")
+
+    assert text == f"a.txt:2: {_HIT}\n{_LEFT_OUT}a.txt:1"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("lines, rest", [(5, ""), (7, " and 2 more")])
+async def test_grep_names_five_lines_left_out_and_counts_the_rest(
+    tmp_path: Path, lines: int, rest: str
+) -> None:
+    (tmp_path / "a.txt").write_text(f"{_LONG}\n" * lines, encoding="utf-8")
+
+    text = await _grep_text(tmp_path, "a{1000}")
+
+    places = ", ".join(f"a.txt:{number}" for number in range(1, 6))
+    assert text == f"no matches for 'a{{1000}}'\n{_LEFT_OUT}{places}{rest}"
+
+
+@pytest.mark.anyio
+async def test_grep_stopped_at_its_limit_says_what_it_left_out(tmp_path: Path) -> None:
+    body = f"{_LONG}\n" + f"{_HIT}\n" * 100 + f"{_LONG}\n"
+    (tmp_path / "a.txt").write_text(body, encoding="utf-8")
+
+    lines = (await _grep_text(tmp_path, "a{1000}")).split("\n")
+
+    assert len(lines) == 101
+    assert lines[-2] == f"a.txt:101: {_HIT}"
+    assert lines[-1] == f"{_LEFT_OUT}a.txt:1"
 
 
 @pytest.mark.anyio
