@@ -15,9 +15,10 @@
 - **G7 — Testing**. Behavior changes MUST ship with tests (Constitution X); convention = `unit/test_<pkg>_core` + `contract/test_<pkg>_boundary` + `integration/test_<pkg>_us*`.
 - **G8 — Docs**. Public API changes update `docs/api-reference.md` in the same unit; significant capabilities SHOULD have an example (currently behind).
 
-## 1. core runtime (`loop`, `model`, `gateway`, `events`, `context.py`, `errors.py`, `hooks`, `approval`, `budget`, `artifacts`, `checkpoint`, `memory`, `controller`, `fairness.py`, `long_paths.py`)
+## 1. core runtime (`loop`, `model`, `gateway`, `events`, `context.py`, `errors.py`, `hooks`, `approval`, `budget`, `artifacts`, `checkpoint`, `memory`, `controller`, `fairness.py`, `long_paths.py`, `schema_check.py`)
 
 - **Responsibility**: turn cycle, model boundary, the single tool chokepoint, normalized events, session records and lifecycle. `AgentLoop` never persists, never formats, never authorizes. The approval model lives in the same package (`loop/approval_judge.py`), but it only answers when the Gateway asks: the Gateway still decides whether a call runs.
+- **Schemas from outside**: only `schema_check.py` uses `jsonschema`. A tool's input, a structured answer and a supplied `output_schema` all go through it, because it limits the time of a check and where a `$ref` may lead.
 - **Internal-only**: gateway stage implementations, `checkpoint/records.py` serde details, the sequencer, `BatchingSink` internals.
 - **Event-stream rules**: only loop/controller emit events, via `EventEmitter` (G2).
 - **Tool-gateway rules**: approval/budget/fairness participate only as decide-stage or in-loop policies. A policy that needs a person SHOULD return `PolicyAsk`; `loopplane.approval` owns the one round-trip and the gateway only places it last, on the input that will run. Only the gateway calls an adapter's optional `precheck` (a wrapping adapter passes it through behind its own checks), which MUST change nothing, and `invoke` MUST keep every check its precheck makes (ADR 0024). An ask with `model_may_answer=True` goes to `RunContext.approval_judge` first (`loop/approval_judge.py`, built per run by the controller); it MUST NOT deny, and every failure of it goes to the person (ADR 0032).

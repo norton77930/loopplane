@@ -79,6 +79,15 @@ from loopplane.host.snapshot import (
 )
 from loopplane.loop.history import HistoryEntry
 from loopplane.model import ContentBlock, TextBlock, supports_structured_output
+from loopplane.schema_check import (
+    PATTERN_UNSUPPORTED as PATTERN_UNSUPPORTED,
+)
+from loopplane.schema_check import (
+    PatternUnsupportedError,
+    SchemaInvalidError,
+    SchemaUnusableError,
+    check_schema,
+)
 
 if TYPE_CHECKING:
     from loopplane.context import SwarmSupervisor
@@ -134,12 +143,11 @@ def output_schema_request_error(
 
     if output_schema is None:
         return None
-    import jsonschema
-
     try:
-        jsonschema.validators.validator_for(output_schema).check_schema(output_schema)
-    except Exception:
-        # Not only SchemaError: a "$schema" that is not text raises other errors.
+        check_schema(output_schema)
+    except PatternUnsupportedError:
+        return PATTERN_UNSUPPORTED
+    except (SchemaInvalidError, SchemaUnusableError):
         return "malformed output_schema"
     if not supports:
         return NO_STRUCTURED_OUTPUT

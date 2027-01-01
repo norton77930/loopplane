@@ -34,7 +34,11 @@ from loopplane.cli.session import (
     run_once,
 )
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
-from loopplane.host.host import NO_STRUCTURED_OUTPUT, output_schema_request_error
+from loopplane.host.host import (
+    NO_STRUCTURED_OUTPUT,
+    PATTERN_UNSUPPORTED,
+    output_schema_request_error,
+)
 
 TOKEN_ENV = "LOOPPLANE_TOKEN"
 
@@ -71,12 +75,10 @@ def _load_output_schema(path: str) -> dict[str, object]:
         raise _SchemaFileError("it is not JSON") from None
     if not isinstance(schema, dict):
         raise _SchemaFileError("it is not a JSON object")
-    try:
-        # The host's own check; whether the model supports it, ``run`` says.
-        problem = output_schema_request_error(schema, supports=True)
-    except Exception:
-        # A "$schema" that is not text makes the validator itself fail.
-        problem = "malformed output_schema"
+    # The host's own check; whether the model supports it, ``run`` says.
+    problem = output_schema_request_error(schema, supports=True)
+    if problem == PATTERN_UNSUPPORTED:
+        raise _SchemaFileError(problem)
     if problem is not None:
         raise _SchemaFileError("it is not a valid JSON Schema")
     return schema

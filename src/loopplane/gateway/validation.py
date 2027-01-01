@@ -4,8 +4,12 @@
 
 from __future__ import annotations
 
-import jsonschema
-from jsonschema.validators import SPECIFICATIONS
+from loopplane.schema_check import (
+    SchemaInvalidError,
+    SchemaMismatchError,
+    SchemaUnusableError,
+    check_data,
+)
 
 
 def _declared_properties(schema: dict[str, object]) -> set[str] | None:
@@ -45,17 +49,15 @@ def validate_input(
     schemas whose properties are nested under JSON Schema composition.
     """
     try:
-        # A "$ref" may lead only to a place in the schema or to a published JSON
-        # Schema draft, which jsonschema brings along. Without ``registry``
-        # jsonschema opens the address or file that the schema names.
-        jsonschema.validate(call_input, schema, registry=SPECIFICATIONS)
-    except jsonschema.ValidationError as exc:
-        return f"input does not match the declared schema: {exc.message}"
-    except jsonschema.SchemaError as exc:
-        return f"the declared schema is invalid: {exc.message}"
-    except Exception:
-        # Most often a reference that leads nowhere, or in a circle.
-        return "the declared schema cannot be used to check the input"
+        # The tool checks its own input too, so a pattern that only the tool can
+        # read does not make it unusable.
+        check_data(call_input, schema, allow_unsupported_patterns=True)
+    except SchemaMismatchError as exc:
+        return f"input does not match the declared schema: {exc}"
+    except SchemaInvalidError as exc:
+        return f"the declared schema is invalid: {exc}"
+    except SchemaUnusableError as exc:
+        return f"the declared schema cannot be used to check the input: {exc}"
     declared = _declared_properties(schema)
     if declared is not None:
         undeclared = sorted(set(call_input) - declared)

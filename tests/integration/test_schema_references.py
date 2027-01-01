@@ -174,18 +174,17 @@ async def test_an_mcp_output_schema_is_not_opened(
     assert asked == []
 
 
-def test_every_check_names_where_references_may_lead() -> None:
-    """Without ``registry`` jsonschema opens the addresses that a schema names."""
-    found = []
+def test_only_the_shared_check_uses_jsonschema() -> None:
+    """jsonschema alone opens the addresses that a schema names, and takes as
+    long as the schema makes it."""
+    found = set()
     for path in _SOURCE.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "validate"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "jsonschema"
-            ):
-                found.append(path.name)
-                assert "registry" in {k.arg for k in node.keywords}, path
-    assert sorted(found) == ["validation.py", "validators.py"]
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""]
+            if any(name.split(".")[0] == "jsonschema" for name in names):
+                found.add(path.relative_to(_SOURCE).as_posix())
+    assert found == {"schema_check.py"}

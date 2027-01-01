@@ -205,6 +205,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.gateway",
             "loopplane.hooks",
             "loopplane.model",
+            "loopplane.schema_check",
         ),
         type_checking=(),
         function_scoped=(),
@@ -253,6 +254,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.model",
             "loopplane.observability",
             "loopplane.pricing",
+            "loopplane.schema_check",
             "loopplane.skills",
         ),
         type_checking=(
@@ -342,6 +344,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.host",
             "loopplane.model",
             "loopplane.packs",
+            "loopplane.schema_check",
         ),
         type_checking=("loopplane.engineering", "loopplane.host"),
         function_scoped=(),
@@ -385,6 +388,9 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         type_checking=("loopplane.engineering",),
         function_scoped=(),
         notes="TARGET §5; test_scheduling_boundary.py",
+    ),
+    "schema_check": _entry(
+        runtime=(), type_checking=(), function_scoped=(), notes="TARGET §1"
     ),
     "skills": _entry(
         runtime=(
