@@ -6,6 +6,23 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Security
+
+- A JSON Schema from outside can no longer hold up the whole host. A tool's input schema or an
+  `output_schema` could be written so that checking against it took hours, while every other
+  conversation and Stop waited. A check now ends after about a second of work and fails.
+
+### Changed
+
+- Patterns in an `output_schema` no longer support look-around and back-references, have at most
+  4096 characters, and `patternProperties` no longer works together with `unevaluatedProperties`.
+  Such a schema is refused before the model is called, and the message says why. In a tool's input
+  schema only that one rule is skipped, because the tool checks its own input.
+- Patterns in a JSON Schema follow the rules of Rust's `regex`. `$` means the very end of the
+  text, no longer also the place before a last line break. A pattern with large counts, such as
+  `(...{4}){0,1000}`, is not used on a long text: that check fails.
+- The lowest supported version of `jsonschema` is 4.18.3.
+
 ## [0.10.0] - 2027-01-01
 
 This release closes a security gap in how JSON Schemas are checked: upgrade if your host connects

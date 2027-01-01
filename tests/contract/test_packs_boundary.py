@@ -28,6 +28,7 @@ ALLOWED_PREFIXES = (
     "loopplane.host",
     "loopplane.model",
     "loopplane.packs",
+    "loopplane.schema_check",
 )
 # Driver/facade symbols a pack must never import (it starts no runs).
 PROHIBITED_NAMES = {
