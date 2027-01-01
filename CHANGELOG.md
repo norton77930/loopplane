@@ -76,6 +76,14 @@ Semantic Versioning.
 
 ### Fixed
 
+- Desktop: when the local runtime stops while the app is writing to it, the window says so and
+  offers `Restart`. Before, it could end in an uncaught error of the app (#96).
+- Desktop: `Restart` works again after a start that the runtime refused. Before, the button did
+  nothing (#96).
+- Desktop: after a restart, late output of the run that was lost is no longer added to the next
+  reply, and no longer marks the run that is going on as disconnected (#96).
+- Desktop: the local runtime ends without a traceback when its first input line is valid JSON
+  but no request (#96).
 - Hosts with a monthly USD cap (**062**, **063**): a write to the usage ledger that hangs no
   longer holds a run up. The run goes on with the warning that the ledger is unavailable, and the
   cost stays in the totals of the message and the conversation. `FileUsdLedger` and

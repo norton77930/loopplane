@@ -139,6 +139,7 @@ function sidecarStartCause(
       return "timeout";
     case "child_exit":
     case "child_error":
+    case "stdin_error":
     case "stdout_eof":
       return "exited";
     default:

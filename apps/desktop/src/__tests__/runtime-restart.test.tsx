@@ -302,6 +302,57 @@ describe("the first message after a restart (#58)", () => {
   });
 });
 
+describe("what the lost run still brings once the runtime is ready again (#96)", () => {
+  async function loseRunThenReady(...next: Array<() => AsyncGenerator<RawEvent>>) {
+    const api = installDesktopApi({ restartRuntime: async () => ({ ok: true }) });
+    const lost = streamingRun();
+    render(<App transport={restartableTransport([lost.run, ...next]).transport} />);
+    await sendPrompt("Write a long essay.");
+    await screen.findByText("partial");
+    api.emit({ state: "failed", recovery: "restart_runtime" });
+    api.emit({ state: "ready" });
+    await waitFor(() => expect(screen.getByText("Send")).toBeEnabled());
+    return { ...api, cut: () => act(async () => lost.cut()) };
+  }
+
+  it("is not shown, and leaves the window ready", async () => {
+    const page = await loseRunThenReady();
+    try {
+      await page.cut();
+
+      expect(document.body).not.toHaveTextContent("late words");
+      expect(screen.getByTestId("runtime-status")).toHaveTextContent(/ready/i);
+      expect(screen.getByTestId("run-ending")).toHaveTextContent(RUNTIME_LOST);
+    } finally {
+      page.restore();
+    }
+  });
+
+  it("does not touch the run that goes on meanwhile", async () => {
+    let finish!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const page = await loseRunThenReady(async function* () {
+      yield { type: "assistant-output-increment", payload: { text: "Hello", turn_index: 0 } } as RawEvent;
+      await answered;
+      yield { type: "run-terminated", payload: { reason: "natural-completion", turns_taken: 1 } } as RawEvent;
+    });
+    try {
+      await sendPrompt("Say hello.");
+      await screen.findByText("Hello");
+      await page.cut();
+
+      expect(document.body).not.toHaveTextContent("late words");
+      expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+      await act(async () => finish());
+      await waitFor(() => expect(screen.getByTestId("run-ending")).toHaveAttribute("data-state", "completed"));
+    } finally {
+      page.restore();
+    }
+  });
+});
+
 /** The page a reload brings: main's word can come before, after or without the status reply. */
 function reloadedPage() {
   let answer!: (status: Record<string, unknown>) => Promise<void>;

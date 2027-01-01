@@ -39,6 +39,21 @@ async function settles(promise: Promise<unknown>): Promise<boolean> {
   ]);
 }
 
+describe("SidecarRpcClient when a write to the child fails", () => {
+  it("fails the pending request and the connection, once", async () => {
+    const child = createChildProcessDouble();
+    const { rpc } = await readyRpc(child);
+    const pending = rpc.request("session.list");
+
+    child.emitStdinError(new Error("write EPIPE"));
+
+    await expect(pending).rejects.toMatchObject({ connectionState: "failed" });
+    expect(rpc.connectionState).toBe("failed");
+    child.emitExit(1);
+    expect(rpc.failureReason).toBe("stdin_error");
+  });
+});
+
 describe("SidecarRpcClient shutdown after failure", () => {
   it("kills a child left alive by a protocol failure when shutdown runs", async () => {
     const child = createChildProcessDouble();
@@ -101,6 +116,20 @@ describe("SidecarRpcClient shutdown after failure", () => {
 
     expect(await settles(shutP)).toBe(true);
     expect(child.killed).toBe(true);
+  });
+
+  it("leaves a child that closed its input while draining to end by itself", async () => {
+    const child = createChildProcessDouble();
+    const { rpc } = await readyRpc(child);
+
+    const shutP = rpc.shutdown();
+    await Promise.resolve();
+    child.emitStdinError(new Error("write EPIPE"));
+    expect(child.killed).toBe(false);
+
+    child.emitExit(0);
+    await shutP;
+    expect(rpc.connectionState).toBe("closed");
   });
 
   it("keeps the graceful window for a healthy child", async () => {

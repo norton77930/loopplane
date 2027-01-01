@@ -58,9 +58,10 @@ describe("shared vocabulary fallback", () => {
     // A host with no English of its own (Desktop) shows these as they are.
     const OUT_EN = /\b(session|workspace|project)s?\b/i;
     const OUT_ZH = /工作階段|工作區|專案|會話/;
+    // Both lists for every locale: the map has only English today (#86).
     const bad = Object.entries(__fallbackMessages).flatMap(([locale, map]) =>
       Object.entries(map)
-        .filter(([, value]) => (locale === "en" ? OUT_EN : OUT_ZH).test(value))
+        .filter(([, value]) => OUT_EN.test(value) || OUT_ZH.test(value))
         .map(([key]) => `${locale}:${key}`),
     );
     expect(bad).toEqual([]);
