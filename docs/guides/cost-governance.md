@@ -163,9 +163,14 @@ session state.
 
 `per_user_monthly_usd` plus a `usd_ledger` folds the ledger total into the same enforcement
 path, reusing the `budget-exceeded` reason. It **fails open**: if the ledger is
-unavailable, or does not answer within five seconds before a run, the run proceeds rather
-than being blocked by an infrastructure outage, and a warning says so. Decide
+unavailable, or does not answer within five seconds before a run or after a turn, the run
+proceeds rather than being blocked by an infrastructure outage, and a warning says so. Decide
 whether that trade-off is right for you before relying on it as a hard financial control.
+
+Stop gives a write to the ledger that is under way one more second. A write that was given up can
+still land later, and it is never repeated, so nothing is counted twice. The cost of the turn stays
+in the totals of the message and the session in any case. If you wrote your own `UsdLedger`, its
+`add` has to end when it is cancelled: with a worker thread, use `abandon_on_cancel=True`.
 
 ### The pre-turn guard (068)
 

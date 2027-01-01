@@ -30,8 +30,12 @@ from loopplane.checkpoint.records import (
     deserialize_record,
     serialize_record,
 )
+from loopplane.long_paths import openable_path, plain_error_paths
 
 _RECORD_FILE = "records.jsonl"
+# Room for what other stores keep in a session's directory: the artifact store uses
+# 53 characters. All of it is removed with the session.
+_SESSION_ROOM = 100
 _REPLACE_ATTEMPTS = 6
 
 
@@ -63,7 +67,7 @@ class FileCheckpointStore:
         self._locks: dict[str, anyio.Lock] = {}
 
     def _record_file(self, session_id: str) -> Path:
-        return self._base / session_id / _RECORD_FILE
+        return openable_path(self._base / session_id / _RECORD_FILE)
 
     def _lock(self, session_id: str) -> anyio.Lock:
         return self._locks.setdefault(session_id, anyio.Lock())
@@ -73,10 +77,11 @@ class FileCheckpointStore:
         line = serialize_record(record)
         async with self._lock(record.session_id):
             path = self._record_file(record.session_id)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8", newline="\n") as handle:
-                handle.write(line + "\n")
-                handle.flush()
+            with plain_error_paths():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(line + "\n")
+                    handle.flush()
 
     async def write_new_session(self, records: Sequence[CheckpointRecord]) -> None:
         """Write a whole new session and rename it into place (ADR 0029 D14).
@@ -91,29 +96,32 @@ class FileCheckpointStore:
         text = "".join(serialize_record(record) + "\n" for record in records)
         async with self._lock(session_id):
             path = self._record_file(session_id)
-            if path.is_file() and path.stat().st_size > 0:
-                raise session_exists_error()
-            self._base.mkdir(parents=True, exist_ok=True)
-            temp = self._base / f".{session_id}.tmp"
-            made_directory = False
-            try:
-                with temp.open("w", encoding="utf-8", newline="\n") as handle:
-                    handle.write(text)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                if not path.parent.is_dir():
-                    path.parent.mkdir()
-                    made_directory = True
-                _replace(temp, path)
-            except BaseException:
-                # What stopped the rename can also stop this; the first error counts.
-                with suppress(OSError):
-                    temp.unlink(missing_ok=True)
-                if made_directory:
+            with plain_error_paths():
+                if path.is_file() and path.stat().st_size > 0:
+                    raise session_exists_error()
+                openable_path(self._base).mkdir(parents=True, exist_ok=True)
+                temp = openable_path(self._base / f".{session_id}.tmp")
+                made_directory = False
+                try:
+                    with temp.open("w", encoding="utf-8", newline="\n") as handle:
+                        handle.write(text)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    if not path.parent.is_dir():
+                        path.parent.mkdir()
+                        made_directory = True
+                    _replace(temp, path)
+                except BaseException:
+                    # What stopped the rename can also stop this; the first error
+                    # counts.
                     with suppress(OSError):
-                        path.parent.rmdir()
-                raise
+                        temp.unlink(missing_ok=True)
+                    if made_directory:
+                        with suppress(OSError):
+                            path.parent.rmdir()
+                    raise
 
+    @plain_error_paths()
     def load(self, session_id: str) -> tuple[list[CheckpointRecord], list[str]]:
         """Read the record stream in order; corrupt lines are skipped and
         reported, everything else loads (FR-083).
@@ -135,15 +143,17 @@ class FileCheckpointStore:
                 records.append(record)
         return records, problems
 
+    @plain_error_paths()
     def list_sessions(self) -> list[SessionSummary]:
         """Sessions with identity and recency metadata, newest first
         (FR-085); a missing root is an empty listing, not an error.
         """
-        if not self._base.is_dir():
+        base = openable_path(self._base)
+        if not base.is_dir():
             return []
         summaries: list[SessionSummary] = []
-        for directory in sorted(self._base.iterdir()):
-            path = directory / _RECORD_FILE
+        for directory in sorted(base.iterdir()):
+            path = self._record_file(directory.name)
             if not path.is_file():
                 continue
             meta = self._read_meta(path)
@@ -265,9 +275,13 @@ class FileCheckpointStore:
         wins. A no-op on an unknown session."""
         await self.update_session_metadata(session_id, label=title)
 
+    @plain_error_paths()
     def delete_session(self, session_id: str) -> None:
         """Remove the session's directory; idempotent if absent (030)."""
-        directory = self._base / session_id
+        # Joined like the record file, so the system reads the session id the same way.
+        directory = openable_path(
+            self._base / session_id / _RECORD_FILE, room=_SESSION_ROOM
+        ).parent
         if directory.is_dir():
             shutil.rmtree(directory)
 

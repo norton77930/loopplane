@@ -33,6 +33,7 @@ from loopplane.errors import ErrorCategory
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
 from loopplane.model.boundary import ToolDescriptor
 from loopplane.model.content import TextBlock
+from loopplane.tools._child_failure import log_child_failure
 from loopplane.tools.background import make_run_child
 
 if TYPE_CHECKING:
@@ -179,9 +180,10 @@ class SwarmSupervisor:
                     fanout,
                     budget,
                 )
-            except Exception:  # noqa: BLE001 - contained: never raise across the Gateway
+            except Exception as exc:  # noqa: BLE001 - never raise across the Gateway
                 record.status = "failed"
                 record.reply = _FAILED_MESSAGE
+                log_child_failure("swarm member", exc)
                 return
             record.status = "completed" if text else "failed"
             record.reply = text or _FAILED_MESSAGE

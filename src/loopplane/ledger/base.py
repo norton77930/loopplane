@@ -25,6 +25,11 @@ class UsdLedger(Protocol):
         increment. ``month`` is an opaque caller-derived ``"YYYY-MM"`` string (the
         ledger holds no clock); ``usd`` is exact :class:`~decimal.Decimal`. Returning
         the new total lets a caller cap-check in one round-trip without a separate read.
+
+        The caller waits only so long and then cancels the call. An implementation has
+        to give way to that, also while a worker thread is busy
+        (``abandon_on_cancel=True``), and to leave the total whole: the increment lands
+        once, now or later, or not at all. The caller does not ask again.
         """
         ...
 

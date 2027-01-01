@@ -19,7 +19,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
-import anyio
+from anyio import to_thread
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS ledger ("
@@ -70,8 +70,11 @@ class PostgresUsdLedger:
 
     async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
         """A single atomic upsert (cross-process safe), off-loaded to a worker thread
-        (ADR 0008); returns the new total."""
-        return await anyio.to_thread.run_sync(self._add_sync, principal_id, month, usd)
+        (ADR 0008); returns the new total. When the caller is cancelled the thread goes
+        on, and its transaction lands whole or not at all."""
+        return await to_thread.run_sync(
+            self._add_sync, principal_id, month, usd, abandon_on_cancel=True
+        )
 
     def get(self, principal_id: str, month: str) -> Decimal:
         connection = self._connect()
