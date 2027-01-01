@@ -31,6 +31,7 @@ from loopplane.events import (
     RuntimeEvent,
     ToolCallCompletedEvent,
     ToolCallStartedEvent,
+    ToolDeniedBy,
     TurnCompletedEvent,
     UserInputEvent,
     deserialize_event,
@@ -236,6 +237,27 @@ def test_an_unknown_cause_loads_as_no_cause(unknown: object) -> None:
     [event] = [e for e in _sample_events() if e.type == "run-terminated"]
     stored = json.loads(serialize_event(event))
     stored["payload"]["cause"] = unknown
+
+    assert deserialize_event(json.dumps(stored)) == event
+
+
+@pytest.mark.parametrize("denied_by", get_args(ToolDeniedBy))
+def test_a_listed_denied_by_round_trips(denied_by: str) -> None:
+    [event] = [e for e in _sample_events() if e.type == "tool-call-completed"]
+    stored = json.loads(serialize_event(event))
+    stored["payload"]["denied_by"] = denied_by
+
+    restored = deserialize_event(json.dumps(stored))
+
+    assert isinstance(restored, ToolCallCompletedEvent)
+    assert restored.payload.denied_by == denied_by
+
+
+@pytest.mark.parametrize("unknown", ["a-refuser-from-the-future", 7, {"a": 1}])
+def test_an_unknown_denied_by_loads_as_none(unknown: object) -> None:
+    [event] = [e for e in _sample_events() if e.type == "tool-call-completed"]
+    stored = json.loads(serialize_event(event))
+    stored["payload"]["denied_by"] = unknown
 
     assert deserialize_event(json.dumps(stored)) == event
 

@@ -1,12 +1,14 @@
 /**
  * The outcome word of a tool step row (spec 096 FR-001 to FR-004; research R1).
  *
- * Decided from recorded data only, so the word a conversation shows while it runs
- * is the word it shows when it is reopened. The checkpoint keeps the runtime's
- * reason text and nothing else about a refusal or a cancel, so those are read
- * from the reason text. The two things only this window knows (the person's
- * Deny click and a Stop run) are read as the same outcomes the recorded reasons
- * would give.
+ * The outcome is decided from recorded data only, so it is the same while a
+ * conversation runs and when it is reopened. The checkpoint keeps the error's
+ * category and reason text and nothing else about a refusal or a cancel, so those
+ * are read from the reason text. The words beside a failed step can differ: what
+ * refused the call is only in the live event (ADR 0035), so a step that a hook or a
+ * host's own policy refused names it while it runs and reads "Not allowed" later.
+ * The two things only this window knows (the person's Deny click and a Stop run)
+ * are read as the same outcomes the recorded reasons would give.
  */
 
 import {

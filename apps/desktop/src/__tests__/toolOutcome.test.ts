@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { failureCauseOf, type MessageListToolEntry } from "@loopplane/cowork-presentation";
 
 import { createToolRowDescriber, toolOutcome } from "../toolOutcome";
+import runtimeDenials from "./fixtures/runtime-denials.json";
 import runtimeReasons from "./fixtures/runtime-reasons.json";
 
 // The runtime's own words for the recorded reasons the rules read (research R1).
@@ -144,33 +145,20 @@ describe("the tool row description (096 FR-005, FR-006)", () => {
     expect(describe_("en", { ...blocked, failure: { exitCode: 3 } }).label).toBe("toolRow.failed.exitCode");
     // The person's own refusal and a cancel keep their words.
     expect(describe_("en", { outcome: "failure", result: DENIED, failure: "reviewer" }).label).toBe("tool.outcome.refusedByYou");
-    expect(describe_("en", { outcome: "failure", result: DISCONNECTED, failure: "nobody" }).label).toBe("tool.outcome.cancelled");
+    expect(describe_("en", { outcome: "failure", result: DISCONNECTED, failure: "unanswered" }).label).toBe("tool.outcome.cancelled");
   });
 
-  // The samples are pinned to the runtime by tests/contract/test_desktop_reason_fixture.py.
-  it.each([
-    ["denied-by-permission-rule", "rule"],
-    ["denied-by-rule-named", "rule"],
-    ["denied-earlier", "earlier"],
-    ["network-disabled", "network"],
-    ["no-folder", "noFolder"],
-    ["no-person-reviewer", "nobody"],
-    ["no-person-reviewer-named", "nobody"],
-    ["cancelled-waiting", "nobody"],
-    ["refused-by-person", "reviewer"],
-    ["refused-by-person-named", "reviewer"],
-    ["tool-unavailable-autonomous", "autonomous"],
-    ["approval-handler-raised", "notAllowed"],
-    ["file-not-found-read", "fileNotFound"],
-    ["file-not-found-write", "fileNotFound"],
-    ["file-not-found-edit", "fileNotFound"],
-    ["changed-since-read-write", "fileChanged"],
-    ["changed-since-read-edit", "fileChanged"],
-  ])("knows the runtime's sentence %s as the cause %s", (id, cause) => {
-    const reason = runtimeReasons.samples.find((sample) => sample.id === id)!.text;
-    const category = id.startsWith("file-") ? "execution" : id.startsWith("changed-") ? "validation" : "policy-denial";
+  // The samples are pinned to the runtime, and the CLI's words to the same causes, by
+  // tests/contract/test_desktop_reason_fixture.py.
+  it.each(
+    [...runtimeReasons.samples, ...runtimeDenials.samples].flatMap((sample) =>
+      "cause" in sample ? [[sample.id, sample] as const] : [],
+    ),
+  )("knows the cause of the runtime's sentence %s", (_id, sample) => {
+    const tool = "tool" in sample ? sample.tool : "write_file";
+    const error = { category: sample.category, reason: sample.text };
 
-    expect(failureCauseOf({ outcome: "failure", error: { category, reason } }, "write_file")).toBe(cause);
+    expect(failureCauseOf({ outcome: "failure", error }, tool)).toEqual(sample.cause);
   });
 
   it("words a step cancelled while it waited for the person in English too (#33)", () => {

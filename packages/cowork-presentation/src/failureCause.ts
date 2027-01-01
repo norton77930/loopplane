@@ -16,6 +16,7 @@ export type FailureKind =
   | "noFolder"
   | "autonomous"
   | "nobody"
+  | "unanswered"
   | "reviewer"
   | "earlier"
   | "notAllowed"
@@ -46,18 +47,24 @@ const DENIALS: ReadonlyArray<[RegExp, FailureKind]> = [
   [/^message cap reached; message not sent$/, "limit"],
   [/^This tool needs a workspace folder bound to the conversation\.$/, "noFolder"],
   [/^\S+ is not available for autonomous use$/, "autonomous"],
-  [/^(?:no reviewer available(?: to approve (['"]).+\1)?|reviewer disconnected)$/, "nobody"],
+  [/^no reviewer available(?: to approve (['"]).+\1)?$/, "nobody"],
+  // Written for a reviewer who left and for a stop while the question was open.
+  [/^reviewer disconnected$/, "unanswered"],
   [/^not allowed: .+ nobody is there to approve (?:it|this call|this one)$/, "nobody"],
   [/^(?:(['"]).+\1 )?denied by reviewer$/, "reviewer"],
   [/^\S+ was denied earlier in this session$/, "earlier"],
 ];
 
-const OTHERS: ReadonlyArray<[RegExp, FailureKind]> = [
+/** Read only from a `validation` error, which no external server's own text is given. */
+const REJECTIONS: ReadonlyArray<[RegExp, FailureKind]> = [
   [/^path resolves outside the working scope$/, "outside"],
-  [/^cannot (?:read|write|edit) [\s\S]+: no such file or directory$/, "fileNotFound"],
   [/^stale (?:write|edit) rejected: /, "fileChanged"],
   [/^the tool arguments arrived incomplete/, "incomplete"],
 ];
+
+/** An `execution` error can hold any tool's own text, so the tool has to be the runtime's. */
+const FILE_TOOLS: ReadonlySet<string> = new Set(["read_file", "write_file", "edit_file", "notebook_edit"]);
+const FILE_NOT_FOUND = /^cannot (?:read|write|edit) [\s\S]+: no such file or directory$/;
 
 const BY_CATEGORY: Readonly<Record<string, FailureKind>> = {
   "policy-denial": "notAllowed",
@@ -81,11 +88,13 @@ export function failureCauseOf(call: FailedCall, toolName: string): FailureCause
   if (call.denied_by === "hook") return "hook";
   const category = typeof call.error.category === "string" ? call.error.category : "";
   const reason = typeof call.error.reason === "string" ? call.error.reason : "";
-  if (toolName === "run_command") {
-    const code = /^command failed with exit code (-?\d{1,10}): /.exec(reason)?.[1];
+  if (category === "execution") {
+    const code = toolName === "run_command" ? /^command failed with exit code (-?\d{1,10}): /.exec(reason)?.[1] : undefined;
     if (code !== undefined) return { exitCode: Number(code) };
+    return FILE_TOOLS.has(toolName) && FILE_NOT_FOUND.test(reason) ? "fileNotFound" : undefined;
   }
-  const known = (category === "policy-denial" ? DENIALS : OTHERS).find(([sentence]) => sentence.test(reason));
+  const sentences = category === "policy-denial" ? DENIALS : category === "validation" ? REJECTIONS : [];
+  const known = sentences.find(([sentence]) => sentence.test(reason));
   if (known) return known[1];
   if (category === "policy-denial" && call.denied_by === "policy") return "policy";
   return Object.hasOwn(BY_CATEGORY, category) ? BY_CATEGORY[category] : undefined;

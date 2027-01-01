@@ -38,7 +38,8 @@ _BY_HOOK = "a hook did not allow it"
 _BY_POLICY = "a policy of this app did not allow it"
 
 # The runtime's own fixed denials, read only from a ``policy-denial``. The web and the
-# desktop read the same sentences (``failureCause.ts`` in cowork-presentation).
+# desktop read the same sentences (``failureCause.ts`` in cowork-presentation), and
+# ``tests/contract/test_desktop_reason_fixture.py`` holds both to the same samples.
 _BY_DENIAL: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
@@ -66,13 +67,20 @@ _BY_DENIAL: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "the limit set for this tool was reached",
     ),
+    (
+        re.compile(r"no reviewer available(?: to approve (['\"]).+\1)?"),
+        "it needs permission, and nobody was there to give it",
+    ),
+    (
+        re.compile(r"\S+ is not available for autonomous use"),
+        "it is not for the agent to use on its own",
+    ),
 )
 
 # The runtime's own fixed refusals. ``tests/integration/test_cli_tool_outcome.py``
 # drives the real tools, so a reworded refusal shows up there.
 _BY_REASON: dict[str, str] = {
     "path resolves outside the working scope": "the path is outside the working folder",
-    "no reviewer available": "it needs permission, and nobody was there to give it",
     "This tool needs a workspace folder bound to the conversation.": (
         "it needs a folder bound to the conversation"
     ),

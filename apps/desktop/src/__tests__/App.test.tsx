@@ -1211,7 +1211,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       // (shots/095-us1/run/outside-en-light/model-tool-results.jsonl).
       yield completed("c-out", { category: "validation", reason: "path resolves outside the working scope" });
       yield started("c-miss", "read_file", "missing.txt");
-      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" });
+      yield completed("c-miss", { category: "execution", reason: "cannot read missing.txt: no such file or directory" });
       yield started("c-write", "write_file", "notes/new.txt");
       yield {
         type: "approval-requested",
@@ -1349,7 +1349,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       started("c-out", "read_file", "../outside.txt"),
       completed("c-out", { category: "validation", reason: "path resolves outside the working scope" }),
       started("c-miss", "read_file", "missing.txt"),
-      completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" }),
+      completed("c-miss", { category: "execution", reason: "cannot read missing.txt: no such file or directory" }),
       started("c-write", "write_file", "notes/new.txt"),
       completed("c-write", { category: "policy-denial", reason: DENIED_WRITE }),
       started("c-stop", "read_file", "slow.txt"),

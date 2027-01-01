@@ -99,9 +99,11 @@ class ToolCallStartedEvent(_Envelope):
     payload: ToolCallStartedPayload
 
 
-# What refused a call before it ran, when no person was asked: a before-tool hook, or
-# the host's permission settings (rules, plan mode, network access, its own policy).
-type ToolDeniedBy = Literal["hook", "policy"]
+ToolDeniedBy = Literal["hook", "policy"]
+"""What refused a call before it ran (ADR 0035): a before-tool hook, or the decide
+stage without asking anyone. ``policy`` covers a permission rule, plan mode, network
+access, a host's own policy, and a refusal remembered from earlier in the session.
+"""
 
 
 class ToolCallCompletedPayload(_EventModel):
@@ -112,8 +114,16 @@ class ToolCallCompletedPayload(_EventModel):
     error: NormalizedError | None = None
     duration_seconds: float
     # Set only with a ``policy-denial`` error. Null when something else refused the
-    # call, in a replayed event, and in one stored before the field existed.
+    # call (an answer to an ask, a missing folder, a tool's own cap), in a replayed
+    # event, and in one stored before the field existed.
     denied_by: ToolDeniedBy | None = None
+
+    @field_validator("denied_by", mode="before")
+    @classmethod
+    def _known_refuser(cls, value: object) -> object:
+        # As with ``cause`` on run-terminated: a value this version does not know
+        # loads as none, so a newer writer's result is still read.
+        return value if value in get_args(ToolDeniedBy) else None
 
 
 class ToolCallCompletedEvent(_Envelope):

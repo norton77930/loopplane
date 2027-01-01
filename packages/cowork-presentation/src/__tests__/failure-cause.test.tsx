@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { ActivityColumn } from "../components/ActivityColumn";
 import { PresentationI18nProvider } from "../i18n/i18n";
+import { failureCauseOf } from "../failureCause";
 import { initialState, reduce, type ChatState } from "../state/chat";
 import { chatFromMessages, type StoredItem } from "../state/storedMessages";
 
@@ -92,6 +93,14 @@ describe("why a collapsed tool row failed (issue #42)", () => {
     }
   });
 
+  it("does not say that nobody was there when a stop ended the wait for an answer", () => {
+    // The runtime writes this sentence for a reviewer who left and for Stop.
+    for (const chat of [live(denial("reviewer disconnected")), stored(denial("reviewer disconnected"))]) {
+      expect(word(chat)).toBe("Ended before it was answered");
+      expect(word(chat, "zh-TW")).toBe("沒有得到回答就結束了");
+    }
+  });
+
   it("names a rule and an exit code in a conversation read from its records too", () => {
     expect(word(stored(denial("read_file is denied by a permission rule")))).toBe("Blocked by a permission rule");
     expect(word(stored({ tool: "run_command", category: "execution", reason: "command failed with exit code -1: x" }))).toBe("Exit code -1");
@@ -101,6 +110,20 @@ describe("why a collapsed tool row failed (issue #42)", () => {
     expect(word(live({ tool: "other", category: "execution", reason: "command failed with exit code 3: x" }))).toBe(
       "command failed with exit code 3: x",
     );
+  });
+
+  it("does not give another tool's own text the runtime's phrase", () => {
+    // An MCP server's error text arrives as an execution error.
+    for (const reason of [
+      "path resolves outside the working scope",
+      "stale write rejected: a",
+      "the tool arguments arrived incomplete",
+    ]) {
+      expect(word(live({ tool: "mcp_tool", category: "execution", reason }))).toBe(reason);
+    }
+    const missing = { outcome: "failure", error: { category: "execution", reason: "cannot read a: no such file or directory" } } as const;
+    expect(failureCauseOf(missing, "mcp_tool")).toBeUndefined();
+    expect(failureCauseOf(missing, "read_file")).toBe("fileNotFound");
   });
 
   it("keeps the first line of an error it has no words for, before a general word", () => {
