@@ -37,6 +37,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
 describe("App column calm", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: () => undefined,

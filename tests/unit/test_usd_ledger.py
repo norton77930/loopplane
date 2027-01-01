@@ -223,3 +223,24 @@ def test_dsn_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
     ledger = PostgresUsdLedger(dsn)
     assert "do-not-echo-pw" not in repr(ledger)
     assert "do-not-echo-pw" not in str(ledger)
+
+
+def test_sqlite_closes_the_database_that_it_cannot_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "ledger.db"
+    database.write_bytes(b"not a database" * 100)
+    real_connect = sqlite3.connect
+    opened: list[sqlite3.Connection] = []
+
+    def connect(path: Path) -> sqlite3.Connection:
+        opened.append(real_connect(path))
+        return opened[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        SqliteUsdLedger(database).get("owner", "2027-01")
+
+    with pytest.raises(sqlite3.ProgrammingError):  # a closed connection
+        opened[0].execute("SELECT 1")

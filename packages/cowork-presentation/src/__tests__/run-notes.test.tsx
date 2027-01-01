@@ -52,6 +52,19 @@ describe("useRunNotes", () => {
     expect(result.current.s2).toBeUndefined();
   });
 
+  it("keeps the notes in the storage it is given, and reads them from there", () => {
+    sessionStorage.setItem("loopplane-conversation-notes", JSON.stringify({ s1: { at: 1000 } }));
+    const { result } = renderHook(() => useConversationNotes(sessionStorage));
+
+    expect(result.current.notes).toEqual({ s1: { at: 1000 } });
+    act(() => result.current.note("s2", { state: "failed" }));
+    act(() => result.current.forget("s1"));
+
+    expect(readConversationNotes(sessionStorage)).toEqual({ s2: { state: "failed" } });
+    expect(localStorage.length).toBe(0);
+    sessionStorage.clear();
+  });
+
   it("notes nothing for a conversation that has no id yet", () => {
     const { result } = mount({ id: null, state: "streaming" });
     expect(result.current).toEqual({});

@@ -145,7 +145,8 @@ export function App({
   const [closedQuestionId, setClosedQuestionId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const conversationPanel = useConversationPanel();
-  const conversationNotes = useConversationNotes();
+  // The tab's own: a log in or out in another tab leaves them alone (#86).
+  const conversationNotes = useConversationNotes(sessionStorage);
   const { notes } = conversationNotes;
   const [selectedModel, setSelectedModel] = useState<string | null>(() =>
     loadPreferredModel(),

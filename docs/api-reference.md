@@ -563,7 +563,7 @@ Reusable validators and evaluators.
 - `rule_validator` — a rule-based validator.
 - `text_validator` — a text validator.
 - `TextMode` — the text-validator match mode.
-- `json_schema_validator` — a JSON-schema validator. A `$ref` may lead only to a place in the schema itself or to a published JSON Schema draft.
+- `json_schema_validator` — a JSON-schema validator. A `$ref` may lead only to a place in the schema itself or to a published JSON Schema draft. A check that takes more than about a second of work fails.
 - `artifact_presence_validator` — an artifact-presence validator.
 - `scoring_evaluator` — a scoring evaluator.
 - `label_evaluator` — a labeling evaluator.

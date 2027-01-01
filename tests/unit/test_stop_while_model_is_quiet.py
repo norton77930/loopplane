@@ -16,7 +16,11 @@ from loopplane.adapters.gemini import GeminiConfig, GeminiModel
 from loopplane.adapters.openai import OpenAIConfig, OpenAIModel
 from loopplane.controller.controller import RuntimeController
 from loopplane.events import RuntimeEvent
-from loopplane.fairness import PlatformFairness, PlatformFairnessPolicy
+from loopplane.fairness import (
+    InMemoryTurnPermitStore,
+    PlatformFairness,
+    PlatformFairnessPolicy,
+)
 from loopplane.gateway import ToolGateway
 from loopplane.gateway.gateway import _stop_on_cancel
 from loopplane.host import LoopPlaneHost, RuntimeConfig, StorageConfig
@@ -286,6 +290,79 @@ async def test_stop_while_it_waits_for_a_permit_holds_once_it_has_one(
     assert talk.said() == []
 
 
+def _shared_gate(turn_permits: InMemoryTurnPermitStore | None) -> PlatformFairness:
+    policy = PlatformFairnessPolicy(max_outstanding_per_tenant=1)
+    return PlatformFairness(policy, turn_permits=turn_permits)
+
+
+@pytest.mark.parametrize("cluster", [False, True])
+async def test_stop_ends_the_wait_for_a_turn_another_tenant_holds(
+    tmp_path: Path, cluster: bool
+) -> None:
+    store = InMemoryTurnPermitStore() if cluster else None
+    other = _shared_gate(store)
+    gate = _shared_gate(store) if cluster else other
+    model = _QuietModel()
+    talk = _Conversation(tmp_path, model, platform_fairness=gate)
+    blocked = anyio.Event()
+
+    async def stop_when_it_waits() -> None:
+        await anyio.wait_all_tasks_blocked()
+        blocked.set()
+
+    with anyio.fail_after(_LIMIT):
+        async with other.model_turn("bob"):
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(stop_when_it_waits)
+                await talk.say_and_stop(blocked)
+            # Bob still has his turn.
+            assert talk.endings() == [("cancelled", 0)]
+            assert talk.sink.types[-1] == "run-terminated"
+            assert talk.said() == []
+            assert model.turns == 0
+        model.turns = 1  # the next turn answers
+        await talk.say("again")
+    assert talk.endings()[1:] == [("natural-completion", 1)]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_a_task_cancelled_while_it_waits_for_a_turn_stays_cancelled(
+    tmp_path: Path, stopped: bool
+) -> None:
+    for moment in range(24 if stopped else 1):
+        gate = _shared_gate(None)
+        talk = _Conversation(tmp_path, _QuietModel(), platform_fairness=gate)
+        with anyio.fail_after(_LIMIT):
+            async with gate.model_turn("bob"):
+                run = asyncio.ensure_future(talk.say())
+                await anyio.wait_all_tasks_blocked()
+                if stopped:
+                    talk.stop()
+                    for _ in range(moment):
+                        await asyncio.sleep(0)
+                already_ended = run.done()
+                run.cancel()
+                await asyncio.wait([run])
+            assert already_ended or run.cancelled()
+            async with gate.model_turn("carol"):
+                pass
+
+
+async def test_a_model_error_keeps_its_cause_behind_a_shared_permit(
+    tmp_path: Path,
+) -> None:
+    model = ScriptedModel(
+        script=[ScriptedFailure(ModelFailure("x", cause="billing"))],
+        context_capacity=1000,
+    )
+    gate = _shared_gate(InMemoryTurnPermitStore())
+    talk = _Conversation(tmp_path, model, platform_fairness=gate)
+    with anyio.fail_after(_LIMIT):
+        await talk.say()
+    ending = talk.sink.events[-1].payload
+    assert (ending.reason, ending.cause) == ("unrecoverable-error", "billing")
+
+
 @pytest.mark.parametrize(
     "error", [ModelFailure("x", cause="billing"), ContextOverflowError("x")]
 )
@@ -543,3 +620,45 @@ async def test_an_adapter_closes_the_reply_it_reads(name: str, when: str) -> Non
 
     assert got == [_HALF]
     assert stream.closed
+
+
+@pytest.mark.parametrize("buffered", [1, 3])
+async def test_the_reply_inside_a_gemini_stream_is_closed_too(buffered: int) -> None:
+    # The client of Google wraps the HTTP reply in generators that close it only
+    # when they come to their end, and that hold each other alive.
+    content = _Bag(parts=[_Bag(text="half")])
+    closed = False
+
+    async def reply() -> AsyncIterator[object]:
+        nonlocal closed
+        try:
+            for _ in range(buffered):
+                yield _Bag(candidates=[_Bag(content=content)])
+            await anyio.sleep_forever()
+        finally:
+            closed = True
+
+    inner = reply()  # held here, so that Python does not collect and close it
+
+    async def outer() -> AsyncIterator[object]:
+        async for part in inner:
+            yield part
+
+    async def create(**_kwargs: object) -> AsyncIterator[object]:
+        return outer()
+
+    client = _Bag(aio=_Bag(models=_Bag(generate_content_stream=create)))
+    model = GeminiModel(GeminiConfig(model="m", client=client))
+    stop = anyio.Event()
+    got: list[ModelIncrement] = []
+
+    async def keep(part: ModelIncrement) -> None:
+        got.append(part)
+        stop.set()
+
+    request = ModelRequest(context=[Message(role="user", blocks=[TextBlock(text="x")])])
+    with anyio.fail_after(_LIMIT):
+        await _stream.read_until_stopped(model.stream_turn(request), stop, keep)
+
+    assert got == [_HALF]
+    assert closed

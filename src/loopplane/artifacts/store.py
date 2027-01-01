@@ -228,20 +228,12 @@ class ArtifactStore:
     def _artifacts_path(self, session_id: str) -> Path:
         # Joined before it is made openable, so the system reads a session id in the
         # same way below a short and a long root.
-        return self._openable(
+        return openable_path(
             self._base / session_id / _ARTIFACT_DIR, room=_ARTIFACT_ROOM
         )
 
     def _deletion_path(self) -> Path:
-        return self._openable(self._base / _DELETION_DIR, room=_DELETION_ROOM)
-
-    def _openable(self, path: Path, *, room: int) -> Path:
-        # Who validates the root also checks and backs up the files below it, by
-        # their usual paths (``loopplane.host.snapshot``). It refuses to start over
-        # a file that it cannot open, so none may be written there.
-        if self._validate_root is not None:
-            return path
-        return openable_path(path, room=room)
+        return openable_path(self._base / _DELETION_DIR, room=_DELETION_ROOM)
 
     async def offload(
         self, *, session_id: str, call_id: str, outputs: Sequence[OutputBlock]

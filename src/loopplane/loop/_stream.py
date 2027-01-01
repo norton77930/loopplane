@@ -1,10 +1,10 @@
-"""Reading a model's stream until it ends or the run is stopped (issue #161)."""
+"""What a model turn waits for, until it comes or the run is stopped (issue #161)."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterable, Awaitable, Callable
-from contextlib import suppress
+from contextlib import AbstractAsyncContextManager, suppress
 
 import anyio
 import anyio.lowlevel
@@ -69,6 +69,39 @@ async def read_until_stopped[T](
         raise failure
     for part in arrived_late:
         await handle(part)
+
+
+async def with_permit[T](
+    permit: AbstractAsyncContextManager[object],
+    cancellation: anyio.Event,
+    work: Callable[[], Awaitable[T]],
+) -> T | None:
+    """Do ``work`` while holding ``permit``, or return ``None`` if ``cancellation`` is
+    set before it is there.
+
+    Stop ends only the wait for the permit: ``work`` looks at ``cancellation`` itself.
+    What it raises arrives here unchanged.
+    """
+    waiting = True
+    result: T | None = None
+    failure: BaseException | None = None
+    # One scope around all of it: a permit may keep a scope of its own open while it
+    # is held, and scopes must be left in order.
+    async with _stop_on_cancel(cancellation, when=lambda: waiting) as stop:
+        with stop:
+            try:
+                async with permit:
+                    waiting = False
+                    if not cancellation.is_set():
+                        result = await work()
+            except BaseException as exc:  # the same cases as in read_until_stopped
+                if stop.cancel_called and isinstance(exc, asyncio.CancelledError):
+                    raise
+                if not stop.cancel_called or not isinstance(exc, Exception):
+                    failure = exc
+    if failure is not None:
+        raise failure
+    return result
 
 
 async def _close(stream: object) -> None:

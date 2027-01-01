@@ -49,6 +49,7 @@ function makeClient(overrides: Record<string, unknown> = {}): ApiClient {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
     addEventListener: () => undefined,

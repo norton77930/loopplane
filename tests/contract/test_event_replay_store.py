@@ -236,3 +236,25 @@ def test_postgres_import_guard_names_the_extra(
         PostgresEventReplayStore(
             "postgresql://example.invalid/db", max_events_per_session=10
         )
+
+
+async def test_sqlite_replay_closes_the_database_that_it_cannot_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = tmp_path / "replay.sqlite"
+    database.write_bytes(b"not a database" * 100)
+    real_connect = sqlite3.connect
+    opened: list[sqlite3.Connection] = []
+
+    def connect(path: Path) -> sqlite3.Connection:
+        opened.append(real_connect(path))
+        return opened[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    store = SqliteEventReplayStore(database, max_events_per_session=10)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        await store.append(replay_record(1))
+
+    with pytest.raises(sqlite3.ProgrammingError):  # a closed connection
+        opened[0].execute("SELECT 1")

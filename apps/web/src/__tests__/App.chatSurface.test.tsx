@@ -58,6 +58,7 @@ function insideCard(node: Element) {
 describe("App chat surface", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     window.matchMedia = vi.fn().mockReturnValue({
       matches: false,
       addEventListener: () => undefined,
