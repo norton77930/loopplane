@@ -51,7 +51,9 @@ apart, and showing them on the row could show text that a host did not mean for 
   The reason of a hook is not read when `denied_by` is `hook`.
 - **D5 — A stop is not "nobody was there".** The runtime writes `reviewer
   disconnected` when the reviewer leaves and when a run is stopped while it waits for
-  an answer. The phrase is true for both: "Ended before it was answered".
+  an answer. The web's phrase is true for both: "Ended before it was answered". The
+  desktop says that the call was cancelled. The CLI keeps "nobody was there" for an
+  answer from elsewhere; its own interrupt already reads as cancelled.
 - **D6 — A worktree cap is not worded as a limit.** The other caps (subagent,
   background task, schedule, swarm, message) are `policy-denial`. The worktree cap is
   a `validation` error, so it is worded as one.
@@ -82,7 +84,8 @@ apart, and showing them on the row could show text that a host did not mean for 
   gateway and compares it with two sample files, `runtime-reasons.json` and
   `runtime-denials.json`. A reworded sentence turns it red. The same samples carry
   the cause that `failureCause.ts` must read, and the CLI's phrase is checked against
-  that cause, so the two tables cannot drift apart.
+  that cause. The CLI words an answered ask from `approval-resolved`, so those
+  samples are not part of the comparison.
 - The rows in both languages, live and from the records.
 
 ## Rollback
