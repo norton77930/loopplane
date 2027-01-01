@@ -20,13 +20,16 @@ deferred (ADR 0005 D7).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
 import anyio
+import anyio.lowlevel
 from anyio import to_thread
 
 from loopplane.ledger import UsdLedger
@@ -39,6 +42,17 @@ __all__ = ["BudgetPostureSnapshot", "UsdBudgetCaps", "BudgetChecker"]
 # How long a run waits for the ledger before its first turn. A ledger that hangs must
 # not hold the answer back: the run goes on as with one that raises (ADR 0010 D9).
 _LEDGER_READ_SECONDS = 5.0
+# How long a run waits for the ledger to take the cost of a turn, and how much longer
+# once it is stopped. The write may still land after that.
+_LEDGER_WRITE_SECONDS = 5.0
+_LEDGER_SECONDS_AFTER_STOP = 1.0
+
+
+async def _shorten(limit: anyio.CancelScope, stopped: anyio.Event) -> None:
+    """Once the run is stopped, leave a write that is under way only a moment."""
+    await stopped.wait()
+    soon = anyio.current_time() + _LEDGER_SECONDS_AFTER_STOP
+    limit.deadline = min(limit.deadline, soon)
 
 
 def _utc_month_now() -> str:
@@ -143,6 +157,7 @@ class BudgetChecker:
     _account: _Account = field(default_factory=_Account, init=False)
     _message: _MessageTotal = field(default_factory=_MessageTotal, init=False)
     _is_child: bool = field(default=False, init=False)
+    _stopped: anyio.Event | None = field(default=None, init=False)
     _unpriced: bool = field(default=False, init=False)
     _ledger_unavailable: bool = field(default=False, init=False)
 
@@ -165,9 +180,13 @@ class BudgetChecker:
         child._is_child = True
         return child
 
-    def start_run(self) -> None:
+    def start_run(self, stopped: anyio.Event | None = None) -> None:
         """Start a new per-message total; the per-session total persists. Child runs
-        still at work keep the total they have, and a child run starts none."""
+        still at work keep the total they have, and a child run starts none.
+
+        ``stopped`` is set when the run is stopped: a slow write to the ledger then
+        holds it up only for a moment."""
+        self._stopped = stopped
         if not self._is_child:
             self._message = _MessageTotal()
 
@@ -254,9 +273,9 @@ class BudgetChecker:
         cache writes and output, each at its rate (053; ADR 0033). Returns the
         turn's cost, or ``None`` (fail-soft) when the model has no price — in which case
         nothing is accumulated. The monthly ledger ``add`` is **fail-open** (063; ADR
-        0010 D9): a ledger outage sets :attr:`ledger_unavailable` and skips the monthly
-        accumulation for that turn — never a crash, never a denial. With no monthly
-        dimension this awaits nothing new (byte-identical to 055).
+        0010 D9): one that raises or hangs sets :attr:`ledger_unavailable` and skips the
+        monthly accumulation for that turn — never a crash, never a denial. With no
+        monthly dimension this awaits nothing new (byte-identical to 055).
 
         ``model_id`` names another model than the session's own whose answer counts
         towards the same caps, such as the approval model (ADR 0032 D8).
@@ -272,20 +291,46 @@ class BudgetChecker:
         self._message.spent += cost
         account.session_spent += cost
         if self._monthly_active():
-            assert self.ledger is not None and self.principal_id is not None
-            try:
-                month, asked_after = self.month(), account.ledger_answers
-                total = await self.ledger.add(self.principal_id, month, cost)
-                account.take_monthly_total(month, total, asked_after)
-                self._ledger_unavailable = False
-            except Exception:
-                # FAIL-OPEN: a ledger outage must not crash or deny the run; the monthly
-                # cap is simply not enforced for this turn (a public-safe diagnostic is
-                # emitted by the loop). The projection remembers that accounting is no
-                # longer complete for this in-memory checker lifetime.
-                self._ledger_unavailable = True
-                account.monthly_accounting_incomplete = True
+            await self._add_to_month(cost)
         return cost
+
+    async def _add_to_month(self, cost: Decimal) -> None:
+        """Add ``cost`` to the durable ledger, once.
+
+        FAIL-OPEN (ADR 0010 D9): a ledger that raises, or does not answer in time, must
+        not crash, deny or hold up the run; the monthly cap is simply not enforced for
+        this turn (the loop emits a public-safe diagnostic). A write that was given up
+        may have landed or may land later, so it is never repeated: it could count
+        twice. The account remembers that its month is no longer known to be complete,
+        also when the run is cancelled from outside in the middle of the write.
+        """
+        assert self.ledger is not None and self.principal_id is not None
+        account, stopped = self._account, self._stopped
+        task = asyncio.current_task()
+        assert task is not None
+        cancelled_before = task.cancelling()
+        recorded = False
+        try:
+            async with anyio.create_task_group() as group:
+                limit = group.cancel_scope
+                limit.deadline = anyio.current_time() + _LEDGER_WRITE_SECONDS
+                if stopped is not None:
+                    group.start_soon(_shorten, limit, stopped)
+                with suppress(Exception):
+                    month, asked_after = self.month(), account.ledger_answers
+                    total = await self.ledger.add(self.principal_id, month, cost)
+                    account.take_monthly_total(month, total, asked_after)
+                    recorded = True
+                limit.cancel()
+        finally:
+            self._ledger_unavailable = not recorded
+            if not recorded:
+                account.monthly_accounting_incomplete = True
+        # A cancellation from outside that comes together with that of the scope is
+        # taken for the scope's own, as in the gateway's ``_stop_on_cancel``.
+        await anyio.lowlevel.checkpoint_if_cancelled()
+        if task.cancelling() > cancelled_before:
+            raise asyncio.CancelledError
 
     def guard_posture(self) -> BudgetPostureSnapshot:
         """Return fail-soft enum-only diagnostics without changing enforcement."""

@@ -70,6 +70,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.artifacts",
             "loopplane.context",
             "loopplane.gateway",
+            "loopplane.long_paths",
             "loopplane.model",
         ),
         type_checking=(),
@@ -87,6 +88,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.checkpoint",
             "loopplane.errors",
             "loopplane.events",
+            "loopplane.long_paths",
             "loopplane.loop",
             "loopplane.model",
         ),
@@ -291,6 +293,9 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         type_checking=(),
         function_scoped=(),
         notes="TARGET §11 / G3",
+    ),
+    "long_paths": _entry(
+        runtime=(), type_checking=(), function_scoped=(), notes="TARGET §1"
     ),
     "loop": _entry(
         runtime=(

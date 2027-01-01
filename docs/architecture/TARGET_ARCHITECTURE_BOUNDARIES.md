@@ -15,7 +15,7 @@
 - **G7 — Testing**. Behavior changes MUST ship with tests (Constitution X); convention = `unit/test_<pkg>_core` + `contract/test_<pkg>_boundary` + `integration/test_<pkg>_us*`.
 - **G8 — Docs**. Public API changes update `docs/api-reference.md` in the same unit; significant capabilities SHOULD have an example (currently behind).
 
-## 1. core runtime (`loop`, `model`, `gateway`, `events`, `context.py`, `errors.py`, `hooks`, `approval`, `budget`, `artifacts`, `checkpoint`, `memory`, `controller`, `fairness.py`)
+## 1. core runtime (`loop`, `model`, `gateway`, `events`, `context.py`, `errors.py`, `hooks`, `approval`, `budget`, `artifacts`, `checkpoint`, `memory`, `controller`, `fairness.py`, `long_paths.py`)
 
 - **Responsibility**: turn cycle, model boundary, the single tool chokepoint, normalized events, session records and lifecycle. `AgentLoop` never persists, never formats, never authorizes. The approval model lives in the same package (`loop/approval_judge.py`), but it only answers when the Gateway asks: the Gateway still decides whether a call runs.
 - **Internal-only**: gateway stage implementations, `checkpoint/records.py` serde details, the sequencer, `BatchingSink` internals.
