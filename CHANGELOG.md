@@ -25,11 +25,14 @@ Semantic Versioning.
 
 ### Fixed
 
-- Windows: stored events, uploads, memory entries, the usage ledger and SQLite conversations
-  also work when the storage folder has a long path (**001**, **021**, **028**, **062**,
-  **071**). Before, a path of 260 characters or more failed or read as missing, and a SQLite
-  database already failed at 252. A SQLite database that cannot be used is also closed again.
-  The desktop app still needs a shorter profile path (#34).
+- Windows: the stores also work when their folder has a long path (#34). Before, a path of 260
+  characters or more failed or read as missing, and a SQLite database already failed at 252. This
+  covers events, uploads, memory entries, the usage ledger and SQLite conversations (**001**,
+  **021**, **028**, **062**, **071**), and in the desktop app large tool results and their backup
+  (**078**). A SQLite database that cannot be used is also closed again. In the desktop app the
+  profile folder itself still needs a path of less than about 180 characters, and less for a
+  restore; the folder for the backup file still needs a shorter path too. Earlier versions do not
+  start with a profile that holds a large result with a path of 260 characters or more.
 
 ## [0.10.0] - 2027-01-01
 

@@ -86,6 +86,7 @@ class SqliteUsdLedger:
             finally:
                 connection.close()
 
+    @plain_error_paths()
     def get(self, principal_id: str, month: str) -> Decimal:
         if not self._database().is_file():
             return Decimal(0)

@@ -316,6 +316,7 @@ class SqliteEventReplayStore:
             finally:
                 connection.close()
 
+    @plain_error_paths()
     def load_after(
         self,
         session_id: str,
@@ -352,6 +353,7 @@ class SqliteEventReplayStore:
                 records.append(record)
         return records, problems
 
+    @plain_error_paths()
     def delete_session(self, session_id: str) -> None:
         if not self._database().is_file():
             return

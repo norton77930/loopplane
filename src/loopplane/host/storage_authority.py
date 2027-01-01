@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, cast
 
+from loopplane.long_paths import openable_path, plain_error_paths
+
 _GENERATION_ID_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 _WINDOWS_RESERVED_GENERATION_IDS = frozenset(
     {"aux", "con", "nul", "prn"}
@@ -324,9 +326,10 @@ def _is_link_or_reparse(info: os.stat_result) -> bool:
     )
 
 
+@plain_error_paths()
 def _directory_identity(path: Path) -> _DirectoryIdentity:
     try:
-        info = os.lstat(path)
+        info = os.lstat(openable_path(path))
     except OSError as exc:
         raise ValueError("unsafe Desktop storage authority") from exc
     if not stat.S_ISDIR(info.st_mode) or _is_link_or_reparse(info):
@@ -334,17 +337,18 @@ def _directory_identity(path: Path) -> _DirectoryIdentity:
     return _DirectoryIdentity(device=info.st_dev, inode=info.st_ino)
 
 
+@plain_error_paths()
 def _exact_directory_child(parent: Path, name: str) -> Path:
     _directory_identity(parent)
     try:
-        with os.scandir(parent) as entries:
+        with os.scandir(openable_path(parent)) as entries:
             exact = any(entry.name == name for entry in entries)
     except OSError as exc:
         raise ValueError("unsafe Desktop storage authority") from exc
     candidate = parent / name
     if not exact:
         try:
-            os.lstat(candidate)
+            os.lstat(openable_path(candidate))
         except FileNotFoundError:
             raise ValueError("unsafe Desktop storage authority") from None
         except OSError as exc:
@@ -415,7 +419,7 @@ def _windows_open_directory(path: Path) -> int:
     ]
     create_file.restype = wintypes.HANDLE
     handle = create_file(
-        str(path),
+        str(openable_path(path)),
         delete_access | file_read_attributes,
         file_share_read | file_share_write,
         None,

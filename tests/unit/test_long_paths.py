@@ -7,6 +7,7 @@ without that limit. #34
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -20,10 +21,21 @@ import pytest
 
 from loopplane.artifacts import ArtifactsInUseError, ArtifactStore
 from loopplane.checkpoint import FileCheckpointStore, SqliteCheckpointStore
-from loopplane.checkpoint.records import SessionMetaPayload, SessionMetaRecord
+from loopplane.checkpoint.records import (
+    ReplacementDecisionRecord,
+    ReplacementDecisionRecordPayload,
+    SessionMetaPayload,
+    SessionMetaRecord,
+)
+from loopplane.host import (
+    DesktopActiveGenerationProvider,
+    DesktopPortableSnapshotProvider,
+    DesktopRuntimeStorageInitializer,
+    DesktopStorageAuthorityFactory,
+)
 from loopplane.ledger import SqliteUsdLedger
 from loopplane.ledger import file as ledger_file
-from loopplane.long_paths import openable_path
+from loopplane.long_paths import openable_path, plain_error_paths
 from loopplane.memory.store import MemoryEntry, MemoryStore
 from loopplane.model.content import TextBlock
 from loopplane.webapi.replay import (
@@ -32,6 +44,7 @@ from loopplane.webapi.replay import (
     SqliteEventReplayStore,
 )
 from loopplane.webapi.uploads import UploadStore
+from tests.sqlite_recording import journal_mode_bytes
 
 pytestmark = pytest.mark.anyio
 
@@ -58,7 +71,7 @@ def long_root(tmp_path: Path) -> Iterator[Callable[[int], Path]]:
         root = top
         while (missing := length - len(str(root))) > 1:
             root /= "d" * min(missing - 1, 100)
-        _reach(root).mkdir(parents=True)
+        _reach(root).mkdir(parents=True, exist_ok=True)
         return root
 
     yield make
@@ -78,7 +91,7 @@ def _record(session_id: str) -> SessionMetaRecord:
         session_id=session_id,
         sequence=1,
         recorded_at=now,
-        payload=SessionMetaPayload(created_at=now, label="kept"),
+        payload=SessionMetaPayload(created_at=now, label="kept", principal_id="owner"),
     )
 
 
@@ -114,20 +127,30 @@ async def test_artifacts_are_written_and_read_below_a_long_root(
     assert store.retrieve(_SESSION, "0" * 32) is None
 
 
-@pytest.mark.skipif(not _WINDOWS, reason="the limit is a Windows limit")
-async def test_a_validated_root_gets_no_file_that_its_owner_cannot_open(
-    long_root: Callable[[int], Path],
+@pytest.mark.parametrize("length", _LENGTHS)
+async def test_a_desktop_store_works_below_a_long_root(
+    long_root: Callable[[int], Path], length: int
 ) -> None:
-    """The desktop app checks each file by its usual path, and starts only then."""
+    """The desktop app checks each file again when it starts, and has to accept it."""
 
-    root = long_root(200)
-    store = ArtifactStore(root, validate_root=lambda: None)
+    profile = long_root(length - len("/generation-storage/g0"))
+    root = profile / "generation-storage" / "g0"
+    _reach(root).mkdir(parents=True)
+    initializer = DesktopRuntimeStorageInitializer()
+    assert initializer.initialize(root).ok
+    lease = DesktopStorageAuthorityFactory(profile).acquire(root)
+    try:
+        store = ArtifactStore(lease.root, validate_root=lease.validate)
+        reference = await _offload(store)
 
-    with suppress(OSError):  # a machine that allows long paths has no error here
-        await _offload(store)
+        assert store.retrieve(_SESSION, reference) == "kept"
+        assert (_reach(root) / _SESSION / "artifacts" / f"{reference}.txt").is_file()
+        assert initializer.validate(root).ok
 
-    for entry in _reach(root).rglob("*.*"):
-        assert (root / entry.relative_to(_reach(root))).is_file()
+        store.delete_session(_SESSION)
+        assert store.retrieve(_SESSION, reference) is None
+    finally:
+        lease.close()
 
 
 @pytest.mark.parametrize("length", _LENGTHS)
@@ -181,13 +204,7 @@ async def test_a_link_is_refused_below_a_long_root(
         "artifacts": root / _SESSION / "artifacts",
     }[linked]
     moved = tmp_path / "m"  # a junction to a long path cannot be made here
-    _reach(place).rename(moved)
-    if _WINDOWS:
-        import _winapi
-
-        _winapi.CreateJunction(str(moved), str(_reach(place)))
-    else:
-        place.symlink_to(moved, target_is_directory=True)
+    _link(place, moved)
 
     with pytest.raises(RuntimeError):
         store.delete_session(_SESSION)
@@ -215,6 +232,181 @@ async def test_an_error_below_a_long_root_names_the_plain_path(
     for error in (blocked.value, refused.value):
         assert str(root) in _messages(error)
         assert _VERBATIM not in _messages(error)
+
+
+async def _stored_session(storage: Path) -> None:
+    """A desktop storage folder with one session and its one result file."""
+
+    checkpoints = SqliteCheckpointStore(_reach(storage) / "checkpoints.sqlite3")
+    await checkpoints.append(_record(_SESSION))
+    reference = await _offload(ArtifactStore(_reach(storage)))
+    now = datetime.now(UTC)
+    await checkpoints.append(
+        ReplacementDecisionRecord(
+            session_id=_SESSION,
+            sequence=2,
+            recorded_at=now,
+            payload=ReplacementDecisionRecordPayload(
+                artifact_reference=reference,
+                replaced_call_id="c1",
+                preview="k",
+                decided_at=now,
+            ),
+        )
+    )
+
+
+def _add_profile(tree: Path) -> None:
+    profile = {
+        "preferences": {},
+        "principal_id": "owner",
+        "profile_id": "profile",
+        "projects": [],
+        "schema_version": 1,
+        "workspace_references": [],
+    }
+    (_reach(tree) / "profile").mkdir()
+    (_reach(tree) / "profile" / "profile.json").write_text(
+        json.dumps(profile, separators=(",", ":")), encoding="utf-8"
+    )
+
+
+def _link(place: Path, target: Path) -> None:
+    """Move ``place`` to the short ``target`` and leave a link to it."""
+
+    _reach(place).rename(target)
+    if _WINDOWS:
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(_reach(place)))
+    else:
+        place.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize(
+    ("storage_length", "copy_length"),
+    [(0, 300), (300, 0), (165, 165), (200, 235), (300, 300)],
+)
+async def test_a_snapshot_is_the_same_below_a_short_and_a_long_root(
+    long_root: Callable[[int], Path], storage_length: int, copy_length: int
+) -> None:
+    short = long_root(0)
+    storage, copy, other = (
+        long_root(length) / name
+        for length, name in ((storage_length, "s"), (copy_length, "c"), (0, "o"))
+    )
+    for folder in (storage, copy, other):
+        _reach(folder).mkdir()
+    await _stored_session(storage)
+    shutil.copytree(_reach(storage), _reach(short / "same"))
+
+    exported = DesktopPortableSnapshotProvider(storage).export_snapshot(copy)
+    expected = DesktopPortableSnapshotProvider(short / "same").export_snapshot(other)
+
+    assert exported.ok, exported.reason
+    assert (exported, exported.entry_count) == (expected, 3)
+    assert _tree(copy) == _tree(other)
+    for tree in (copy, other):
+        _add_profile(tree)
+    provider = DesktopPortableSnapshotProvider(storage)
+    validated = provider.validate_snapshot(copy)
+    assert validated.ok, validated.reason
+    assert validated == provider.validate_snapshot(other)
+    probe = DesktopActiveGenerationProvider().probe
+    assert probe(
+        {"generation_root": str(copy), "runtime_storage_root": str(storage)}
+    ) == {
+        "checkpoint_state": "initialized",
+        "artifact_state": "initialized",
+        "schema_version": 1,
+    }
+    (_reach(copy) / "artifacts" / _SESSION / "more.txt").write_bytes(b"")
+    assert not provider.validate_snapshot(copy).ok
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(_reach(root)).as_posix(): path.read_bytes()
+        for path in _reach(root).rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("length", [0, 200, 300])
+@pytest.mark.parametrize("linked", ["root", "session", "artifacts"])
+async def test_a_snapshot_refuses_a_link_below_a_long_root(
+    tmp_path: Path, long_root: Callable[[int], Path], length: int, linked: str
+) -> None:
+    storage = long_root(length) / "s"
+    copy = tmp_path / "c"
+    for folder in (storage, copy):
+        _reach(folder).mkdir()
+    await _stored_session(storage)
+    provider = DesktopPortableSnapshotProvider(storage)
+    assert provider.export_snapshot(copy).ok
+    tree = storage.with_name("t")
+    shutil.copytree(copy, _reach(tree))
+    assert provider.validate_snapshot(tree).ok
+    places = {
+        "root": (storage, tree),
+        "session": (storage / _SESSION, tree / "artifacts"),
+        "artifacts": (
+            storage / _SESSION / "artifacts",
+            tree / "artifacts" / _SESSION,
+        ),
+    }[linked]
+    for number, place in enumerate(places):
+        _link(place, tmp_path / f"m{number}")
+    empty = tmp_path / "e"
+    empty.mkdir()
+
+    exported = provider.export_snapshot(empty)
+
+    assert exported.reason == "artifact_provenance_unavailable"
+    assert not DesktopRuntimeStorageInitializer().validate(storage).ok
+    # In a staged copy Windows has always let a junction below the root pass.
+    accepted = _WINDOWS and linked != "root"
+    assert provider.validate_snapshot(tree).ok is accepted
+
+
+async def test_an_error_of_a_snapshot_names_the_plain_path(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300)
+    storage = root / "s"
+    _reach(storage).mkdir()
+    await _stored_session(storage)
+    profile = root / "profile.json"
+
+    with pytest.raises(FileNotFoundError) as missing:
+        DesktopActiveGenerationProvider().probe(
+            {"runtime_storage_root": str(storage), "profile_path": str(profile)}
+        )
+    with pytest.raises(ValueError) as refused:
+        DesktopStorageAuthorityFactory(root).acquire(root / "generation-storage" / "g0")
+
+    for error in (missing.value, refused.value):
+        assert str(root) in _messages(error)
+        assert _VERBATIM not in _messages(error)
+
+
+async def test_a_hard_end_is_repaired_below_a_long_root(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300)
+    generation = root / "generation-storage" / "g0"
+    _reach(generation).mkdir(parents=True)
+    await _stored_session(generation)
+    database = _reach(generation) / "checkpoints.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.execute("PRAGMA journal_mode=WAL").fetchall()
+    connection.close()
+    assert journal_mode_bytes(database) == b"\x02\x02"
+
+    DesktopRuntimeStorageInitializer().repair_after_hard_end(root)
+
+    assert journal_mode_bytes(database) == b"\x01\x01"
+    assert DesktopRuntimeStorageInitializer().validate(generation).ok
 
 
 @pytest.mark.parametrize("length", [220, 235, 300])
@@ -596,3 +788,42 @@ def test_a_relative_path_is_made_absolute_before_it_is_opened(
     monkeypatch.chdir(tmp_path)
 
     assert openable_path(Path("sessions"), room=300) == _reach(tmp_path / "sessions")
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["ledger", "checkpoint", "replay-load", "replay-delete", "upload"],
+)
+def test_a_look_for_a_file_below_a_long_root_names_the_plain_path(
+    long_root: Callable[[int], Path], monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    root = long_root(300)
+    replay = SqliteEventReplayStore(root / "a.db", max_events_per_session=1)
+    ledger = SqliteUsdLedger(root / "a.db")
+    checkpoint = SqliteCheckpointStore(root / "a.db")
+    uploads = UploadStore(root)
+    reference = uploads.save("owner", "a.txt", b"a").reference
+    looks: dict[str, Callable[[], object]] = {
+        "ledger": lambda: ledger.get("owner", "2027-01"),
+        "checkpoint": lambda: checkpoint.load(_SESSION),
+        "replay-load": lambda: replay.load_after(_SESSION, "owner", 0, limit=1),
+        "replay-delete": lambda: replay.delete_session(_SESSION),
+        "upload": lambda: uploads.info(reference),
+    }
+
+    def denied(path: Path, **_: object) -> object:
+        raise PermissionError(13, "Access is denied", str(path))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "stat", denied)
+        with pytest.raises(OSError) as refused:
+            looks[kind]()
+
+    assert _VERBATIM not in _messages(refused.value)
+
+
+def test_an_error_on_a_share_names_the_plain_path() -> None:
+    with pytest.raises(OSError) as refused, plain_error_paths():
+        raise PermissionError(13, "Access is denied", r"\\?\UNC\server\share\x")
+
+    assert refused.value.filename == r"\\server\share\x"

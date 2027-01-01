@@ -122,6 +122,7 @@ class UploadStore:
             )
         return record
 
+    @plain_error_paths()
     def info(self, reference: str) -> StoredUpload | None:
         if not _valid_reference(reference):
             return None

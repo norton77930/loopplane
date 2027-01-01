@@ -136,8 +136,8 @@ class SqliteCheckpointStore:
             self._validate_root()
 
     def _database(self) -> Path:
-        # Who validates the root also reads and copies the database by its usual path
-        # (``loopplane.host.snapshot``), so it must not be written where that fails.
+        # Who validates the root also handles the database by its usual path (the
+        # desktop app), so it must not be written where that fails.
         if self._validate_root is not None:
             return self._db_path
         return openable_path(self._db_path, room=len(_SIDE_SUFFIX))
@@ -206,6 +206,7 @@ class SqliteCheckpointStore:
             level = "FULL" if wait or not self._kept_is_wal else "NORMAL"
             connection.execute(f"PRAGMA synchronous={level}")
 
+    @plain_error_paths()
     def _has_database(self) -> bool:
         self._require_root()
         return self._kept is not None or self._database().is_file()
