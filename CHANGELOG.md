@@ -6,6 +6,34 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
+  its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
+  gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
+- Windows: the stores also work when their folder has a long path (#34). Before, a path of 260
+  characters or more failed or read as missing, and a SQLite database already failed at 252. This
+  covers events, uploads, memory entries, the usage ledger and SQLite conversations (**001**,
+  **021**, **028**, **062**, **071**), and in the desktop app large tool results and their backup
+  (**078**). A SQLite database that cannot be used is also closed again. In the desktop app the
+  profile folder itself still needs a path of less than about 180 characters, and less for a
+  restore; the folder for the backup file still needs a shorter path too. Earlier versions do not
+  start with a profile that holds a large result with a path of 260 characters or more.
+- With tenant fairness (`platform_fairness`), a Stop or a cancelled request now always gives back
+  the turn it held or waited for. Before, the tenant could stay blocked. Stop also ends the wait
+  for a turn that another tenant holds, and a model error keeps its cause when workers share their
+  turns. After Stop, the connection to Gemini closes at once.
+
+## [0.10.1] - 2027-01-01
+
+This release closes a security gap: upgrade if your host connects to MCP servers or lets others
+supply an `output_schema`. It contains the fix for GHSA-2qxh-pxf3-rmwf, which affects 0.10.0 and
+older. There is no new unit: it corrects structured output (**045**) and the tools of MCP servers
+(**057**).
+
+**Read this before you upgrade:** some patterns in an `output_schema` are no longer supported, see
+"Changed".
+
 ### Security
 
 - A JSON Schema from outside can no longer hold up the whole host. A tool's input schema or an
@@ -22,13 +50,6 @@ Semantic Versioning.
   text, no longer also the place before a last line break. A pattern with large counts, such as
   `(...{4}){0,1000}`, is not used on a long text: that check fails.
 - The lowest supported version of `jsonschema` is 4.18.3.
-
-### Fixed
-
-- With tenant fairness (`platform_fairness`), a Stop or a cancelled request now always gives back
-  the turn it held or waited for. Before, the tenant could stay blocked. Stop also ends the wait
-  for a turn that another tenant holds, and a model error keeps its cause when workers share their
-  turns. After Stop, the connection to Gemini closes at once.
 
 ## [0.10.0] - 2027-01-01
 

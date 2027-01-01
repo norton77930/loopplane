@@ -88,7 +88,7 @@
 需要 **Python 3.12 以上**。LoopPlane 還沒上 PyPI，請從 GitHub 安裝：
 
 ```sh
-pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.10.0"
+pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.10.1"
 ```
 
 `anthropic` 可以換成 `openai`、`gemini`、`web` 或其他[選裝套件](docs/getting-started.md#extras)。

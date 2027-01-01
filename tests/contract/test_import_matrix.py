@@ -249,6 +249,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.governance",
             "loopplane.host",
             "loopplane.ledger",
+            "loopplane.long_paths",
             "loopplane.loop",
             "loopplane.memory",
             "loopplane.model",
@@ -291,7 +292,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         notes="TARGET appendix; test_inspect_boundary.py",
     ),
     "ledger": _entry(
-        runtime=("loopplane.ledger",),
+        runtime=("loopplane.ledger", "loopplane.long_paths"),
         type_checking=(),
         function_scoped=(),
         notes="TARGET §11 / G3",
@@ -315,7 +316,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
         notes="TARGET §1 / G1-G2",
     ),
     "memory": _entry(
-        runtime=("loopplane.memory",),
+        runtime=("loopplane.long_paths", "loopplane.memory"),
         type_checking=(),
         function_scoped=(),
         notes="TARGET §1 / G3",
@@ -439,6 +440,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.commands",
             "loopplane.events",
             "loopplane.host",
+            "loopplane.long_paths",
             "loopplane.webapi",
         ),
         type_checking=(),
