@@ -278,7 +278,10 @@ class FileCheckpointStore:
     @plain_error_paths()
     def delete_session(self, session_id: str) -> None:
         """Remove the session's directory; idempotent if absent (030)."""
-        directory = openable_path(self._base / session_id, room=_SESSION_ROOM)
+        # Joined like the record file, so the system reads the session id the same way.
+        directory = openable_path(
+            self._base / session_id / _RECORD_FILE, room=_SESSION_ROOM
+        ).parent
         if directory.is_dir():
             shutil.rmtree(directory)
 

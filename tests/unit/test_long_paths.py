@@ -251,7 +251,9 @@ async def test_a_prepared_deletion_does_not_print_its_paths(
     shown = repr(deletion)
     store.commit_session_deletion(deletion)
 
-    assert "ddd" not in shown
+    assert "original=" not in shown
+    assert "staged=" not in shown
+    assert "d" * 20 not in shown
 
 
 @pytest.mark.skipif(not _WINDOWS, reason="only Windows refuses to move an open file")
