@@ -9,6 +9,7 @@ import pytest
 
 from loopplane.fairness import PlatformFairnessPolicy, TurnPermitUnavailable
 from loopplane.fairness_weighted import (
+    WeightedInMemoryTurnPermitStore,
     WeightedPlatformFairness,
     WeightedTurnPolicy,
     _Request,
@@ -201,3 +202,35 @@ def test_missing_extra_has_existing_install_hint(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", missing)
     with pytest.raises(RuntimeError, match=r"loopplane\[postgres\]"):
         WeightedPostgresTurnPermitStore("stub", policy=config())
+
+
+@pytest.mark.anyio
+async def test_the_next_turn_starts_before_the_last_release_has_returned():
+    """A turn that gets the permit but not the worker's own slot loses its place."""
+
+    second_runs = anyio.Event()
+    in_time = []
+
+    class SlowToReturn(WeightedInMemoryTurnPermitStore):
+        async def release(self, permit_id, holder_id):
+            await super().release(permit_id, holder_id)
+            if not in_time:
+                in_time.append(False)
+                with anyio.move_on_after(1):
+                    await second_runs.wait()
+                    in_time[0] = True
+
+    fairness = WeightedPlatformFairness(
+        PlatformFairnessPolicy(100, 1, 3), turn_permits=SlowToReturn(config())
+    )
+
+    async def second():
+        async with fairness.model_turn("b"):
+            second_runs.set()
+
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+            async with fairness.model_turn("a"):
+                group.start_soon(second)
+                await anyio.sleep(0.05)
+    assert in_time == [True]
