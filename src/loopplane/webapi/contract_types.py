@@ -129,6 +129,7 @@ _SESSION_EVENT_FIXTURES: dict[str, dict[str, object]] = {
             "artifact_reference": None,
             "error": None,
             "duration_seconds": 0.01,
+            "denied_by": None,
         },
     },
     "approval_requested": {
@@ -196,6 +197,7 @@ _SESSION_EVENT_PAYLOAD_FIELDS: dict[str, set[str]] = {
         "artifact_reference",
         "error",
         "duration_seconds",
+        "denied_by",
     },
     "approval_requested": {
         "request_id",
@@ -489,6 +491,7 @@ export interface GeneratedToolCompletedPayload {
   artifact_reference?: string | null;
   error?: unknown;
   duration_seconds?: number;
+  denied_by?: string | null;
 }
 
 export interface GeneratedApprovalPayload {
@@ -1009,6 +1012,7 @@ export const generatedSessionEventFixtures = {
       artifact_reference: null,
       error: null,
       duration_seconds: 0.01,
+      denied_by: null,
     },
   },
   approval_requested: {

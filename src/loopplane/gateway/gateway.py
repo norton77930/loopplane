@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequ
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 import anyio
 import anyio.lowlevel
@@ -39,6 +39,7 @@ from loopplane.approval.escalation import (
 from loopplane.context import RunContext, RunService
 from loopplane.errors import ErrorCategory, NormalizedError
 from loopplane.events.emitter import EventEmitter
+from loopplane.events.envelope import ToolDeniedBy
 from loopplane.gateway.sizing import measure_outputs, reduce_outputs
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput, ToolAdapter, ToolPrecheck
 from loopplane.gateway.validation import validate_input
@@ -87,6 +88,15 @@ CALL_CANCELLED_REASON = "cancelled before the tool finished"
 _CANCELLED = NormalizedError(
     category=ErrorCategory.EXECUTION, reason=CALL_CANCELLED_REASON
 )
+
+
+class _EndedCall(NamedTuple):
+    """How one call ended. ``denied_by`` goes to the event only: the result goes to
+    the model and the checkpoint, which stay as they are."""
+
+    result: ToolResultBlock
+    duration_seconds: float
+    denied_by: ToolDeniedBy | None = None
 
 
 def _copy_input(value: Any) -> Any:
@@ -480,9 +490,9 @@ class ToolGateway:
         results: list[ToolResultBlock] = []
         for call in calls:
             await self._emit_started(emitter, call)
-            result, duration = await self._run_one(call, context, emitter)
-            await self._emit_completed(emitter, result, duration)
-            results.append(result)
+            ended = await self._run_one(call, context, emitter)
+            await self._emit_completed(emitter, ended)
+            results.append(ended.result)
         return results
 
     async def _execute_parallel(
@@ -494,7 +504,7 @@ class ToolGateway:
         for call in calls:
             await self._emit_started(emitter, call)
 
-        outcomes: dict[str, tuple[ToolResultBlock, float]] = {}
+        outcomes: dict[str, _EndedCall] = {}
 
         async def run_into(call: ToolCallRequest) -> None:
             outcomes[call.call_id] = await self._run_one(call, context, emitter)
@@ -505,14 +515,14 @@ class ToolGateway:
 
         results: list[ToolResultBlock] = []
         for call in calls:
-            result, duration = outcomes[call.call_id]
-            await self._emit_completed(emitter, result, duration)
-            results.append(result)
+            ended = outcomes[call.call_id]
+            await self._emit_completed(emitter, ended)
+            results.append(ended.result)
         return results
 
     async def _run_one(
         self, call: ToolCallRequest, context: RunContext, emitter: EventEmitter
-    ) -> tuple[ToolResultBlock, float]:
+    ) -> _EndedCall:
         started = anyio.current_time()
 
         # Stage 1: resolve (FR-021). Scoped resolution and the lease increment
@@ -520,13 +530,16 @@ class ToolGateway:
         # selected adapter before this call releases it.
         tool = self._resolve_and_lease(call.tool_name, context.principal_id)
         if tool is None:
-            return self._failure(
-                call,
-                NormalizedError(
-                    category=ErrorCategory.UNKNOWN_TOOL,
-                    reason=f"unknown tool: {call.tool_name}",
+            return _EndedCall(
+                self._failure(
+                    call,
+                    NormalizedError(
+                        category=ErrorCategory.UNKNOWN_TOOL,
+                        reason=f"unknown tool: {call.tool_name}",
+                    ),
                 ),
-            ), anyio.current_time() - started
+                anyio.current_time() - started,
+            )
 
         managed = tool.managed
         try:
@@ -542,7 +555,7 @@ class ToolGateway:
         emitter: EventEmitter,
         tool: _RegisteredTool,
         started: float,
-    ) -> tuple[ToolResultBlock, float]:
+    ) -> _EndedCall:
         def elapsed() -> float:
             return anyio.current_time() - started
 
@@ -554,22 +567,28 @@ class ToolGateway:
             else validate_input(tool.descriptor.input_schema, call.input)
         )
         if problem is not None:
-            return self._failure(
-                call,
-                NormalizedError(category=ErrorCategory.VALIDATION, reason=problem),
-            ), elapsed()
+            return _EndedCall(
+                self._failure(
+                    call,
+                    NormalizedError(category=ErrorCategory.VALIDATION, reason=problem),
+                ),
+                elapsed(),
+            )
 
         # Stage 3: a workspace-bound-only tool on an unbound run is refused (095;
         # ADR 0023 D3), before any hook, policy, or approval request. Unmarked
         # tools skip this.
         if tool.workspace_bound_only and not context.workspace_bound:
-            return self._failure(
-                call,
-                NormalizedError(
-                    category=ErrorCategory.POLICY_DENIAL,
-                    reason=WORKSPACE_NOT_BOUND_REASON,
+            return _EndedCall(
+                self._failure(
+                    call,
+                    NormalizedError(
+                        category=ErrorCategory.POLICY_DENIAL,
+                        reason=WORKSPACE_NOT_BOUND_REASON,
+                    ),
                 ),
-            ), elapsed()
+                elapsed(),
+            )
 
         # Stage 4: before-tool hooks (feature 015; ADR 0024 D1). They run before
         # the policy, so a hook that rewrites the input cannot carry the call past
@@ -586,22 +605,29 @@ class ToolGateway:
                 )
             )
             if isinstance(decision, ToolGateDeny):
-                return self._failure(
-                    call,
-                    NormalizedError(
-                        category=ErrorCategory.POLICY_DENIAL, reason=decision.reason
+                return _EndedCall(
+                    self._failure(
+                        call,
+                        NormalizedError(
+                            category=ErrorCategory.POLICY_DENIAL, reason=decision.reason
+                        ),
                     ),
-                ), elapsed()
+                    elapsed(),
+                    denied_by="hook",
+                )
             if isinstance(decision, ToolGateModify):
                 effective_input = _copy_input(decision.input)
                 problem = validate_input(tool.descriptor.input_schema, effective_input)
                 if problem is not None:
-                    return self._failure(
-                        call,
-                        NormalizedError(
-                            category=ErrorCategory.VALIDATION, reason=problem
+                    return _EndedCall(
+                        self._failure(
+                            call,
+                            NormalizedError(
+                                category=ErrorCategory.VALIDATION, reason=problem
+                            ),
                         ),
-                    ), elapsed()
+                        elapsed(),
+                    )
                 input_changed = effective_input != call.input
                 call = call.model_copy(update={"input": effective_input})
 
@@ -609,20 +635,27 @@ class ToolGateway:
         # not ask by itself: the reviewer check, the tool's precheck, and the
         # request follow here, in that order (ADR 0024 D1, D2).
         verdict = await self._decide(call, tool.descriptor, context, emitter)
+        asked = isinstance(verdict, PolicyAsk)
         if isinstance(verdict, PolicyAsk):
             answer = await self._ask(
                 verdict, tool, call, context, emitter, input_changed=input_changed
             )
             if isinstance(answer, NormalizedError):
-                return await self._tool_failure(call, context, answer), elapsed()
+                return _EndedCall(
+                    await self._tool_failure(call, context, answer), elapsed()
+                )
             verdict = answer
         if isinstance(verdict, PolicyDeny):
-            return self._failure(
-                call,
-                NormalizedError(
-                    category=ErrorCategory.POLICY_DENIAL, reason=verdict.reason
+            return _EndedCall(
+                self._failure(
+                    call,
+                    NormalizedError(
+                        category=ErrorCategory.POLICY_DENIAL, reason=verdict.reason
+                    ),
                 ),
-            ), elapsed()
+                elapsed(),
+                denied_by=None if asked else "policy",
+            )
 
         # Stages 6–8: execute under the per-call time limit; normalize every
         # failure (FR-024, FR-025).
@@ -641,7 +674,9 @@ class ToolGateway:
         if error is not None:
             if error is _CANCELLED:
                 outputs = []
-            return await self._tool_failure(call, context, error, outputs), elapsed()
+            return _EndedCall(
+                await self._tool_failure(call, context, error, outputs), elapsed()
+            )
 
         # Stage 9: size-manage (FR-026). With artifact storage attached the
         # full output is preserved and the result carries preview + reference
@@ -685,7 +720,7 @@ class ToolGateway:
                             path=changed,
                         ),
                     )
-        return result, elapsed()
+        return _EndedCall(result, elapsed())
 
     async def _ask(
         self,
@@ -846,14 +881,14 @@ class ToolGateway:
         )
 
     @staticmethod
-    async def _emit_completed(
-        emitter: EventEmitter, result: ToolResultBlock, duration: float
-    ) -> None:
+    async def _emit_completed(emitter: EventEmitter, ended: _EndedCall) -> None:
+        result = ended.result
         await emitter.tool_call_completed(
             call_id=result.call_id,
             outcome=result.outcome,
             outputs=result.outputs,
-            duration_seconds=duration,
+            duration_seconds=ended.duration_seconds,
             error=result.error,
             artifact_reference=result.artifact_reference,
+            denied_by=ended.denied_by,
         )

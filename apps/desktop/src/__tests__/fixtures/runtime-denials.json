@@ -1,0 +1,168 @@
+{
+  "comment": "Sentences of the runtime that a collapsed row reads and that apps/desktop/src/reasons.ts has no matcher for (ADR 0035). `text` and `category` are what the gateway's own result says for a call to `tool`, which tests/contract/test_desktop_reason_fixture.py produces; `cause` is what packages/cowork-presentation/src/failureCause.ts reads from them.",
+  "samples": [
+    {
+      "id": "plan-mode",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "plan mode is active: 'write_file' is not a read-only tool",
+      "cause": "planMode"
+    },
+    {
+      "id": "subagent-depth",
+      "tool": "spawn_subagent",
+      "category": "policy-denial",
+      "text": "subagent depth cap reached (1); refusing to spawn a subagent",
+      "cause": "limit"
+    },
+    {
+      "id": "subagent-fan-out",
+      "tool": "spawn_subagent",
+      "category": "policy-denial",
+      "text": "subagent fan-out cap reached (0); refusing to spawn a subagent",
+      "cause": "limit"
+    },
+    {
+      "id": "background-depth",
+      "tool": "task_create",
+      "category": "policy-denial",
+      "text": "background task depth cap reached (1); refusing to launch a task",
+      "cause": "limit"
+    },
+    {
+      "id": "background-count",
+      "tool": "task_create",
+      "category": "policy-denial",
+      "text": "background task count cap reached; refusing to launch a task",
+      "cause": "limit"
+    },
+    {
+      "id": "schedule-depth",
+      "tool": "schedule_create",
+      "category": "policy-denial",
+      "text": "schedule depth cap reached (1); refusing to schedule",
+      "cause": "limit"
+    },
+    {
+      "id": "schedule-count",
+      "tool": "schedule_create",
+      "category": "policy-denial",
+      "text": "schedule count cap reached; refusing to schedule",
+      "cause": "limit"
+    },
+    {
+      "id": "swarm-depth",
+      "tool": "swarm_dispatch",
+      "category": "policy-denial",
+      "text": "swarm depth cap reached (1); refusing to dispatch",
+      "cause": "limit"
+    },
+    {
+      "id": "swarm-member",
+      "tool": "swarm_dispatch",
+      "category": "policy-denial",
+      "text": "swarm member cap reached; refusing to dispatch",
+      "cause": "limit"
+    },
+    {
+      "id": "message-count",
+      "tool": "message_send",
+      "category": "policy-denial",
+      "text": "message cap reached; message not sent",
+      "cause": "limit"
+    },
+    {
+      "id": "review-not-requested",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: this call goes further than what the person asked for, and nobody is there to approve it",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-destructive",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: this call deletes, overwrites or stops something the person did not name, and nobody is there to approve it",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-exposes-data",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: this call sends data to somewhere the person did not name, or touches credentials, permissions or security settings, and nobody is there to approve it",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-unclear",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: it is not clear that the person wants this call, and nobody is there to approve it",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-review-failed",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: the approval model failed, and nobody is there to approve this call",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-review-timed-out",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: the approval model did not answer in time, and nobody is there to approve this call",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-answer-unreadable",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: the approval model gave no usable answer, and nobody is there to approve this call",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-input-too-large",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: this call and what the person wrote are too large for the approval model, and nobody is there to approve it",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-budget-used-up",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: the cost limit is used up, and nobody is there to approve this call",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-review-ended",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: too many calls of this run were not allowed, so no more are reviewed in it, and nobody is there to approve this one",
+      "cause": "nobody"
+    },
+    {
+      "id": "review-run-stopped",
+      "tool": "write_file",
+      "category": "policy-denial",
+      "text": "not allowed: the run was stopped",
+      "cause": "notAllowed"
+    },
+    {
+      "id": "arguments-incomplete",
+      "tool": "write_file",
+      "category": "validation",
+      "text": "the tool arguments arrived incomplete, so the tool was not run; send the call again with complete, shorter arguments",
+      "cause": "incomplete"
+    },
+    {
+      "id": "exit-code",
+      "tool": "run_command",
+      "category": "execution",
+      "text": "command failed with exit code 3: (no stderr)",
+      "cause": {
+        "exitCode": 3
+      }
+    }
+  ]
+}

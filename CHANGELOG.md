@@ -36,6 +36,9 @@ Semantic Versioning.
   `fanout`. The functions that build a child host, and your own `run_child` or `run_member`, get
   it too, as the last argument. It is passed also when no cap is set (it is `None` then), so a
   function without it makes every child run fail.
+- Clients that read events: `tool-call-completed` has one new field, `denied_by`. It is `hook`
+  when a hook refused the call, `policy` when the host's own settings refused it without asking
+  anyone, and null otherwise (ADR 0035). A client that refuses unknown fields has to accept it.
 - Hosts with their own `UsdLedger`: `add` has to end when it is cancelled. A run now stops waiting
   for a write after five seconds, or one second after Stop, and does not ask again.
 
@@ -68,6 +71,12 @@ Semantic Versioning.
 
 ### Changed
 
+- CLI: a tool call that was not allowed now says what refused it: a permission rule, a hook,
+  plan mode, the network setting or the tool's limit. Before, a rule and a hook shared one
+  sentence (#42).
+- Web and desktop: the closed row of a failed tool says why in a few words, such as
+  `Blocked by a permission rule`, `Blocked by a hook` or `Exit code 1` (#42). A refusal by a
+  hook that was stored earlier, or is read again later, says `Not allowed`.
 - Anthropic (**020**, **040**): `input_tokens` is now everything that was sent, as it already is
   for OpenAI and Gemini; `cached_tokens` and `cache_write_tokens` are parts of it (ADR 0033,
   #41).

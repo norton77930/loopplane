@@ -7,6 +7,7 @@ import { runsOf } from "../activity";
 import { endedStateOf } from "../runState";
 import {
   initialState,
+  failureOf,
   isScopeRefusal,
   lastRunOpen,
   lastRunOver,
@@ -128,9 +129,9 @@ export function chatFromMessages({ open, running, items }: Omit<StoredConversati
           if (entry?.kind === "tool" && entry.callId === block.call_id && entry.outcome === undefined) break;
         }
         const call = entries[at];
-        if (call?.kind === "tool") entries[at] = { ...call, ...done };
+        if (call?.kind === "tool") entries[at] = { ...call, ...done, ...failureOf(block, call.name) };
         // Its call is not in the records: the id is all there is to name it by.
-        else entries.push({ kind: "tool", callId: block.call_id, name: block.call_id, ...done });
+        else entries.push({ kind: "tool", callId: block.call_id, name: block.call_id, ...done, ...failureOf(block, "") });
       }
     }
   }

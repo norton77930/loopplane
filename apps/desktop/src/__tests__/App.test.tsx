@@ -1211,7 +1211,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       // (shots/095-us1/run/outside-en-light/model-tool-results.jsonl).
       yield completed("c-out", { category: "validation", reason: "path resolves outside the working scope" });
       yield started("c-miss", "read_file", "missing.txt");
-      yield completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" });
+      yield completed("c-miss", { category: "execution", reason: "cannot read missing.txt: no such file or directory" });
       yield started("c-write", "write_file", "notes/new.txt");
       yield {
         type: "approval-requested",
@@ -1249,7 +1249,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
 
     expect(statusOf(read!)).toBe("Completed");
     expect(statusOf(outside!)).toBe("Refused: outside the folder");
-    expect(statusOf(missing!)).toBe("Failed");
+    expect(statusOf(missing!)).toBe("File or folder not found");
     expect(statusOf(write!)).toBe("Refused by you");
     expect(statusOf(stopped!)).toBe("Cancelled");
 
@@ -1291,7 +1291,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
     expect([read!, outside!, missing!, write!, stopped!].map(statusOf)).toEqual([
       "已完成",
       "已拒絕：超出資料夾範圍",
-      "失敗",
+      "找不到檔案或資料夾",
       "你已拒絕",
       "已取消",
     ]);
@@ -1349,7 +1349,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
       started("c-out", "read_file", "../outside.txt"),
       completed("c-out", { category: "validation", reason: "path resolves outside the working scope" }),
       started("c-miss", "read_file", "missing.txt"),
-      completed("c-miss", { category: "validation", reason: "cannot read missing.txt: no such file or directory" }),
+      completed("c-miss", { category: "execution", reason: "cannot read missing.txt: no such file or directory" }),
       started("c-write", "write_file", "notes/new.txt"),
       completed("c-write", { category: "policy-denial", reason: DENIED_WRITE }),
       started("c-stop", "read_file", "slow.txt"),
@@ -1366,7 +1366,7 @@ describe("workspace tool step outcomes (095 T029)", () => {
     await waitFor(() => expect(screen.getAllByTestId("tool-card")).toHaveLength(5));
 
     expect(screen.getAllByTestId("tool-card").map(statusOf)).toEqual(live);
-    expect(live).toEqual(["已完成", "已拒絕：超出資料夾範圍", "失敗", "你已拒絕", "已取消"]);
+    expect(live).toEqual(["已完成", "已拒絕：超出資料夾範圍", "找不到檔案或資料夾", "你已拒絕", "已取消"]);
   });
 });
 

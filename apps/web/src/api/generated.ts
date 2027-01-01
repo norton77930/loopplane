@@ -38,6 +38,7 @@ export interface GeneratedToolCompletedPayload {
   artifact_reference?: string | null;
   error?: unknown;
   duration_seconds?: number;
+  denied_by?: string | null;
 }
 
 export interface GeneratedApprovalPayload {
@@ -558,6 +559,7 @@ export const generatedSessionEventFixtures = {
       artifact_reference: null,
       error: null,
       duration_seconds: 0.01,
+      denied_by: null,
     },
   },
   approval_requested: {
