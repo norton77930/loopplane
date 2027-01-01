@@ -18,6 +18,7 @@ from loopplane.model import (
     ModelRequest,
     ReasoningIncrement,
     TextIncrement,
+    TokenUsage,
     ToolCallRequest,
     ToolDescriptor,
     TurnEnd,
@@ -279,3 +280,156 @@ async def test_a_stream_closed_without_message_stop_keeps_its_calls() -> None:
         for item in out
         if isinstance(item, ToolCallRequest)
     ] == [("t0", {"text": "a"}, False), ("t1", {}, True)]
+
+
+def _usage_after(*deltas: Any) -> TokenUsage:
+    ns = SimpleNamespace
+    decoder = AnthropicStreamDecoder()
+    decoder.feed(ns(type="message_start", message=ns(usage=ns(input_tokens=10))))
+    for usage in deltas:
+        decoder.feed(
+            ns(type="message_delta", delta=ns(stop_reason="end_turn"), usage=usage)
+        )
+    end = decoder.feed(ns(type="message_stop"))[-1]
+    assert isinstance(end, TurnEnd)
+    return end.usage
+
+
+def test_decoder_counts_thinking_tokens_as_a_part_of_the_output() -> None:
+    ns = SimpleNamespace
+    usage = _usage_after(
+        ns(output_tokens=20, output_tokens_details=ns(thinking_tokens=12))
+    )
+
+    assert usage == TokenUsage(input_tokens=10, output_tokens=20, reasoning_tokens=12)
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {},
+        {"output_tokens_details": None},
+        {"output_tokens_details": SimpleNamespace()},
+        {"output_tokens_details": SimpleNamespace(thinking_tokens=None)},
+        {"output_tokens_details": SimpleNamespace(thinking_tokens="12")},
+        {"output_tokens_details": SimpleNamespace(thinking_tokens=1.5)},
+    ],
+)
+def test_decoder_counts_no_thinking_tokens_it_cannot_read(
+    details: dict[str, object],
+) -> None:
+    usage = _usage_after(SimpleNamespace(output_tokens=20, **details))
+
+    assert usage == TokenUsage(input_tokens=10, output_tokens=20)
+
+
+async def _request_of(**config: Any) -> dict[str, Any]:
+    client = AnthropicStubClient([[]])
+    model = AnthropicModel(
+        AnthropicConfig(model="claude-stub", client=client, **config)
+    )
+    request = ModelRequest(
+        context=[Message(role="user", blocks=[TextBlock(text="hi")])],
+        tools=[
+            ToolDescriptor(
+                name="echo", description="d", input_schema={"type": "object"}
+            )
+        ],
+    )
+    async for _ in model.stream_turn(request):
+        pass
+    (kwargs,) = client.calls
+    return kwargs
+
+
+_PLAIN_REQUEST: dict[str, Any] = {
+    "model": "claude-stub",
+    "max_tokens": 4096,
+    "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+    "stream": True,
+    "tools": [
+        {
+            "name": "echo",
+            "description": "d",
+            "input_schema": {"type": "object"},
+            "cache_control": {"type": "ephemeral"},
+        }
+    ],
+}
+
+
+@pytest.mark.anyio
+async def test_the_request_asks_for_no_thinking_by_default() -> None:
+    assert await _request_of() == _PLAIN_REQUEST
+    assert await _request_of(thinking_display=None) == _PLAIN_REQUEST
+
+
+@pytest.mark.anyio
+async def test_thinking_display_asks_for_a_readable_summary() -> None:
+    assert await _request_of(thinking_display="summarized") == {
+        **_PLAIN_REQUEST,
+        "thinking": {"type": "adaptive", "display": "summarized"},
+    }
+
+
+@pytest.mark.parametrize("value", ["omitted", "adaptive", "", True])
+def test_an_unknown_thinking_display_is_refused(value: Any) -> None:
+    with pytest.raises(ValueError, match="thinking_display"):
+        AnthropicConfig(model="claude-stub", thinking_display=value)
+
+
+def _summary_block() -> list[Any]:
+    ns = SimpleNamespace
+    return [
+        ns(
+            type="content_block_start",
+            index=0,
+            content_block=ns(type="thinking", thinking="", signature=""),
+        ),
+        ns(
+            type="content_block_delta",
+            index=0,
+            delta=ns(type="thinking_delta", thinking="I should greet."),
+        ),
+        ns(
+            type="content_block_delta",
+            index=0,
+            delta=ns(type="signature_delta", signature="opaque-signature"),
+        ),
+        ns(type="content_block_stop", index=0),
+    ]
+
+
+def _decode_after_summary(*events: Any) -> list[object]:
+    decoder = AnthropicStreamDecoder()
+    stream = [*_summary_block(), *events, SimpleNamespace(type="message_stop")]
+    return [item for event in stream for item in decoder.feed(event)]
+
+
+def test_a_thinking_summary_stays_out_of_the_text() -> None:
+    ns = SimpleNamespace
+    out = _decode_after_summary(
+        ns(type="content_block_start", index=1, content_block=ns(type="text")),
+        ns(
+            type="content_block_delta",
+            index=1,
+            delta=ns(type="text_delta", text="Hello"),
+        ),
+        ns(type="content_block_stop", index=1),
+    )
+
+    assert out[:-1] == [
+        ReasoningIncrement(text="I should greet."),
+        TextIncrement(text="Hello"),
+    ]
+    assert isinstance(out[-1], TurnEnd)
+
+
+def test_a_thinking_summary_stays_out_of_the_tool_arguments() -> None:
+    out = _decode_after_summary(*_tool_block(1, '{"text": "hi"}'))
+
+    assert out[:-1] == [
+        ReasoningIncrement(text="I should greet."),
+        ToolCallRequest(call_id="t1", tool_name="echo", input={"text": "hi"}),
+    ]
+    assert isinstance(out[-1], TurnEnd)
