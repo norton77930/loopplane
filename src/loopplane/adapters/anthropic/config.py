@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 # A conservative default window; override per model via the config.
 _DEFAULT_CONTEXT_CAPACITY = 200_000
@@ -51,3 +51,14 @@ class AnthropicConfig:
     # through TokenUsage.cached_tokens (cache_read_input_tokens) and
     # cache_write_tokens (cache_creation_input_tokens), both parts of input_tokens.
     prompt_caching: bool = True
+    # Ask for a readable summary of the model's thinking. None (the default) sends
+    # no ``thinking`` setting; "summarized" sends adaptive thinking with that
+    # display. Current models think, and bill for it, also without this. On an
+    # older model that has adaptive thinking off by default, this also turns it on.
+    # Models that do not know adaptive thinking (Claude Haiku 4.5) refuse the
+    # request, so it is opt-in. ``max_output_tokens`` includes thinking.
+    thinking_display: Literal["summarized"] | None = None
+
+    def __post_init__(self) -> None:
+        if self.thinking_display not in (None, "summarized"):
+            raise ValueError('thinking_display must be "summarized" or None')

@@ -110,6 +110,18 @@ assembler budgets against (a per-provider default, overridable), an optional
 `max_output_tokens`, an optional injected `api_key`, and an optional injected `client`
 (used by the offline tests in place of a real SDK client).
 
+`AnthropicConfig.thinking_display="summarized"` asks for a readable summary of the model's
+thinking, which arrives as reasoning increments. It sends
+`thinking={"type": "adaptive", "display": "summarized"}`; the default, `None`, sends no
+`thinking` setting. Current models think, and bill for it, also without this setting; on
+an older model that has adaptive thinking off by default, it also turns thinking on. A
+model that does not know adaptive thinking (Claude Haiku 4.5) refuses the request, so the
+setting is opt-in. `max_output_tokens` includes thinking, so a low limit leaves less room
+for the answer. The summary is not part of the conversation history and is not sent back
+to the model, but a web/API host with an event replay buffer or store keeps it with the
+other events. The CLI does not print it. A turn's `reasoning_tokens` is the part of
+`output_tokens` spent on thinking, where the provider reports it.
+
 ## Testing
 
 The offline tests inject a stub client that yields stand-in provider events, so they need

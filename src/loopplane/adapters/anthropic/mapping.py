@@ -211,6 +211,7 @@ class AnthropicStreamDecoder:
         self._output = 0
         self._cached = 0
         self._cache_write = 0
+        self._thinking = 0
         self._ended = False
 
     @property
@@ -256,6 +257,7 @@ class AnthropicStreamDecoder:
                     output_tokens=self._output,
                     cached_tokens=self._cached,
                     cache_write_tokens=self._cache_write,
+                    reasoning_tokens=self._thinking,
                 ),
             )
         )
@@ -340,3 +342,8 @@ class AnthropicStreamDecoder:
         output = _int(getattr(usage, "output_tokens", 0))
         if output:
             self._output = output
+        # A part of output_tokens, not an addition to it.
+        details = getattr(usage, "output_tokens_details", None)
+        thinking = _int(getattr(details, "thinking_tokens", 0))
+        if thinking:
+            self._thinking = thinking
