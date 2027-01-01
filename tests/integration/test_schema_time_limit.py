@@ -126,6 +126,14 @@ _SLOW: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
         {"properties": {"q": {"pattern": "^.*1" + "." * 1_900 + "2"}}},
         {"q": "01" * 500_000},
     ),
+    "many-pattern-properties": (
+        {"default": [{"patternProperties": {}} for _ in range(30_000)]},
+        {},
+    ),
+    "pattern-of-spaces": (
+        {"properties": {"q": {"pattern": "[{" + " " * 4_000 + "]"}}},
+        {"q": "a"},
+    ),
     "long-pattern": (
         {"properties": {"q": {"pattern": r"(?i)" + r"\pL" * 100_000}}},
         {"q": "a"},
@@ -316,6 +324,43 @@ def test_keywords_beside_a_reference_are_ignored_in_draft_7() -> None:
     }
 
     assert validate_input(schema, {"q": "abc"}) is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"unevaluatedProperties": {}, "patternProperties": {"^x": {}}},
+        {"oneOf": [{"required": ["n"]}, {"required": ["m"]}]},
+    ],
+)
+def test_other_rules_still_count_beside_a_skipped_one(extra: dict[str, Any]) -> None:
+    schema = {
+        "properties": {"n": {"type": "integer"}, "q": {"pattern": "^(?!x)"}},
+        "not": {"required": ["z"]},
+        **extra,
+    }
+
+    assert validate_input(schema, {"n": 1, "q": "a"}) is None
+    assert validate_input(schema, {"n": "text", "q": "a"}) is not None
+
+
+def test_an_if_beside_unevaluated_names_refuses_no_input() -> None:
+    rule = {
+        "if": {"properties": {"a": {"pattern": "^(?!x)"}}},
+        "else": {"properties": {"a": {}, "b": {}}},
+        "unevaluatedProperties": False,
+    }
+
+    value = {"a": "x", "b": 1}
+    assert validate_input({"properties": {"q": rule}}, {"q": value}) is None
+
+
+def test_many_records_with_many_patterns() -> None:
+    row = {f"f{i}": {"pattern": f"^[a-z]{{1,{i + 1}}}$"} for i in range(50)}
+    schema = {"items": {"properties": row}}
+
+    answer = [{name: "a" for name in row}] * 100
+    assert _verdict(schema, answer).status == "pass"
 
 
 def test_ordinary_patterns_work_on_long_text() -> None:

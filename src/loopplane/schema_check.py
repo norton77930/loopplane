@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Annotated, Any
 
@@ -34,9 +34,6 @@ _MATCH_WORK = 150_000_000
 
 # Reading a pattern takes time and memory too, up to 0.3 s for one this long.
 _LONGEST_PATTERN = 4096
-
-# With one of these a part that matches can make the whole fail.
-_TURNS_A_MATCH_ROUND = ("not", "if", "oneOf", "maxContains", "disallow")
 
 
 class SchemaMismatchError(Exception):
@@ -72,7 +69,11 @@ class _Check:
     deadline: float
     # Whether a pattern that cannot be read is skipped or ends the check.
     skip_unreadable: bool = False
-    met_unreadable: bool = False
+    # Inside a rule where a part that matches can make the whole fail.
+    turned_round: int = 0
+    # A rule was skipped there, so a failure may come from skipping it.
+    unsure: bool = False
+    _known: dict[str, bool] = field(default_factory=dict)
 
     def go_on(self) -> None:
         if time.thread_time() > self.deadline:
@@ -82,7 +83,14 @@ class _Check:
         """Leave out a rule whose pattern cannot be read."""
         if not self.skip_unreadable:
             raise PatternUnsupportedError(PATTERN_UNSUPPORTED)
-        self.met_unreadable = True
+        if self.turned_round:
+            self.unsure = True
+
+    def names(self, keyword: str) -> bool:
+        """Whether the schema has ``keyword`` anywhere."""
+        if keyword not in self._known:
+            self._known[keyword] = any(True for _ in _values(self.schema, keyword))
+        return self._known[keyword]
 
 
 _current: ContextVar[_Check] = ContextVar("schema_check")
@@ -101,16 +109,12 @@ def _values(schema: object, keyword: str) -> Iterator[object]:
             waiting.extend(part)
 
 
-def _has(schema: object, keyword: str) -> bool:
-    return any(True for _ in _values(schema, keyword))
-
-
 # In this mode a pattern may have spaces and comments, also inside a count.
 _VERBOSE = re.compile(r"(?<!\\)(?:\\\\)*\(\?[A-Za-z]*x")
 
 
 # One engine can take megabytes, so only a few are kept.
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=64)
 def _engine(pattern: str) -> TypeAdapter[str] | None:
     """``pattern`` ready for use, or ``None`` when it is not supported."""
     if len(pattern) > _LONGEST_PATTERN or _VERBOSE.search(pattern):
@@ -122,9 +126,10 @@ def _engine(pattern: str) -> TypeAdapter[str] | None:
 
 
 # The engine allows spaces here.
-_COUNT = re.compile(r"(.?)\{\s*([0-9]*)\s*(?:,\s*([0-9]*)\s*)?\}", re.DOTALL)
+_COUNT = re.compile(r"(.?)\{\s*(?:([0-9]+)\s*)?(?:,\s*(?:([0-9]+)\s*)?)?\}", re.DOTALL)
 
 
+@lru_cache(maxsize=256)
 def _pattern_size(pattern: str) -> int:
     """At least how many places of the pattern can be active at once."""
     size, times = len(pattern), 1
@@ -254,12 +259,26 @@ def _unevaluated_items(original: _Keyword) -> _Keyword:
 def _unevaluated_properties(original: _Keyword) -> _Keyword:
     def check(validator: Any, value: Any, instance: Any, schema: Any) -> Any:
         if isinstance(instance, dict):
-            if _has(_current.get().schema, "patternProperties"):
+            if _current.get().names("patternProperties"):
                 # jsonschema would run the patterns itself, and with ``re``.
                 _current.get().skip()
                 return None
             instance = _WatchedDict(instance)
         return original(validator, value, instance, schema)
+
+    return check
+
+
+def _turning_round(name: str, original: _Keyword) -> _Keyword:
+    def check(validator: Any, value: Any, instance: Any, schema: Any) -> Any:
+        if name == "contains" and "maxContains" not in schema:
+            return original(validator, value, instance, schema)
+        current = _current.get()
+        current.turned_round += 1
+        try:
+            return list(original(validator, value, instance, schema) or ())
+        finally:
+            current.turned_round -= 1
 
     return check
 
@@ -286,6 +305,13 @@ def _bounded(draft: Any) -> Any:
         "uniqueItems": _unique_items,
     }
     keywords.update({name: own[name] for name in own if name in keywords})
+    # To find what is evaluated, jsonschema also asks whether an "if" matches.
+    for name in (
+        *("not", "if", "oneOf", "contains", "disallow"),
+        *("unevaluatedItems", "unevaluatedProperties"),
+    ):
+        if name in keywords:
+            keywords[name] = _turning_round(name, keywords[name])
     for name, wrap in (
         ("additionalProperties", _additional_properties),
         ("unevaluatedItems", _unevaluated_items),
@@ -305,9 +331,9 @@ def _bounded(draft: Any) -> Any:
         target = jsonschema.validators.validator_for(schema, default=type(self))
         if target is not type(self):
             target = _bounded(target)
-        for field in type(self).__attrs_attrs__:
-            if field.init:
-                changes.setdefault(field.alias, getattr(self, field.name))
+        for attribute in type(self).__attrs_attrs__:
+            if attribute.init:
+                changes.setdefault(attribute.alias, getattr(self, attribute.name))
         return target(**changes)
 
     bounded.evolve = evolve
@@ -347,12 +373,13 @@ def _validator_for(schema: object, *, patterns_must_be_readable: bool) -> Any:
         raise SchemaInvalidError(error.message)
     if patterns_must_be_readable:
         for patterns in _values(schema, "patternProperties"):
+            _current.get().go_on()
             # Older drafts do not ask that these are patterns.
             for pattern in patterns if isinstance(patterns, dict) else ():
                 _current.get().go_on()
                 if not _readable(pattern):
                     raise PatternUnsupportedError(PATTERN_UNSUPPORTED)
-            if _has(schema, "unevaluatedProperties"):
+            if _current.get().names("unevaluatedProperties"):
                 raise PatternUnsupportedError(PATTERN_UNSUPPORTED)
     return _bounded(draft)(schema, registry=SPECIFICATIONS)
 
@@ -401,8 +428,5 @@ def check_data(
         schema, time.thread_time() + CHECK_SECONDS, allow_unsupported_patterns
     )
     problem = _run(check, work)
-    if problem is None:
-        return
-    if check.met_unreadable and any(_has(schema, k) for k in _TURNS_A_MATCH_ROUND):
-        return
-    raise SchemaMismatchError(problem)
+    if problem is not None and not check.unsure:
+        raise SchemaMismatchError(problem)
