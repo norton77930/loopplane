@@ -23,7 +23,6 @@ from typing import Annotated, Any
 import jsonschema
 from jsonschema.validators import SPECIFICATIONS
 from pydantic import StringConstraints, TypeAdapter, ValidationError
-from pydantic_core import SchemaError as PatternError
 
 # Processor time of this thread, so a busy machine does not refuse a good schema.
 CHECK_SECONDS = 1.0
@@ -121,7 +120,7 @@ def _engine(pattern: str) -> TypeAdapter[str] | None:
         return None
     try:
         return TypeAdapter(Annotated[str, StringConstraints(pattern=pattern)])
-    except PatternError:
+    except Exception:  # Pydantic does not export the class it raises here.
         return None
 
 
