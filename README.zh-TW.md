@@ -88,7 +88,7 @@
 需要 **Python 3.12 以上**。LoopPlane 還沒上 PyPI，請從 GitHub 安裝：
 
 ```sh
-pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.9.0"
+pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.10.0"
 ```
 
 `anthropic` 可以換成 `openai`、`gemini`、`web` 或其他[選裝套件](docs/getting-started.md#extras)。
@@ -115,8 +115,8 @@ await host.run("寄信給所有人。", on_event, on_approval=ask)
 ## 已知限制
 
 - **內嵌使用時，工具預設直接放行。** 給它會改變東西的工具之前，請先設定核准政策。
-- **美元上限不是硬性停止。** 它在一輪結束後才檢查，所以每則新訊息仍可能多花一輪的費用，
-  而且提示快取的讀取計價不正確（[#41](https://github.com/norton77930/loopplane/issues/41)）。請同時在供應商那邊設定上限。
+- **美元上限不是硬性停止。** 它在一輪結束後才檢查，所以超過上限的那一輪仍會跑完並計費
+  （[#41](https://github.com/norton77930/loopplane/issues/41)）。請同時在供應商那邊設定上限。
 - **桌面 app 還沒有安裝檔**，要從原始碼執行。
 - **1.0 之前**，次版本可能改變 API。升級前請先看[更新紀錄](CHANGELOG.md)。
 
