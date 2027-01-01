@@ -23,6 +23,13 @@ Semantic Versioning.
   `(...{4}){0,1000}`, is not used on a long text: that check fails.
 - The lowest supported version of `jsonschema` is 4.18.3.
 
+### Fixed
+
+- With tenant fairness (`platform_fairness`), a Stop or a cancelled request now always gives back
+  the turn it held or waited for. Before, the tenant could stay blocked. Stop also ends the wait
+  for a turn that another tenant holds, and a model error keeps its cause when workers share their
+  turns. After Stop, the connection to Gemini closes at once.
+
 ## [0.10.0] - 2027-01-01
 
 This release closes a security gap in how JSON Schemas are checked: upgrade if your host connects

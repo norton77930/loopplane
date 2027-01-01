@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Protocol
 
 import anyio
+import anyio.lowlevel
 
 from loopplane.fairness_permits import (
     InMemoryTurnPermitStore,
@@ -66,7 +67,11 @@ class _Waiter:
 
 
 class PlatformFairness:
-    """A process-local tenant quota and fair model-turn gate."""
+    """A process-local tenant quota and fair model-turn gate.
+
+    The counters change only in code without an ``await``, so they need no lock on
+    their one event loop, and a cancelled task can give back what it holds.
+    """
 
     def __init__(
         self,
@@ -78,7 +83,6 @@ class PlatformFairness:
         self._turn_permits = turn_permits
         self._holder_id = uuid.uuid4().hex
         self._permit_ttl = timedelta(seconds=60)
-        self._lock = anyio.Lock()
         self._outstanding: defaultdict[str, int] = defaultdict(int)
         self._waiters: list[_Waiter] = []
         self._active_model_calls = 0
@@ -102,62 +106,57 @@ class PlatformFairness:
         return _bound_model_turn(self, tenant_id)
 
     async def _enter_admission(self, tenant_id: str) -> None:
-        async with self._lock:
-            if self._outstanding[tenant_id] >= self._policy.max_outstanding_per_tenant:
-                raise PlatformFairnessRejected("capacity exceeded")
-            self._outstanding[tenant_id] += 1
+        await anyio.lowlevel.checkpoint()  # a cancelled task takes nothing
+        if self._outstanding[tenant_id] >= self._policy.max_outstanding_per_tenant:
+            raise PlatformFairnessRejected("capacity exceeded")
+        self._outstanding[tenant_id] += 1
 
-    async def _exit_admission(self, tenant_id: str) -> None:
-        async with self._lock:
-            if self._outstanding[tenant_id] <= 1:
-                self._outstanding.pop(tenant_id, None)
-            else:
-                self._outstanding[tenant_id] -= 1
+    def _exit_admission(self, tenant_id: str) -> None:
+        if self._outstanding[tenant_id] <= 1:
+            self._outstanding.pop(tenant_id, None)
+        else:
+            self._outstanding[tenant_id] -= 1
 
     async def _enter_model_turn(self, tenant_id: str) -> _Waiter:
+        await anyio.lowlevel.checkpoint()  # a cancelled task takes nothing
         waiter = _Waiter(tenant_id=tenant_id, event=anyio.Event())
-        async with self._lock:
-            self._waiters.append(waiter)
-            self._wake_waiters_locked()
+        self._waiters.append(waiter)
+        self._wake_waiters()
         try:
-            while True:
-                async with self._lock:
-                    if waiter.granted:
-                        return waiter
+            while not waiter.granted:
                 await waiter.event.wait()
         except BaseException:
-            async with self._lock:
-                if waiter.granted:
-                    self._release_model_turn_locked()
-                else:
-                    with suppress(ValueError):
-                        self._waiters.remove(waiter)
-                    self._wake_waiters_locked()
-            raise
-
-    async def _exit_model_turn(self, waiter: _Waiter) -> None:
-        async with self._lock:
             if waiter.granted:
-                waiter.granted = False
-                self._release_model_turn_locked()
+                self._release_model_turn()
+            else:
+                with suppress(ValueError):
+                    self._waiters.remove(waiter)
+                self._wake_waiters()
+            raise
+        return waiter
 
-    def _release_model_turn_locked(self) -> None:
+    def _exit_model_turn(self, waiter: _Waiter) -> None:
+        if waiter.granted:
+            waiter.granted = False
+            self._release_model_turn()
+
+    def _release_model_turn(self) -> None:
         if self._active_model_calls > 0:
             self._active_model_calls -= 1
-        self._wake_waiters_locked()
+        self._wake_waiters()
 
-    def _wake_waiters_locked(self) -> None:
+    def _wake_waiters(self) -> None:
         while (
             self._active_model_calls < self._policy.max_active_model_calls
             and self._waiters
         ):
-            waiter = self._waiters.pop(self._next_waiter_index_locked())
+            waiter = self._waiters.pop(self._next_waiter_index())
             self._active_model_calls += 1
-            self._record_start_locked(waiter.tenant_id)
+            self._record_start(waiter.tenant_id)
             waiter.granted = True
             waiter.event.set()
 
-    def _next_waiter_index_locked(self) -> int:
+    def _next_waiter_index(self) -> int:
         if (
             self._last_started_tenant is not None
             and self._consecutive_starts >= self._policy.max_consecutive_starts
@@ -167,7 +166,7 @@ class PlatformFairness:
                     return index
         return 0
 
-    def _record_start_locked(self, tenant_id: str) -> None:
+    def _record_start(self, tenant_id: str) -> None:
         if tenant_id == self._last_started_tenant:
             self._consecutive_starts += 1
             return
@@ -195,7 +194,7 @@ class _Admission:
         if not self._entered:
             return
         self._entered = False
-        await self._fairness._exit_admission(self._tenant_id)
+        self._fairness._exit_admission(self._tenant_id)
 
 
 class _ModelTurn:
@@ -216,7 +215,7 @@ class _ModelTurn:
     ) -> None:
         if self._waiter is None:
             return
-        await self._fairness._exit_model_turn(self._waiter)
+        self._fairness._exit_model_turn(self._waiter)
         self._waiter = None
 
 
@@ -228,6 +227,7 @@ async def _cluster_or_degrade(
     if store is None:
         yield
         return
+    held = False
     try:
         async with hold_turn(
             store,
@@ -237,9 +237,13 @@ async def _cluster_or_degrade(
             consecutive_cap=fairness._policy.max_consecutive_starts,
             ttl=fairness._permit_ttl,
         ):
+            held = True
             yield
+        return
     except TurnPermitUnavailable:
-        yield
+        if held:  # an error of the body: it must not run again
+            raise
+    yield
 
 
 @asynccontextmanager

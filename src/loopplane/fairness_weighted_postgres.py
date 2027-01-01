@@ -175,4 +175,6 @@ class WeightedPostgresTurnPermitStore(_PollingStore):
                 connection.close()
 
     async def _mutate(self, operation: Callable[[_Book, datetime], _T]) -> _T:
-        return await anyio.to_thread.run_sync(self._mutate_sync, operation)
+        return await anyio.to_thread.run_sync(
+            self._mutate_sync, operation, abandon_on_cancel=True
+        )

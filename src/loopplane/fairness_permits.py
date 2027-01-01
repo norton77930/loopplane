@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 import anyio
+import anyio.lowlevel
+
+# How long giving something back to a store may take. What a store that hangs still
+# holds after that ends with its TTL.
+_RELEASE_SECONDS = 2.0
 
 
 class TurnPermitUnavailable(Exception):
@@ -84,7 +90,8 @@ def schedule(book: PermitBook, now: datetime) -> None:
             return
         book.waiters.pop(index)
         permit = TurnPermit(
-            permit_id=uuid.uuid4().hex,
+            # So that a wait that was given up finds what it was granted.
+            permit_id=waiter.waiter_id,
             principal_id=waiter.principal_id,
             holder_id=waiter.holder_id,
             expires_at=now + waiter.ttl,
@@ -110,6 +117,76 @@ def _next_index(book: PermitBook) -> int:
             if waiter.principal_id != book.last_started:
                 return index
     return 0
+
+
+async def _give_back(work: Callable[[], Awaitable[None]]) -> None:
+    """Run ``work`` to its end also in a cancelled task, but for a limited time. That
+    it fails or hangs changes nothing for the caller."""
+
+    async def limited() -> None:
+        with anyio.move_on_after(_RELEASE_SECONDS), suppress(Exception):
+            await work()
+
+    # In a task of its own: a shield does not keep out ``Task.cancel``, which would
+    # cut the release off. It goes on here once the release is done.
+    giving = asyncio.ensure_future(limited())
+    cancelled: asyncio.CancelledError | None = None
+    with anyio.CancelScope(shield=True):
+        while not giving.done():
+            try:
+                await asyncio.wait([giving])
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+    if cancelled is not None:
+        raise cancelled
+
+
+@asynccontextmanager
+async def _held(
+    renew: Callable[[], Awaitable[None]], release: Callable[[], Awaitable[None]]
+) -> AsyncIterator[None]:
+    """Hold a permit around the body, and end the body when ``renew`` raises.
+
+    The shape of ``AdmissionCoordinator.hold`` (085): an error of the body leaves as
+    it is and wins over one of ``renew``, and neither leaves as the ``ExceptionGroup``
+    a task group makes of it. A body that got to its end has not failed."""
+
+    task = asyncio.current_task()
+    assert task is not None
+    cancelled_before = task.cancelling()
+    failed: Exception | None = None
+    lost: Exception | None = None
+    completed = False
+
+    async def keep() -> None:
+        nonlocal lost
+        try:
+            await renew()
+        except Exception as exc:
+            lost = exc
+            tg.cancel_scope.cancel()
+
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(keep)
+            try:
+                yield
+                completed = True
+            except Exception as exc:
+                failed = exc
+            finally:
+                tg.cancel_scope.cancel()
+        # Someone else may have cancelled this task just when the scope above did. The
+        # scope takes that for its own, as in the gateway's ``_stop_on_cancel``.
+        if task.cancelling() > cancelled_before:
+            await anyio.lowlevel.checkpoint_if_cancelled()
+            raise asyncio.CancelledError
+        if failed is not None:
+            raise failed
+        if lost is not None and not completed:
+            raise lost
+    finally:
+        await _give_back(release)
 
 
 async def _heartbeat_loop(
@@ -148,24 +225,21 @@ async def hold_turn(
         consecutive_cap=consecutive_cap,
         ttl=ttl,
     )
-    try:
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(_heartbeat_loop, store, permit, holder_id, ttl)
-            try:
-                yield permit
-            finally:
-                tg.cancel_scope.cancel()
-    finally:
-        with suppress(Exception):
-            await store.release(permit.permit_id, holder_id)
+    async with _held(
+        renew=lambda: _heartbeat_loop(store, permit, holder_id, ttl),
+        release=lambda: store.release(permit.permit_id, holder_id),
+    ):
+        yield permit
 
 
 class InMemoryTurnPermitStore:
-    """Process-lifetime turn permits. Tests share one instance across workers."""
+    """Process-lifetime turn permits. Tests share one instance across workers.
+
+    The book changes only in code without an ``await``, as in ``PlatformFairness``.
+    """
 
     def __init__(self, *, clock: Callable[[], datetime] | None = None) -> None:
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._lock = anyio.Lock()
         self._book = PermitBook()
 
     def __repr__(self) -> str:
@@ -185,6 +259,7 @@ class InMemoryTurnPermitStore:
     ) -> TurnPermit:
         if active_cap < 1 or consecutive_cap < 1:
             raise ValueError("caps must be >= 1")
+        await anyio.lowlevel.checkpoint()  # a cancelled task takes nothing
         waiter = PermitWaiter(
             waiter_id=uuid.uuid4().hex,
             principal_id=principal_id,
@@ -194,42 +269,38 @@ class InMemoryTurnPermitStore:
             ttl=ttl,
             event=anyio.Event(),
         )
-        async with self._lock:
-            self._book.waiters.append(waiter)
-            schedule(self._book, self._clock())
+        self._book.waiters.append(waiter)
+        schedule(self._book, self._clock())
         try:
             while waiter.permit is None:
                 await waiter.event.wait()  # type: ignore[union-attr]
             return waiter.permit
         except BaseException:
-            async with self._lock:
-                if waiter.permit is not None:
-                    self._book.permits.pop(waiter.permit.permit_id, None)
-                else:
-                    with suppress(ValueError):
-                        self._book.waiters.remove(waiter)
-                schedule(self._book, self._clock())
+            if waiter.permit is not None:
+                self._book.permits.pop(waiter.permit.permit_id, None)
+            else:
+                with suppress(ValueError):
+                    self._book.waiters.remove(waiter)
+            schedule(self._book, self._clock())
             raise
 
     async def heartbeat(
         self, permit_id: str, holder_id: str, *, ttl: timedelta
     ) -> bool:
-        async with self._lock:
-            permit = self._book.permits.get(permit_id)
-            if permit is None or permit.holder_id != holder_id:
-                return False
-            now = self._clock()
-            if permit.expires_at <= now:
-                self._book.permits.pop(permit_id, None)
-                schedule(self._book, now)
-                return False
-            self._book.permits[permit_id] = replace(permit, expires_at=now + ttl)
-            return True
+        permit = self._book.permits.get(permit_id)
+        if permit is None or permit.holder_id != holder_id:
+            return False
+        now = self._clock()
+        if permit.expires_at <= now:
+            self._book.permits.pop(permit_id, None)
+            schedule(self._book, now)
+            return False
+        self._book.permits[permit_id] = replace(permit, expires_at=now + ttl)
+        return True
 
     async def release(self, permit_id: str, holder_id: str) -> None:
-        async with self._lock:
-            permit = self._book.permits.get(permit_id)
-            if permit is None or permit.holder_id != holder_id:
-                return
-            self._book.permits.pop(permit_id, None)
-            schedule(self._book, self._clock())
+        permit = self._book.permits.get(permit_id)
+        if permit is None or permit.holder_id != holder_id:
+            return
+        self._book.permits.pop(permit_id, None)
+        schedule(self._book, self._clock())
