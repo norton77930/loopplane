@@ -282,7 +282,11 @@ class SqliteEventReplayStore:
         path = self._database()
         path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(path)
-        connection.execute(_SQL_SCHEMA)
+        try:
+            connection.execute(_SQL_SCHEMA)
+        except Exception:
+            connection.close()
+            raise
         return connection
 
     async def append(self, record: EventReplayRecord) -> None:

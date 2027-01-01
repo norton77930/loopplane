@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -18,8 +19,9 @@ from pathlib import Path
 import pytest
 
 from loopplane.artifacts import ArtifactsInUseError, ArtifactStore
-from loopplane.checkpoint import FileCheckpointStore
+from loopplane.checkpoint import FileCheckpointStore, SqliteCheckpointStore
 from loopplane.checkpoint.records import SessionMetaPayload, SessionMetaRecord
+from loopplane.ledger import SqliteUsdLedger
 from loopplane.ledger import file as ledger_file
 from loopplane.long_paths import openable_path
 from loopplane.memory.store import MemoryEntry, MemoryStore
@@ -482,6 +484,80 @@ def test_a_memory_error_below_a_long_root_names_the_plain_path(
 
     assert str(root) in _messages(held.value)
     assert _VERBATIM not in _messages(held.value)
+
+
+# At 235 the database has a short enough path and its journal has not.
+@pytest.mark.parametrize("length", [235, 300])
+@pytest.mark.parametrize("keep_open", [False, True])
+async def test_sqlite_checkpoints_work_below_a_long_root(
+    long_root: Callable[[int], Path], length: int, keep_open: bool
+) -> None:
+    root = long_root(length)
+    store = SqliteCheckpointStore(root / "checkpoints.sqlite3", keep_open=keep_open)
+
+    store.initialize()
+    await store.append(_record(_SESSION))
+    await store.write_new_session([_record(_OTHER)])
+
+    assert [record.session_id for record in store.load(_SESSION)[0]] == [_SESSION]
+    assert {summary.session_id for summary in store.list_sessions()} == {
+        _SESSION,
+        _OTHER,
+    }
+    store.delete_session(_SESSION)
+    assert [summary.session_id for summary in store.list_sessions()] == [_OTHER]
+    store.close()
+    assert [entry.name for entry in _reach(root).iterdir()] == ["checkpoints.sqlite3"]
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="the limit is a Windows limit")
+async def test_a_validated_root_gets_no_database_that_its_owner_cannot_open(
+    long_root: Callable[[int], Path],
+) -> None:
+    """The desktop app reads the database by its usual path."""
+
+    root = long_root(300)
+    store = SqliteCheckpointStore(
+        root / "checkpoints.sqlite3", validate_root=lambda: None
+    )
+
+    with suppress(OSError, sqlite3.Error):  # a machine that allows long paths
+        await store.append(_record(_SESSION))
+
+    for entry in _reach(root).iterdir():
+        assert (root / entry.name).is_file()
+
+
+@pytest.mark.parametrize("length", [244, 300])
+async def test_the_sqlite_ledger_works_below_a_long_root(
+    long_root: Callable[[int], Path], length: int
+) -> None:
+    root = long_root(length)
+    ledger = SqliteUsdLedger(root / "ledger.db")
+
+    await ledger.add("owner", "2027-01", Decimal("1.5"))
+    total = await ledger.add("owner", "2027-01", Decimal("2"))
+
+    assert total == ledger.get("owner", "2027-01") == Decimal("3.5")
+    assert [entry.name for entry in _reach(root).iterdir()] == ["ledger.db"]
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="the verbatim form is a Windows form")
+async def test_a_sqlite_store_error_below_a_long_root_names_the_plain_path(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300)
+    (_reach(root) / "blocked").write_bytes(b"in the way")
+    database = root / "blocked" / "x.db"
+
+    with pytest.raises(OSError) as checkpoints:
+        await SqliteCheckpointStore(database).append(_record(_SESSION))
+    with pytest.raises(OSError) as ledger:
+        await SqliteUsdLedger(database).add("owner", "2027-01", Decimal("1"))
+
+    for error in (checkpoints.value, ledger.value):
+        assert str(root) in _messages(error)
+        assert _VERBATIM not in _messages(error)
 
 
 def test_a_path_that_opens_as_it_is_stays_the_same() -> None:

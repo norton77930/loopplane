@@ -46,7 +46,10 @@ from loopplane.checkpoint.records import (
     deserialize_record,
     serialize_record,
 )
+from loopplane.long_paths import openable_path, plain_error_paths
 
+# The longest name SQLite puts beside a database is the database's name and this.
+_SIDE_SUFFIX = "-journal"
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS records ("
     "session_id TEXT NOT NULL, "
@@ -132,11 +135,20 @@ class SqliteCheckpointStore:
         if self._validate_root is not None:
             self._validate_root()
 
+    def _database(self) -> Path:
+        # Who validates the root also reads and copies the database by its usual path
+        # (``loopplane.host.snapshot``), so it must not be written where that fails.
+        if self._validate_root is not None:
+            return self._db_path
+        return openable_path(self._db_path, room=len(_SIDE_SUFFIX))
+
+    @plain_error_paths()
     def _connect(self) -> sqlite3.Connection:
         self._require_root()
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        path = self._database()
+        path.parent.mkdir(parents=True, exist_ok=True)
         self._require_root()
-        connection = sqlite3.connect(self._db_path)
+        connection = sqlite3.connect(path)
         try:
             self._require_root()
             connection.execute(_SCHEMA)
@@ -196,7 +208,7 @@ class SqliteCheckpointStore:
 
     def _has_database(self) -> bool:
         self._require_root()
-        return self._kept is not None or self._db_path.is_file()
+        return self._kept is not None or self._database().is_file()
 
     def close(self) -> None:
         """Release a kept connection and leave one ordinary database file.

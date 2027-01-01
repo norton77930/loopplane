@@ -25,9 +25,12 @@ Semantic Versioning.
 
 ### Fixed
 
-- Windows: stored events, uploads, memory entries and the file ledger also work when the storage
-  folder has a long path (**001**, **028**, **062**, **071**). This covers the file and SQLite
-  event replay stores; before, paths of 260 characters or more failed or read as missing (#34).
+- Windows: stored events, uploads, memory entries, the usage ledger and SQLite conversations
+  also work when the storage folder has a long path (**001**, **021**, **028**, **062**,
+  **071**). Before, a path of 260 characters or more failed or read as missing, and a SQLite
+  database already failed at 252. The desktop app still needs a shorter profile path (#34).
+- The SQLite event replay store and usage ledger (**062**, **071**) close a database that they
+  cannot use. Before, it stayed open and on Windows could not be removed or replaced.
 
 ## [0.10.0] - 2027-01-01
 
