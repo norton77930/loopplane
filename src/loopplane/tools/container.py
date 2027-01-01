@@ -8,15 +8,19 @@ injecting an engine.
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-import anyio
-
-from loopplane.tools.execution import CommandResult, ResourceLimits, _ConfigError
+from loopplane.tools.execution import (
+    CommandResult,
+    ResourceLimits,
+    _ConfigError,
+    _run_in_thread,
+)
 
 _IMAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}")
 _TIMEOUT_NOTE = b"\n[command timed out and was terminated]"
@@ -190,7 +194,9 @@ def _connect_docker(image: str) -> DockerSdkEngine:
 
 
 class DockerCommandExecutor:
-    """Run one command in a local container. Never falls back to the host shell."""
+    """Run one command in a local container. Never falls back to the host shell. When it
+    is cancelled, it kills the container and returns promptly, also when the container
+    runtime does not answer."""
 
     def __init__(
         self,
@@ -216,14 +222,33 @@ class DockerCommandExecutor:
             limits=self._limits,
             volume_host_path=str(cwd),
         )
-        return await anyio.to_thread.run_sync(self._run_sync, launch)
+        handles: list[ContainerHandle] = []
+        stopped = threading.Event()
 
-    def _run_sync(self, launch: ContainerLaunch) -> CommandResult:
+        def stop() -> None:
+            stopped.set()
+            for handle in handles:
+                self._stop(handle)
+
+        return await _run_in_thread(
+            lambda: self._run_sync(launch, handles, stopped), stop
+        )
+
+    def _run_sync(
+        self,
+        launch: ContainerLaunch,
+        handles: list[ContainerHandle],
+        stopped: threading.Event,
+    ) -> CommandResult:
         try:
             handle = self._engine.start(launch)
         except Exception:
             raise OSError(_UNAVAILABLE) from None
+        handles.append(handle)
         try:
+            # The stop may have come before the container. Removing it ends it too.
+            if stopped.is_set():
+                return CommandResult(137, b"", b"")
             try:
                 code = handle.wait(timeout=float(launch.limits.wall_seconds))
             except TimeoutError:
