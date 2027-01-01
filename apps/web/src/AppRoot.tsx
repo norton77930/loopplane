@@ -47,6 +47,10 @@ export function AppRoot({
   // The message the person had typed when the token was refused, in memory only.
   const [keptDraft, setKeptDraft] = useState("");
   const [keptFiles, setKeptFiles] = useState<Attachment[]>([]);
+  // Counts the log ins and the voluntary log outs. A request can be refused long after it was
+  // sent; when its number is old, the refusal says nothing about the person who is here now.
+  // A refusal does not raise it: the send refused next still has a message to keep (#49).
+  const signIn = useRef(0);
   const client = useMemo(
     () => (token === null ? null : makeClient(token)),
     [token, makeClient],
@@ -64,6 +68,7 @@ export function AppRoot({
   }
 
   function login(next: string) {
+    signIn.current += 1;
     forgetConversationNotes();
     sessionStorage.setItem(TOKEN_KEY, next);
     setCardError(null);
@@ -110,6 +115,7 @@ export function AppRoot({
   }
 
   function logout(wasRejected = false, draft = "", files: Attachment[] = []) {
+    if (!wasRejected) signIn.current += 1;
     sessionStorage.removeItem(TOKEN_KEY);
     forgetConversationNotes();
     setCardError(wasRejected ? "rejected" : null);
@@ -130,6 +136,7 @@ export function AppRoot({
     );
   }
 
+  const own = signIn.current;
   // Log out lives in the app's own sidebar footer, inside the shell, so it never sits
   // above the layout and pushes it past the viewport.
   return (
@@ -137,7 +144,9 @@ export function AppRoot({
       client={client}
       initialDraft={keptDraft}
       initialAttachments={keptFiles}
-      onUnauthorized={(draft, files) => logout(true, draft, files)}
+      onUnauthorized={(draft, files) => {
+        if (signIn.current === own) logout(true, draft, files);
+      }}
       onLogout={() => logout()}
     />
   );
