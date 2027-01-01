@@ -334,17 +334,19 @@ class WeightedPlatformFairness:
                     async with self._admission.model_turn(tenant_id):
                         yield
                 return
-            if not self._claim_local():
-                await _give_back(partial(self._release, permit))
-                await self._local_slots.acquire()
-                self._local_slots.release()
-                continue
-            try:
-                async with _held(
-                    renew=partial(_renew, self._store, permit),
-                    release=partial(self._release, permit),
-                ):
-                    yield
-            finally:
-                self._local_slots.release()
-            return
+            async with _held(
+                renew=partial(_renew, self._store, permit),
+                release=partial(self._release, permit),
+            ):
+                claimed = self._claim_local()
+                if claimed:
+                    try:
+                        yield
+                    finally:
+                        # Before the permit: whoever gets that next may be a turn of
+                        # this worker, and needs the slot at once.
+                        self._local_slots.release()
+            if claimed:
+                return
+            await self._local_slots.acquire()
+            self._local_slots.release()
