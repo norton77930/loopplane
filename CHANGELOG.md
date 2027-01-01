@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tenant fairness with `PostgresTurnPermitStore` (**086**): two turns of one tenant on the same
+  worker no longer share a permit. Before, with `max_active_model_calls` of 2 or more, more turns
+  than allowed could run, and when the first of the two ended, the other one was stopped with
+  "turn permit renewal lost". Do not run this version on one database together with 0.10.1 or
+  older: each time, one of the allowed turns can then stay unused for up to a minute, for all
+  tenants. Workers with 0.10.2 are no problem. A permit that could not be given back is now free
+  after at most a minute; before, the next turn of that tenant on that worker could take it over.
+
 ## [0.10.2] - 2027-01-02
 
 This release closes a security gap: upgrade if your host gives the model the built-in file tools

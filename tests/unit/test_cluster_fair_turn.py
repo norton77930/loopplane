@@ -14,6 +14,7 @@ from loopplane.fairness import (
     PlatformFairness,
     PlatformFairnessPolicy,
     TurnPermit,
+    TurnPermitStore,
     TurnPermitUnavailable,
 )
 
@@ -366,6 +367,67 @@ async def test_postgres_store_take_release(
         "alice", "w2", active_cap=1, consecutive_cap=1, ttl=timedelta(seconds=30)
     )
     assert right.holder_id == "w2"
+
+
+@pytest.fixture(params=["in memory", "postgres"])
+def store(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> TurnPermitStore:
+    if request.param == "in memory":
+        return InMemoryTurnPermitStore()
+    pytest.importorskip("psycopg")
+    from loopplane.fairness_postgres import PostgresTurnPermitStore
+    from tests import fairness_pg_stub
+
+    fairness_pg_stub.patch_psycopg(monkeypatch)
+    return PostgresTurnPermitStore(f"postgresql://stub/{tmp_path}-own")
+
+
+async def _take_of_two(store: TurnPermitStore) -> TurnPermit:
+    return await store.take(
+        "alice", "w1", active_cap=2, consecutive_cap=1, ttl=timedelta(seconds=30)
+    )
+
+
+async def test_two_turns_of_one_tenant_and_worker_have_a_permit_each(
+    store: TurnPermitStore,
+) -> None:
+    first = await _take_of_two(store)
+    second = await _take_of_two(store)
+    assert first.permit_id != second.permit_id
+
+    with anyio.move_on_after(0.2) as third:
+        await _take_of_two(store)
+    assert third.cancelled_caught, "a third turn started although the cap is 2"
+
+    await store.release(first.permit_id, "w1")
+    assert await store.heartbeat(second.permit_id, "w1", ttl=timedelta(seconds=30))
+
+
+async def test_a_waiting_turn_takes_the_permit_that_it_was_granted(
+    store: TurnPermitStore,
+) -> None:
+    held = [await _take_of_two(store), await _take_of_two(store)]
+    granted: list[TurnPermit] = []
+
+    async def wait() -> None:
+        granted.append(await _take_of_two(store))
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(wait)
+            tasks.start_soon(wait)
+            await anyio.sleep(0.1)
+            assert granted == []
+            for permit in held:
+                await store.release(permit.permit_id, "w1")
+
+        assert len({permit.permit_id for permit in [*held, *granted]}) == 4
+        for permit in granted:
+            await store.release(permit.permit_id, "w1")
+        # Nothing is left behind: both places are free again.
+        for _ in range(2):
+            await _take_of_two(store)
 
 
 def test_postgres_dsn_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
