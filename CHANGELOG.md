@@ -32,7 +32,7 @@ Semantic Versioning.
 - `run_command` in a container or in the POSIX jail (**052**, **089**): Stop now ends the command
   at once. Before, Stop waited until the command ended or its time limit passed. Stop also
   returns after a few seconds when the container runtime does not answer; the container is then
-  removed once the runtime answers again.
+  removed if the runtime answers again within the time limit of the command.
 - `run_command` in the POSIX jail (**052**): the time limit now also ends the processes that the
   command started, no longer only its shell.
 - `search_files`, `glob_files` and `grep` (**033**): Stop now also works while one very large

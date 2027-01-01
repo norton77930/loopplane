@@ -1193,7 +1193,7 @@ async def test_listing_one_huge_directory_stops_on_cancel(
         with real_scandir(path) as found:
             yield entries()
 
-    monkeypatch.setattr(internal_tools, "_LISTING_STEP", 10, raising=False)
+    monkeypatch.setattr(internal_tools, "_LISTING_STEP", 10)
     monkeypatch.setattr(os, "scandir", scandir)
     gateway = ToolGateway()
     gateway.register_adapter(InternalToolAdapter())
@@ -1219,7 +1219,7 @@ async def test_listing_one_huge_directory_stops_on_cancel(
 def test_listing_in_steps_keeps_the_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: int
 ) -> None:
-    monkeypatch.setattr(internal_tools, "_LISTING_STEP", step, raising=False)
+    monkeypatch.setattr(internal_tools, "_LISTING_STEP", step)
     (tmp_path / "m").mkdir()
     for name in ("b", "B2", "a10", "a9", "é", "z.txt", "m/2", "m/1", "m/3", "_", "~"):
         (tmp_path / name).write_text("", encoding="utf-8")
