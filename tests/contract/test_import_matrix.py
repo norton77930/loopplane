@@ -249,6 +249,7 @@ MATRIX: dict[str, BoundaryMatrixEntry] = {
             "loopplane.governance",
             "loopplane.host",
             "loopplane.ledger",
+            "loopplane.long_paths",
             "loopplane.loop",
             "loopplane.memory",
             "loopplane.model",

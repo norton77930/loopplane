@@ -23,6 +23,12 @@ Semantic Versioning.
   `(...{4}){0,1000}`, is not used on a long text: that check fails.
 - The lowest supported version of `jsonschema` is 4.18.3.
 
+### Fixed
+
+- Desktop on Windows (**078**): large tool results, the check at start-up and the snapshot for a
+  backup also work when the profile folder has a long path (#34). Before, a large result could
+  not be stored there. A restore still needs a shorter path.
+
 ## [0.10.0] - 2027-01-01
 
 This release closes a security gap in how JSON Schemas are checked: upgrade if your host connects
