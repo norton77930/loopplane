@@ -396,6 +396,8 @@ class BackupMethods:
         """Whether the snapshot can hold result files, which have the longest paths."""
 
         storage = self._state.root / "generation-storage" / self._state.generation_id
+        if not storage.is_dir():  # nothing was ever stored
+            return False
         for conversation in storage.iterdir():
             # Beside the conversations are the database and the unfinished deletions.
             if conversation.name == ".d" or not conversation.is_dir():
