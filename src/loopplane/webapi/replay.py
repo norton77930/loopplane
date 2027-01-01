@@ -20,7 +20,14 @@ from typing import Any, Protocol
 
 import anyio
 
+from loopplane.long_paths import openable_path, plain_error_paths
+
 _RECORD_FILE = "event-replay.jsonl"
+# Room for what may be in a session's directory: the directory can be the one of the
+# checkpoint store, whose artifacts use 53 characters. All of it is removed with it.
+_SESSION_ROOM = 100
+# The longest name SQLite puts beside a database is the database's name and this.
+_SQL_SIDE_SUFFIX = "-journal"
 _CORRUPT_PROBLEM = "skipped a corrupt event replay record"
 _UNAVAILABLE_PROBLEM = "event replay store unavailable"
 _SQL_SCHEMA = (
@@ -171,7 +178,7 @@ class FileEventReplayStore:
         self._locks: dict[str, anyio.Lock] = {}
 
     def _record_file(self, session_id: str) -> Path:
-        return self._base / session_id / _RECORD_FILE
+        return openable_path(self._base / session_id / _RECORD_FILE)
 
     def _lock(self, session_id: str) -> anyio.Lock:
         return self._locks.setdefault(session_id, anyio.Lock())
@@ -179,11 +186,12 @@ class FileEventReplayStore:
     async def append(self, record: EventReplayRecord) -> None:
         async with self._lock(record.session_id):
             path = self._record_file(record.session_id)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8", newline="\n") as handle:
-                handle.write(_encode(record) + "\n")
-                handle.flush()
-            self._compact(record.session_id)
+            with plain_error_paths():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(_encode(record) + "\n")
+                    handle.flush()
+                self._compact(record.session_id)
 
     def load_after(
         self,
@@ -208,8 +216,12 @@ class FileEventReplayStore:
         ]
         return out, problems
 
+    @plain_error_paths()
     def delete_session(self, session_id: str) -> None:
-        directory = self._base / session_id
+        # Joined like the record file, so the system reads the session id the same way.
+        directory = openable_path(
+            self._base / session_id / _RECORD_FILE, room=_SESSION_ROOM
+        ).parent
         if directory.is_dir():
             shutil.rmtree(directory)
 
@@ -262,9 +274,14 @@ class SqliteEventReplayStore:
     def _lock(self, session_id: str) -> anyio.Lock:
         return self._locks.setdefault(session_id, anyio.Lock())
 
+    def _database(self) -> Path:
+        return openable_path(self._db_path, room=len(_SQL_SIDE_SUFFIX))
+
+    @plain_error_paths()
     def _connect(self) -> sqlite3.Connection:
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self._db_path)
+        path = self._database()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path)
         connection.execute(_SQL_SCHEMA)
         return connection
 
@@ -305,7 +322,7 @@ class SqliteEventReplayStore:
     ) -> tuple[list[EventReplayRecord], list[str]]:
         if limit <= 0:
             return [], []
-        if not self._db_path.is_file():
+        if not self._database().is_file():
             return [], []
         try:
             connection = self._connect()
@@ -332,7 +349,7 @@ class SqliteEventReplayStore:
         return records, problems
 
     def delete_session(self, session_id: str) -> None:
-        if not self._db_path.is_file():
+        if not self._database().is_file():
             return
         with suppress(OSError, sqlite3.Error):
             connection = self._connect()

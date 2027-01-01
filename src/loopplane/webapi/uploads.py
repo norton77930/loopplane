@@ -14,6 +14,8 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
+from loopplane.long_paths import openable_path, plain_error_paths
+
 _DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 
 
@@ -91,7 +93,14 @@ class UploadStore:
     def __init__(self, root: Path, *, max_bytes: int = _DEFAULT_MAX_BYTES) -> None:
         self._root = root
         self._max_bytes = max_bytes
-        self._root.mkdir(parents=True, exist_ok=True)
+        with plain_error_paths():
+            openable_path(self._root).mkdir(parents=True, exist_ok=True)
+
+    def _blob_file(self, reference: str) -> Path:
+        return openable_path(self._root / reference)
+
+    def _meta_file(self, reference: str) -> Path:
+        return openable_path(self._root / f"{reference}.meta.json")
 
     @property
     def max_bytes(self) -> int:
@@ -105,17 +114,18 @@ class UploadStore:
         record = StoredUpload(
             reference=reference, name=_safe_name(name), owner=owner, size=len(data)
         )
-        (self._root / reference).write_bytes(data)
-        (self._root / f"{reference}.meta.json").write_text(
-            json.dumps({"name": record.name, "owner": owner, "size": record.size}),
-            encoding="utf-8",
-        )
+        with plain_error_paths():
+            self._blob_file(reference).write_bytes(data)
+            self._meta_file(reference).write_text(
+                json.dumps({"name": record.name, "owner": owner, "size": record.size}),
+                encoding="utf-8",
+            )
         return record
 
     def info(self, reference: str) -> StoredUpload | None:
         if not _valid_reference(reference):
             return None
-        meta_path = self._root / f"{reference}.meta.json"
+        meta_path = self._meta_file(reference)
         if not meta_path.is_file():
             return None
         try:
@@ -129,10 +139,11 @@ class UploadStore:
             size=int(meta.get("size", 0)),
         )
 
+    @plain_error_paths()
     def read(self, reference: str) -> bytes | None:
         if not _valid_reference(reference):
             return None
-        blob = self._root / reference
+        blob = self._blob_file(reference)
         if not blob.is_file():
             return None
         return blob.read_bytes()

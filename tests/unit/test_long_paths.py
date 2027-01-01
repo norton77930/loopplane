@@ -12,6 +12,7 @@ import shutil
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -19,8 +20,16 @@ import pytest
 from loopplane.artifacts import ArtifactsInUseError, ArtifactStore
 from loopplane.checkpoint import FileCheckpointStore
 from loopplane.checkpoint.records import SessionMetaPayload, SessionMetaRecord
+from loopplane.ledger import file as ledger_file
 from loopplane.long_paths import openable_path
+from loopplane.memory.store import MemoryEntry, MemoryStore
 from loopplane.model.content import TextBlock
+from loopplane.webapi.replay import (
+    EventReplayRecord,
+    FileEventReplayStore,
+    SqliteEventReplayStore,
+)
+from loopplane.webapi.uploads import UploadStore
 
 pytestmark = pytest.mark.anyio
 
@@ -272,6 +281,207 @@ async def test_a_checkpoint_error_below_a_long_root_names_the_plain_path(
 
     assert str(root) in _messages(blocked.value)
     assert _VERBATIM not in _messages(blocked.value)
+
+
+def _event(sequence: int) -> EventReplayRecord:
+    return EventReplayRecord(
+        session_id=_SESSION,
+        sequence=sequence,
+        principal_id="owner",
+        frame=f"id: {sequence}\ndata: {{}}\n\n",
+        recorded_at=datetime.now(UTC),
+    )
+
+
+def _sequences(store: FileEventReplayStore | SqliteEventReplayStore) -> list[int]:
+    records, problems = store.load_after(_SESSION, "owner", 0, limit=10)
+    assert problems == []
+    return [record.sequence for record in records]
+
+
+@pytest.mark.parametrize("length", [200, 235, 300])
+async def test_file_event_replay_works_below_a_long_root(
+    long_root: Callable[[int], Path], length: int
+) -> None:
+    root = long_root(length)
+    store = FileEventReplayStore(root, max_events_per_session=2)
+
+    for sequence in (1, 2, 3):  # the third one makes the file be replaced
+        await store.append(_event(sequence))
+
+    assert [entry.name for entry in (_reach(root) / _SESSION).iterdir()] == [
+        "event-replay.jsonl"
+    ]
+    assert _sequences(store) == [2, 3]
+    store.delete_session(_SESSION)
+    assert list(_reach(root).iterdir()) == []
+
+
+async def test_a_replay_deletion_takes_the_deeper_files_of_the_session(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(190)  # the record file is short enough here, an artifact is not
+    await _offload(ArtifactStore(root))
+    store = FileEventReplayStore(root, max_events_per_session=2)
+    await store.append(_event(1))
+
+    store.delete_session(_SESSION)
+
+    assert list(_reach(root).iterdir()) == []
+
+
+# At 244 the database has a short enough path and its journal has not.
+@pytest.mark.parametrize("length", [244, 300])
+async def test_sqlite_event_replay_works_below_a_long_root(
+    long_root: Callable[[int], Path], length: int
+) -> None:
+    root = long_root(length)
+    store = SqliteEventReplayStore(root / "replay.db", max_events_per_session=2)
+
+    for sequence in (1, 2, 3):
+        await store.append(_event(sequence))
+
+    assert [entry.name for entry in _reach(root).iterdir()] == ["replay.db"]
+    assert _sequences(store) == [2, 3]
+    store.delete_session(_SESSION)
+    assert _sequences(store) == []
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="only Windows refuses to move an open file")
+async def test_a_replay_error_below_a_long_root_names_the_plain_path(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300)
+    store = FileEventReplayStore(root, max_events_per_session=2)
+    await store.append(_event(1))
+    (_reach(root) / "blocked").write_bytes(b"in the way")
+
+    with (
+        (_reach(root) / _SESSION / "event-replay.jsonl").open("rb"),
+        pytest.raises(OSError) as held,
+    ):
+        store.delete_session(_SESSION)
+    with pytest.raises(OSError) as refused:
+        await SqliteEventReplayStore(
+            root / "blocked" / "replay.db", max_events_per_session=2
+        ).append(_event(1))
+
+    for error in (held.value, refused.value):
+        assert str(root) in _messages(error)
+        assert _VERBATIM not in _messages(error)
+
+
+@pytest.mark.parametrize("length", [230, 250, 300])
+def test_uploads_work_below_a_long_root(
+    long_root: Callable[[int], Path], length: int
+) -> None:
+    root = long_root(length)
+    store = UploadStore(root)
+
+    saved = store.save("owner", "a.txt", b"kept")
+
+    assert sorted(entry.name for entry in _reach(root).iterdir()) == [
+        saved.reference,
+        f"{saved.reference}.meta.json",
+    ]
+    assert store.info(saved.reference) == saved
+    assert store.read(saved.reference) == b"kept"
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="the verbatim form is a Windows form")
+def test_an_upload_error_below_a_long_root_names_the_plain_path(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300) / "uploads"
+    store = UploadStore(root)
+    _reach(root).rmdir()
+
+    with pytest.raises(OSError) as refused:
+        store.save("owner", "a.txt", b"kept")
+
+    assert str(root) in _messages(refused.value)
+    assert _VERBATIM not in _messages(refused.value)
+
+
+@pytest.mark.parametrize("length", [190, 235, 300])
+async def test_the_file_ledger_works_below_a_long_root(
+    long_root: Callable[[int], Path], length: int
+) -> None:
+    root = long_root(length)
+    ledger = ledger_file.FileUsdLedger(root)
+
+    await ledger.add("owner", "2027-01", Decimal("1.5"))
+    total = await ledger.add("owner", "2027-01", Decimal("2"))
+
+    assert total == ledger.get("owner", "2027-01") == Decimal("3.5")
+    assert [entry.suffix for entry in _reach(root).iterdir()] == [".json"]
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="the verbatim form is a Windows form")
+def test_a_ledger_file_has_one_lock_in_either_form(tmp_path: Path) -> None:
+    path = tmp_path / "total.json"
+
+    assert ledger_file._lock(path) is ledger_file._lock(_reach(path))
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="the verbatim form is a Windows form")
+async def test_a_ledger_error_below_a_long_root_names_the_plain_path(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300)
+    ledger = ledger_file.FileUsdLedger(root)
+    await ledger.add("owner", "2027-01", Decimal("1"))
+    (total,) = _reach(root).iterdir()
+    total.unlink()
+    total.mkdir()  # no file can be renamed onto a directory
+
+    with pytest.raises(OSError) as refused:
+        await ledger.add("owner", "2027-01", Decimal("1"))
+
+    assert str(root) in _messages(refused.value)
+    assert _VERBATIM not in _messages(refused.value)
+
+
+# The last case has a short root: only the file's own name makes the path long.
+@pytest.mark.parametrize(
+    ("length", "name"),
+    [(215, "n" * 40), (250, "n" * 40), (300, "n" * 40), (100, "n" * 200)],
+)
+def test_memory_works_below_a_long_root(
+    long_root: Callable[[int], Path], length: int, name: str
+) -> None:
+    root = long_root(length)
+    store = MemoryStore(root)
+    entry = MemoryEntry(name=name, description="kept")
+
+    store.write(entry)
+    (_reach(root) / "bad.json").write_text("{", encoding="utf-8")
+
+    entries, problems = store.scan()
+    assert entries == [entry]
+    assert problems == [
+        "memory entry bad.json is malformed and was skipped: ValidationError"
+    ]
+    assert store.get(name) == entry
+    assert store.delete(name) is True
+    assert store.list_entries() == []
+    assert store.delete(name) is False
+
+
+@pytest.mark.skipif(not _WINDOWS, reason="only Windows refuses to move an open file")
+def test_a_memory_error_below_a_long_root_names_the_plain_path(
+    long_root: Callable[[int], Path],
+) -> None:
+    root = long_root(300)
+    store = MemoryStore(root)
+    store.write(MemoryEntry(name="note", description="kept"))
+    (entry,) = _reach(root).iterdir()
+
+    with entry.open("rb"), pytest.raises(OSError) as held:
+        store.delete("note")
+
+    assert str(root) in _messages(held.value)
+    assert _VERBATIM not in _messages(held.value)
 
 
 def test_a_path_that_opens_as_it_is_stays_the_same() -> None:

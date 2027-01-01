@@ -22,7 +22,11 @@ from pathlib import Path
 
 from anyio import to_thread
 
+from loopplane.long_paths import openable_path, plain_error_paths
+
 _ATTEMPTS = 6
+# More room than any path has, so ``openable_path`` gives every path the same form.
+_ANY_PATH = 260
 
 # One lock for each ledger file, for all the ledgers of this process. The thread that
 # writes holds it, not the task: a task that is cancelled leaves a write under way, and
@@ -31,7 +35,9 @@ _LOCKS: dict[str, threading.Lock] = {}
 
 
 def _lock(path: Path) -> threading.Lock:
-    key = os.path.normcase(os.path.realpath(path))
+    real = os.path.realpath(openable_path(path))
+    # One key for one file, whether its path is long enough for the other form or not.
+    key = os.path.normcase(openable_path(Path(real), room=_ANY_PATH))
     return _LOCKS.setdefault(key, threading.Lock())
 
 
@@ -59,7 +65,7 @@ class FileUsdLedger:
         # A content hash keeps an arbitrary principal_id (an opaque claim value, not a
         # safe UUID) from traversing the filesystem.
         digest = hashlib.sha256(f"{principal_id}\x00{month}".encode()).hexdigest()
-        return self._base / f"{digest}.json"
+        return openable_path(self._base / f"{digest}.json")
 
     async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
         """Add ``usd`` to ``(principal_id, month)`` and flush before returning the new
@@ -69,6 +75,7 @@ class FileUsdLedger:
             self._add_sync, principal_id, month, usd, abandon_on_cancel=True
         )
 
+    @plain_error_paths()
     def _add_sync(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
         path = self._file(principal_id, month)
         with _lock(path):
@@ -95,6 +102,7 @@ class FileUsdLedger:
                 raise
             return new_total
 
+    @plain_error_paths()
     def get(self, principal_id: str, month: str) -> Decimal:
         return _ride_out(lambda: self._read(self._file(principal_id, month)))
 
