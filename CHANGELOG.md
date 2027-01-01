@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.2] - 2027-01-02
+
+This release closes a security gap: upgrade if your host gives the model the built-in file tools
+and other people can influence what it searches for. It contains the fix for GHSA-m8r9-m7h7-9xjm,
+which affects 0.10.1 and older. Stop now also ends commands in a container or jail at once. There
+is no new unit.
+
+**Read this before you upgrade:** some patterns no longer work in `grep`, and a client that reads
+the event stream with its own parser has to skip comment lines, see "Changed".
+
 ### Security
 
 - `grep` (**033**): a pattern from the model can no longer hold up the whole host. Before, one short
@@ -22,6 +32,8 @@ Semantic Versioning.
   seconds now sends the comment line `: keepalive`, so that a proxy does not close it. It is no
   event and has no `id`. A client that reads the stream with its own parser has to skip lines
   that start with `:`, as the SSE standard says.
+- Hosts with a `TurnPermitStore` or a fairness gate of their own (**086**): Stop now cancels a wait
+  in `take` or `model_turn()`, and a turn waits for `release` to return.
 
 ### Fixed
 
