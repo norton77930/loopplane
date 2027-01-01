@@ -24,6 +24,7 @@ try:
         RestoreRecoveryLocked,
         RestoreRolledBack,
         commit_restore,
+        paths_fit,
         restore_paths_fit,
     )
     from ..interaction import InteractionLease
@@ -47,6 +48,7 @@ except ImportError:  # pragma: no cover
         RestoreRecoveryLocked,
         RestoreRolledBack,
         commit_restore,
+        paths_fit,
         restore_paths_fit,
     )
     from interaction import InteractionLease  # type: ignore[no-redef]
@@ -59,6 +61,11 @@ except ImportError:  # pragma: no cover
         RestoreManager,
         RestoreReservation,
     )
+
+# As long as the longest path of a result file in a snapshot: a conversation and a
+# result each have 32 characters. In the storage folder it has the same length.
+_RESULT_PATH = f"artifacts/{'0' * 32}/{'0' * 32}.meta.json"
+_DATABASE_PATH = "sessions/checkpoints.sqlite3"
 
 MethodHandler = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -369,6 +376,11 @@ class BackupMethods:
             prefix=".loopplane-backup-snapshot-", dir=dest.parent
         ) as temporary:
             snapshot_root = Path(temporary)
+            # The Host writes below a folder of any length, but this process could
+            # neither read such a copy nor delete it. So nothing is written there.
+            longest = _RESULT_PATH if self._has_results() else _DATABASE_PATH
+            if not paths_fit(snapshot_root, [longest]):
+                raise RuntimeError("portable snapshot unavailable")
             snapshot = self._host.export_portable_snapshot(snapshot_root)
             if not snapshot.ok:
                 raise RuntimeError("portable snapshot unavailable")
@@ -378,6 +390,15 @@ class BackupMethods:
                 profile_portable=portable,
                 snapshot_root=snapshot_root,
             )
+
+    def _has_results(self) -> bool:
+        """Whether the snapshot can hold result files, which have the longest paths."""
+
+        storage = self._state.root / "generation-storage" / self._state.generation_id
+        # Below a folder that is too long the files are there but are not listed.
+        return not paths_fit(storage, [_RESULT_PATH]) or any(
+            storage.glob("*/artifacts/*")
+        )
 
     async def restore_validate(self, params: dict[str, Any]) -> dict[str, Any]:
         mid = params.get("mutation_id")

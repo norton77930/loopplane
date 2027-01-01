@@ -25,9 +25,10 @@ Semantic Versioning.
 
 ### Fixed
 
-- Desktop on Windows (**078**): large tool results, the check at start-up and the snapshot for a
-  backup also work when the profile folder has a long path (#34). Before, a large result could
-  not be stored there. A restore still needs a shorter path.
+- Desktop on Windows (**078**): large tool results can be stored, and backed up, when the profile
+  folder has a long path (#34). The folder for the backup file still needs a shorter path, and so
+  does the profile folder for a restore. Earlier versions do not start with a profile that holds a
+  large result with such a long path.
 
 ## [0.10.0] - 2027-01-01
 

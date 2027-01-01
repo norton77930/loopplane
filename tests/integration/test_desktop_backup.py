@@ -22,6 +22,7 @@ from loopplane.checkpoint.records import (
 from loopplane.host import (
     DesktopStorageAuthorityFactory,
     LoopPlaneHost,
+    PortableSnapshotResult,
     RuntimeConfig,
     StorageConfig,
 )
@@ -279,6 +280,136 @@ async def test_backup_after_a_restart_with_a_large_tool_result(
     finally:
         await owner.close_host()
         owner.release()
+
+
+_LONGEST_WINDOWS_PATH = 259
+
+
+def _folder_whose_deepest_copy_has(root: Path, length: int) -> Path:
+    """A folder below which the deepest file of the unpacked copy has that length."""
+
+    copy = f"/.loopplane-backup-snapshot-{'0' * 8}"
+    rest = len(f"{copy}/artifacts/{'0' * 32}/{'0' * 32}.meta.json")
+    folder = root / ("f" * (length - rest - len(str(root)) - 1))
+    folder.mkdir()
+    return folder
+
+
+def _opens(folder: Path, length: int) -> bool:
+    probe = folder / ("x" * (length - len(str(folder)) - 1))
+    try:
+        probe.write_bytes(b"")
+    except OSError:
+        return False
+    probe.unlink()
+    return True
+
+
+# Without a large result the database has the longest path, 57 characters shorter.
+@pytest.mark.parametrize(
+    ("large_result", "excess"),
+    [(True, 0), (True, 1), (True, 30), (False, 30), (False, 57), (False, 58)],
+)
+async def test_long_backup_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, large_result: bool, excess: int
+) -> None:
+    """A folder without room for the unpacked copy gets no part of it (#34)."""
+
+    state = ProfileState.open(tmp_path / "p")
+    config = RuntimeConfig(
+        model=text_model(),
+        storage=StorageConfig(
+            authority=DesktopStorageAuthorityFactory(state.root),
+            root=initialize_runtime_storage(state.root, "g0"),
+            checkpoint_backend="sqlite",
+        ),
+    )
+    if large_result:
+        config = with_big_result(config, "tool-result")
+    host = LoopPlaneHost(config, working_scope=tmp_path)
+    await host.run("keep this", EventCollector(), principal_id=state.principal_id)
+    host.enable_desktop_portable_snapshot()
+    length = _LONGEST_WINDOWS_PATH + excess
+    folder = _folder_whose_deepest_copy_has(tmp_path, length)
+    archive = folder / "b.zip"
+    request = {
+        "mutation_id": "backup",
+        "acknowledgement": True,
+        "destination_path": str(archive),
+    }
+
+    methods = BackupMethods(host, state, ProfileMutationLease())
+    if excess > (0 if large_result else 57) and not _opens(folder, length):
+        exports: list[Path] = []
+        export = host.export_portable_snapshot
+
+        def counted(destination: Path) -> PortableSnapshotResult:
+            exports.append(destination)
+            return export(destination)
+
+        monkeypatch.setattr(host, "export_portable_snapshot", counted)
+        with pytest.raises(RuntimeError, match="portable snapshot unavailable"):
+            await methods.create(request)
+        assert exports == []
+        assert list(folder.iterdir()) == []
+    else:
+        await methods.create(request)
+        kinds = {
+            entry["content_class"] for entry in validate_archive(archive)["entries"]
+        }
+        assert ("artifact" in kinds) is large_result
+        assert list(folder.iterdir()) == [archive]
+    await host.aclose()
+
+
+@pytest.mark.parametrize("fails", ["portable", "archive"])
+async def test_no_copy_is_left_when_a_backup_fails_after_the_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    import methods.backup as backup_methods_module
+
+    state = ProfileState.open(tmp_path / "p")
+    host = LoopPlaneHost(
+        with_big_result(
+            RuntimeConfig(
+                model=text_model(),
+                storage=StorageConfig(
+                    authority=DesktopStorageAuthorityFactory(state.root),
+                    root=initialize_runtime_storage(state.root, "g0"),
+                    checkpoint_backend="sqlite",
+                ),
+            ),
+            "tool-result",
+        ),
+        working_scope=tmp_path,
+    )
+    await host.run("keep this", EventCollector(), principal_id=state.principal_id)
+    host.enable_desktop_portable_snapshot()
+    folder = tmp_path / "f"
+    folder.mkdir()
+    copied: list[str] = []
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        copied.extend(path.name for path in folder.glob(".loopplane-*/artifacts/*/*"))
+        raise ValueError("stopped")
+
+    if fails == "portable":
+        monkeypatch.setattr(state, "load_portable", fail)
+    else:
+        monkeypatch.setattr(backup_methods_module, "create_backup_archive", fail)
+
+    with pytest.raises(ValueError, match="stopped"):
+        await BackupMethods(host, state, ProfileMutationLease()).create(
+            {
+                "mutation_id": "backup",
+                "acknowledgement": True,
+                "destination_path": str(folder / "b.zip"),
+            }
+        )
+    await host.aclose()
+
+    assert len(copied) == 2
+    assert list(folder.iterdir()) == []
 
 
 async def test_backup_public_seam_never_materializes_checkpoint_or_artifact_bytes(
