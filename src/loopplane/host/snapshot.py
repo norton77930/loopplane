@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import quote
 
 from loopplane.checkpoint import SqliteCheckpointStore
 from loopplane.checkpoint.records import (
@@ -27,9 +28,13 @@ from loopplane.checkpoint.records import (
 )
 from loopplane.checkpoint.sqlite import validate_sqlite_checkpoint_schema
 from loopplane.host.storage_authority import _is_canonical_generation_id
+from loopplane.long_paths import openable_path, plain_error_paths
 
 _STREAM_CHUNK_BYTES = 1024 * 1024
 _MAX_ARTIFACT_METADATA_BYTES = 8 * 1024 * 1024
+# The longest name below a storage folder or a snapshot: a session and a result each
+# have 32 characters.
+_TREE_ROOM = len(f"/artifacts/{'0' * 32}/{'0' * 32}.meta.json")
 
 
 class PortableSnapshotUnavailable(RuntimeError):
@@ -84,6 +89,10 @@ class DesktopPortableSnapshotProvider:
     a checkpoint store or ArtifactStore: export uses SQLite's consistent backup
     API, and staged validation uses only a read-only SQLite URI plus no-follow
     regular-file checks.
+
+    Each public method here and in the two classes below makes the folders it is given
+    openable (``loopplane.long_paths``) before it looks at them. So every check, name
+    and comparison below a folder starts from one form of its path.
     """
 
     def __init__(
@@ -95,8 +104,10 @@ class DesktopPortableSnapshotProvider:
         self._storage_root = Path(storage_root)
         self._validate_root = validate_root
 
+    @plain_error_paths()
     def export_snapshot(self, destination: Path) -> PortableSnapshotResult:
-        destination = Path(destination)
+        destination = _openable_tree(destination)
+        storage_root = _openable_tree(self._storage_root)
         if not _empty_directory(destination):
             return _failed("snapshot_destination_invalid")
         try:
@@ -104,10 +115,8 @@ class DesktopPortableSnapshotProvider:
                 self._validate_root()
         except (OSError, RuntimeError, ValueError):
             return _failed("checkpoint_snapshot_unavailable")
-        source_db = self._storage_root / "checkpoints.sqlite3"
-        if not _retained_descriptor_root(self._storage_root) and not _regular_file(
-            source_db
-        ):
+        source_db = storage_root / "checkpoints.sqlite3"
+        if not _retained_descriptor_root(storage_root) and not _regular_file(source_db):
             return _failed("checkpoint_snapshot_unavailable")
 
         checkpoint_path = destination / "sessions" / "checkpoints.sqlite3"
@@ -118,7 +127,7 @@ class DesktopPortableSnapshotProvider:
             if references is None:
                 return _failed("checkpoint_snapshot_invalid")
             inventory = _copy_referenced_artifacts(
-                self._storage_root,
+                storage_root,
                 destination,
                 references.call_ids,
                 retained_root=self._validate_root is not None,
@@ -143,8 +152,9 @@ class DesktopPortableSnapshotProvider:
             _clear_directory(destination)
             return _failed("snapshot_export_failed")
 
+    @plain_error_paths()
     def validate_snapshot(self, source: Path) -> PortableSnapshotResult:
-        source = Path(source)
+        source = _openable_tree(source)
         try:
             entries = _validate_snapshot_tree(source)
             checkpoint_path = source / "sessions" / "checkpoints.sqlite3"
@@ -192,15 +202,16 @@ class DesktopPortableSnapshotProvider:
                 os.close(root_fd)
             return
 
-        source_uri = source.resolve().as_uri() + "?mode=ro"
+        source_uri = _sqlite_uri(source, mode="ro")
         _sqlite_backup_uri(source_uri, destination)
 
 
 class DesktopRuntimeStorageInitializer:
     """Host-owned initialization and validation for Desktop serving storage."""
 
+    @plain_error_paths()
     def initialize(self, destination: Path) -> PortableSnapshotResult:
-        destination = Path(destination)
+        destination = _openable_tree(destination)
         if not _empty_directory(destination):
             return _failed("runtime_storage_destination_invalid")
         try:
@@ -219,7 +230,7 @@ class DesktopRuntimeStorageInitializer:
         """Check storage the Desktop serves from, before a Host opens it."""
 
         try:
-            _validate_runtime_storage(Path(source), in_use=True)
+            _validate_runtime_storage(_openable_tree(source), in_use=True)
             return PortableSnapshotResult(ok=True)
         except (OSError, sqlite3.Error, ValueError):
             return _failed("runtime_storage_invalid")
@@ -234,7 +245,7 @@ class DesktopRuntimeStorageInitializer:
         published copies under ``generations`` are not touched.
         """
 
-        collection = Path(profile_root) / "generation-storage"
+        collection = openable_path(Path(profile_root) / "generation-storage")
         try:
             if not _regular_directory(collection):
                 return
@@ -245,7 +256,7 @@ class DesktopRuntimeStorageInitializer:
             if not _is_canonical_generation_id(generation.name):
                 continue
             try:
-                _finish_interrupted_write(generation)
+                _finish_interrupted_write(_openable_tree(generation))
             except Exception:  # noqa: BLE001 - start-up goes on
                 continue
 
@@ -262,15 +273,24 @@ class DesktopActiveGenerationProvider:
     (ADR 0028). Without it that folder is checked as an exact copy.
     """
 
+    @plain_error_paths()
     def probe(self, source: Mapping[str, Any]) -> Mapping[str, Any]:
         generation_value = source.get("generation_root")
         runtime_value = source.get("runtime_storage_root")
         profile_value = source.get("profile_path")
         generation = (
-            Path(generation_value) if isinstance(generation_value, str) else None
+            _openable_tree(generation_value)
+            if isinstance(generation_value, str)
+            else None
         )
-        runtime = Path(runtime_value) if isinstance(runtime_value, str) else None
-        profile = Path(profile_value) if isinstance(profile_value, str) else None
+        runtime = (
+            _openable_tree(runtime_value) if isinstance(runtime_value, str) else None
+        )
+        profile = (
+            openable_path(Path(profile_value))
+            if isinstance(profile_value, str)
+            else None
+        )
         if generation is None and runtime is None:
             raise ValueError("desktop generation source missing")
 
@@ -344,6 +364,20 @@ class DesktopActiveGenerationProvider:
 
 def _failed(reason: str) -> PortableSnapshotResult:
     return PortableSnapshotResult(ok=False, reason=reason, path=None)
+
+
+def _openable_tree(root: Path | str) -> Path:
+    return openable_path(Path(root), room=_TREE_ROOM)
+
+
+def _sqlite_uri(database: Path, *, mode: str) -> str:
+    """The address of a database file for SQLite, which takes long paths too."""
+
+    path = openable_path(database.resolve(), room=len("-journal"))
+    if str(path).startswith("\\\\?\\"):
+        # ``as_uri`` makes the "?" a host name, and SQLite refuses any host name.
+        return f"file:{quote(str(path))}?mode={mode}"
+    return f"{path.as_uri()}?mode={mode}"
 
 
 def _empty_directory(path: Path) -> bool:
@@ -520,7 +554,7 @@ def _finish_interrupted_write(generation: Path) -> None:
     if not (marked_as_wal or journal.exists() or log.exists()):
         return
     # ``mode=rw`` never creates a file.
-    connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=rw", uri=True)
+    connection = sqlite3.connect(_sqlite_uri(database, mode="rw"), uri=True)
     try:
         # The first read makes SQLite undo what a journal describes.
         connection.execute("SELECT count(*) FROM sqlite_schema").fetchall()
@@ -657,8 +691,7 @@ def _safe_path_component(value: str) -> bool:
 def _checkpoint_session_count(checkpoint_path: Path) -> int:
     """Count durable sessions through the validated read-only SQLite seam."""
 
-    uri = checkpoint_path.resolve().as_uri() + "?mode=ro"
-    connection = sqlite3.connect(uri, uri=True)
+    connection = sqlite3.connect(_sqlite_uri(checkpoint_path, mode="ro"), uri=True)
     try:
         validate_sqlite_checkpoint_schema(connection)
         quick_check = connection.execute("PRAGMA quick_check").fetchone()
@@ -713,8 +746,7 @@ def _checkpoint_references(checkpoint_path: Path) -> _CheckpointReferences | Non
     # ``mode=ro`` is the dedicated no-write URI seam.  Do not mark a freshly
     # staged SQLite image immutable: some supported SQLite journal layouts need
     # ordinary read-only recovery before integrity queries.
-    uri = checkpoint_path.resolve().as_uri() + "?mode=ro"
-    connection = sqlite3.connect(uri, uri=True)
+    connection = sqlite3.connect(_sqlite_uri(checkpoint_path, mode="ro"), uri=True)
     try:
         validate_sqlite_checkpoint_schema(connection)
         quick_check = connection.execute("PRAGMA quick_check").fetchone()
@@ -1308,8 +1340,7 @@ def _validate_profile_against_checkpoint(
 def _checkpoint_sessions_for_principal(
     checkpoint_path: Path, principal_id: str
 ) -> set[str]:
-    uri = checkpoint_path.resolve().as_uri() + "?mode=ro"
-    connection = sqlite3.connect(uri, uri=True)
+    connection = sqlite3.connect(_sqlite_uri(checkpoint_path, mode="ro"), uri=True)
     try:
         if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
             raise ValueError("profile_checkpoint_invalid")

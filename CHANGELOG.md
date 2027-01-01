@@ -11,6 +11,14 @@ Semantic Versioning.
 - Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
   its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
   gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
+- Windows: the stores also work when their folder has a long path (#34). Before, a path of 260
+  characters or more failed or read as missing, and a SQLite database already failed at 252. This
+  covers events, uploads, memory entries, the usage ledger and SQLite conversations (**001**,
+  **021**, **028**, **062**, **071**), and in the desktop app large tool results and their backup
+  (**078**). A SQLite database that cannot be used is also closed again. In the desktop app the
+  profile folder itself still needs a path of less than about 180 characters, and less for a
+  restore; the folder for the backup file still needs a shorter path too. Earlier versions do not
+  start with a profile that holds a large result with a path of 260 characters or more.
 
 ## [0.10.1] - 2027-01-01
 

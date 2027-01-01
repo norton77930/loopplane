@@ -19,6 +19,10 @@ from pathlib import Path
 
 from anyio import to_thread
 
+from loopplane.long_paths import openable_path, plain_error_paths
+
+# The longest name SQLite puts beside a database is the database's name and this.
+_SIDE_SUFFIX = "-journal"
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS ledger ("
     "principal_id TEXT NOT NULL, "
@@ -35,10 +39,19 @@ class SqliteUsdLedger:
         # holds the lock, not the task: a cancelled task leaves a write under way.
         self._lock = threading.Lock()
 
+    def _database(self) -> Path:
+        return openable_path(self._db_path, room=len(_SIDE_SUFFIX))
+
+    @plain_error_paths()
     def _connect(self) -> sqlite3.Connection:
-        self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self._db_path)
-        connection.execute(_SCHEMA)
+        path = self._database()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute(_SCHEMA)
+        except Exception:
+            connection.close()
+            raise
         return connection
 
     async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
@@ -73,8 +86,9 @@ class SqliteUsdLedger:
             finally:
                 connection.close()
 
+    @plain_error_paths()
     def get(self, principal_id: str, month: str) -> Decimal:
-        if not self._db_path.is_file():
+        if not self._database().is_file():
             return Decimal(0)
         connection = self._connect()
         try:

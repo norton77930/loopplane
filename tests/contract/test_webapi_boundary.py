@@ -33,6 +33,8 @@ ALLOWED_PREFIXES = (
     # 065: the backend slash-command surface — a host UX layer over existing host
     # seams (not a runtime internal; it never reaches the controller/gateway/loop).
     "loopplane.commands",
+    # #34: the path helper of the file stores; it imports only the standard library.
+    "loopplane.long_paths",
 )
 # Runtime-internal / re-emit surfaces this layer must never reach.
 PROHIBITED_TOKENS = (

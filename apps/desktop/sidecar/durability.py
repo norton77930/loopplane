@@ -271,16 +271,22 @@ def has_restore_journals(root: Path) -> bool:
 
 
 def restore_paths_fit(root: Path, archive_paths: Iterable[str]) -> bool:
-    """Whether the deepest file of a restored generation has a path that opens.
+    """Whether the deepest file of a restored generation has a path that opens."""
+
+    # The working copy has the longest paths: "generation-storage" is longer than
+    # "generations", and it only swaps two folder names inside an archive path.
+    parent = Path("generation-storage", f"restore-{uuid.uuid4().hex}")
+    return paths_fit(root, (str(parent / path) for path in archive_paths))
+
+
+def paths_fit(root: Path, relative_paths: Iterable[str]) -> bool:
+    """Whether the longest of these paths below an existing folder opens.
 
     The file system is asked, so its own limit counts: Windows has none of 260
     characters when long paths are enabled. Nothing is written.
     """
 
-    # The working copy has the longest paths: "generation-storage" is longer than
-    # "generations", and it only swaps two folder names inside an archive path.
-    parent = Path("generation-storage", f"restore-{uuid.uuid4().hex}")
-    paths = [str(parent / path) for path in archive_paths]
+    paths = list(relative_paths)
     if not paths:
         return True
     deepest = max(paths, key=_utf16_length)
