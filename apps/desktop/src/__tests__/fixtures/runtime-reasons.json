@@ -1,10 +1,12 @@
 {
-  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows; `en` is there only where the English window rewords the sentence (it says folder, never workspace, and answer, never reviewer). `kind` names the reason of spec 096 FR-005 the sample stands for.",
+  "comment": "One sample per reason matcher of apps/desktop/src/reasons.ts. `text` is what the window receives for the step, which tests/contract/test_desktop_reason_fixture.py reads from the gateway's own result for the call; `parts` are the variable pieces it carries; `zh` is the Traditional Chinese sentence the window shows; `en` is there only where the English window rewords the sentence (it says folder, never workspace, and answer, never reviewer). `kind` names the reason of spec 096 FR-005 the sample stands for. `category` and `cause` are there where the collapsed row has words of its own for the sentence (ADR 0035): the error's category and the cause the shared package reads from the two.",
   "samples": [
     {
       "id": "outside-folder",
       "kind": "outside-folder",
       "text": "path resolves outside the working scope",
+      "category": "validation",
+      "cause": "outside",
       "parts": {},
       "zh": "路徑超出已綁定資料夾的範圍。"
     },
@@ -12,6 +14,8 @@
       "id": "no-folder",
       "kind": "no-folder",
       "text": "This tool needs a workspace folder bound to the conversation.",
+      "category": "policy-denial",
+      "cause": "noFolder",
       "en": "This tool needs a folder bound to the conversation.",
       "parts": {},
       "zh": "這個工具需要先替對話綁定一個資料夾。"
@@ -20,6 +24,8 @@
       "id": "refused-by-person",
       "kind": "refused-by-person",
       "text": "denied by reviewer",
+      "category": "policy-denial",
+      "cause": "reviewer",
       "parts": {},
       "zh": "你已拒絕這個操作。"
     },
@@ -27,6 +33,8 @@
       "id": "refused-by-person-named",
       "kind": "refused-by-person",
       "text": "'write_file' denied by reviewer",
+      "category": "policy-denial",
+      "cause": "reviewer",
       "parts": {},
       "zh": "你已拒絕這個操作。"
     },
@@ -34,6 +42,8 @@
       "id": "cancelled-waiting",
       "kind": "cancelled-waiting",
       "text": "reviewer disconnected",
+      "category": "policy-denial",
+      "cause": "unanswered",
       "en": "Cancelled while waiting for your answer.",
       "parts": {},
       "zh": "等待你回應時已取消。"
@@ -49,6 +59,8 @@
       "id": "tool-unavailable-autonomous",
       "kind": "tool-unavailable",
       "text": "deploy_site is not available for autonomous use",
+      "category": "policy-denial",
+      "cause": "autonomous",
       "parts": { "tool": "deploy_site" },
       "zh": "deploy_site 不能由助理自行使用。"
     },
@@ -56,6 +68,8 @@
       "id": "tool-unavailable-unknown",
       "kind": "tool-unavailable",
       "text": "unknown tool: read_everything",
+      "category": "unknown-tool",
+      "cause": "unknownTool",
       "parts": { "name": "read_everything" },
       "zh": "沒有這個工具：read_everything。"
     },
@@ -63,6 +77,8 @@
       "id": "file-not-found-read",
       "kind": "file-not-found",
       "text": "cannot read notes/我的 筆記.txt: no such file or directory",
+      "category": "execution",
+      "cause": "fileNotFound",
       "parts": { "path": "notes/我的 筆記.txt" },
       "zh": "無法讀取 notes/我的 筆記.txt：找不到這個檔案或資料夾。"
     },
@@ -70,6 +86,8 @@
       "id": "file-not-found-write",
       "kind": "file-not-found",
       "text": "cannot write notes/new file.txt: no such file or directory",
+      "category": "execution",
+      "cause": "fileNotFound",
       "parts": { "path": "notes/new file.txt" },
       "zh": "無法寫入 notes/new file.txt：找不到這個檔案或資料夾。"
     },
@@ -77,6 +95,8 @@
       "id": "file-not-found-edit",
       "kind": "file-not-found",
       "text": "cannot edit src/missing.txt: no such file or directory",
+      "category": "execution",
+      "cause": "fileNotFound",
       "parts": { "path": "src/missing.txt" },
       "zh": "無法編輯 src/missing.txt：找不到這個檔案或資料夾。"
     },
@@ -91,6 +111,8 @@
       "id": "changed-since-read-write",
       "kind": "changed-since-read",
       "text": "stale write rejected: notes/我的 筆記.txt changed since it was last read in this session",
+      "category": "validation",
+      "cause": "fileChanged",
       "parts": { "path": "notes/我的 筆記.txt" },
       "zh": "沒有寫入 notes/我的 筆記.txt：它在這次對話讀取之後已被更動。"
     },
@@ -98,6 +120,8 @@
       "id": "changed-since-read-edit",
       "kind": "changed-since-read",
       "text": "stale edit rejected: src/a b.txt changed since it was last read in this session",
+      "category": "validation",
+      "cause": "fileChanged",
       "parts": { "path": "src/a b.txt" },
       "zh": "沒有編輯 src/a b.txt：它在這次對話讀取之後已被更動。"
     },
@@ -105,6 +129,8 @@
       "id": "time-limit",
       "kind": "time-limit",
       "text": "slow_tool exceeded its 0.2s execution time limit",
+      "category": "timeout",
+      "cause": "timeout",
       "parts": { "tool": "slow_tool", "seconds": "0.2" },
       "zh": "slow_tool 超過 0.2 秒的執行時間限制。"
     },
@@ -126,6 +152,8 @@
       "id": "no-person-reviewer",
       "kind": "no-person",
       "text": "no reviewer available",
+      "category": "policy-denial",
+      "cause": "nobody",
       "parts": {},
       "zh": "目前沒有人可以核准。"
     },
@@ -133,6 +161,8 @@
       "id": "no-person-reviewer-named",
       "kind": "no-person",
       "text": "no reviewer available to approve 'write_file'",
+      "category": "policy-denial",
+      "cause": "nobody",
       "parts": {},
       "zh": "目前沒有人可以核准。"
     },
@@ -147,6 +177,8 @@
       "id": "denied-earlier",
       "kind": "denied-earlier",
       "text": "write_file was denied earlier in this session",
+      "category": "policy-denial",
+      "cause": "earlier",
       "parts": { "tool": "write_file" },
       "zh": "write_file 在這次對話稍早已被拒絕。"
     },
@@ -154,6 +186,8 @@
       "id": "denied-by-permission-rule",
       "kind": "denied-by-rule",
       "text": "web_fetch is denied by a permission rule",
+      "category": "policy-denial",
+      "cause": "rule",
       "parts": { "tool": "web_fetch" },
       "zh": "web_fetch 被權限規則拒絕。"
     },
@@ -161,6 +195,8 @@
       "id": "denied-by-rule-named",
       "kind": "denied-by-rule",
       "text": "tool 'web_fetch' denied by permission rule",
+      "category": "policy-denial",
+      "cause": "rule",
       "parts": { "tool": "web_fetch" },
       "zh": "web_fetch 被權限規則拒絕。"
     },
@@ -168,6 +204,8 @@
       "id": "approval-handler-raised",
       "kind": "approval-failed",
       "text": "approval handler raised",
+      "category": "policy-denial",
+      "cause": "notAllowed",
       "parts": {},
       "zh": "核准流程發生錯誤，已拒絕這個操作。"
     },
@@ -175,6 +213,8 @@
       "id": "capability-not-read-only",
       "kind": "capability-policy",
       "text": "capability policy: tool 'write_file' is not read-only",
+      "category": "policy-denial",
+      "cause": "notAllowed",
       "parts": { "tool": "write_file" },
       "zh": "能力政策只允許唯讀工具，write_file 不是唯讀工具。"
     },
@@ -182,6 +222,8 @@
       "id": "capability-not-concurrency-safe",
       "kind": "capability-policy",
       "text": "capability policy: tool 'write_file' is not concurrency-safe",
+      "category": "policy-denial",
+      "cause": "notAllowed",
       "parts": { "tool": "write_file" },
       "zh": "能力政策只允許可並行的工具，write_file 不可並行。"
     },
@@ -189,6 +231,8 @@
       "id": "network-disabled",
       "kind": "network-disabled",
       "text": "network egress is disabled: tool 'web_fetch' requires network access",
+      "category": "policy-denial",
+      "cause": "network",
       "parts": { "tool": "web_fetch" },
       "zh": "網路連線已關閉，web_fetch 需要連線所以無法執行。"
     }

@@ -122,6 +122,7 @@ export type {
 } from "./state/chat";
 export { chatFromMessages, pastEndingOf, wasAlreadyRead } from "./state/storedMessages";
 export type { StoredConversation, StoredItem } from "./state/storedMessages";
+export { failureCauseOf, failureWords, type FailureCause } from "./failureCause";
 export { recordedMessages, recordedPosition, shownPosition } from "./state/forking";
 export type { RecordedMessage } from "./state/forking";
 export { TranscriptNote, ReadOnlyStrip } from "./components/PastConversation";

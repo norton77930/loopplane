@@ -21,7 +21,12 @@ The one exception is ``repaired``: that sentence is written when a stored
 session is read back, so it comes from ``rebuild_session``, the path that
 gives a reopened conversation its tool results.
 
-The test reads the fixture as a file and imports the runtime only.
+``runtime-denials.json`` beside it holds the sentences that only a collapsed row
+reads (ADR 0035). A sample's ``cause`` is what the shared package reads from its
+category and text; the CLI has to read the same from them, so its table and the
+TypeScript one cannot drift apart.
+
+The test reads the fixtures as files and imports the runtime only.
 """
 
 from __future__ import annotations
@@ -36,7 +41,13 @@ from unittest import mock
 import anyio
 import pytest
 
-from loopplane.approval import HumanApproval, PermissionRule, PolicyDecider
+from loopplane.approval import (
+    HumanApproval,
+    PermissionRule,
+    PolicyAsk,
+    PolicyDecider,
+)
+from loopplane.approval.escalation import REVIEW_REFUSALS
 from loopplane.approval.interactions import InteractionBroker
 from loopplane.checkpoint import (
     AssistantMessageRecord,
@@ -44,21 +55,35 @@ from loopplane.checkpoint import (
     UserInputRecord,
     rebuild_session,
 )
-from loopplane.context import RunContext
+from loopplane.cli.tool_outcome import outcome_note
+from loopplane.context import (
+    ApprovalReview,
+    ApprovalReviewReason,
+    ApprovalReviewRequest,
+    PlanModeState,
+    RunContext,
+    SubagentFanout,
+)
+from loopplane.errors import NormalizedError
 from loopplane.events import EventSequencer, RuntimeEvent
 from loopplane.events.emitter import EventEmitter
-from loopplane.events.envelope import ApprovalRequestedEvent
+from loopplane.events.envelope import ApprovalRequestedEvent, ToolCallCompletedPayload
 from loopplane.gateway import ToolGateway
 from loopplane.governance import (
     PermissionRuleSet,
     PermissionRuleSpec,
     capability_policy,
     network_policy,
+    plan_mode_policy,
     rule_dsl_policy,
 )
 from loopplane.model import ToolCallRequest, ToolDescriptor
 from loopplane.model.content import TextBlock, ToolCallBlock, ToolResultBlock
+from loopplane.tools.background import BackgroundTasksAdapter, BackgroundTaskSupervisor
 from loopplane.tools.internal import InternalToolAdapter
+from loopplane.tools.messaging import SwarmSupervisor, SwarmToolsAdapter
+from loopplane.tools.scheduling import ScheduleSupervisor, SchedulingToolsAdapter
+from loopplane.tools.subagent import SpawnSubagentAdapter
 
 pytestmark = pytest.mark.anyio
 
@@ -103,6 +128,10 @@ LATER_KINDS = {
 SAMPLES: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))[
     "samples"
 ]
+
+DENIALS: list[dict[str, Any]] = json.loads(
+    FIXTURE.with_name("runtime-denials.json").read_text(encoding="utf-8")
+)["samples"]
 
 _NOW = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
 
@@ -149,14 +178,14 @@ async def _never_runs(call_input: dict[str, object], context: RunContext) -> lis
     raise AssertionError("a refused call must not reach the tool")
 
 
-async def _result_reason(
+async def _result_error(
     gateway: ToolGateway,
     tool: str,
     call_input: dict[str, object],
     context: RunContext,
     emitter: EventEmitter | None = None,
-) -> str:
-    """The reason of the gateway's result for one call: what the window receives."""
+) -> NormalizedError:
+    """The error of the gateway's result for one call: what the window receives."""
     results = await gateway.execute_batch(
         [ToolCallRequest(call_id="c1", tool_name=tool, input=call_input)],
         parallel=False,
@@ -165,7 +194,7 @@ async def _result_reason(
     )
     error = results[0].error
     assert error is not None, f"{tool} did not fail"
-    return error.reason
+    return error
 
 
 def _file_tools() -> ToolGateway:
@@ -174,14 +203,14 @@ def _file_tools() -> ToolGateway:
     return gateway
 
 
-async def _file_tool_reason(
+async def _file_tool_error(
     tool: str, call_input: dict[str, object], scope: Path
-) -> str:
-    """The reason of the gateway's result for a file-tool call that fails."""
-    return await _result_reason(_file_tools(), tool, call_input, _context(scope))
+) -> NormalizedError:
+    """The error of the gateway's result for a file-tool call that fails."""
+    return await _result_error(_file_tools(), tool, call_input, _context(scope))
 
 
-async def _stale_reason(tool: str, raw: str, scope: Path) -> str:
+async def _stale_error(tool: str, raw: str, scope: Path) -> NormalizedError:
     """Read ``raw``, change it on disk, then try to write or edit it."""
     gateway = _file_tools()
     context = _context(scope)
@@ -200,26 +229,26 @@ async def _stale_reason(tool: str, raw: str, scope: Path) -> str:
         if tool == "write_file"
         else {"path": raw, "old_string": "second", "new_string": "third"}
     )
-    return await _result_reason(gateway, tool, call_input, context)
+    return await _result_error(gateway, tool, call_input, context)
 
 
-async def _write_not_found(raw: str, scope: Path) -> str:
+async def _write_not_found(raw: str, scope: Path) -> NormalizedError:
     # A write refuses with "no such file or directory" when the OS reports the
     # target (or a part of it) gone at the moment of writing.
     with mock.patch("pathlib.Path.write_bytes", side_effect=FileNotFoundError()):
-        return await _file_tool_reason(
+        return await _file_tool_error(
             "write_file", {"path": raw, "content": "x"}, scope
         )
 
 
-async def _decided_reason(
+async def _decided_error(
     decider: PolicyDecider,
     scope: Path,
     *,
     tool: str = "write_file",
     reviewer: Callable[[InteractionBroker, str], None] | None = None,
-) -> str:
-    """The reason of the gateway's result for a call the ``decider`` refuses.
+) -> NormalizedError:
+    """The error of the gateway's result for a call the ``decider`` refuses.
 
     With a ``reviewer``, the run has an attached reviewer and the call waits for
     its answer: ``reviewer(broker, request_id)`` gives it once the approval is
@@ -235,10 +264,10 @@ async def _decided_reason(
         context.interactions = broker
     gateway = ToolGateway(decide=decider)
     gateway.register(_descriptor(tool), _never_runs)
-    reasons: list[str] = []
+    errors: list[NormalizedError] = []
 
     async def call() -> None:
-        reasons.append(await _result_reason(gateway, tool, {}, context, emitter))
+        errors.append(await _result_error(gateway, tool, {}, context, emitter))
 
     with anyio.fail_after(10):
         async with anyio.create_task_group() as group:
@@ -246,17 +275,17 @@ async def _decided_reason(
             if reviewer is not None:
                 assert broker is not None
                 reviewer(broker, await _approval_request_id(sink))
-    return reasons[0]
+    return errors[0]
 
 
-async def _denied_earlier_reason(scope: Path) -> str:
+async def _denied_earlier_error(scope: Path) -> NormalizedError:
     # The person chose "deny for this session" for the tool before.
     sink = _Collector()
     context = _context(scope)
     context.session_approval_memory["write_file"] = "deny"
     gateway = ToolGateway(decide=HumanApproval())
     gateway.register(_descriptor("write_file"), _never_runs)
-    return await _result_reason(gateway, "write_file", {}, context, _emitter(sink))
+    return await _result_error(gateway, "write_file", {}, context, _emitter(sink))
 
 
 def _handler_raises(broker: InteractionBroker, request_id: str) -> None:
@@ -267,10 +296,10 @@ def _handler_raises(broker: InteractionBroker, request_id: str) -> None:
     )
 
 
-async def _policy_reason(
+async def _policy_error(
     decider: PolicyDecider, tool: str, scope: Path, **flags: bool
-) -> str:
-    """The reason of the gateway's result for a call a decide-stage policy refuses."""
+) -> NormalizedError:
+    """The error of the gateway's result for a call a decide-stage policy refuses."""
     gateway = ToolGateway(decide=decider)
     gateway.register(
         ToolDescriptor(
@@ -281,7 +310,7 @@ async def _policy_reason(
         ),
         _never_runs,
     )
-    return await _result_reason(gateway, tool, {}, _context(scope))
+    return await _result_error(gateway, tool, {}, _context(scope))
 
 
 async def _approval_request_id(sink: _Collector) -> str:
@@ -306,11 +335,11 @@ class _Forbidden:
     approval_required = False
 
 
-async def _unanswered_reason(scope: Path) -> str:
+async def _unanswered_error(scope: Path) -> NormalizedError:
     # A broker with no reviewer attached answers None at once: unanswered.
     context = _context(scope)
     context.interactions = InteractionBroker(emitter=_emitter())
-    return await _result_reason(
+    return await _result_error(
         _file_tools(),
         "ask_user",
         {"questions": [{"text": "which?", "options": ["a", "b"]}]},
@@ -318,7 +347,7 @@ async def _unanswered_reason(scope: Path) -> str:
     )
 
 
-async def _repaired_reason() -> str:
+async def _repaired_error() -> NormalizedError:
     records: list[Any] = [
         SessionMetaRecord(
             session_id="s1",
@@ -345,10 +374,10 @@ async def _repaired_reason() -> str:
     blocks = [b for e in rebuilt.entries for b in e.blocks]
     results = [b for b in blocks if isinstance(b, ToolResultBlock)]
     assert len(results) == 1 and results[0].error is not None
-    return results[0].error.reason
+    return results[0].error
 
 
-async def _timeout_reason(parts: Parts, scope: Path) -> str:
+async def _timeout_error(parts: Parts, scope: Path) -> NormalizedError:
     async def slow(call_input: dict[str, object], context: RunContext) -> list[Any]:
         await anyio.sleep(30)
         return []
@@ -356,10 +385,10 @@ async def _timeout_reason(parts: Parts, scope: Path) -> str:
     gateway = ToolGateway(call_timeout_seconds=float(parts["seconds"]))
     gateway.register(_descriptor(parts["tool"]), slow)
     with anyio.fail_after(10):
-        return await _result_reason(gateway, parts["tool"], {}, _context(scope))
+        return await _result_error(gateway, parts["tool"], {}, _context(scope))
 
 
-async def _stopped_reason(scope: Path) -> str:
+async def _stopped_error(scope: Path) -> NormalizedError:
     # The run is cancelled while the tool is still running (#68).
     async def stopped_mid_run(
         call_input: dict[str, object], context: RunContext
@@ -371,89 +400,171 @@ async def _stopped_reason(scope: Path) -> str:
     gateway = ToolGateway()
     gateway.register(_descriptor("slow_tool"), stopped_mid_run)
     with anyio.fail_after(10):
-        return await _result_reason(gateway, "slow_tool", {}, _context(scope))
+        return await _result_error(gateway, "slow_tool", {}, _context(scope))
 
 
-async def _unbound_reason(scope: Path) -> str:
+class _Judge:
+    """An approval model that settles nothing, for the reason it is given."""
+
+    def __init__(self, reason: ApprovalReviewReason) -> None:
+        self._reason = reason
+
+    async def review(self, request: ApprovalReviewRequest) -> ApprovalReview:
+        return ApprovalReview("ask", self._reason)
+
+
+async def _ask_the_model(*_: object) -> PolicyAsk:
+    return PolicyAsk(reason="no reviewer available", model_may_answer=True)
+
+
+async def _review_error(reason: ApprovalReviewReason, scope: Path) -> NormalizedError:
+    """A call the approval model did not allow, with nobody there to ask."""
+    gateway = ToolGateway(decide=_ask_the_model)
+    gateway.register(_descriptor("write_file"), _never_runs)
+    context = _context(scope)
+    context.approval_judge = _Judge(reason)
+    return await _result_error(gateway, "write_file", {}, context)
+
+
+async def _cap_error(tool: str, scope: Path, *, depth: int = 0) -> NormalizedError:
+    """A call refused by a cap: at ``depth`` 1 by the depth cap, else by the count."""
+
+    async def no_child(*_: Any, **__: Any) -> Any:
+        raise AssertionError("a refused call must not start a child")
+
+    def no_host(*_: Any) -> Any:
+        raise AssertionError("a refused call must not build a child")
+
+    gateway = ToolGateway()
+    for adapter in (
+        SpawnSubagentAdapter(build_child_host=no_host, max_subagent_depth=1),
+        BackgroundTasksAdapter(max_subagent_depth=1),
+        SchedulingToolsAdapter(max_subagent_depth=1),
+        SwarmToolsAdapter(max_subagent_depth=1),
+    ):
+        gateway.register_adapter(adapter)
+    call_input: dict[str, object] = {"instruction": "go"}
+    if tool == "spawn_subagent":
+        call_input = {"task": "go"}
+    elif tool == "schedule_create":
+        call_input["delay_seconds"] = 1
+    elif tool == "message_send":
+        call_input = {"to": "coordinator", "content": "hi"}
+    async with anyio.create_task_group() as group:
+        context = RunContext(
+            session_id="session-1",
+            working_scope=scope,
+            subagent_depth=depth,
+            subagent_fanout=SubagentFanout(0),
+            background_tasks=BackgroundTaskSupervisor(
+                task_group=group, run_child=no_child, max_tasks=0
+            ),
+            schedules=ScheduleSupervisor(
+                task_group=group, run_child=no_child, max_schedules=0
+            ),
+            swarm=SwarmSupervisor(
+                task_group=group, run_member=no_child, max_members=0, max_messages=0
+            ),
+        )
+        return await _result_error(gateway, tool, call_input, context)
+
+
+async def _incomplete_error(scope: Path) -> NormalizedError:
+    results = await _file_tools().execute_batch(
+        [
+            ToolCallRequest(
+                call_id="c1", tool_name="write_file", input={}, input_incomplete=True
+            )
+        ],
+        parallel=False,
+        context=_context(scope),
+        emitter=_emitter(),
+    )
+    error = results[0].error
+    assert error is not None
+    return error
+
+
+async def _unbound_error(scope: Path) -> NormalizedError:
     # A file tool marked workspace-bound-only, on a run with no bound folder.
     gateway = ToolGateway()
     gateway.register_adapter(InternalToolAdapter(), workspace_bound_only=True)
     context = RunContext(
         session_id="session-1", working_scope=scope, workspace_bound=False
     )
-    return await _result_reason(gateway, "read_file", {"path": "a"}, context)
+    return await _result_error(gateway, "read_file", {"path": "a"}, context)
 
 
-async def _outside(scope: Path) -> str:
-    return await _file_tool_reason("read_file", {"path": "../escape.txt"}, scope)
+async def _outside(scope: Path) -> NormalizedError:
+    return await _file_tool_error("read_file", {"path": "../escape.txt"}, scope)
 
 
-async def _not_text(scope: Path) -> str:
+async def _not_text(scope: Path) -> NormalizedError:
     (scope / "blob.bin").write_bytes(b"\xff\xfe\x00\x80")
-    return await _file_tool_reason("read_file", {"path": "blob.bin"}, scope)
+    return await _file_tool_error("read_file", {"path": "blob.bin"}, scope)
 
 
 # One producer per sample id: the sample's parts drive the runtime, and what the
 # gateway's result then says is the text the fixture must hold.
-PRODUCERS: dict[str, Callable[[Parts, Path], Awaitable[str]]] = {
+PRODUCERS: dict[str, Callable[[Parts, Path], Awaitable[NormalizedError]]] = {
     "outside-folder": lambda parts, scope: _outside(scope),
-    "no-folder": lambda parts, scope: _unbound_reason(scope),
+    "no-folder": lambda parts, scope: _unbound_error(scope),
     # The approval boundary words a refusal bare; the workspace rules of the
     # desktop quote the tool name (`'write_file' denied by reviewer`).
-    "refused-by-person": lambda parts, scope: _decided_reason(
+    "refused-by-person": lambda parts, scope: _decided_error(
         HumanApproval(), scope, reviewer=_person_refuses
     ),
-    "refused-by-person-named": lambda parts, scope: _decided_reason(
+    "refused-by-person-named": lambda parts, scope: _decided_error(
         _ASK_BEFORE_WRITE, scope, reviewer=_person_refuses
     ),
-    "cancelled-waiting": lambda parts, scope: _decided_reason(
+    "cancelled-waiting": lambda parts, scope: _decided_error(
         HumanApproval(), scope, reviewer=_person_leaves
     ),
-    "cancelled-running": lambda parts, scope: _stopped_reason(scope),
-    "tool-unavailable-autonomous": lambda parts, scope: _decided_reason(
+    "cancelled-running": lambda parts, scope: _stopped_error(scope),
+    "tool-unavailable-autonomous": lambda parts, scope: _decided_error(
         HumanApproval(skill_profiles={parts["tool"]: _Forbidden()}),
         scope,
         tool=parts["tool"],
     ),
-    "tool-unavailable-unknown": lambda parts, scope: _result_reason(
+    "tool-unavailable-unknown": lambda parts, scope: _result_error(
         ToolGateway(), parts["name"], {}, _context(scope)
     ),
-    "file-not-found-read": lambda parts, scope: _file_tool_reason(
+    "file-not-found-read": lambda parts, scope: _file_tool_error(
         "read_file", {"path": parts["path"]}, scope
     ),
     "file-not-found-write": lambda parts, scope: _write_not_found(parts["path"], scope),
-    "file-not-found-edit": lambda parts, scope: _file_tool_reason(
+    "file-not-found-edit": lambda parts, scope: _file_tool_error(
         "edit_file",
         {"path": parts["path"], "old_string": "a", "new_string": "b"},
         scope,
     ),
     "not-text": lambda parts, scope: _not_text(scope),
-    "changed-since-read-write": lambda parts, scope: _stale_reason(
+    "changed-since-read-write": lambda parts, scope: _stale_error(
         "write_file", parts["path"], scope
     ),
-    "changed-since-read-edit": lambda parts, scope: _stale_reason(
+    "changed-since-read-edit": lambda parts, scope: _stale_error(
         "edit_file", parts["path"], scope
     ),
-    "time-limit": _timeout_reason,
-    "repaired": lambda parts, scope: _repaired_reason(),
-    "no-person-questions": lambda parts, scope: _file_tool_reason(
+    "time-limit": _timeout_error,
+    "repaired": lambda parts, scope: _repaired_error(),
+    "no-person-questions": lambda parts, scope: _file_tool_error(
         "ask_user",
         {"questions": [{"text": "which?", "options": ["a", "b"]}]},
         scope,
     ),
-    "no-person-reviewer": lambda parts, scope: _decided_reason(HumanApproval(), scope),
-    "no-person-reviewer-named": lambda parts, scope: _decided_reason(
+    "no-person-reviewer": lambda parts, scope: _decided_error(HumanApproval(), scope),
+    "no-person-reviewer-named": lambda parts, scope: _decided_error(
         _ASK_BEFORE_WRITE, scope
     ),
-    "question-unanswered": lambda parts, scope: _unanswered_reason(scope),
+    "question-unanswered": lambda parts, scope: _unanswered_error(scope),
 }
 
 
 # One sample per matcher and the runtime's own sentence for it (#23).
 PRODUCERS.update(
     {
-        "denied-earlier": lambda parts, scope: _denied_earlier_reason(scope),
-        "denied-by-permission-rule": lambda parts, scope: _decided_reason(
+        "denied-earlier": lambda parts, scope: _denied_earlier_error(scope),
+        "denied-by-permission-rule": lambda parts, scope: _decided_error(
             HumanApproval(
                 rules=[
                     PermissionRule(
@@ -464,7 +575,7 @@ PRODUCERS.update(
             scope,
             tool=parts["tool"],
         ),
-        "denied-by-rule-named": lambda parts, scope: _decided_reason(
+        "denied-by-rule-named": lambda parts, scope: _decided_error(
             rule_dsl_policy(
                 PermissionRuleSet(
                     rules=(PermissionRuleSpec(tool=parts["tool"], decision="deny"),),
@@ -474,19 +585,19 @@ PRODUCERS.update(
             scope,
             tool=parts["tool"],
         ),
-        "approval-handler-raised": lambda parts, scope: _decided_reason(
+        "approval-handler-raised": lambda parts, scope: _decided_error(
             HumanApproval(), scope, reviewer=_handler_raises
         ),
-        "capability-not-read-only": lambda parts, scope: _policy_reason(
+        "capability-not-read-only": lambda parts, scope: _policy_error(
             capability_policy(require_read_only=True), parts["tool"], scope
         ),
-        "capability-not-concurrency-safe": lambda parts, scope: _policy_reason(
+        "capability-not-concurrency-safe": lambda parts, scope: _policy_error(
             capability_policy(require_concurrency_safe=True),
             parts["tool"],
             scope,
             read_only=True,
         ),
-        "network-disabled": lambda parts, scope: _policy_reason(
+        "network-disabled": lambda parts, scope: _policy_error(
             network_policy(allow_network=False),
             parts["tool"],
             scope,
@@ -494,6 +605,61 @@ PRODUCERS.update(
         ),
     }
 )
+
+
+def _review(
+    reason: ApprovalReviewReason,
+) -> Callable[[Path], Awaitable[NormalizedError]]:
+    return lambda scope: _review_error(reason, scope)
+
+
+# The sentences that only the collapsed row and the CLI read (ADR 0035).
+DENIAL_PRODUCERS: dict[str, Callable[[Path], Awaitable[NormalizedError]]] = {
+    "plan-mode": lambda scope: _policy_error(
+        plan_mode_policy(PlanModeState(active=True)), "write_file", scope
+    ),
+    "subagent-depth": lambda scope: _cap_error("spawn_subagent", scope, depth=1),
+    "subagent-fan-out": lambda scope: _cap_error("spawn_subagent", scope),
+    "background-depth": lambda scope: _cap_error("task_create", scope, depth=1),
+    "background-count": lambda scope: _cap_error("task_create", scope),
+    "schedule-depth": lambda scope: _cap_error("schedule_create", scope, depth=1),
+    "schedule-count": lambda scope: _cap_error("schedule_create", scope),
+    "swarm-depth": lambda scope: _cap_error("swarm_dispatch", scope, depth=1),
+    "swarm-member": lambda scope: _cap_error("swarm_dispatch", scope),
+    "message-count": lambda scope: _cap_error("message_send", scope),
+    **{f"review-{reason}": _review(reason) for reason in REVIEW_REFUSALS},
+    "arguments-incomplete": _incomplete_error,
+    "exit-code": lambda scope: _file_tool_error(
+        "run_command", {"command": "exit 3"}, scope
+    ),
+}
+
+# What the CLI says for each cause of the shared package, without the answer event.
+# A cause that is missing here fails the test below, so neither table grows alone.
+CLI_NOTES = {
+    "rule": "a permission rule did not allow it",
+    "planMode": "plan mode allows only tools that read",
+    "network": "network access is turned off",
+    "limit": "the limit set for this tool was reached",
+    "noFolder": "it needs a folder bound to the conversation",
+    "autonomous": "it is not for the agent to use on its own",
+    "nobody": "it needs permission, and nobody was there to give it",
+    "earlier": "permission was refused earlier in this session",
+    "notAllowed": "it was not allowed",
+    "outside": "the path is outside the working folder",
+    "fileNotFound": "the tool reported an error",
+    "fileChanged": "the file was not read first, or changed since",
+    "incomplete": "the model's request was cut off",
+    "unknownTool": "there is no such tool",
+    "timeout": "it took too long and was stopped",
+}
+
+
+def _answered(sample: dict[str, Any]) -> bool:
+    """Whether the CLI words the call from ``approval-resolved``, not its sentence."""
+    return sample["cause"] in ("reviewer", "unanswered") or (
+        sample["text"] in REVIEW_REFUSALS.values()
+    )
 
 
 def test_the_fixture_has_a_producer_for_every_sample_and_no_sample_is_unproduced() -> (
@@ -515,7 +681,9 @@ async def test_the_sample_text_is_what_the_runtime_writes(
 ) -> None:
     produced = await PRODUCERS[sample["id"]](sample["parts"], tmp_path)
 
-    assert produced == sample["text"]
+    assert produced.reason == sample["text"]
+    if "cause" in sample:
+        assert produced.category == sample["category"]
     # The parts the sample says it carries are in the text, and only they vary.
     for value in sample["parts"].values():
         assert value in sample["text"]
@@ -527,6 +695,42 @@ async def test_a_reviewer_who_leaves_reads_the_same_on_both_approval_paths(
     # The disconnect sentence is the broker's own, so it carries no tool name on
     # either path; one sample stands for both.
     for decider in (HumanApproval(), _ASK_BEFORE_WRITE):
-        reason = await _decided_reason(decider, tmp_path, reviewer=_person_leaves)
+        error = await _decided_error(decider, tmp_path, reviewer=_person_leaves)
 
-        assert reason == "reviewer disconnected"
+        assert error.reason == "reviewer disconnected"
+
+
+def test_every_denial_sample_has_a_producer() -> None:
+    assert [sample["id"] for sample in DENIALS] == list(DENIAL_PRODUCERS)
+
+
+@pytest.mark.parametrize("sample", DENIALS, ids=[sample["id"] for sample in DENIALS])
+async def test_the_denial_text_is_what_the_runtime_writes(
+    sample: dict[str, Any], tmp_path: Path
+) -> None:
+    produced = await DENIAL_PRODUCERS[sample["id"]](tmp_path)
+
+    assert (produced.reason, produced.category) == (sample["text"], sample["category"])
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [s for s in SAMPLES + DENIALS if "cause" in s and not _answered(s)],
+    ids=lambda sample: sample["id"],
+)
+def test_the_cli_reads_the_same_cause_from_the_sample(sample: dict[str, Any]) -> None:
+    payload = ToolCallCompletedPayload(
+        call_id="c1",
+        outcome="failure",
+        error=NormalizedError(category=sample["category"], reason=sample["text"]),
+        duration_seconds=0.1,
+    )
+    cause = sample["cause"]
+    expected = (
+        f"exit code {cause['exitCode']}"
+        if isinstance(cause, dict)
+        else CLI_NOTES[cause]
+    )
+    tool = sample.get("tool", "write_file")
+
+    assert outcome_note(payload, tool_name=tool, refusal=None) == expected

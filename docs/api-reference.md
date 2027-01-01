@@ -64,6 +64,7 @@ stream every consumer reads).
 - `EventSink` — consumer interface for runtime events.
 - `SCHEMA_VERSION` — the runtime-event schema version.
 - `TerminationReason` — why a run terminated.
+- `ToolDeniedBy` — the closed list of what can refuse a tool call before it ran without asking anyone: `hook` or `policy`.
 - `RunEndCause` — the closed list of codes for why a run ended, when the reason does not say.
 - `serialize_event` — serialize a runtime event (public-safe).
 - `deserialize_event` — reconstruct a runtime event from its serialized form.
@@ -75,7 +76,7 @@ stream every consumer reads).
 - `AssistantReasoningIncrementPayload` — its payload.
 - `ToolCallStartedEvent` — a tool-call-started event.
 - `ToolCallStartedPayload` — its payload.
-- `ToolCallCompletedEvent` — a tool-call-completed event.
+- `ToolCallCompletedEvent` — a tool-call-completed event. Its optional `denied_by` says what refused the call before it ran: `hook` for a `before_tool_use` hook, `policy` when the decide stage refused it without asking anyone (a permission rule, plan mode, network access, the host's own policy, or a refusal remembered from earlier in the session). It is null otherwise, also for a missing folder and a tool's own cap, and in a replayed or older event. A value this version does not know loads as null (ADR 0035).
 - `ToolCallCompletedPayload` — its payload.
 - `TurnCompletedEvent` — a turn-completed event.
 - `TurnCompletedPayload` — its payload.

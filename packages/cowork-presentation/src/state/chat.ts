@@ -1,3 +1,5 @@
+import { failureCauseOf, type FailedCall, type FailureCause } from "../failureCause";
+
 export type RawEvent = { type: string; payload?: unknown; occurred_at?: string };
 
 export type TokenUsage = {
@@ -19,6 +21,8 @@ type ToolCompletedPayload = {
   artifact_reference?: string | null;
   outputs?: Array<{ kind?: string; text?: string }>;
   error?: { category?: unknown; reason?: unknown } | null;
+  /** What refused the call before it ran: a hook or the host's own settings. */
+  denied_by?: string | null;
   /** How long the runtime says the call ran. */
   duration_seconds?: number;
 };
@@ -147,6 +151,8 @@ export type ConversationEntry =
        * not because the tool broke. See `isScopeRefusal`.
        */
       outOfScope?: true;
+      /** Why the call failed, when this client has words for it. */
+      failure?: FailureCause;
       /** What the user answered when this call asked a question. */
       answer?: string[];
       /** An approval request that spoke of the file-change grant was made for this call. */
@@ -427,6 +433,7 @@ export function reduce(state: ChatState, event: RawEvent, now: number = Date.now
                 ...(payload.artifact_reference ? { artifactReference: payload.artifact_reference } : {}),
                 ...resultOf(payload),
                 ...(isScopeRefusal(payload) ? { outOfScope: true as const } : {}),
+                ...failureOf(payload, entry.name),
               }
             : entry,
         ),
@@ -597,6 +604,11 @@ export function isScopeRefusal(payload: ToolCompletedPayload): boolean {
     payload.error?.category === "validation" &&
     payload.error?.reason === OUT_OF_SCOPE_REASON
   );
+}
+
+export function failureOf(call: FailedCall, toolName: string): { failure?: FailureCause } {
+  const failure = failureCauseOf(call, toolName);
+  return failure === undefined ? {} : { failure };
 }
 
 /** The text a completed call returned, or the reason it failed. */

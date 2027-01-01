@@ -1,15 +1,22 @@
 /**
  * The outcome word of a tool step row (spec 096 FR-001 to FR-004; research R1).
  *
- * Decided from recorded data only, so the word a conversation shows while it runs
- * is the word it shows when it is reopened. The checkpoint keeps the runtime's
- * reason text and nothing else about a refusal or a cancel, so those are read
- * from the reason text. The two things only this window knows (the person's
- * Deny click and a Stop run) are read as the same outcomes the recorded reasons
- * would give.
+ * The outcome is decided from recorded data only, so it is the same while a
+ * conversation runs and when it is reopened. The checkpoint keeps the error's
+ * category and reason text and nothing else about a refusal or a cancel, so those
+ * are read from the reason text. The words beside a failed step can differ: what
+ * refused the call is only in the live event (ADR 0035), so a step that a hook or a
+ * host's own policy refused names it while it runs and reads "Not allowed" later.
+ * The two things only this window knows (the person's Deny click and a Stop run)
+ * are read as the same outcomes the recorded reasons would give.
  */
 
-import type { DescribeToolRow, MessageListToolEntry, ToolRowContext } from "@loopplane/cowork-presentation";
+import {
+  failureWords,
+  type DescribeToolRow,
+  type MessageListToolEntry,
+  type ToolRowContext,
+} from "@loopplane/cowork-presentation";
 
 import { reasonId, translateReason } from "./reasons";
 
@@ -70,7 +77,7 @@ export function toolOutcome(step: ToolStep): ToolOutcome | "running" {
 type Translate = (key: string, values?: Record<string, string>) => string;
 
 /**
- * The `describeToolRow` the desktop gives the shared message list: the five words in the
+ * The `describeToolRow` the desktop gives the shared message list: the outcome in the
  * window's language and, for a step that did not complete, the runtime's reason in it.
  */
 export function createToolRowDescriber(options: {
@@ -100,7 +107,9 @@ export function createToolRowDescriber(options: {
           ...(tool.answer ? { reason: t("toolRow.answered", { answer: tool.answer.join(", ") }) } : {}),
         };
       default: {
-        const label = t(`tool.outcome.${outcome}`);
+        // A failed step says why in a few words, when there are words for it (#42).
+        const label =
+          outcome === "failed" && tool.failure !== undefined ? failureWords(tool.failure, t) : t(`tool.outcome.${outcome}`);
         // The reason line is the recorded sentence (translated in Traditional Chinese, as
         // written in English), so the result section would say it a second time, in English.
         return tool.outcome === "failure" && tool.result
