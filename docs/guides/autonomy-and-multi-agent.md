@@ -63,7 +63,7 @@ point and returns the child's final text to the parent. Properties worth knowing
   sentence and does not repeat the task. The count is not stored in a checkpoint
   and is not an event. A child that starts still counts if it later fails.
 - **Failure-contained.** A child failure becomes a public-safe error output for the
-  parent; the parent run continues.
+  parent; the parent run continues. See [When every child run fails](#when-every-child-run-fails).
 - **Observable.** Child events are captured and can be aggregated with the 013 helpers —
   never re-emitted onto the parent's bus.
 
@@ -113,6 +113,17 @@ Per-task isolation via `WorktreeManager`: a task gets its own checkout to work i
 parallel agents do not fight over one working tree. Isolation is filesystem-level, in
 process; container-level isolation is not in scope
 ([`../capabilities.md`](../capabilities.md#scope-boundaries-out-of-scope--deferred)).
+
+### When every child run fails
+
+The model and the events get one fixed sentence, such as "subagent run failed", for an exception
+in a child run. The cause is in the host's log: a warning of the logger
+`loopplane.tools._child_failure` names the class of the exception and the module and line that
+raised it, for example `a subagent failed (TypeError at loopplane.tools.subagent:186)`. A
+`TypeError` in a `loopplane` module often means that your own function that builds a child host
+does not take every argument it is called with. The message of the exception is left out at every
+log level, because it can hold secrets or paths. A child run that ends for a reason of its own,
+such as an error of the model provider or a cap, raises no exception and is not logged here.
 
 ## Operating notes
 

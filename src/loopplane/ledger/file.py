@@ -13,37 +13,47 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-import anyio
+from anyio import to_thread
 
-_REPLACE_ATTEMPTS = 6
+_ATTEMPTS = 6
+
+# One lock for each ledger file, for all the ledgers of this process. The thread that
+# writes holds it, not the task: a task that is cancelled leaves a write under way, and
+# the next one must not read the total before that is done.
+_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _lock(path: Path) -> threading.Lock:
+    key = os.path.normcase(os.path.realpath(path))
+    return _LOCKS.setdefault(key, threading.Lock())
+
+
+def _ride_out[T](work: Callable[[], T]) -> T:
+    """Do ``work`` again after a transient Windows sharing violation: a rename fails
+    with ``PermissionError`` for a few milliseconds while a scanner, an indexer or a
+    reader has the target open, and so does a read while a rename is under way."""
+    for attempt in range(_ATTEMPTS - 1):
+        try:
+            return work()
+        except PermissionError:
+            time.sleep(0.01 * (attempt + 1))
+    return work()
 
 
 def _replace(source: Path, target: Path) -> None:
-    """``os.replace`` that rides out a transient Windows sharing violation: a
-    scanner or indexer holding the target open makes the rename fail with
-    ``PermissionError`` for a few milliseconds."""
-    for attempt in range(_REPLACE_ATTEMPTS):
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError:
-            if attempt == _REPLACE_ATTEMPTS - 1:
-                raise
-            time.sleep(0.01 * (attempt + 1))
+    _ride_out(lambda: os.replace(source, target))
 
 
 class FileUsdLedger:
     def __init__(self, base_dir: Path) -> None:
         self._base = base_dir
-        self._locks: dict[tuple[str, str], anyio.Lock] = {}
-
-    def _lock(self, principal_id: str, month: str) -> anyio.Lock:
-        return self._locks.setdefault((principal_id, month), anyio.Lock())
 
     def _file(self, principal_id: str, month: str) -> Path:
         # A content hash keeps an arbitrary principal_id (an opaque claim value, not a
@@ -53,9 +63,15 @@ class FileUsdLedger:
 
     async def add(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
         """Add ``usd`` to ``(principal_id, month)`` and flush before returning the new
-        total; serialized by a per-key lock (single-process-honest)."""
-        async with self._lock(principal_id, month):
-            path = self._file(principal_id, month)
+        total; serialized by a per-key lock (single-process-honest). The work is done in
+        a worker thread, which goes on to its end when the caller is cancelled."""
+        return await to_thread.run_sync(
+            self._add_sync, principal_id, month, usd, abandon_on_cancel=True
+        )
+
+    def _add_sync(self, principal_id: str, month: str, usd: Decimal) -> Decimal:
+        path = self._file(principal_id, month)
+        with _lock(path):
             new_total = self._read(path) + usd
             path.parent.mkdir(parents=True, exist_ok=True)
             # Write beside the target, fsync, then replace: a crash mid-write leaves
@@ -80,7 +96,7 @@ class FileUsdLedger:
             return new_total
 
     def get(self, principal_id: str, month: str) -> Decimal:
-        return self._read(self._file(principal_id, month))
+        return _ride_out(lambda: self._read(self._file(principal_id, month)))
 
     @staticmethod
     def _read(path: Path) -> Decimal:
