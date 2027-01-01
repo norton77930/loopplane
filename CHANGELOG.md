@@ -41,6 +41,8 @@ Semantic Versioning.
   event stream.
 - CLI: the exit code stays right when the output cannot be written any more as the program ends
   at a waiting prompt.
+- Desktop: the line that no model provider is set up no longer shows up when the app could not yet
+  ask whether the running runtime has one.
 
 ## [0.10.0] - 2027-01-01
 
