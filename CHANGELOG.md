@@ -44,6 +44,13 @@ Semantic Versioning.
 
 ### Added
 
+- CLI: `loopplane run`, `chat` and `resume` take `--max-turns N`, the most model turns for each
+  message. In Python, `LoopPlaneHost.run`, `session` and `resume_session` take `turn_budget`.
+  There is no limit by default. It is not stored with a conversation, and it does not count the
+  turns of subagents or other child runs.
+- CLI: `loopplane run --output-schema FILE` asks for an answer that matches a JSON Schema.
+  Standard output gets only that answer, and only when the command exits 0. The model has to
+  support structured output.
 - Hosts (**066**, **077**): with `permission_mode="auto"` a second model can answer a call that
   no rule covers (ADR 0032). It can allow the call or pass it on to the person, never deny it.
   Set `approval_model` to the model of your choice, and optionally `approval_model_id` for its
