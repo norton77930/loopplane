@@ -74,6 +74,8 @@ Semantic Versioning.
 
 ### Fixed
 
+- Web: a request that the host refuses only after its sender logged out no longer logs the next
+  person out, and no longer puts the sender's message into that person's message box.
 - Desktop: when the local runtime stops while the app is writing to it, the window says so and
   offers `Restart`. Before, it could end in an uncaught error of the app (#96).
 - Desktop: `Restart` works again after a start that the runtime refused. Before, the button did
