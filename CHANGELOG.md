@@ -20,6 +20,9 @@ Semantic Versioning.
   Before, it was silent for up to 103 seconds and then said "could not reach the server". At the
   end it now shows the command to look at the conversation again, because the turn may still be
   running.
+- CLI (**079**): after such a cut, `loopplane remote` now stays as long as the answer goes on. Before,
+  it ended 103 seconds after the cut, even in the middle of an answer. It now ends only when nothing
+  new has come for 103 seconds.
 
 ## [0.10.2] - 2027-01-02
 

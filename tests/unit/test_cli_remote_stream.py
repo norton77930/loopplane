@@ -6,6 +6,7 @@ Driven with a mock transport so every frame, status code, and drop is exact.
 from __future__ import annotations
 
 import io
+import re
 import signal
 import threading
 import time
@@ -1036,7 +1037,7 @@ async def test_a_resumed_but_silent_turn_says_that_it_may_still_run(
 ) -> None:
     code, text = await _after_a_resume(_ResumingServer())
     assert text.count("connected again, but no news yet") == 1
-    assert " s more; Ctrl-C stops the turn]\n" in text
+    assert " s more for news; Ctrl-C stops the turn]\n" in text
     assert text.endswith(
         "\n[giving up; the turn may still be running. To look again:]\n"
         "loopplane remote --url http://server.invalid --session s1\n"
@@ -1063,19 +1064,39 @@ async def test_a_stream_that_never_dropped_is_not_connected_again(
     assert "again, but" not in text
 
 
-async def test_a_wait_that_ends_while_the_turn_shows_news_does_not_deny_them(
-    short_waits: None, monkeypatch: pytest.MonkeyPatch
+async def test_a_turn_that_keeps_showing_news_is_watched_to_its_end(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("loopplane.cli.remote._NEWS_GRACE_SECONDS", 5.0)
+    monkeypatch.setattr("loopplane.cli.remote._reconnect_window", lambda _remote: 1.0)
 
     class Talking(_ResumingServer):
         async def _resumed(self) -> AsyncIterator[bytes]:
-            for sequence in range(2, 10_000):
+            for sequence in range(2, 22):  # twice as long as the window
+                await anyio.sleep(0.1)
                 yield _frame(_text_event(sequence, ".")).encode()
-                await anyio.sleep(0.01)
+            yield _frame(_terminated(22)).encode()
+            await anyio.sleep_forever()
 
     code, text = await _after_a_resume(Talking())
-    assert "no news" not in text
+    assert "." * 20 in text
+    assert "giving up" not in text
+    assert code == 0
+
+
+async def test_signs_of_life_without_news_do_not_make_the_wait_longer(
+    short_waits: None,
+) -> None:
+    class Idling(_ResumingServer):
+        async def _resumed(self) -> AsyncIterator[bytes]:
+            while True:
+                yield b": keepalive\n\n"
+                yield _frame(_text_event(1, "half a sentence")).encode()  # seen before
+                yield b"data: {}\n\n"  # cannot be read
+                await anyio.sleep(0.1)
+
+    code, text = await _after_a_resume(Idling())
+    assert text.count("half a sentence") == 1
     assert "[giving up; the turn may still be running." in text
     assert code == 1
 
@@ -1102,6 +1123,7 @@ async def test_a_turn_that_waits_for_the_operator_is_not_called_silent(
     assert "no news" not in while_asked[0]
     assert server.answered  # and from then on it is silent
     assert out.getvalue().count("no news yet") == 1
+    assert re.search(r"Waiting up to [123] s more for news;", out.getvalue())
 
 
 async def test_the_command_to_look_again_is_safe_to_show_and_to_paste(
