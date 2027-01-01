@@ -131,6 +131,8 @@ def test_a_flag_for_one_group_holds_where_search_loses_it() -> None:
     # ``re.search`` picks the start by the flags outside the group.
     assert re.match(r"(?a:\W)", "μ")
     assert compile_pattern(r"(?a:\W)").matches("μ")
+    assert re.match(r"(?a)(?u:\w)", "é")
+    assert compile_pattern(r"(?a)(?u:\w)").matches("é")
 
 
 @pytest.mark.parametrize("flags", ["", "(?i)", "(?a)", "(?ai)"])
@@ -138,7 +140,11 @@ def test_sets_hold_the_same_characters(flags: str) -> None:
     """Every character there is, but those that Python does not know yet."""
     every = [chr(c) for c in range(0x110000) if not 0xD800 <= c < 0xE000]
     known = [c for c in every if c.isprintable() or c.isspace()]
-    for part in (r"\d", r"\w", r"\s", "[a-z]", "[^a-z]", "[À-ſ]", "[Ͱ-ӿ]", "ǅ"):
+    parts = [r"\d", r"\w", r"\s", "[a-z]", "[^a-z]", "[À-ſ]", "[Ͱ-ӿ]", "ǅ"]
+    # Letters and categories in one set, and cased letters beyond U+FFFF.
+    parts += [r"[k\d]", r"[^s\W]", r"[é\s]"]
+    parts += [r"[\U00010400\U00010401]", r"[^\U00010428]"]
+    for part in parts:
         assert _differences(flags + rf"\A{part}\Z", known) == [], part
 
 
@@ -178,9 +184,54 @@ def test_an_invalid_pattern(pattern: str) -> None:
 def test_a_line_that_is_too_much_work() -> None:
     pattern = compile_pattern("a" * 1_000)
 
-    assert not pattern.matches("b" * 150_000)
+    assert not pattern.matches("b" * 60_000)
     with pytest.raises(UnsupportedPatternError, match="too large"):
-        pattern.matches("é" * 76_000)
+        pattern.matches("é" * 31_000)
+
+
+# Random text of two letters makes an engine remember where every ``a`` was.
+_AB = "".join(random.Random(1).choices("ab", k=95_000))
+_A_OR_CJK = "".join(random.Random(2).choices("a中", k=90_000))
+
+
+@pytest.mark.parametrize(
+    "pattern, piece, longest",
+    [
+        # Each line holds what its pattern needs, so the engine cannot skip it.
+        (r"\w{100}", "中" * 99 + "。", 200_000),
+        (r"[ab]*a[ab]{20}c", re.sub(".{19}", r"\g<0>c", _AB), 2_608_695),
+        (r"a(?s:.){18}c", re.sub(".{18}", r"中\g<0>c", _A_OR_CJK), 1_071_428),
+        (r"\b\w+\b!", "中é中é中。 !", 4_285_714),
+    ],
+    ids=["word-set", "two-letters", "any", "boundary"],
+)
+def test_the_longest_line_for_a_pattern_is_matched_soon(
+    pattern: str, piece: str, longest: int
+) -> None:
+    regex = compile_pattern(pattern)
+    line = piece * (longest // len(piece.encode()))
+    line += " " * (longest - len(line.encode()))
+
+    started = time.thread_time()
+    assert not regex.matches(line)
+    assert time.thread_time() - started < 5
+    with pytest.raises(UnsupportedPatternError, match="too large"):
+        regex.matches(line + " ")
+
+
+@pytest.mark.parametrize("pattern", ["function_name_here_x", "(?i)password_is_secret"])
+def test_a_short_ascii_pattern_takes_a_minified_line(pattern: str) -> None:
+    assert not compile_pattern(pattern).matches("var a=1;" * 375_000)
+
+
+def test_an_escaped_brace_is_no_repeat() -> None:
+    assert not compile_pattern(r"\{100000}").matches("a" * 100_000)
+
+
+@pytest.mark.parametrize("pattern", ["(?:){100000}", "(?:|){100000}"])
+def test_a_repeat_of_nothing_still_costs(pattern: str) -> None:
+    with pytest.raises(UnsupportedPatternError, match="too large"):
+        compile_pattern(pattern).matches("b" * 1_000)
 
 
 # --- grep ---------------------------------------------------------------------

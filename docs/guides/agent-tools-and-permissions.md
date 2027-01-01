@@ -41,6 +41,8 @@ so they are cheap to allow even under a restrictive policy.
 only with the size of the pattern times the length of the line. It has no look-around,
 back-references, conditionals, possessive repeats or atomic groups, takes a pattern of at
 most 4096 characters, and ends with an error at a line that is too long for its pattern.
+Without `(?a)`, `\b` and `\B` can differ from Python beside combining marks, joiners and a
+few other characters.
 
 ### Web tools and network egress (034, 047)
 

@@ -10,7 +10,8 @@ sees a pattern as written: ``compile_pattern`` reads it with Python's own parser
 and writes every part in the engine's syntax. A part that is not known here is
 refused, so nothing changes its meaning without a word.
 
-``schema_check`` uses the same engine and limits.
+``schema_check`` uses the same engine. It takes a pattern as written, and counts
+its size from the text against a limit of its own.
 
 Where ``matches`` can still differ from ``re.search``:
 
@@ -22,7 +23,8 @@ Where ``matches`` can still differ from ``re.search``:
 * ``$`` uses up the final newline, so nothing after a ``$`` can match it. A line
   of a file has none.
 * Where a pattern starts with ``(?a:``, ``re.search`` can pick its start places
-  by the flags outside the group and miss a match that ``re.match`` finds.
+  by the flags outside the group and miss a match that ``re.match`` finds. The
+  same holds the other way round, for ``(?u:`` under a global ``(?a)``.
   ``matches`` follows the group.
 """
 
@@ -42,8 +44,18 @@ from pydantic import StringConstraints, TypeAdapter
 # Reading a pattern takes time and memory too, up to 0.3 s for one this long.
 LONGEST_PATTERN = 4096
 
-# The most work for one pattern on one text: the size of the pattern with its
-# counted repeats, times the bytes of the text. It is a few seconds at most.
+# The most work for grep on one line: the cost of the pattern times the bytes of
+# the line. About a second at the measured worst.
+GREP_WORK = 60_000_000
+
+# The cost of a place in a pattern for each byte of a line. A character or a set
+# within ASCII costs 1. The weights are measured against the slowest of those: a
+# set that reaches beyond ASCII (Unicode ``\w``, ``\d``, ``\s``, a negated set,
+# ``.``) was up to 2.3 times slower, a Unicode ``\b`` up to 5 times.
+_WIDE_SET = 3
+_BOUNDARY = 5
+
+# The limit for a schema, which counts the size of a pattern from its text.
 MATCH_WORK = 150_000_000
 
 # Sets of characters grow when written for the engine, and finding the other
@@ -51,15 +63,18 @@ MATCH_WORK = 150_000_000
 _ROOM_FOR_SETS = 500_000
 
 
-# One engine can take megabytes, so only a few are kept.
-@lru_cache(maxsize=64)
-def engine(pattern: str) -> TypeAdapter[str] | None:
+def build_engine(pattern: str) -> TypeAdapter[str] | None:
     """``pattern``, in the engine's own syntax, ready for use; ``None`` when the
     engine does not take it."""
     try:
         return TypeAdapter(Annotated[str, StringConstraints(pattern=pattern)])
     except Exception:  # Pydantic does not export the class it raises here.
         return None
+
+
+# One engine can take megabytes, so only a few are kept. A schema asks for the
+# same pattern at every value.
+engine = lru_cache(maxsize=64)(build_engine)
 
 
 def search(ready: TypeAdapter[str], text: str) -> bool:
@@ -105,13 +120,15 @@ class LinePattern:
     _engine: TypeAdapter[str]
     # For an empty line, where ``\B`` does not mean what the engine says.
     _on_empty: TypeAdapter[str]
-    _size: int
+    # What the pattern can cost for each byte of a line.
+    _cost: int
 
     def matches(self, line: str) -> bool:
         """Whether ``re.search`` would find the pattern in ``line``."""
-        if self._size * len(line.encode(errors="replace")) > MATCH_WORK:
+        if self._cost * len(line.encode(errors="replace")) > GREP_WORK:
             raise UnsupportedPatternError(TOO_LARGE)
-        return search(self._engine if line else self._on_empty, line)
+        ready = self._engine if line else self._on_empty
+        return search(ready, line)
 
 
 def compile_pattern(pattern: str) -> LinePattern:
@@ -124,17 +141,18 @@ def compile_pattern(pattern: str) -> LinePattern:
         flags = tree.state.flags
         if flags & ~_KNOWN_FLAGS:
             raise UnsupportedPatternError(UNSUPPORTED)
-        ready = engine(_Writer().sequence(tree, flags))
-        on_empty = ready
+        # Not kept: a search compiles its pattern once, and an engine is large.
+        written, cost = _Writer().sequence(tree, flags)
+        ready = on_empty = build_engine(written)
         if r"\B" in pattern:
-            on_empty = engine(_Writer(empty_line=True).sequence(tree, flags))
+            on_empty = build_engine(_Writer(empty_line=True).sequence(tree, flags)[0])
     except (RecursionError, OverflowError, MemoryError) as exc:
         raise UnsupportedPatternError(UNSUPPORTED) from exc
     except ValueError as exc:  # flags that do not go together
         raise re.error(str(exc)) from exc
     if ready is None or on_empty is None:
         raise UnsupportedPatternError(UNSUPPORTED)
-    return LinePattern(ready, on_empty, pattern_size(pattern))
+    return LinePattern(ready, on_empty, cost)
 
 
 _KNOWN_FLAGS = (
@@ -214,7 +232,7 @@ def _cases(ascii_only: bool) -> tuple[list[int], dict[int, set[int]]]:
 
 
 class _Writer:
-    """Writes a parsed pattern in the engine's syntax."""
+    """Writes a parsed pattern in the engine's syntax, and tells what it costs."""
 
     def __init__(self, *, empty_line: bool = False) -> None:
         self.empty_line = empty_line
@@ -232,10 +250,16 @@ class _Writer:
         self.use(len(within))
         return {c for code in within for c in same[code] if not low <= c <= high}
 
-    def sequence(self, items: Any, flags: int) -> str:
-        return "".join(self.node(op, value, flags) for op, value in items)
+    def sequence(self, items: Any, flags: int) -> tuple[str, int]:
+        """The items one after the other. They cost at least 1, even when empty."""
+        written, cost = [], 0
+        for op, value in items:
+            text, its = self.node(op, value, flags)
+            written.append(text)
+            cost += its
+        return "".join(written), max(cost, 1)
 
-    def node(self, op: Any, value: Any, flags: int) -> str:
+    def node(self, op: Any, value: Any, flags: int) -> tuple[str, int]:
         if op is _constants.IN:
             return self.characters(value, flags)
         if op is _constants.LITERAL:
@@ -244,29 +268,36 @@ class _Writer:
             items = [(_constants.NEGATE, None), (_constants.LITERAL, value)]
             return self.characters(items, flags)
         if op is _constants.ANY:
-            return _ANY if flags & re.DOTALL else r"[^\x{a}]"
+            return _ANY if flags & re.DOTALL else r"[^\x{a}]", _WIDE_SET
         if op is _constants.BRANCH:
-            return f"(?:{'|'.join(self.sequence(part, flags) for part in value[1])})"
+            parts = [self.sequence(part, flags) for part in value[1]]
+            written = "|".join(text for text, _ in parts)
+            return f"(?:{written})", sum(cost for _, cost in parts)
         if op is _constants.SUBPATTERN:
             _group, added, removed, inner = value
             if added & _TYPE_FLAGS:
                 flags &= ~_TYPE_FLAGS
-            return f"(?:{self.sequence(inner, (flags | added) & ~removed)})"
+            written, cost = self.sequence(inner, (flags | added) & ~removed)
+            return f"(?:{written})", cost
         if op is _constants.MAX_REPEAT or op is _constants.MIN_REPEAT:
             least, most, inner = value
-            upper = "" if most == _constants.MAXREPEAT else most
+            open_ended = most == _constants.MAXREPEAT
+            upper = "" if open_ended else most
             lazy = "?" if op is _constants.MIN_REPEAT else ""
-            return f"(?:{self.sequence(inner, flags)}){{{least},{upper}}}{lazy}"
+            written, cost = self.sequence(inner, flags)
+            cost *= max(least if open_ended else most, 1)
+            return f"(?:{written}){{{least},{upper}}}{lazy}", cost
         if op is _constants.AT:
             return self.anchor(value, flags)
         raise UnsupportedPatternError(UNSUPPORTED)
 
-    def characters(self, items: Any, flags: int) -> str:
+    def characters(self, items: Any, flags: int) -> tuple[str, int]:
         """One character out of a set."""
         ascii_only = bool(flags & re.ASCII)
         negated = False
         spans: list[tuple[int, int]] = []
         sets: list[str] = []
+        turned_any = False
         for op, value in items:
             if op is _constants.NEGATE:
                 negated = True
@@ -278,8 +309,17 @@ class _Writer:
                 which, turned = _CATEGORIES[value]
                 inside = (_ASCII_SETS if ascii_only else _UNICODE_SETS)[which]
                 sets.append(f"[^{inside}]" if turned else inside)
+                turned_any = turned_any or turned
             else:
                 raise UnsupportedPatternError(UNSUPPORTED)
+        # Read before the other cases are added: those of ASCII letters beyond
+        # ASCII (the long s, the Kelvin sign) cost no more than the letters.
+        wide = (
+            negated
+            or turned_any
+            or (bool(sets) and not ascii_only)
+            or any(high >= 0x80 for _, high in spans)
+        )
         if flags & re.IGNORECASE:
             # The categories hold both cases of a character or neither.
             others: set[int] = set()
@@ -288,12 +328,17 @@ class _Writer:
             spans += [(code, code) for code in others]
         inside = _ranges(spans) + "".join(sets)
         if not inside:
-            return _ANY if negated else _NOTHING
+            return (_ANY, _WIDE_SET) if negated else (_NOTHING, 1)
         written = f"[^{inside}]" if negated else f"[{inside}]"
         self.use(len(written))
-        return written
+        return written, _WIDE_SET if wide else 1
 
-    def anchor(self, where: Any, flags: int) -> str:
+    def anchor(self, where: Any, flags: int) -> tuple[str, int]:
+        boundary = where in (_constants.AT_BOUNDARY, _constants.AT_NON_BOUNDARY)
+        cost = _BOUNDARY if boundary and not flags & re.ASCII else 1
+        return self.place(where, flags), cost
+
+    def place(self, where: Any, flags: int) -> str:
         if where is _constants.AT_BEGINNING:
             return "(?m:^)" if flags & re.MULTILINE else r"\A"
         if where is _constants.AT_END:
