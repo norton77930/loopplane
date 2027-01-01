@@ -27,7 +27,7 @@ from loopplane.hooks.points import (
     ModelStopPayload,
     UserPromptSubmitPayload,
 )
-from loopplane.loop._stream import read_until_stopped
+from loopplane.loop._stream import read_until_stopped, with_permit
 from loopplane.loop.assembly import PromptAssembler, estimate_request_tokens
 from loopplane.loop.compaction import compact_history
 from loopplane.loop.history import HistoryEntry, SessionHistory
@@ -489,8 +489,14 @@ class AgentLoop:
         self, request: ModelRequest, turn_index: int, context: RunContext
     ) -> _TurnOutcome:
         if self._platform_fairness is not None and context.principal_id is not None:
-            async with self._platform_fairness.model_turn(context.principal_id):
-                return await self._stream_model_turn_now(request, turn_index, context)
+            outcome = await with_permit(
+                self._platform_fairness.model_turn(context.principal_id),
+                context.cancellation,
+                lambda: self._stream_model_turn_now(request, turn_index, context),
+            )
+            if outcome is None:  # stopped while it waited for its turn
+                return _TurnOutcome(text_parts=[], calls=[], turn_ended=False)
+            return outcome
         return await self._stream_model_turn_now(request, turn_index, context)
 
     async def _stream_model_turn_now(

@@ -19,6 +19,10 @@ Semantic Versioning.
   profile folder itself still needs a path of less than about 180 characters, and less for a
   restore; the folder for the backup file still needs a shorter path too. Earlier versions do not
   start with a profile that holds a large result with a path of 260 characters or more.
+- With tenant fairness (`platform_fairness`), a Stop or a cancelled request now always gives back
+  the turn it held or waited for. Before, the tenant could stay blocked. Stop also ends the wait
+  for a turn that another tenant holds, and a model error keeps its cause when workers share their
+  turns. After Stop, the connection to Gemini closes at once.
 
 ## [0.10.1] - 2027-01-01
 
