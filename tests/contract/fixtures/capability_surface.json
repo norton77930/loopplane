@@ -304,7 +304,7 @@
     },
     "resume_session": {
       "async": false,
-      "signature": "(self, session_id: 'str', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, workspace_bound: 'bool' = False, continues: 'Session | None' = None) -> 'AsyncIterator[Session]'"
+      "signature": "(self, session_id: 'str', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, workspace_bound: 'bool' = False, continues: 'Session | None' = None, turn_budget: 'int | None' = None) -> 'AsyncIterator[Session]'"
     },
     "retrieve_artifact": {
       "async": false,
@@ -312,7 +312,7 @@
     },
     "run": {
       "async": true,
-      "signature": "(self, prompt: 'Prompt', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, output_schema: 'dict[str, object] | None' = None, model: 'str | None' = None, permission_mode: 'str | None' = None) -> 'RunOutcome'"
+      "signature": "(self, prompt: 'Prompt', on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, output_schema: 'dict[str, object] | None' = None, model: 'str | None' = None, permission_mode: 'str | None' = None, turn_budget: 'int | None' = None) -> 'RunOutcome'"
     },
     "run_managed_schedule_now": {
       "async": false,
@@ -324,7 +324,7 @@
     },
     "session": {
       "async": false,
-      "signature": "(self, on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, model: 'str | None' = None, workspace_bound: 'bool' = False) -> 'AsyncIterator[Session]'"
+      "signature": "(self, on_event: 'EventSink', *, on_approval: 'OnApproval | None' = None, working_scope: 'Path | None' = None, principal_id: 'str | None' = None, model: 'str | None' = None, workspace_bound: 'bool' = False, turn_budget: 'int | None' = None) -> 'AsyncIterator[Session]'"
     },
     "session_cost": {
       "async": false,

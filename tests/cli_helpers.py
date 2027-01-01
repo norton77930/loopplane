@@ -246,3 +246,72 @@ def sigint_host(*, then: str = "still here") -> LoopPlaneHost:
     """A host whose first turn is interrupted by a real SIGINT."""
 
     return LoopPlaneHost(RuntimeConfig(model=_SigintModel(then=then)))
+
+
+# --- Issue #66 helpers: turn limits and structured output --------------------
+
+
+class LoopingModel:
+    """A model that keeps asking for a tool, so a limit ends the run. It gives
+    up after 20 turns, so that a limit that does not work fails and not hangs."""
+
+    def __init__(self) -> None:
+        self._calls = 0
+
+    def context_capacity(self) -> int:
+        return 100_000
+
+    def supports_structured_output(self) -> bool:
+        return True
+
+    async def stream_turn(self, request: object) -> AsyncIterator[object]:
+        self._calls += 1
+        if self._calls > 20:
+            yield TextIncrement(text="no limit stopped this run")
+            yield TurnEnd(stop_reason="end-turn", usage=TokenUsage())
+            return
+        yield ToolCallRequest(
+            call_id=f"loop{self._calls}", tool_name="absent", input={}
+        )
+        yield TurnEnd(stop_reason="tool-use", usage=TokenUsage())
+
+
+def build_looping_model() -> LoopingModel:
+    return LoopingModel()
+
+
+class StructuredModel(ScriptedModel):
+    """A scripted model that says it supports structured output."""
+
+    def supports_structured_output(self) -> bool:
+        return True
+
+
+def _structured(*turns: ScriptedTurn) -> StructuredModel:
+    return StructuredModel(script=list(turns), context_capacity=100_000)
+
+
+def _text_turn(text: str) -> ScriptedTurn:
+    return ScriptedTurn(increments=[TextIncrement(text=text)])
+
+
+def build_matching_model() -> StructuredModel:
+    """Talks and calls a tool first, then answers with matching JSON."""
+    return _structured(
+        ScriptedTurn(
+            increments=[
+                TextIncrement(text="Let me look."),
+                ToolCallRequest(call_id="m1", tool_name="absent", input={}),
+            ],
+            stop_reason="tool-use",
+        ),
+        _text_turn('{"answer": "yes"}'),
+    )
+
+
+def build_mismatching_model() -> StructuredModel:
+    return _structured(_text_turn('{"wrong": 1}'))
+
+
+def build_non_ascii_model() -> StructuredModel:
+    return _structured(_text_turn('{"answer": "caf\u00e9"}'))

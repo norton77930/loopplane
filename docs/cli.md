@@ -21,10 +21,41 @@ loopplane --help
 not on the path.
 
 `run` exits 0 when the run completed, 1 when it did not (it ended for any reason
-other than natural completion, or its reply was cut off or declined), 2 on a usage
+other than natural completion, or its reply was cut off or declined, or it did not
+match `--output-schema`), 2 on a usage
 error, and 130 when `Ctrl-C` stopped it. `resume` and `remote` exit 1 when they cannot do their work (no store,
 unreachable server, rejected credential); how a turn ended does not change the exit
 code of `chat`, `resume` or `remote`.
+
+## Limiting turns
+
+```sh
+loopplane run --max-turns 5 "tidy the notes folder"
+```
+
+`--max-turns N` (on `run`, `chat` and `resume`) is the most model turns each message
+may use; without it there is no limit. A run that reaches it ends
+`turn-budget-exhausted` and says how to go on. It does not count the turns of
+subagents or other child runs, and it is not stored with the conversation: give it
+again when you `resume`.
+
+A US dollar cap is not a CLI option: it needs a pricing table, and a monthly cap also
+needs a ledger, so both stay settings of a host in code.
+
+## An answer for a script
+
+```sh
+loopplane run --output-schema answer.schema.json "which file is largest?" > answer.json
+```
+
+`--output-schema FILE` (on `run`) takes a UTF-8 file holding one JSON Schema object,
+for a model that supports structured output (the OpenAI adapter does; the Anthropic
+and Gemini adapters do not yet).
+Standard output gets the answer and nothing else, and only when the run exits 0;
+tool markers, the `[run ...]` line and errors go to standard error. An answer that
+does not match is shown there too, and the run exits 1. A file or a model that
+cannot be used is one line on standard error and exit 2, before the model is asked.
+A character that the output's encoding cannot hold is written as a JSON escape.
 
 ## Interactive conversations
 
