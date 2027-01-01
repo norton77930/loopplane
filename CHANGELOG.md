@@ -6,6 +6,22 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
+  its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
+  gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
+
+## [0.10.1] - 2027-01-01
+
+This release closes a security gap: upgrade if your host connects to MCP servers or lets others
+supply an `output_schema`. It contains the fix for GHSA-2qxh-pxf3-rmwf, which affects 0.10.0 and
+older. There is no new unit: it corrects structured output (**045**) and the tools of MCP servers
+(**057**).
+
+**Read this before you upgrade:** some patterns in an `output_schema` are no longer supported, see
+"Changed".
+
 ### Security
 
 - A JSON Schema from outside can no longer hold up the whole host. A tool's input schema or an
@@ -22,12 +38,6 @@ Semantic Versioning.
   text, no longer also the place before a last line break. A pattern with large counts, such as
   `(...{4}){0,1000}`, is not used on a long text: that check fails.
 - The lowest supported version of `jsonschema` is 4.18.3.
-
-### Fixed
-
-- Web app (**018**): logging in or out in one tab no longer clears what another tab shows about
-  its conversations, such as how each one ended. Each tab keeps that for itself now, so it is
-  gone when the tab is closed, and what an older version stored for all tabs is removed (#86).
 
 ## [0.10.0] - 2027-01-01
 
