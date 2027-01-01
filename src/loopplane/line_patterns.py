@@ -54,6 +54,8 @@ GREP_WORK = 60_000_000
 # ``.``) was up to 2.3 times slower, a Unicode ``\b`` up to 5 times.
 _WIDE_SET = 3
 _BOUNDARY = 5
+# The largest cost of a whole pattern. It bounds the time to build its engine.
+LARGEST_COST = 20_000
 
 # The limit for a schema, which counts the size of a pattern from its text.
 MATCH_WORK = 150_000_000
@@ -148,6 +150,8 @@ def compile_pattern(pattern: str) -> LinePattern:
             raise UnsupportedPatternError(UNSUPPORTED)
         # Not kept: a search compiles its pattern once, and an engine is large.
         written, cost = _Writer().sequence(tree, flags)
+        if cost > LARGEST_COST:
+            raise UnsupportedPatternError(UNSUPPORTED)
         ready = on_empty = build_engine(written)
         if r"\B" in pattern:
             on_empty = build_engine(_Writer(empty_line=True).sequence(tree, flags)[0])
@@ -290,7 +294,13 @@ class _Writer:
             upper = "" if open_ended else most
             lazy = "?" if op is _constants.MIN_REPEAT else ""
             written, cost = self.sequence(inner, flags)
-            cost *= max(least if open_ended else most, 1)
+            # A repeat is a place too, once for each time: the engine steps through
+            # it even when what it repeats is next to nothing. A time that may be
+            # left out is one more, and so is the loop of one with no upper count.
+            if open_ended:
+                cost = (cost + 2) * max(least, 1)
+            else:
+                cost = max((cost + 1) * most + (most - least), 1)
             return f"(?:{written}){{{least},{upper}}}{lazy}", cost
         if op is _constants.AT:
             return self.anchor(value, flags)

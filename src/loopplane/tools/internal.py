@@ -1100,9 +1100,11 @@ class InternalToolAdapter:
             results, empty = content_lines, f"no matches for {raw_pattern!r}"
         text = "\n".join(results) if results else empty
         if left_out:
-            text += f"\nnot searched, too long for this pattern: {', '.join(left_out)}"
+            note = f"not searched, too long for this pattern: {', '.join(left_out)}"
             if left_out_count > len(left_out):
-                text += f" and {left_out_count - len(left_out)} more"
+                note += f" and {left_out_count - len(left_out)} more"
+            # First, because a result over the size limit keeps only its beginning.
+            text = f"{note}\n{text}"
         yield TextBlock(text=text)
 
     async def _run_command(

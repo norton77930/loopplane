@@ -12,7 +12,9 @@ import anyio
 import pytest
 
 import loopplane.tools.internal as internal_tools
+from loopplane.artifacts import ArtifactStore
 from loopplane.context import RunContext
+from loopplane.gateway.sizing import reduce_outputs
 from loopplane.gateway.spi import AdapterOutput, ErrorOutput
 from loopplane.line_patterns import (
     LineTooLargeError,
@@ -166,6 +168,9 @@ def test_sets_hold_the_same_characters(flags: str) -> None:
         "(?:(?:a{1000}){1000}){1000}",
         "(?i)" + "[\x00-\U0010ffff]" * 800,
         r"\w" * 2_000,
+        # Each repeat adds states that the engine steps through on every byte.
+        "(?:" + "(?:" * 60 + "a?" + ")?" * 60 + "){500}" + r"\b\B",
+        ".{0,10000}",
     ],
     ids=lambda pattern: pattern[:24],
 )
@@ -195,16 +200,30 @@ _AB = "".join(random.Random(1).choices("ab", k=95_000))
 _A_OR_CJK = "".join(random.Random(2).choices("a中", k=90_000))
 
 
+# Thirty repeats, one inside another: almost nothing but repeats.
+def _nested(part: str, repeat: str) -> str:
+    return "(?:" + "(?:" * 30 + part + f"){repeat}" * 30 + "){250}" + r"\b\B"
+
+
 @pytest.mark.parametrize(
     "pattern, piece, longest",
     [
         # Each line holds what its pattern needs, so the engine cannot skip it.
-        (r"\w{100}", "中" * 99 + "。", 200_000),
-        (r"[ab]*a[ab]{20}c", re.sub(".{19}", r"\g<0>c", _AB), 2_608_695),
-        (r"a(?s:.){18}c", re.sub(".{18}", r"中\g<0>c", _A_OR_CJK), 1_071_428),
-        (r"\b\w+\b!", "中é中é中。 !", 4_285_714),
+        (r"\w{100}", "中" * 99 + "。", 150_000),
+        (r"[ab]*a[ab]{20}c", re.sub(".{19}", r"\g<0>c", _AB), 1_333_333),
+        (r"a(?s:.){18}c", re.sub(".{18}", r"中\g<0>c", _A_OR_CJK), 810_810),
+        (r"\b\w+\b!", "中é中é中。 !", 3_750_000),
+        (_nested("a?", "?"), "é" + "a" * 3_000, 3_747),
+        (_nested("[a-z]", "*"), "é" + "a" * 3_000, 3_868),
     ],
-    ids=["word-set", "two-letters", "any", "boundary"],
+    ids=[
+        "word-set",
+        "two-letters",
+        "any",
+        "boundary",
+        "nested-optional",
+        "nested-loop",
+    ],
 )
 def test_the_longest_line_for_a_pattern_is_matched_soon(
     pattern: str, piece: str, longest: int
@@ -229,10 +248,10 @@ def test_an_escaped_brace_is_no_repeat() -> None:
     assert not compile_pattern(r"\{100000}").matches("a" * 100_000)
 
 
-@pytest.mark.parametrize("pattern", ["(?:){100000}", "(?:|){100000}"])
+@pytest.mark.parametrize("pattern", ["(?:){1000}", "(?:|){1000}"])
 def test_a_repeat_of_nothing_still_costs(pattern: str) -> None:
     with pytest.raises(LineTooLargeError):
-        compile_pattern(pattern).matches("b" * 1_000)
+        compile_pattern(pattern).matches("b" * 40_000)
 
 
 # --- grep ---------------------------------------------------------------------
@@ -260,7 +279,7 @@ async def _grep_text(root: Path, pattern: str, **more: object) -> str:
     return block.text
 
 
-# ``a{1000}`` costs 1,000 a byte, so a line over 60,000 bytes is too long for it.
+# ``a{1000}`` costs 2,000 a byte, so a line over 30,000 bytes is too long for it.
 _LONG = "a" * 70_000
 _HIT = "a" * 1_000
 _LEFT_OUT = "not searched, too long for this pattern: "
@@ -283,7 +302,7 @@ async def test_grep_goes_on_past_a_line_too_long(
 
     text = await _grep_text(tmp_path, "a{1000}", output_mode=mode)
 
-    assert text == f"{found}\n{_LEFT_OUT}a.txt:1"
+    assert text == f"{_LEFT_OUT}a.txt:1\n{found}"
 
 
 @pytest.mark.anyio
@@ -303,7 +322,7 @@ async def test_grep_with_no_match_still_says_what_it_left_out(
 
     text = await _grep_text(tmp_path, "a{1000}", output_mode=mode)
 
-    assert text == f"{empty}\n{_LEFT_OUT}sub/big.txt:1"
+    assert text == f"{_LEFT_OUT}sub/big.txt:1\n{empty}"
 
 
 @pytest.mark.anyio
@@ -312,7 +331,7 @@ async def test_grep_finds_a_later_line_of_the_same_file(tmp_path: Path) -> None:
 
     text = await _grep_text(tmp_path, "a{1000}")
 
-    assert text == f"a.txt:2: {_HIT}\n{_LEFT_OUT}a.txt:1"
+    assert text == f"{_LEFT_OUT}a.txt:1\na.txt:2: {_HIT}"
 
 
 @pytest.mark.anyio
@@ -325,7 +344,7 @@ async def test_grep_names_five_lines_left_out_and_counts_the_rest(
     text = await _grep_text(tmp_path, "a{1000}")
 
     places = ", ".join(f"a.txt:{number}" for number in range(1, 6))
-    assert text == f"no matches for 'a{{1000}}'\n{_LEFT_OUT}{places}{rest}"
+    assert text == f"{_LEFT_OUT}{places}{rest}\nno matches for 'a{{1000}}'"
 
 
 @pytest.mark.anyio
@@ -336,8 +355,26 @@ async def test_grep_stopped_at_its_limit_says_what_it_left_out(tmp_path: Path) -
     lines = (await _grep_text(tmp_path, "a{1000}")).split("\n")
 
     assert len(lines) == 101
-    assert lines[-2] == f"a.txt:101: {_HIT}"
-    assert lines[-1] == f"{_LEFT_OUT}a.txt:1"
+    assert lines[0] == f"{_LEFT_OUT}a.txt:1"
+    assert lines[-1] == f"a.txt:101: {_HIT}"
+
+
+@pytest.mark.anyio
+async def test_the_note_stays_when_a_result_is_cut_for_size(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text(f"{_LONG}\n" + f"{_HIT}\n" * 99, encoding="utf-8")
+    (block,) = await _grep(tmp_path, "a{1000}")
+    assert isinstance(block, TextBlock)
+
+    # Both ways of shortening a large result keep its beginning.
+    cut = reduce_outputs([block], 64 * 1024)[0]
+    _, preview = await ArtifactStore(tmp_path / "artifacts").offload(
+        session_id="session-1", call_id="call-1", outputs=[block]
+    )
+
+    assert isinstance(cut, TextBlock)
+    assert len(cut.text) < len(block.text)
+    assert cut.text.startswith(f"{_LEFT_OUT}a.txt:1\n")
+    assert preview.startswith(f"{_LEFT_OUT}a.txt:1\n")
 
 
 @pytest.mark.anyio
