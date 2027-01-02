@@ -119,6 +119,13 @@ def waiting_principals(conninfo: str) -> list[str]:
         return [row[1] for row in store["waiters"].values()] if store else []
 
 
+def permit_ends(conninfo: str) -> dict[str, Any]:
+    """When each stored permit ends, by its id."""
+
+    with _LOCK:
+        return {row[0]: row[3] for row in _STORES[conninfo]["permits"].values()}
+
+
 def patch_psycopg(monkeypatch: pytest.MonkeyPatch) -> None:
     import psycopg
 
