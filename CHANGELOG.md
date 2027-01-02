@@ -6,24 +6,32 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.3] - 2027-01-02
+
+This release corrects how turns are shared between tenants when the workers use Postgres, and when
+`loopplane remote` waits and when it ends. There is no new unit.
+
+**Read this before you upgrade:** with `PostgresTurnPermitStore`, do not run this version on one
+database together with 0.10.1 or older. When such an older worker gives a turn to a new one, one of
+the allowed turns can stay unused for up to a minute, for all tenants. Stop the older workers first,
+or move all of them to 0.10.2 before this version. Workers with 0.10.2 are no problem.
+
 ### Fixed
 
 - Tenant fairness with `PostgresTurnPermitStore` (**086**): two turns of one tenant on the same
   worker no longer share a permit. Before, with `max_active_model_calls` of 2 or more, more turns
   than allowed could run, and when the first of the two ended, the other one was stopped with
-  "turn permit renewal lost". Do not run this version on one database together with 0.10.1 or
-  older: each time, one of the allowed turns can then stay unused for up to a minute, for all
-  tenants. Workers with 0.10.2 are no problem. A permit that could not be given back is now free
-  after at most a minute; before, the next turn of that tenant on that worker could take it over.
-- CLI (**079**): when the connection of `loopplane remote` is cut in the middle of an answer and
-  comes back, but nothing new arrives, it now says so after 5 seconds and how long it still waits.
+  "turn permit renewal lost". A permit that could not be given back is now free after at most a
+  minute; before, the next turn of that tenant on that worker could take it over.
+- CLI (**079**): when the request of your message in `loopplane remote` is cut in the middle of an
+  answer, and nothing new arrives, it now says so after 5 seconds and how long it still waits.
   Before, it was silent for up to 103 seconds and then said "could not reach the server". At the
   end it now shows the command to look at the conversation again, because the turn may still be
   running.
 - CLI (**079**): after such a cut, `loopplane remote` now stays as long as the answer goes on. Before,
-  it ended 103 seconds after the cut, even in the middle of an answer. It now ends only when nothing
-  new has come for 103 seconds. The time you take to answer an approval or a question does not count;
-  before, it could end with "could not reach the server" while you were still answering.
+  it ended 103 seconds after the cut, even in the middle of an answer. It now waits until
+  nothing new has come for 103 seconds. The time you take to answer an approval or a question does
+  not count; before, it could end with "could not reach the server" while you were still answering.
 - CLI (**079**): when `loopplane remote` cannot send your answer to an approval or a question, it now
   asks three more times at most, then ends and says why. Before, it asked the same thing without
   end, and with ended input it repeated the request about once a second by itself.
