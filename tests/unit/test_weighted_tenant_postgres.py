@@ -186,7 +186,10 @@ async def test_the_waits_of_a_killed_worker_block_a_place_only_for_a_short_time(
     async with anyio.create_task_group() as killed:
         for name in ("dead-1", "dead-2", "dead-3"):
             killed.start_soon(ask, "a", name)
-        await anyio.wait_all_tasks_blocked()
+        # Not wait_all_tasks_blocked: it looks every 100 ms and the waits wake every
+        # 20 ms, so on Linux it can find them awake each time, for ever.
+        while len(store._book.waiters) < 3:
+            await anyio.sleep(0.01)
         waiters = list(store._book.waiters)
         killed.cancel_scope.cancel()
     assert len(waiters) == 3
