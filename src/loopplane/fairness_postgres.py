@@ -94,6 +94,12 @@ def _require_psycopg() -> Any:
     return psycopg
 
 
+def _lock_book(connection: Any) -> None:
+    """Keep every other writer out until the transaction ends."""
+
+    connection.execute("SELECT id FROM turn_meta WHERE id = 1 FOR UPDATE")
+
+
 class PostgresTurnPermitStore:
     def __init__(self, conninfo: str) -> None:
         self._psycopg = _require_psycopg()
@@ -129,7 +135,7 @@ class PostgresTurnPermitStore:
             raise TurnPermitUnavailable from exc
 
     def _load_book(self, connection: Any) -> PermitBook:
-        connection.execute("SELECT id FROM turn_meta WHERE id = 1 FOR UPDATE")
+        _lock_book(connection)
         meta = connection.execute(
             "SELECT last_started, consecutive FROM turn_meta WHERE id = 1"
         ).fetchone()
@@ -334,16 +340,19 @@ class PostgresTurnPermitStore:
             raise
 
     def _heartbeat_sync(self, permit_id: str, holder_id: str, ttl: timedelta) -> bool:
-        now = datetime.now(UTC)
         connection = self._connect()
         try:
-            row = connection.execute(
-                "UPDATE turn_permits SET expires_at = %s "
-                "WHERE permit_id = %s AND holder_id = %s AND expires_at > %s "
-                "RETURNING permit_id",
-                (now + ttl, permit_id, holder_id, now),
-            ).fetchone()
-            connection.commit()
+            with connection.transaction():
+                # _save_book writes all permits anew. Without the lock, a renewal
+                # meanwhile misses its row, or the old time is written over it.
+                _lock_book(connection)
+                now = datetime.now(UTC)
+                row = connection.execute(
+                    "UPDATE turn_permits SET expires_at = %s "
+                    "WHERE permit_id = %s AND holder_id = %s AND expires_at > %s "
+                    "RETURNING permit_id",
+                    (now + ttl, permit_id, holder_id, now),
+                ).fetchone()
         except TurnPermitUnavailable:
             raise
         except Exception as exc:

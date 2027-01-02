@@ -577,6 +577,41 @@ async def test_a_live_wait_that_was_dropped_gets_its_place_back(
     assert "z-first" in fairness_pg_stub.permit_ends(conninfo)
 
 
+async def test_a_renewal_waits_for_a_turn_that_asks(conninfo: str) -> None:
+    """A turn that asks writes all permits anew. A renewal meanwhile must not miss its
+    own: the running turn would be stopped."""
+    import threading
+
+    from loopplane.fairness_postgres import PostgresTurnPermitStore
+    from tests import fairness_pg_stub
+
+    store = PostgresTurnPermitStore(conninfo)
+    permit = await _take(store, "alice", "w1")
+    writing = threading.Event()
+    renewed: list[bool] = []
+
+    def ask() -> None:
+        connection = store._connect()
+        with connection.transaction():
+            book = store._load_book(connection)
+            writing.set()
+            threading.Event().wait(0.2)  # the renewal comes now
+            store._save_book(connection, book)
+
+    async def renew() -> None:
+        await anyio.to_thread.run_sync(writing.wait)
+        renewed.append(
+            await store.heartbeat(permit.permit_id, "w1", ttl=timedelta(seconds=30))
+        )
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(anyio.to_thread.run_sync, ask)
+            tasks.start_soon(renew)
+    assert renewed == [True]
+    assert fairness_pg_stub.permit_ends(conninfo)[permit.permit_id] > permit.expires_at
+
+
 def test_postgres_dsn_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("psycopg")
     from loopplane.fairness_postgres import PostgresTurnPermitStore

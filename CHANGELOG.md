@@ -14,6 +14,10 @@ Semantic Versioning.
   killed still blocks its place for up to a minute. The whole effect needs this version on all
   workers. Workers with 0.10.2 or 0.10.3 can use the same database; a waiting turn of theirs can
   lose its place in the line when another turn of that worker could not be given back.
+- Tenant fairness with `PostgresTurnPermitStore` (**086**): a turn that runs for more than 20 seconds
+  is no longer stopped with "turn permit renewal lost" just because other turns wait at the same
+  time. Before, one renewal in about 20 failed in a test with waiting turns. Workers with 0.10.3
+  or older still have this until they are upgraded.
 
 ## [0.10.3] - 2027-01-02
 
