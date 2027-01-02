@@ -150,7 +150,8 @@ Three things are worth knowing:
   terminal waits for the turn to end as long as something new keeps coming. The first
   time nothing new comes for 5 seconds, it says so and how long it still waits. After about
   100 seconds without news it ends and shows the command to look at the conversation again,
-  because the turn may still be running.
+  because the turn may still be running. The time you take to answer an approval or a
+  question does not count.
 - **A turn takes as long as it takes.** There is no read deadline on a turn, so a long
   model call will not be mistaken for a lost connection. Connecting still fails fast.
 

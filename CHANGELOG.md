@@ -22,7 +22,8 @@ Semantic Versioning.
   running.
 - CLI (**079**): after such a cut, `loopplane remote` now stays as long as the answer goes on. Before,
   it ended 103 seconds after the cut, even in the middle of an answer. It now ends only when nothing
-  new has come for 103 seconds.
+  new has come for 103 seconds. The time you take to answer an approval or a question does not count;
+  before, it could end with "could not reach the server" while you were still answering.
 
 ## [0.10.2] - 2027-01-02
 

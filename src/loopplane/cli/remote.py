@@ -554,6 +554,7 @@ async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
 
     if isinstance(event, ApprovalRequestedEvent):
         answer = parse_approval_answer(await remote.source.anext_line())
+        _operator_answered(remote)
         await remote.client.answer_approval(
             remote.session_id,
             event.payload.request_id,
@@ -565,9 +566,17 @@ async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
             question_answer(await remote.source.anext_line())
             for _ in event.payload.questions
         ]
+        _operator_answered(remote)
         await remote.client.answer_question(
             remote.session_id, event.payload.request_id, answers
         )
+
+
+def _operator_answered(remote: _Remote) -> None:
+    """From here on the turn waits for the server again, which may never confirm."""
+
+    remote.asking = False
+    _stream_moved(remote)
 
 
 async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
@@ -601,9 +610,6 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
                     remote.turns_ended += 1
                     remote.turn_done.set()
                 await _answer_pending(remote, event)
-                if remote.asking:
-                    remote.asking = False
-                    _stream_moved(remote)
                 # The cursor advances only once the frame is fully handled. If
                 # answering a request failed, the frame is not marked seen, so
                 # the reconnect replays it and the operator is asked again —
@@ -856,8 +862,9 @@ async def _settle_failed_submit(
     resubmitted here, since the turn may have run after all.
 
     Once something of the turn has arrived, the wait lasts until nothing new has come
-    for a whole window: a turn that still shows news is never left. A connected stream
-    that is silent meanwhile is explained to the operator, once.
+    for a whole window: a turn that still shows news is never left. The time the
+    operator takes to answer an approval or a question does not count. A connected
+    stream that is silent meanwhile is explained to the operator, once.
 
     Returns when the turn ended, the stream gave up, the operator interrupted,
     or the stream showed no sign of the turn; the caller tells which.
@@ -871,12 +878,17 @@ async def _settle_failed_submit(
         )
 
     told = False
-    seen = remote.events_seen
+    seen = (remote.events_seen, False)
     with anyio.move_on_after(_reconnect_window(remote)) as window:
         while not settled():
-            if remote.events_seen != seen:
-                seen = remote.events_seen
-                window.deadline = anyio.current_time() + _reconnect_window(remote)
+            now = (remote.events_seen, remote.asking)
+            if now != seen:
+                seen = now
+                window.deadline = (
+                    math.inf
+                    if remote.asking
+                    else anyio.current_time() + _reconnect_window(remote)
+                )
             moved = remote.stream_moved
             silent = remote.stream_open and remote.events_seen == events_before
             if silent:
