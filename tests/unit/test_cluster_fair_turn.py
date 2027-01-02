@@ -612,6 +612,69 @@ async def test_a_renewal_waits_for_a_turn_that_asks(conninfo: str) -> None:
     assert fairness_pg_stub.permit_ends(conninfo)[permit.permit_id] > permit.expires_at
 
 
+@pytest.mark.parametrize("running", [True, False])
+async def test_a_connection_that_went_dead_is_given_up(
+    conninfo: str, monkeypatch: pytest.MonkeyPatch, running: bool
+) -> None:
+    """The database cannot tell a worker that it lost. A running turn must end before
+    its permit does, and a turn that asks must not wait without end."""
+    import threading
+
+    from loopplane import fairness_postgres
+    from loopplane.fairness_permits import TurnPermitRenewalLost, hold_turn
+    from tests import fairness_pg_stub
+
+    dead = threading.Event()
+    over = threading.Event()
+    execute = fairness_pg_stub._FakeConnection.execute
+
+    def answer(self: object, sql: str, params: object = None) -> object:
+        if dead.is_set():
+            over.wait(10)
+        return execute(self, sql, params)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(fairness_pg_stub._FakeConnection, "execute", answer)
+    monkeypatch.setattr(fairness_postgres, "_GIVE_UP_SECONDS", 0.2)
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    turn = hold_turn(
+        store,
+        "alice",
+        "w1",
+        active_cap=1,
+        consecutive_cap=9,
+        ttl=timedelta(seconds=1.5),
+    )
+    try:
+        with anyio.fail_after(5):
+            if running:
+                with pytest.raises(TurnPermitRenewalLost):
+                    async with turn as permit:
+                        dead.set()
+                        try:
+                            await anyio.sleep(3)
+                        finally:
+                            ended = datetime.now(UTC)
+                assert ended < permit.expires_at
+            else:
+                dead.set()
+                with pytest.raises(TurnPermitUnavailable):
+                    async with turn:
+                        pass
+                dead.clear()
+                over.set()  # the abandoned call goes on now, and must take nothing
+                await anyio.sleep(0.2)
+                assert fairness_pg_stub.permit_ends(conninfo) == {}
+    finally:
+        over.set()
+
+
+def test_a_failed_renewal_ends_the_turn_before_its_permit() -> None:
+    from loopplane import fairness_postgres
+
+    ttl = PlatformFairness(_policy())._permit_ttl.total_seconds()
+    assert fairness_postgres._GIVE_UP_SECONDS < ttl * 2 / 3
+
+
 def test_postgres_dsn_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("psycopg")
     from loopplane.fairness_postgres import PostgresTurnPermitStore

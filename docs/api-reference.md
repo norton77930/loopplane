@@ -220,7 +220,9 @@ entry point below; live migration remains deferred.
 - `TurnPermitUnavailable` — store could not confirm a permit; `model_turn` degrades to local 072.
 - `InMemoryTurnPermitStore` — process-lifetime store; tests share one instance.
 - `loopplane.fairness_postgres.PostgresTurnPermitStore` — the store that workers share through
-  a Postgres database; needs the `postgres` extra.
+  a Postgres database; needs the `postgres` extra. The database ends a worker's transaction that
+  holds the shared lock and does nothing for 5 seconds. A turn may wait for its place
+  as long as it takes, but one call to the database fails after 35 seconds at most.
 
 ### Weighted tenant turns (unit 087)
 
