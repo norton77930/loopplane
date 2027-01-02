@@ -89,7 +89,7 @@ Pick LoopPlane when **you** must own the policy, the record and the storage.
 You need **Python 3.12 or newer**. LoopPlane is not on PyPI yet, so install it from GitHub:
 
 ```sh
-pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.10.4"
+pip install "loopplane[anthropic] @ git+https://github.com/norton77930/loopplane@v0.10.5"
 ```
 
 Replace `anthropic` with `openai`, `gemini`, `web` or another [extra](docs/getting-started.md#extras).

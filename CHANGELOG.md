@@ -6,6 +6,16 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.5] - 2027-01-02
+
+This release gives the two stores that share tenant turns through Postgres time limits that fit.
+Everything else is as in 0.10.4. There is no new unit.
+
+**Read this before you upgrade:** with `PostgresTurnPermitStore`, you can replace workers with 0.10.2
+to 0.10.4 one after the other. Stop workers with 0.10.1 or older first, or move all of them to 0.10.2
+before this version. The fixes have their whole effect when all workers have this version. Keep the
+clocks of the workers less than 5 seconds apart; otherwise a waiting turn can lose its turn to another.
+
 ### Fixed
 
 - Tenant fairness with `PostgresTurnPermitStore` (**086**): a worker that freezes or loses its
