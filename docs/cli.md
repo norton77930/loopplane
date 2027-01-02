@@ -136,7 +136,7 @@ conversation (or attaches to one you already own), streams it, answers its appro
 and questions, and interrupts it — with the same rendering and the same input grammar
 as a local conversation.
 
-Three things are worth knowing:
+Some things are worth knowing:
 
 - **Interrupting remotely ends the live connection.** That is the server's existing
   behavior, not something the terminal chooses. The conversation itself survives: it
@@ -152,6 +152,8 @@ Three things are worth knowing:
   100 seconds without news it ends and shows the command to look at the conversation again,
   because the turn may still be running. The time you take to answer an approval or a
   question does not count.
+- **An answer that cannot be sent is asked for again**, three times at most. Then the
+  terminal ends and says why.
 - **A turn takes as long as it takes.** There is no read deadline on a turn, so a long
   model call will not be mistaken for a lost connection. Connecting still fails fast.
 

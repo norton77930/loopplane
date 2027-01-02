@@ -24,6 +24,11 @@ Semantic Versioning.
   it ended 103 seconds after the cut, even in the middle of an answer. It now ends only when nothing
   new has come for 103 seconds. The time you take to answer an approval or a question does not count;
   before, it could end with "could not reach the server" while you were still answering.
+- CLI (**079**): when `loopplane remote` cannot send your answer to an approval or a question, it now
+  asks three more times at most, then ends and says why. Before, it asked the same thing without
+  end, and with ended input it repeated the request about once a second by itself.
+- CLI (**079**): `loopplane remote` now also ends after "reconnect failed; giving up" while the request
+  of your message is still open. Before, it stayed open until that request ended.
 
 ## [0.10.2] - 2027-01-02
 
