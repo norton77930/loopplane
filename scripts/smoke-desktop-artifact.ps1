@@ -44,6 +44,7 @@ $script:SupportedScenarios = @(
     'corrupt-sidecar',
     'incompatible-sidecar'
 )
+$script:LeftoverProcessNames = @()
 $script:SmokePrompt = 'loopplane packaged smoke'
 # What a packaged sidecar has to be able to load (078).
 $script:ExpectedProviders = @(
@@ -99,6 +100,34 @@ public static class LoopPlaneSmokeProcessTable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessTimes(
+        IntPtr process, out long created, out long exited, out long kernel, out long user);
+
+    /// <summary>When the process started, or 0 when that cannot be read.</summary>
+    public static long StartTime(int processId)
+    {
+        IntPtr process = OpenProcess(0x1000, false, (uint)processId);
+        if (process == IntPtr.Zero)
+        {
+            return 0;
+        }
+        try
+        {
+            long created, exited, kernel, user;
+            return GetProcessTimes(process, out created, out exited, out kernel, out user)
+                ? created
+                : 0;
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
 
     /// <summary>Flat [childPid, parentPid, ...] pairs for every visible process.</summary>
     public static int[] ParentPairs()
@@ -408,36 +437,95 @@ function Test-InventoryEqual {
     return [System.Linq.Enumerable]::SequenceEqual($beforeValues, $afterValues)
 }
 
+# 0 means unknown: the process has ended, refuses the question, or this is not Windows.
+function Get-ProcessStartTime {
+    param([Parameter(Mandatory = $true)][int] $ProcessId)
+
+    try {
+        return [LoopPlaneSmokeProcessTable]::StartTime($ProcessId)
+    } catch {
+        return [long]0
+    }
+}
+
+# Windows gives the id of an ended process to a new one, and a process keeps the id of its
+# parent after that parent ended. So an id alone can name a process that is not the app's.
+# An unknown time never clears a process.
+function Test-StartedBefore {
+    param([long] $ChildStart, [long] $ParentStart)
+
+    return $ChildStart -ne 0 -and $ParentStart -ne 0 -and $ChildStart -lt $ParentStart
+}
+
 function Get-DescendantProcessIds {
-    param([Parameter(Mandatory = $true)][int] $RootProcessId)
+    param(
+        [Parameter(Mandatory = $true)][int] $RootProcessId,
+        [long] $RootStartTime = 0
+    )
 
     $descendants = New-Object System.Collections.Generic.HashSet[int]
     $pending = New-Object System.Collections.Generic.Queue[int]
     [void]$pending.Enqueue($RootProcessId)
+    $startTimes = @{ $RootProcessId = $RootStartTime }
     $pairs = [LoopPlaneSmokeProcessTable]::ParentPairs()
     while ($pending.Count -gt 0) {
         $parentId = $pending.Dequeue()
         for ($index = 0; $index -lt $pairs.Length; $index += 2) {
-            if (
-                [int]$pairs[$index + 1] -eq $parentId -and
-                $descendants.Add([int]$pairs[$index])
-            ) {
-                $pending.Enqueue([int]$pairs[$index])
+            if ([int]$pairs[$index + 1] -ne $parentId) {
+                continue
+            }
+            $childId = [int]$pairs[$index]
+            $childStart = Get-ProcessStartTime $childId
+            if (Test-StartedBefore -ChildStart $childStart -ParentStart $startTimes[$parentId]) {
+                continue
+            }
+            if ($descendants.Add($childId)) {
+                $startTimes[$childId] = $childStart
+                $pending.Enqueue($childId)
             }
         }
     }
     return [int[]]$descendants
 }
 
-function Test-LoopPlaneOrphanProcess {
-    param([AllowEmptyCollection()][int[]] $ObservedProcessIds = @())
+# The names of the observed processes that still run. With a known start time, an id that now
+# belongs to a later process does not count.
+function Get-LeftoverProcessNames {
+    param(
+        [AllowEmptyCollection()][int[]] $ObservedProcessIds = @(),
+        [hashtable] $StartTimes = @{}
+    )
 
     foreach ($processId in $ObservedProcessIds) {
-        if ($null -ne (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
-            return $true
+        $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+        if ($null -eq $process) {
+            continue
         }
+        $observedStart = [long]$StartTimes[$processId]
+        $currentStart = Get-ProcessStartTime $processId
+        if (
+            $observedStart -ne 0 -and
+            $currentStart -ne 0 -and
+            $observedStart -ne $currentStart
+        ) {
+            continue
+        }
+        $name = [string]$process.ProcessName
+        if ($name -cmatch '\A[A-Za-z0-9._-]{1,64}\z') { $name } else { 'unnamed' }
     }
-    return $false
+}
+
+function Test-LoopPlaneOrphanProcess {
+    param(
+        [AllowEmptyCollection()][int[]] $ObservedProcessIds = @(),
+        [hashtable] $StartTimes = @{}
+    )
+
+    return @(
+        Get-LeftoverProcessNames `
+            -ObservedProcessIds $ObservedProcessIds `
+            -StartTimes $StartTimes
+    ).Count -gt 0
 }
 
 function Test-LocalTcpListener {
@@ -467,6 +555,7 @@ function Start-ProcessNetworkObservation {
     $observation = [pscustomobject]@{
         RootProcessId = [int]$Process.Id
         ObservedProcessIds = $ObservedProcessIds
+        StartTimes = @{ [int]$Process.Id = (Get-ProcessStartTime $Process.Id) }
         ListenerObserved = $false
         Samples = 0
         DiscoverDescendants = $DiscoverDescendants
@@ -486,13 +575,24 @@ function Update-ProcessNetworkObservation {
         if ($null -ne $Observation.DiscoverDescendants) {
             $currentIds += @(& $Observation.DiscoverDescendants $rootId)
         } else {
-            $currentIds += @(Get-DescendantProcessIds $rootId)
+            $currentIds += @(
+                Get-DescendantProcessIds `
+                    -RootProcessId $rootId `
+                    -RootStartTime $Observation.StartTimes[$rootId]
+            )
         }
     } catch {
         # Process exit races are resolved by the accumulated ID set below.
     }
     foreach ($processId in $currentIds) {
         [void]$Observation.ObservedProcessIds.Add([int]$processId)
+        if ([int]$processId -ne $rootId) {
+            # An id seen again as a descendant is a new process when the old one has ended.
+            $startTime = Get-ProcessStartTime $processId
+            if ($startTime -ne 0) {
+                $Observation.StartTimes[[int]$processId] = $startTime
+            }
+        }
     }
     $listenerDetected = if ($null -ne $Observation.DetectListener) {
         & $Observation.DetectListener ([int[]]$Observation.ObservedProcessIds)
@@ -505,13 +605,18 @@ function Update-ProcessNetworkObservation {
     $Observation.Samples = [int]$Observation.Samples + 1
 }
 
+# Observes for a moment after the close, then gives processes that are still ending until
+# $LeftoverMilliseconds. What runs after that is left over. With 0, for a run that failed while
+# the app was open, nothing is waited for or named.
 function Stop-ProcessNetworkObservation {
     param(
         [Parameter(Mandatory = $true)] $Observation,
-        [int] $PostCloseMilliseconds = 500
+        [int] $PostCloseMilliseconds = 500,
+        [int] $LeftoverMilliseconds = 5000
     )
 
-    $deadline = [datetime]::UtcNow.AddMilliseconds($PostCloseMilliseconds)
+    $closed = [datetime]::UtcNow
+    $deadline = $closed.AddMilliseconds($PostCloseMilliseconds)
     do {
         Update-ProcessNetworkObservation -Observation $Observation
         if ([datetime]::UtcNow -lt $deadline) {
@@ -519,16 +624,32 @@ function Stop-ProcessNetworkObservation {
         }
     } while ([datetime]::UtcNow -lt $deadline)
 
-    $orphanDetected = if ($null -ne $Observation.DetectOrphan) {
-        & $Observation.DetectOrphan ([int[]]$Observation.ObservedProcessIds)
-    } else {
-        Test-LoopPlaneOrphanProcess `
-            -ObservedProcessIds ([int[]]$Observation.ObservedProcessIds)
+    $leftoverDeadline = $closed.AddMilliseconds($LeftoverMilliseconds)
+    while ($true) {
+        $orphanDetected = if ($null -ne $Observation.DetectOrphan) {
+            & $Observation.DetectOrphan ([int[]]$Observation.ObservedProcessIds)
+        } else {
+            $leftover = @(
+                Get-LeftoverProcessNames `
+                    -ObservedProcessIds ([int[]]$Observation.ObservedProcessIds) `
+                    -StartTimes $Observation.StartTimes
+            )
+            $leftover.Count -gt 0
+        }
+        if (-not $orphanDetected -or [datetime]::UtcNow -ge $leftoverDeadline) {
+            break
+        }
+        Start-Sleep -Milliseconds 50
+        Update-ProcessNetworkObservation -Observation $Observation
+    }
+    if ($orphanDetected -and $LeftoverMilliseconds -gt 0 -and $null -eq $Observation.DetectOrphan) {
+        $script:LeftoverProcessNames += $leftover
     }
     return [ordered]@{
         samples = [int]$Observation.Samples
         listener = [bool]$Observation.ListenerObserved
         orphan = [bool]$orphanDetected
+        exit_wait_ms = [int]([datetime]::UtcNow - $closed).TotalMilliseconds
     }
 }
 
@@ -629,7 +750,11 @@ function Get-SmokeFailureReason {
         $ErrorRecord.ScriptStackTrace -split "`n" |
             ForEach-Object { if ($_ -match '(\d+)\s*$') { $Matches[1] } }
     )
-    return 'reason=' + $reason + ' lines=' + ($lines -join ',')
+    # Also for another reason: a leftover process can cause one, such as a locked file.
+    $processes = if ($script:LeftoverProcessNames) {
+        ' processes=' + (($script:LeftoverProcessNames | Sort-Object -Unique) -join ',')
+    }
+    return 'reason=' + $reason + $processes + ' lines=' + ($lines -join ',')
 }
 
 function Assert-SmokeFailureReason {
@@ -885,6 +1010,110 @@ function Invoke-PathSelfTest {
                 throw 'orphan_process_observation_missed'
             }
         }
+        'orphan-observation-names-a-leftover-process' {
+            $program = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru `
+                -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 60'
+            try {
+                $observation = Start-ProcessNetworkObservation `
+                    -Process $program `
+                    -ObservedProcessIds (
+                        New-Object System.Collections.Generic.HashSet[int]
+                    )
+                $null = Stop-ProcessNetworkObservation `
+                    -Observation $observation `
+                    -PostCloseMilliseconds 0 `
+                    -LeftoverMilliseconds 0
+                if ($script:LeftoverProcessNames) {
+                    throw 'open_app_named'
+                }
+                $result = Stop-ProcessNetworkObservation `
+                    -Observation $observation `
+                    -PostCloseMilliseconds 0 `
+                    -LeftoverMilliseconds 300
+                if (-not $result.orphan) {
+                    throw 'leftover_process_missed'
+                }
+            } finally {
+                $program.Kill()
+                $program.Dispose()
+            }
+            $said = ''
+            try {
+                throw 'orphan_process_detected'
+            } catch {
+                $said = Get-SmokeFailureReason $_
+            }
+            if ($said -notmatch (
+                '^reason=orphan_process_detected processes=([a-z]+,)*powershell lines=\d'
+            )) {
+                throw 'leftover_process_not_named'
+            }
+        }
+        'orphan-observation-ignores-a-reused-id' {
+            $currentId = [int]$PID
+            $start = Get-ProcessStartTime $currentId
+            if ($start -eq 0) {
+                throw 'start_time_unknown'
+            }
+            foreach ($judged in @(
+                @{ Start = $start; Left = $true },
+                @{ Start = $start - 1; Left = $false },
+                @{ Start = [long]0; Left = $true }
+            )) {
+                $left = Test-LoopPlaneOrphanProcess `
+                    -ObservedProcessIds @($currentId) `
+                    -StartTimes @{ $currentId = $judged.Start }
+                if ($left -ne $judged.Left) {
+                    throw 'reused_id_judged_wrong'
+                }
+            }
+        }
+        'descendants-leave-out-older-processes' {
+            if (
+                -not (Test-StartedBefore -ChildStart 1 -ParentStart 2) -or
+                (Test-StartedBefore -ChildStart 0 -ParentStart 2)
+            ) {
+                throw 'unknown_start_time_judged_wrong'
+            }
+            $program = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru `
+                -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 60'
+            try {
+                $childStart = Get-ProcessStartTime $program.Id
+                foreach ($judged in @(
+                    @{ Start = (Get-ProcessStartTime $PID); Found = $true },
+                    @{ Start = $childStart + 1; Found = $false },
+                    @{ Start = [long]0; Found = $true }
+                )) {
+                    $ids = @(Get-DescendantProcessIds -RootProcessId $PID -RootStartTime $judged.Start)
+                    if (($ids -contains $program.Id) -ne $judged.Found) {
+                        throw 'descendants_judged_wrong'
+                    }
+                }
+            } finally {
+                $program.Kill()
+                $program.Dispose()
+            }
+        }
+        'orphan-observation-waits-for-a-slow-end' {
+            $script:sample = 0
+            $observation = Start-ProcessNetworkObservation `
+                -Process (Get-Process -Id $PID) `
+                -ObservedProcessIds (
+                    New-Object System.Collections.Generic.HashSet[int]
+                ) `
+                -DiscoverDescendants { @() } `
+                -DetectListener { $false } `
+                -DetectOrphan {
+                    $script:sample += 1
+                    return $script:sample -lt 3
+                }
+            $result = Stop-ProcessNetworkObservation `
+                -Observation $observation `
+                -PostCloseMilliseconds 0
+            if ($result.orphan -or $script:sample -ne 3) {
+                throw 'slow_end_judged_wrong'
+            }
+        }
         'listener-observation-detects-listener' {
             $listener = [System.Net.Sockets.TcpListener]::new(
                 [System.Net.IPAddress]::Loopback,
@@ -953,7 +1182,8 @@ function Invoke-PathSelfTest {
                 -DetectOrphan { $true }
             $result = Stop-ProcessNetworkObservation `
                 -Observation $observation `
-                -PostCloseMilliseconds 0
+                -PostCloseMilliseconds 0 `
+                -LeftoverMilliseconds 300
             if (-not $result.orphan) {
                 throw 'post_close_orphan_observation_missed'
             }
@@ -1282,7 +1512,8 @@ public static class LoopPlaneIncompatibleSidecar
         var id = match.Success ? match.Groups["id"].Value : "incompatible";
         Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":\"" + id + "\",\"result\":{\"protocol\":\"loopplane.desktop.stdio\",\"version\":999,\"methods\":[],\"capabilities\":{}}}");
         Console.Out.Flush();
-        Thread.Sleep(10000);
+        // Longer than a scenario takes, so that only the app can end it in time.
+        Thread.Sleep(60000);
     }
 }
 '@
@@ -1358,6 +1589,7 @@ function Invoke-SmokeScenario {
     $observationSamples = 0
     $listenerObserved = $false
     $orphanObserved = $false
+    $exitWait = 0
     $started = [datetime]::UtcNow
     try {
         if ($SmokeScenario -ne 'happy') {
@@ -1437,6 +1669,7 @@ function Invoke-SmokeScenario {
             $observationSamples += [int]$processResult.samples
             $listenerObserved = $listenerObserved -or [bool]$processResult.listener
             $orphanObserved = $orphanObserved -or [bool]$processResult.orphan
+            $exitWait = [Math]::Max($exitWait, [int]$processResult.exit_wait_ms)
             [void]$observations.Remove($processObservation)
             $process.Dispose()
             $process = $null
@@ -1491,6 +1724,7 @@ function Invoke-SmokeScenario {
             $observationSamples += [int]$relaunchResult.samples
             $listenerObserved = $listenerObserved -or [bool]$relaunchResult.listener
             $orphanObserved = $orphanObserved -or [bool]$relaunchResult.orphan
+            $exitWait = [Math]::Max($exitWait, [int]$relaunchResult.exit_wait_ms)
             [void]$observations.Remove($relaunchObservation)
             $relaunch.Dispose()
             $relaunch = $null
@@ -1529,6 +1763,7 @@ function Invoke-SmokeScenario {
             $observationSamples += [int]$processResult.samples
             $listenerObserved = $listenerObserved -or [bool]$processResult.listener
             $orphanObserved = $orphanObserved -or [bool]$processResult.orphan
+            $exitWait = [Math]::Max($exitWait, [int]$processResult.exit_wait_ms)
             [void]$observations.Remove($processObservation)
             $process.Dispose()
             $process = $null
@@ -1570,12 +1805,14 @@ function Invoke-SmokeScenario {
             orphan = $orphanObserved
             listener = $listenerObserved
             observation_samples = $observationSamples
+            exit_wait_ms = $exitWait
             copied_sidecar_restored = ($SmokeScenario -eq 'happy')
         }
     } finally {
         foreach ($observation in $observations.ToArray()) {
             $observationResult = Stop-ProcessNetworkObservation `
-                -Observation $observation
+                -Observation $observation `
+                -LeftoverMilliseconds 0
             $observationSamples += [int]$observationResult.samples
             $listenerObserved = $listenerObserved -or [bool]$observationResult.listener
             $orphanObserved = $orphanObserved -or [bool]$observationResult.orphan
@@ -1819,6 +2056,10 @@ try {
         provider_sdks = $providerSdks
     }
     Write-BoundedEvidence -Path $evidenceFile -Value $evidence
+    # The run does not keep the evidence file; the log shows when processes end later than before.
+    [Console]::Out.WriteLine('EXIT_WAIT_MS ' + (
+        @($results | ForEach-Object { $_.scenario + '=' + $_.exit_wait_ms }) -join ' '
+    ))
     exit 0
 } catch {
     [Console]::Error.WriteLine(

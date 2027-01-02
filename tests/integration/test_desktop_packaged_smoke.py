@@ -69,6 +69,10 @@ FAILURE_SELFTEST_CASES: tuple[str, ...] = (
     "failure-reason-hides-other-messages",
     "profile-inventory-detects-mutation",
     "orphan-observation-detects-process",
+    "orphan-observation-names-a-leftover-process",
+    "orphan-observation-ignores-a-reused-id",
+    "orphan-observation-waits-for-a-slow-end",
+    "descendants-leave-out-older-processes",
     "listener-observation-detects-listener",
     "continuous-observation-detects-transient-listener",
     "continuous-observation-detects-late-descendant",
@@ -89,14 +93,18 @@ PROVIDER_SDK_SELFTEST_CASES: tuple[str, ...] = (
 
 
 # The driver is a Windows UI-Automation tool, and most of its self-tests are portable
-# enough to run under pwsh on Linux. These three are not: they exercise NTFS
-# junctions, the .NET Framework compiler behind `Add-Type -OutputAssembly`, and the
-# `iphlpapi.dll` TCP listener table, none of which exist on Linux.
+# enough to run under pwsh on Linux. These are not: they exercise NTFS junctions, the
+# .NET Framework compiler behind `Add-Type -OutputAssembly`, the `iphlpapi.dll` TCP
+# listener table, and the process start times of `kernel32.dll`, which do not exist on
+# Linux.
 WINDOWS_ONLY_SELFTEST_CASES: frozenset[str] = frozenset(
     {
         "reject-reparse-layout",
         "incompatible-sidecar-restored",
         "listener-observation-detects-listener",
+        "orphan-observation-names-a-leftover-process",
+        "orphan-observation-ignores-a-reused-id",
+        "descendants-leave-out-older-processes",
     }
 )
 
