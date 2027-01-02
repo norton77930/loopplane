@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -43,8 +44,44 @@ _SCHEMA_WAITERS = (
 )
 
 
+# How long a permit waits for the turn it was granted to. A worker that was killed
+# leaves its waits behind and never takes what they are granted.
+_CLAIM_SECONDS = 5.0
+# Marks a wait whose worker sets the whole time when it takes the permit. Versions up
+# to 0.10.3 do not, so a wait of theirs is granted the whole time at once.
+_CLAIMS = "claims-"
+
+
 class _WouldWait(Exception):
     """Internal: this waiter was not granted yet; async take retries."""
+
+
+def _drop_expired(book: PermitBook, now: datetime) -> None:
+    """Drop expired permits, and all waits of their workers, which are likely gone. A
+    worker that lives asks again within moments and gets its place back."""
+
+    gone = {p.holder_id for p in book.permits.values() if p.expires_at <= now}
+    if gone:
+        book.permits = {
+            key: permit
+            for key, permit in book.permits.items()
+            if permit.expires_at > now
+        }
+        book.waiters = [w for w in book.waiters if w.holder_id not in gone]
+
+
+def _schedule(book: PermitBook, now: datetime, asking: str | None = None) -> None:
+    """``schedule``, but a permit for a wait other than ``asking`` is short at first."""
+
+    _drop_expired(book, now)
+    before = set(book.permits)
+    schedule(book, now)
+    claim_until = now + timedelta(seconds=_CLAIM_SECONDS)
+    for key, permit in book.permits.items():
+        if key not in before and key != asking and key.startswith(_CLAIMS):
+            book.permits[key] = replace(
+                permit, expires_at=min(permit.expires_at, claim_until)
+            )
 
 
 def _require_psycopg() -> Any:
@@ -179,19 +216,24 @@ class PostgresTurnPermitStore:
         active_cap: int,
         consecutive_cap: int,
         ttl: timedelta,
+        asked_at: datetime,
         given_up: threading.Event,
     ) -> TurnPermit:
-        now = datetime.now(UTC)
         connection = self._connect()
         try:
             with connection.transaction():
                 book = self._load_book(connection)
                 if given_up.is_set():  # asked under the lock that cancelling takes
                     raise _WouldWait
+                now = datetime.now(UTC)  # not earlier: the lock can take long
+                _drop_expired(book, now)
                 # By the wait, not by the holder: a worker has one holder id for all
                 # its turns, and two of them must not share a permit.
                 claimed = book.permits.get(waiter_id)
                 if claimed is not None:
+                    claimed = replace(claimed, expires_at=now + ttl)
+                    book.permits[waiter_id] = claimed
+                    self._save_book(connection, book)
                     return claimed
                 mine = next(
                     (
@@ -202,19 +244,21 @@ class PostgresTurnPermitStore:
                     None,
                 )
                 if mine is None:
-                    book.waiters.append(
-                        PermitWaiter(
-                            waiter_id=waiter_id,
-                            principal_id=principal_id,
-                            holder_id=holder_id,
-                            active_cap=active_cap,
-                            consecutive_cap=consecutive_cap,
-                            ttl=ttl,
-                            enqueued_at=now,
-                        )
+                    mine = PermitWaiter(
+                        waiter_id=waiter_id,
+                        principal_id=principal_id,
+                        holder_id=holder_id,
+                        active_cap=active_cap,
+                        consecutive_cap=consecutive_cap,
+                        ttl=ttl,
+                        enqueued_at=asked_at,
                     )
-                    mine = book.waiters[-1]
-                schedule(book, now)
+                    book.waiters.append(mine)
+                    # The order of _load_book: this wait may have been dropped before.
+                    book.waiters.sort(
+                        key=lambda waiter: (waiter.enqueued_at, waiter.waiter_id)
+                    )
+                _schedule(book, now, asking=waiter_id)
                 self._save_book(connection, book)
                 if mine.permit is not None:
                     return mine.permit
@@ -238,7 +282,7 @@ class PostgresTurnPermitStore:
                     waiter for waiter in book.waiters if waiter.waiter_id != waiter_id
                 ]
                 book.permits.pop(waiter_id, None)
-                schedule(book, datetime.now(UTC))
+                _schedule(book, datetime.now(UTC))
                 self._save_book(connection, book)
         except TurnPermitUnavailable:
             raise
@@ -258,7 +302,8 @@ class PostgresTurnPermitStore:
     ) -> TurnPermit:
         if active_cap < 1 or consecutive_cap < 1:
             raise ValueError("caps must be >= 1")
-        waiter_id = uuid.uuid4().hex
+        waiter_id = _CLAIMS + uuid.uuid4().hex
+        asked_at = datetime.now(UTC)
         # A call to a database that hangs is left behind when the wait ends. Should it
         # go on later, it sees this and takes nothing.
         given_up = threading.Event()
@@ -273,6 +318,7 @@ class PostgresTurnPermitStore:
                         active_cap,
                         consecutive_cap,
                         ttl,
+                        asked_at,
                         given_up,
                         abandon_on_cancel=True,
                     )
@@ -322,7 +368,7 @@ class PostgresTurnPermitStore:
                 if permit is None or permit.holder_id != holder_id:
                     return
                 book.permits.pop(permit_id, None)
-                schedule(book, datetime.now(UTC))
+                _schedule(book, datetime.now(UTC))
                 self._save_book(connection, book)
         except TurnPermitUnavailable:
             raise

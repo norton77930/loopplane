@@ -6,6 +6,15 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tenant fairness with `PostgresTurnPermitStore` (**086**): each worker that is killed while its
+  turns wait now blocks an allowed place for about 5 seconds. Before, each of those waiting turns could
+  block one for a minute, for all tenants. A turn that was already running when its worker was
+  killed still blocks its place for up to a minute. The whole effect needs this version on all
+  workers. Workers with 0.10.2 or 0.10.3 can use the same database; a waiting turn of theirs can
+  lose its place in the line when another turn of that worker could not be given back.
+
 ## [0.10.3] - 2027-01-02
 
 This release corrects how turns are shared between tenants when the workers use Postgres, and when

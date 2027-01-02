@@ -219,6 +219,8 @@ entry point below; live migration remains deferred.
 - `TurnPermitStore` — take / heartbeat / release Protocol for cluster turns.
 - `TurnPermitUnavailable` — store could not confirm a permit; `model_turn` degrades to local 072.
 - `InMemoryTurnPermitStore` — process-lifetime store; tests share one instance.
+- `loopplane.fairness_postgres.PostgresTurnPermitStore` — the store that workers share through
+  a Postgres database; needs the `postgres` extra.
 
 ### Weighted tenant turns (unit 087)
 

@@ -430,6 +430,153 @@ async def test_a_waiting_turn_takes_the_permit_that_it_was_granted(
             await _take_of_two(store)
 
 
+@pytest.fixture
+def conninfo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    pytest.importorskip("psycopg")
+    from tests import fairness_pg_stub
+
+    fairness_pg_stub.patch_psycopg(monkeypatch)
+    return f"postgresql://stub/{tmp_path}-killed"
+
+
+async def _leave_waits_of_a_killed_worker(
+    conninfo: str, count: int, holder: str = "killed worker"
+) -> None:
+    """Waits that nobody takes back, as after a kill."""
+    from loopplane.fairness_postgres import PostgresTurnPermitStore
+    from tests import fairness_pg_stub
+
+    store = PostgresTurnPermitStore(conninfo)
+    before = len(fairness_pg_stub.waiting_principals(conninfo))
+    store._cancel_waiter_sync = lambda waiter_id: None  # type: ignore[method-assign]
+    async with anyio.create_task_group() as tasks:
+        for _ in range(count):
+            tasks.start_soon(_take, store, "killed", holder)
+        await _wait_for(
+            lambda: len(fairness_pg_stub.waiting_principals(conninfo)) == before + count
+        )
+        tasks.cancel_scope.cancel()
+    left = fairness_pg_stub.waiting_principals(conninfo)
+    assert left == ["killed"] * (before + count)
+
+
+async def _take(store: TurnPermitStore, principal: str, holder: str) -> TurnPermit:
+    return await store.take(
+        principal, holder, active_cap=1, consecutive_cap=9, ttl=timedelta(seconds=30)
+    )
+
+
+async def test_waits_of_a_killed_worker_hold_up_the_others_only_once(
+    conninfo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from loopplane import fairness_postgres
+
+    monkeypatch.setattr(fairness_postgres, "_CLAIM_SECONDS", 0.5, raising=False)
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    running = await _take(store, "alice", "w1")
+    await _leave_waits_of_a_killed_worker(conninfo, 8)
+    await store.release(running.permit_id, "w1")
+
+    with anyio.fail_after(2):  # 8 waits, one after the other, would take 4 seconds
+        permit = await _take(store, "bob", "w2")
+    assert permit.principal_id == "bob"
+
+
+async def test_the_waits_of_a_second_killed_worker_are_short_too(
+    conninfo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second one gets its permit from a turn that asks, not from a release."""
+    from loopplane import fairness_postgres
+
+    monkeypatch.setattr(fairness_postgres, "_CLAIM_SECONDS", 0.3)
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    running = await _take(store, "alice", "w1")
+    await _leave_waits_of_a_killed_worker(conninfo, 1, "killed one")
+    await _leave_waits_of_a_killed_worker(conninfo, 1, "killed two")
+    await store.release(running.permit_id, "w1")
+
+    with anyio.fail_after(3):
+        permit = await _take(store, "bob", "w2")
+    assert permit.principal_id == "bob"
+
+
+async def test_a_permit_that_was_waited_for_has_its_whole_time(
+    conninfo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from loopplane import fairness_postgres
+    from tests import fairness_pg_stub
+
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    running = await _take(store, "alice", "w1")
+    granted: list[TurnPermit] = []
+
+    async def wait() -> None:
+        granted.append(await _take(store, "bob", "w2"))
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(wait)
+            await _wait_for(lambda: fairness_pg_stub.waiting_principals(conninfo))
+            await store.release(running.permit_id, "w1")
+    left = granted[0].expires_at - datetime.now(UTC)
+    assert left > timedelta(seconds=20)
+    stored = fairness_pg_stub.permit_ends(conninfo)
+    assert stored == {granted[0].permit_id: granted[0].expires_at}
+
+
+async def test_a_wait_of_0_10_3_gets_its_whole_time_at_once(conninfo: str) -> None:
+    """That version does not make the time longer when it takes the permit."""
+    import threading
+
+    from loopplane import fairness_postgres
+    from tests import fairness_pg_stub
+
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    running = await _take(store, "alice", "w1")
+    now = datetime.now(UTC)
+    with pytest.raises(fairness_postgres._WouldWait):
+        store._take_once_sync(
+            "0" * 32, "bob", "w2", 1, 1, timedelta(seconds=30), now, threading.Event()
+        )
+    await store.release(running.permit_id, "w1")
+    ends = fairness_pg_stub.permit_ends(conninfo)
+    assert ends["0" * 32] - now > timedelta(seconds=20)
+
+
+async def test_a_live_wait_that_was_dropped_gets_its_place_back(
+    conninfo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from loopplane import fairness_postgres
+    from tests import fairness_pg_stub
+
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    running = await _take(store, "alice", "w1")
+    asked = datetime.now(UTC)
+
+    def ask(waiter_id: str, principal: str, holder: str, at: datetime) -> None:
+        with pytest.raises(fairness_postgres._WouldWait):
+            store._take_once_sync(
+                waiter_id,
+                principal,
+                holder,
+                1,
+                9,
+                timedelta(seconds=30),
+                at,
+                threading.Event(),
+            )
+
+    ask("z-first", "bob", "w2", asked)
+    ask("a-second", "carol", "w3", asked + timedelta(milliseconds=1))
+    store._cancel_waiter_sync("z-first")
+    assert fairness_pg_stub.waiting_principals(conninfo) == ["carol"]
+    ask("z-first", "bob", "w2", asked)
+    await store.release(running.permit_id, "w1")
+    assert "z-first" in fairness_pg_stub.permit_ends(conninfo)
+
+
 def test_postgres_dsn_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("psycopg")
     from loopplane.fairness_postgres import PostgresTurnPermitStore
