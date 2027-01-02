@@ -6,6 +6,17 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Weighted tenant turns (**087**): a place that is granted to a waiting turn of a killed worker is
+  now free again after about 15 seconds; before, it was blocked for a minute, for all tenants. With
+  several such waiting turns, all their places are free within a minute of the kill; before, it
+  could take two minutes. A turn that was already running when its worker was killed still blocks
+  its place for up to a minute. The waiting turns of older workers still have the old times. The
+  price: a living turn that needs more than 15 seconds to take its place goes back to the end of
+  the line, and the clocks of the workers must agree within a few seconds. With 40 waiting turns
+  the slowest needed 6 seconds.
+
 ## [0.10.5] - 2027-01-02
 
 This release gives the two stores that share tenant turns through Postgres time limits that fit.

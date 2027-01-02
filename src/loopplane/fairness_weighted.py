@@ -32,6 +32,14 @@ __all__ = [
 
 _T = TypeVar("_T")
 _TTL = timedelta(seconds=60)
+# How long a place waits for the turn it was granted to. The turn sees it with its next
+# call, which came within 6 seconds when 40 turns waited. A killed worker never does.
+# A living turn that is slower goes back to the end of the line: a longer time would
+# block the place for all tenants each time a worker is killed.
+_CLAIM = timedelta(seconds=15)
+# A wait is over when its turn has not asked for this long. Longer than one call to
+# Postgres can take (35 seconds), so that a slow turn keeps its wait.
+_SILENT = timedelta(seconds=40)
 
 
 @dataclass(frozen=True, repr=False)
@@ -156,37 +164,39 @@ class _PollingStore:
 
         given_up = False
 
-        def acquire(book: _Book, now: datetime) -> TurnPermit | None:
-            if given_up:  # a call that was left behind in its thread takes nothing
-                return None
-            _prune(book, now)
+        def taken(book: _Book, now: datetime) -> TurnPermit | None:
             for permit in book.permits.values():
                 if permit.holder_id == holder_id:
                     if permit.principal_id != principal_id:
                         raise ValueError("turn acquisition identity conflict")
-                    # Another worker may have granted it some time ago.
+                    # The turn is here: from now on the permit has its whole time.
                     permit = replace(permit, expires_at=now + ttl)
                     book.permits[permit.permit_id] = permit
                     return permit
+            return None
+
+        def acquire(book: _Book, now: datetime) -> TurnPermit | None:
+            if given_up:  # a call that was left behind in its thread takes nothing
+                return None
+            _prune(book, now)
+            permit = taken(book, now)
+            if permit is not None:
+                return permit
+            silent = now + min(ttl, _SILENT)
             mine = next(
                 (waiter for waiter in book.waiters if waiter.holder_id == holder_id),
                 None,
             )
             if mine is None:
-                book.waiters.append(_Request(holder_id, principal_id, now + ttl, ttl))
+                # Whoever grants it, also an older version, gives it only this time.
+                claim = min(ttl, _CLAIM)
+                book.waiters.append(_Request(holder_id, principal_id, silent, claim))
             else:
                 if mine.tenant != principal_id:
                     raise ValueError("turn acquisition identity conflict")
-                mine.expires_at = now + ttl
+                mine.expires_at = silent
             _schedule(book, self.policy, now)
-            return next(
-                (
-                    permit
-                    for permit in book.permits.values()
-                    if permit.holder_id == holder_id
-                ),
-                None,
-            )
+            return taken(book, now)
 
         await anyio.lowlevel.checkpoint()  # a cancelled task takes nothing
         try:
