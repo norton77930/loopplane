@@ -855,8 +855,9 @@ async def _settle_failed_submit(
     replays nothing of the turn shows it was never accepted. The prompt is never
     resubmitted here, since the turn may have run after all.
 
-    Once something of the turn has arrived, the wait lasts until the window ends. A
-    connected stream that is silent meanwhile is explained to the operator, once.
+    Once something of the turn has arrived, the wait lasts until nothing new has come
+    for a whole window: a turn that still shows news is never left. A connected stream
+    that is silent meanwhile is explained to the operator, once.
 
     Returns when the turn ended, the stream gave up, the operator interrupted,
     or the stream showed no sign of the turn; the caller tells which.
@@ -870,8 +871,12 @@ async def _settle_failed_submit(
         )
 
     told = False
+    seen = remote.events_seen
     with anyio.move_on_after(_reconnect_window(remote)) as window:
         while not settled():
+            if remote.events_seen != seen:
+                seen = remote.events_seen
+                window.deadline = anyio.current_time() + _reconnect_window(remote)
             moved = remote.stream_moved
             silent = remote.stream_open and remote.events_seen == events_before
             if silent:
@@ -906,7 +911,7 @@ def _still_waiting_notice(remote: _Remote, seconds: int) -> str:
     connected = "connected again" if remote.cursor.attempts else "connected"
     return (
         f"\n[{connected}, but no news yet; the turn may still be running."
-        f" Waiting up to {seconds} s more; Ctrl-C stops the turn]\n"
+        f" Waiting up to {seconds} s more for news; Ctrl-C stops the turn]\n"
     )
 
 
