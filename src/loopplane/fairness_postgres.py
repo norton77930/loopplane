@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,6 +51,16 @@ _CLAIM_SECONDS = 5.0
 # Marks a wait whose worker sets the whole time when it takes the permit. Versions up
 # to 0.10.3 do not, so a wait of theirs is granted the whole time at once.
 _CLAIMS = "claims-"
+# All turns of all workers go through one lock. The database takes it from a worker that
+# holds it and does nothing for the first time: one that froze or lost its network.
+_IDLE_SECONDS = 5
+# The database refuses a statement that waits longer for the lock. Many waiting turns
+# can keep a healthy one waiting for several seconds.
+_STATEMENT_SECONDS = 30
+# The worker gives up a call by itself then, connecting included: over a dead connection
+# it hears nothing. It must be less than the 40 seconds that a 60-second permit has left
+# when it is renewed. Connecting has no shorter limit: under load it can take over 5.
+_GIVE_UP_SECONDS = 35
 
 
 class _WouldWait(Exception):
@@ -95,9 +106,25 @@ def _require_psycopg() -> Any:
 
 
 def _lock_book(connection: Any) -> None:
-    """Keep every other writer out until the transaction ends."""
+    """Keep every other writer out until the transaction ends. Set here, the two time
+    limits need no ``options``, which would replace those of the caller's conninfo."""
 
+    connection.execute(
+        "SELECT set_config('idle_in_transaction_session_timeout', %s, true), "
+        "set_config('statement_timeout', %s, true)",
+        (f"{_IDLE_SECONDS}s", f"{_STATEMENT_SECONDS}s"),
+    )
     connection.execute("SELECT id FROM turn_meta WHERE id = 1 FOR UPDATE")
+
+
+async def _call[T](work: Callable[..., T], *args: Any) -> T:
+    """Run ``work`` in a thread, which is left behind when it takes too long."""
+
+    try:
+        with anyio.fail_after(_GIVE_UP_SECONDS):
+            return await anyio.to_thread.run_sync(work, *args, abandon_on_cancel=True)
+    except TimeoutError as exc:
+        raise TurnPermitUnavailable from exc
 
 
 class PostgresTurnPermitStore:
@@ -316,7 +343,7 @@ class PostgresTurnPermitStore:
         try:
             while True:
                 try:
-                    return await anyio.to_thread.run_sync(
+                    return await _call(
                         self._take_once_sync,
                         waiter_id,
                         principal_id,
@@ -326,7 +353,6 @@ class PostgresTurnPermitStore:
                         ttl,
                         asked_at,
                         given_up,
-                        abandon_on_cancel=True,
                     )
                 except _WouldWait:
                     await anyio.sleep(0.02)
@@ -364,9 +390,7 @@ class PostgresTurnPermitStore:
     async def heartbeat(
         self, permit_id: str, holder_id: str, *, ttl: timedelta
     ) -> bool:
-        return await anyio.to_thread.run_sync(
-            self._heartbeat_sync, permit_id, holder_id, ttl, abandon_on_cancel=True
-        )
+        return await _call(self._heartbeat_sync, permit_id, holder_id, ttl)
 
     def _release_sync(self, permit_id: str, holder_id: str) -> None:
         connection = self._connect()
@@ -387,6 +411,4 @@ class PostgresTurnPermitStore:
             connection.close()
 
     async def release(self, permit_id: str, holder_id: str) -> None:
-        await anyio.to_thread.run_sync(
-            self._release_sync, permit_id, holder_id, abandon_on_cancel=True
-        )
+        await _call(self._release_sync, permit_id, holder_id)

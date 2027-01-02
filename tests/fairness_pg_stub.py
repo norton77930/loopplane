@@ -29,6 +29,7 @@ class _FakeConnection:
         self._store = store
         self._in_transaction = False
         self._locked = False
+        self._limits: tuple[Any, ...] | None = None
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -37,6 +38,7 @@ class _FakeConnection:
             yield
         finally:
             self._in_transaction = False
+            self._limits = None
             if self._locked:
                 self._locked = False
                 _LOCK.release()
@@ -60,7 +62,13 @@ class _FakeConnection:
             self._store["meta"].setdefault("last_started", None)
             self._store["meta"].setdefault("consecutive", 0)
             return _FakeCursor([])
+        if sql.startswith("SELECT set_config('idle_in_transaction_session_timeout'"):
+            assert self._in_transaction and sql.count(", true)") == 2
+            self._limits = args
+            return _FakeCursor([args])
         if sql.startswith("SELECT id FROM turn_meta"):
+            # Without them, one worker that stalls here stops all the others.
+            assert self._limits == ("5s", "30s"), "the lock needs its time limits"
             if "FOR UPDATE" in sql and self._in_transaction and not self._locked:
                 _LOCK.acquire()  # until the transaction ends
                 self._locked = True

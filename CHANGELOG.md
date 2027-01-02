@@ -6,6 +6,17 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Tenant fairness with `PostgresTurnPermitStore` (**086**): a worker that freezes or loses its
+  network while it holds the shared lock now stops the others for about 5 seconds. Before, the
+  turns of all tenants could wait without end and without an error, and turns that were already
+  running could not renew their permits. This needs the new version on all workers. When something
+  else keeps the lock for more than 30 seconds, or a call to the database takes more than 35, the
+  store now counts as unavailable: a new turn then starts after up to 37 seconds and is shared only
+  within its own worker, and a running turn that cannot renew is stopped. Before, a running turn whose worker had a dead connection went on
+  after its permit had ended, so more turns than allowed could run.
+
 ## [0.10.4] - 2027-01-02
 
 This release corrects two more defects in how turns are shared between tenants when the workers use
