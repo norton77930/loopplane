@@ -346,7 +346,11 @@ innermost first. The message of another error is never printed, because it can h
 
 `-Scenario all` runs the happy path plus missing, corrupt, and incompatible sidecars. Each
 scenario gets a fresh profile, the copied sidecar is restored byte-for-byte afterwards, and
-the run fails closed on an orphan process or a local TCP listener owned by the app.
+the run fails closed on an orphan process or a local TCP listener owned by the app. An orphan
+is a process of the app that still runs 5 seconds after the app has ended; the failure line then
+names it, for example `reason=orphan_process_detected processes=LoopPlane`. A leftover sidecar
+locks its file, so the reason can be another one, with the same `processes=`. A passing run
+logs how long it waited, for example `EXIT_WAIT_MS happy=540`; a little over 500 is normal.
 
 The smoke answers with a scripted model, so a run that includes `happy` ends with one more
 check: the copied sidecar, started with `--check-provider-sdks`, has to load the SDK of each
