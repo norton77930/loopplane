@@ -8,6 +8,12 @@ Semantic Versioning.
 
 ### Fixed
 
+- Tenant fairness with `PostgresTurnPermitStore` (**086**): a waiting turn now has 15 seconds to take
+  the place that it was granted, not 5. With 40 waiting turns, living turns needed up to 13
+  seconds: the place stayed empty and the turn had to wait again. A turn that needs more than 15
+  seconds still has to. The price: a worker that is killed while its turns wait now blocks an
+  allowed place for about 15 seconds, not 5; with `max_active_model_calls` of 2 or more, all its
+  places are free again within about 30 seconds. The whole effect needs this version on all workers.
 - Weighted tenant turns (**087**): a place that is granted to a waiting turn of a killed worker is
   now free again after about 15 seconds; before, it was blocked for a minute, for all tenants. With
   several such waiting turns, all their places are free within a minute of the kill; before, it

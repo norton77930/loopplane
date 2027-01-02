@@ -500,6 +500,22 @@ async def test_the_waits_of_a_second_killed_worker_are_short_too(
     assert permit.principal_id == "bob"
 
 
+async def test_a_granted_place_waits_15_seconds_for_its_turn(conninfo: str) -> None:
+    """Living turns took up to 13 seconds when 40 of them waited."""
+    from loopplane import fairness_postgres
+    from tests import fairness_pg_stub
+
+    store = fairness_postgres.PostgresTurnPermitStore(conninfo)
+    running = await _take(store, "alice", "w1")
+    await _leave_waits_of_a_killed_worker(conninfo, 1)
+    before = datetime.now(UTC)
+    await store.release(running.permit_id, "w1")
+    after = datetime.now(UTC)
+    (ends,) = fairness_pg_stub.permit_ends(conninfo).values()
+    claim = timedelta(seconds=15)
+    assert before + claim <= ends <= after + claim
+
+
 async def test_a_permit_that_was_waited_for_has_its_whole_time(
     conninfo: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
