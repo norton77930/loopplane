@@ -27,14 +27,29 @@ class _FakeCursor:
 class _FakeConnection:
     def __init__(self, store: dict[str, Any]) -> None:
         self._store = store
+        self._in_transaction = False
+        self._locked = False
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        with _LOCK:
+        self._in_transaction = True
+        try:
             yield
+        finally:
+            self._in_transaction = False
+            if self._locked:
+                self._locked = False
+                _LOCK.release()
 
     def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> _FakeCursor:
+        permits = self._store["permits"]
+        renewing = sql.startswith("UPDATE turn_permits SET expires_at")
+        seen = permits.get(params[1]) if renewing and params else None
         with _LOCK:
+            if renewing and params and permits.get(params[1]) is not seen:
+                # As Postgres does: this statement waited for a transaction that
+                # replaced the row, and it does not see the new one.
+                return _FakeCursor([])
             return self._execute(sql, params)
 
     def _execute(self, sql: str, params: tuple[Any, ...] | None) -> _FakeCursor:
@@ -46,6 +61,9 @@ class _FakeConnection:
             self._store["meta"].setdefault("consecutive", 0)
             return _FakeCursor([])
         if sql.startswith("SELECT id FROM turn_meta"):
+            if "FOR UPDATE" in sql and self._in_transaction and not self._locked:
+                _LOCK.acquire()  # until the transaction ends
+                self._locked = True
             return _FakeCursor([(1,)])
         if sql.startswith("SELECT last_started, consecutive"):
             meta = self._store["meta"]
