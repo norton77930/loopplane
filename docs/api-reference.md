@@ -244,6 +244,8 @@ Import the weighted policy, protocol, memory store and fairness entry point from
 - `WeightedPostgresTurnPermitStore` — `conninfo` plus required `policy=`; lazy
   existing `loopplane[postgres]` dependency, dedicated atomic coordination state,
   the time limits of `PostgresTurnPermitStore` and safe errors. Construct during host setup.
+  A turn must take a granted place within 15 seconds, or it goes back to the end of the line;
+  keep the clocks of the workers within a few seconds of each other.
 
 Shares count model-start grants for continuously registered ready tenants, not tokens,
 cost or execution time. FIFO is preserved within a tenant. Hard active/consecutive

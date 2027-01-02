@@ -3,7 +3,9 @@ from __future__ import annotations
 import builtins
 import threading
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 import anyio
 import pytest
@@ -171,6 +173,85 @@ async def test_a_permit_has_its_whole_time_when_the_turn_takes_it(database):
     assert stored == permit
 
 
+@pytest.mark.anyio
+async def test_the_waits_of_a_killed_worker_block_a_place_only_for_a_short_time():
+    """A place granted to such a wait is free after 15 seconds, and the wait itself is
+    gone after 40. A turn that takes its permit still gets the whole time."""
+
+    clock = [datetime(2027, 1, 1, tzinfo=UTC)]
+    store = WeightedInMemoryTurnPermitStore(config(), clock=lambda: clock[0])
+    ask = partial(store.take, active_cap=1, consecutive_cap=3, ttl=TTL)
+    running = await ask("run", "running")
+
+    async with anyio.create_task_group() as killed:
+        for name in ("dead-1", "dead-2", "dead-3"):
+            killed.start_soon(ask, "a", name)
+        await anyio.wait_all_tasks_blocked()
+        waiters = list(store._book.waiters)
+        killed.cancel_scope.cancel()
+    assert len(waiters) == 3
+    store._book.waiters = waiters  # a killed worker takes nothing back
+    start = clock[0]
+    clock[0] += timedelta(seconds=39)  # the worst moment: the waits still count
+    await store.release(running.permit_id, "running")
+
+    started = []
+    with anyio.fail_after(10):
+        async with anyio.create_task_group() as group:
+
+            async def live():
+                started.append(await ask("b", "live"))
+
+            group.start_soon(live)
+            while not started:
+                await anyio.sleep(0.03)
+                if not started:
+                    clock[0] += timedelta(seconds=1)
+    assert clock[0] - start <= timedelta(seconds=57)
+    assert started[0].expires_at >= clock[0] + TTL - timedelta(seconds=1)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("late", "same"), [(10, True), (16, False)])
+async def test_a_granted_place_waits_15_seconds_for_its_turn(database, late, same):
+    store = WeightedPostgresTurnPermitStore("stub", policy=config())
+    permits = []
+
+    async def ask(name):
+        permits.append(
+            await store.take("a", name, active_cap=1, consecutive_cap=3, ttl=TTL)
+        )
+
+    await ask("running")
+    async with anyio.create_task_group() as killed:
+        killed.start_soon(ask, "waits")
+        while not await store._mutate(lambda book, now: list(book.waiters)):
+            await anyio.sleep(0.01)
+        row = database.row
+        killed.cancel_scope.cancel()
+    database.row = row  # as if the cancelled turn had only been slow
+    await store.release(permits[0].permit_id, "running")
+
+    def later(book, now):
+        (granted,) = book.permits.values()
+        moved = replace(
+            granted, expires_at=granted.expires_at - timedelta(seconds=late)
+        )
+        book.permits[granted.permit_id] = moved
+        return granted.permit_id
+
+    granted = await store._mutate(later)
+    with anyio.fail_after(5):
+        await ask("waits")
+    assert (permits[1].permit_id == granted) is same
+    assert permits[1].expires_at > datetime.now(UTC) + TTL - timedelta(seconds=5)
+
+
+def test_a_wait_outlives_the_slowest_call():
+    limit = timedelta(seconds=fairness_permits._GIVE_UP_SECONDS)
+    assert fairness_weighted._SILENT > limit
+
+
 def test_a_failed_renewal_ends_the_turn_before_its_permit():
     left = fairness_weighted._TTL.total_seconds() * 2 / 3  # when it is renewed
     assert fairness_permits._GIVE_UP_SECONDS < left
@@ -182,8 +263,6 @@ async def test_expired_permit_is_not_claimed_again(database):
     permit = await store.take("a", "one", active_cap=1, consecutive_cap=3, ttl=TTL)
 
     def expire(book, now):
-        from dataclasses import replace
-
         book.permits[permit.permit_id] = replace(
             permit, expires_at=datetime(2000, 1, 1, tzinfo=UTC)
         )
