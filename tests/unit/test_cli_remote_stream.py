@@ -592,6 +592,117 @@ async def test_a_failed_approval_answer_is_retried_rather_than_lost() -> None:
     assert len(attempts) >= 2
 
 
+@pytest.mark.parametrize("lines", [["do it", *"yyyyyyyyy"], ["do it"]])
+@pytest.mark.parametrize("numbered", [True, False])
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (None, "could not reach the server"),
+        (401, "the server rejected the credential"),
+        (500, "the server refused that operation"),
+    ],
+)
+async def test_an_answer_that_cannot_be_sent_is_not_asked_for_without_end(
+    lines: list[str], numbered: bool, status: int | None, reason: str
+) -> None:
+    """The stream comes back each time and shows the request again, which is no
+    progress. With ended input it would go on without the operator."""
+
+    tries = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal tries
+        path = request.url.path
+        if "/approvals/" in path:
+            tries += 1
+            if status is None:
+                raise httpx.ConnectError("refused")
+            return httpx.Response(status)
+        if path.endswith("/events"):
+            frames = _frame(_text_event(1, "half a sentence")) + _approval_frame(2)
+            if not numbered:
+                frames = re.sub(r"(?m)^id: .*\n", "", frames)
+            return httpx.Response(
+                200,
+                content=frames.encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            lines,
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    text = out.getvalue()
+    assert tries == 4  # the first one, and as often as a lost stream is tried
+    assert text.endswith(
+        f"\n[your answer could not be sent: {reason}]"
+        "\n[giving up; the turn may still be running. To look again:]\n"
+        "loopplane remote --url http://server.invalid --session s1\n"
+    )
+    assert code == 1
+
+
+async def test_a_lost_stream_ends_a_turn_whose_submit_never_returns() -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/events"):
+            raise httpx.ConnectError("refused")
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        code = await remote_loop(
+            _endpoint("s1"),
+            ["do it"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    assert out.getvalue().endswith(RECONNECT_EXHAUSTED_NOTICE)
+    assert code == 1
+
+
+async def test_failed_answers_to_different_requests_are_not_added_up() -> None:
+    answered: list[str] = []
+    tried: set[str] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/approvals/" in path:
+            if path not in tried:
+                tried.add(path)
+                raise httpx.ConnectError("transient")
+            answered.append(path.rpartition("/")[2])
+            return httpx.Response(200, json={"resolved": True})
+        if path.endswith("/events"):
+            frames = [_approval_frame(n, f"r{n}") for n in range(1, 7)]
+            return httpx.Response(
+                200,
+                content="".join([*frames, _frame(_terminated(7))]).encode("utf-8"),
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(200, json={"resolved": True})
+
+    out = io.StringIO()
+    with anyio.fail_after(10):
+        await remote_loop(
+            _endpoint("s1"),
+            ["do it", *"yyyyyyyyyyyy", "quit"],
+            out,
+            transport=httpx.MockTransport(handler),
+            reconnect_delay=0.01,
+        )
+    assert answered == [f"r{n}" for n in range(1, 7)]
+    assert "could not be sent" not in out.getvalue()
+
+
 async def test_a_remote_interrupt_asks_the_server_to_cancel() -> None:
     """FR-028 over the wire, driven by a REAL SIGINT rather than an injected
     KeyboardInterrupt."""

@@ -542,6 +542,9 @@ class _Remote:
     asking: bool = False
     # Released (and replaced) whenever one of them changes.
     stream_moved: anyio.Event = field(default_factory=anyio.Event)
+    # The request whose answer could not be sent, and how often in a row.
+    unsent_request: str | None = None
+    unsent_tries: int = 0
 
 
 def _stream_moved(remote: _Remote) -> None:
@@ -570,6 +573,34 @@ async def _answer_pending(remote: _Remote, event: RuntimeEvent) -> None:
         await remote.client.answer_question(
             remote.session_id, event.payload.request_id, answers
         )
+
+
+async def _answer_or_give_up(
+    remote: _Remote, event: RuntimeEvent, stop: anyio.Event
+) -> None:
+    """Answer a request; when that failed too often, say why and end.
+
+    A failed answer drops the stream, so that the request is shown again. The stream
+    comes back each time, so its own count of attempts never ends this.
+    """
+
+    if not isinstance(event, ApprovalRequestedEvent | QuestionAskedEvent):
+        return
+    try:
+        await _answer_pending(remote, event)
+    except RemoteGone:
+        raise
+    except RemoteUnavailable as exc:
+        if remote.unsent_request != event.payload.request_id:
+            remote.unsent_request = event.payload.request_id
+            remote.unsent_tries = 0
+        remote.unsent_tries += 1
+        if remote.unsent_tries > MAX_RECONNECT_ATTEMPTS:
+            remote.out.write(f"\n[your answer could not be sent: {exc}]")
+            remote.out.write(_gave_up_notice(remote))
+            _halt(remote, stop)
+        raise
+    remote.unsent_request = None
 
 
 def _operator_answered(remote: _Remote) -> None:
@@ -609,7 +640,7 @@ async def _stream_until(remote: _Remote, stop: anyio.Event) -> None:
                 if isinstance(event, RunTerminatedEvent):
                     remote.turns_ended += 1
                     remote.turn_done.set()
-                await _answer_pending(remote, event)
+                await _answer_or_give_up(remote, event, stop)
                 # The cursor advances only once the frame is fully handled. If
                 # answering a request failed, the frame is not marked seen, so
                 # the reconnect replays it and the operator is asked again —
@@ -707,7 +738,7 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
         with interrupt_watch(interrupt_requested.set) as interrupted:
             try:
                 cut_short = await _submit_racing_interrupt(
-                    remote, text, interrupt_requested
+                    remote, text, stop, interrupt_requested
                 )
                 # Let the stream finish rendering this turn before prompting
                 # again — unless it already finished while submit was in flight,
@@ -739,7 +770,8 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
                         )
                     return 1
             except RemoteUnavailable as exc:
-                remote.out.write(f"{exc}\n")
+                if not stop.is_set():
+                    remote.out.write(f"{exc}\n")
                 return 1
             except KeyboardInterrupt:
                 # Only reachable from a synchronously raised KeyboardInterrupt.
@@ -754,9 +786,10 @@ async def _converse(remote: _Remote, stop: anyio.Event) -> int:
 
 
 async def _submit_racing_interrupt(
-    remote: _Remote, text: str, interrupt_requested: anyio.Event
+    remote: _Remote, text: str, stop: anyio.Event, interrupt_requested: anyio.Event
 ) -> bool:
-    """Submit a turn, abandoning the wait if the operator interrupts.
+    """Submit a turn, abandoning the wait if the operator interrupts or the stream
+    has given up, since nothing of the turn can be shown after that.
 
     Returns ``True`` when the interrupt won the race.
 
@@ -788,8 +821,8 @@ async def _submit_racing_interrupt(
 
         async def watch() -> None:
             nonlocal interrupted
-            await interrupt_requested.wait()
-            interrupted = True
+            await _wait_any(math.inf, interrupt_requested, stop)
+            interrupted = interrupt_requested.is_set()
             tg.cancel_scope.cancel()
 
         tg.start_soon(submit)
