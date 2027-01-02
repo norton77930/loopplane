@@ -620,7 +620,7 @@ async def test_a_connection_that_went_dead_is_given_up(
     its permit does, and a turn that asks must not wait without end."""
     import threading
 
-    from loopplane import fairness_postgres
+    from loopplane import fairness_permits, fairness_postgres
     from loopplane.fairness_permits import TurnPermitRenewalLost, hold_turn
     from tests import fairness_pg_stub
 
@@ -634,7 +634,7 @@ async def test_a_connection_that_went_dead_is_given_up(
         return execute(self, sql, params)  # type: ignore[arg-type]
 
     monkeypatch.setattr(fairness_pg_stub._FakeConnection, "execute", answer)
-    monkeypatch.setattr(fairness_postgres, "_GIVE_UP_SECONDS", 0.2)
+    monkeypatch.setattr(fairness_permits, "_GIVE_UP_SECONDS", 0.2)
     store = fairness_postgres.PostgresTurnPermitStore(conninfo)
     turn = hold_turn(
         store,
@@ -669,10 +669,10 @@ async def test_a_connection_that_went_dead_is_given_up(
 
 
 def test_a_failed_renewal_ends_the_turn_before_its_permit() -> None:
-    from loopplane import fairness_postgres
+    from loopplane import fairness_permits
 
     ttl = PlatformFairness(_policy())._permit_ttl.total_seconds()
-    assert fairness_postgres._GIVE_UP_SECONDS < ttl * 2 / 3
+    assert fairness_permits._GIVE_UP_SECONDS < ttl * 2 / 3
 
 
 def test_postgres_dsn_is_never_echoed(monkeypatch: pytest.MonkeyPatch) -> None:

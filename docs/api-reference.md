@@ -243,7 +243,7 @@ Import the weighted policy, protocol, memory store and fairness entry point from
   `max_outstanding_per_tenant` through the existing host fairness seam.
 - `WeightedPostgresTurnPermitStore` — `conninfo` plus required `policy=`; lazy
   existing `loopplane[postgres]` dependency, dedicated atomic coordination state,
-  bounded connect/statement/lock waits and safe errors. Construct during host setup.
+  the time limits of `PostgresTurnPermitStore` and safe errors. Construct during host setup.
 
 Shares count model-start grants for continuously registered ready tenants, not tokens,
 cost or execution time. FIFO is preserved within a tenant. Hard active/consecutive

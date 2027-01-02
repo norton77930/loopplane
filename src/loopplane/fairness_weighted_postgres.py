@@ -8,9 +8,13 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
-import anyio
-
-from loopplane.fairness_permits import TurnPermit, TurnPermitUnavailable
+from loopplane.fairness_permits import (
+    _GIVE_UP_SECONDS,
+    TurnPermit,
+    TurnPermitUnavailable,
+    _call,
+    _limit_time,
+)
 from loopplane.fairness_weighted import (
     WeightedTurnPolicy,
     _Book,
@@ -106,9 +110,7 @@ class WeightedPostgresTurnPermitStore(_PollingStore):
     def _connect(self) -> Any:
         try:
             return self._driver.connect(
-                self._conninfo,
-                connect_timeout=5,
-                options="-c statement_timeout=5000 -c lock_timeout=5000",
+                self._conninfo, connect_timeout=_GIVE_UP_SECONDS
             )
         except Exception:
             raise TurnPermitUnavailable("weighted turn store unavailable") from None
@@ -124,6 +126,7 @@ class WeightedPostgresTurnPermitStore(_PollingStore):
         connection = self._connect()
         try:
             with connection.transaction():
+                _limit_time(connection)
                 connection.execute(_SCHEMA)
                 connection.execute(
                     "INSERT INTO weighted_turn_state(id, policy, state) "
@@ -148,6 +151,7 @@ class WeightedPostgresTurnPermitStore(_PollingStore):
         application_error = False
         try:
             with connection.transaction():
+                _limit_time(connection)
                 row = connection.execute(
                     "SELECT policy, state FROM weighted_turn_state "
                     "WHERE id = 1 FOR UPDATE"
@@ -175,6 +179,4 @@ class WeightedPostgresTurnPermitStore(_PollingStore):
                 connection.close()
 
     async def _mutate(self, operation: Callable[[_Book, datetime], _T]) -> _T:
-        return await anyio.to_thread.run_sync(
-            self._mutate_sync, operation, abandon_on_cancel=True
-        )
+        return await _call(self._mutate_sync, operation)

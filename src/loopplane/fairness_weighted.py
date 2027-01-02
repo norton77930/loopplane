@@ -164,6 +164,9 @@ class _PollingStore:
                 if permit.holder_id == holder_id:
                     if permit.principal_id != principal_id:
                         raise ValueError("turn acquisition identity conflict")
+                    # Another worker may have granted it some time ago.
+                    permit = replace(permit, expires_at=now + ttl)
+                    book.permits[permit.permit_id] = permit
                     return permit
             mine = next(
                 (waiter for waiter in book.waiters if waiter.holder_id == holder_id),
