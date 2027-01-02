@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import builtins
+import threading
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 import anyio
 import pytest
 
-from loopplane.fairness import PlatformFairnessPolicy, TurnPermitUnavailable
+from loopplane import fairness_permits, fairness_weighted
+from loopplane.fairness import (
+    PlatformFairnessPolicy,
+    TurnPermit,
+    TurnPermitUnavailable,
+)
+from loopplane.fairness_permits import TurnPermitRenewalLost, hold_turn
 from loopplane.fairness_weighted import (
     WeightedInMemoryTurnPermitStore,
     WeightedPlatformFairness,
@@ -84,6 +91,89 @@ async def test_acquisition_heartbeat_release_and_rollback(database):
     database.fail_update = False
     await store.release(permit.permit_id, "one")
     assert not await store.heartbeat(permit.permit_id, "one", ttl=TTL)
+
+
+@pytest.mark.anyio
+async def test_each_lock_has_time_limits_that_leave_the_callers_options(database):
+    store = WeightedPostgresTurnPermitStore("stub", policy=config())
+    permit = await store.take("a", "one", active_cap=1, consecutive_cap=3, ttl=TTL)
+    assert await store.heartbeat(permit.permit_id, "one", ttl=TTL)
+    await store.release(permit.permit_id, "one")
+    assert database.unlimited_locks == 0
+    # 5 seconds are not enough to connect when many turns wait.
+    assert database.options == [{"connect_timeout": 35}] * 4
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("running", [True, False])
+async def test_a_connection_that_went_dead_is_given_up(database, monkeypatch, running):
+    """A running turn must end before its permit does, and a turn that asks must not
+    wait without end."""
+
+    from tests.weighted_pg_stub import Connection
+
+    dead = threading.Event()
+    over = threading.Event()
+    execute = Connection.execute
+
+    def answer(self, sql, params=()):
+        if dead.is_set():
+            over.wait(10)
+        return execute(self, sql, params)
+
+    monkeypatch.setattr(Connection, "execute", answer)
+    monkeypatch.setattr("loopplane.fairness_permits._GIVE_UP_SECONDS", 0.2)
+    store = WeightedPostgresTurnPermitStore("stub", policy=config())
+    ttl = timedelta(seconds=1.5)
+    turn = hold_turn(store, "a", "one", active_cap=1, consecutive_cap=3, ttl=ttl)
+    try:
+        with anyio.fail_after(5):
+            if running:
+                with pytest.raises(TurnPermitRenewalLost):
+                    async with turn as permit:
+                        dead.set()
+                        try:
+                            await anyio.sleep(3)
+                        finally:
+                            ended = datetime.now(UTC)
+                assert ended < permit.expires_at
+            else:
+                dead.set()
+                with pytest.raises(TurnPermitUnavailable):
+                    async with turn:
+                        pass
+                dead.clear()
+                over.set()  # the abandoned call goes on now, and must take nothing
+                await anyio.sleep(0.2)
+                book = await store._mutate(lambda book, now: book)
+                assert (book.permits, book.waiters) == ({}, [])
+    finally:
+        over.set()
+
+
+@pytest.mark.anyio
+async def test_a_permit_has_its_whole_time_when_the_turn_takes_it(database):
+    """Another worker grants it; the turn may wait for the lock until it sees it."""
+
+    store = WeightedPostgresTurnPermitStore("stub", policy=config())
+    granted = []
+
+    def grant(book, now):
+        permit = TurnPermit("early", "a", "one", now + timedelta(seconds=30))
+        book.permits["early"] = permit
+        granted.append(permit)
+
+    await store._mutate(grant)
+    permit = await store.take("a", "one", active_cap=1, consecutive_cap=3, ttl=TTL)
+    assert permit.permit_id == "early"
+    assert permit.expires_at - granted[0].expires_at >= timedelta(seconds=30)
+    stored = await store._mutate(lambda book, now: book.permits["early"])
+    assert stored == permit
+
+
+def test_a_failed_renewal_ends_the_turn_before_its_permit():
+    left = fairness_weighted._TTL.total_seconds() * 2 / 3  # when it is renewed
+    assert fairness_permits._GIVE_UP_SECONDS < left
 
 
 @pytest.mark.anyio

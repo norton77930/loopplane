@@ -14,8 +14,17 @@ Semantic Versioning.
   running could not renew their permits. This needs the new version on all workers. When something
   else keeps the lock for more than 30 seconds, or a call to the database takes more than 35, the
   store now counts as unavailable: a new turn then starts after up to 37 seconds and is shared only
-  within its own worker, and a running turn that cannot renew is stopped. Before, a running turn whose worker had a dead connection went on
-  after its permit had ended, so more turns than allowed could run.
+  within its own worker, and a running turn that cannot renew is stopped. Before, a running turn
+  whose worker had a dead connection went on after its permit had ended, so more turns than allowed
+  could run.
+- Weighted tenant turns with `WeightedPostgresTurnPermitStore` (**087**): the store now has the same
+  time limits. Its old limit of 5 seconds for connecting and for the shared lock was too short when
+  many turns waited (seen with 40): new turns lost their weighted share, and a running turn could be
+  stopped although the database was healthy. And there was no limit in the worker itself, so a dead
+  connection had the effect described above. The `options` of your own `conninfo` are now kept. A
+  permit now has its whole time from the moment the turn takes it, not from when another worker
+  granted it. Here too, all workers need the new version, and when the database does not answer, a
+  new turn now waits up to 37 seconds, not about 7, before it is shared only within its own worker.
 
 ## [0.10.4] - 2027-01-02
 

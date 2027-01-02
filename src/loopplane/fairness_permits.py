@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 import anyio
 import anyio.lowlevel
@@ -16,6 +16,17 @@ import anyio.lowlevel
 # How long giving something back to a store may take. What a store that hangs still
 # holds after that ends with its TTL.
 _RELEASE_SECONDS = 2.0
+# The next limits are for the two stores in Postgres.
+# All turns of all workers go through one lock. The database takes it from a worker that
+# holds it and does nothing for the first time: one that froze or lost its network.
+_IDLE_SECONDS = 5
+# The database refuses a statement that waits longer for the lock. Many waiting turns
+# can keep a healthy one waiting for several seconds.
+_STATEMENT_SECONDS = 30
+# The worker gives up a call by itself then, connecting included: over a dead connection
+# it hears nothing. It must be less than the 40 seconds that a 60-second permit has left
+# when it is renewed. Connecting has no shorter limit: under load it can take over 5.
+_GIVE_UP_SECONDS = 35
 
 
 class TurnPermitUnavailable(Exception):
@@ -117,6 +128,27 @@ def _next_index(book: PermitBook) -> int:
             if waiter.principal_id != book.last_started:
                 return index
     return 0
+
+
+def _limit_time(connection: Any) -> None:
+    """Limit this transaction; comes before its lock. Set here, the two limits need no
+    ``options``, which would replace those of the caller's conninfo."""
+
+    connection.execute(
+        "SELECT set_config('idle_in_transaction_session_timeout', %s, true), "
+        "set_config('statement_timeout', %s, true)",
+        (f"{_IDLE_SECONDS}s", f"{_STATEMENT_SECONDS}s"),
+    )
+
+
+async def _call[T](work: Callable[..., T], *args: Any) -> T:
+    """Run ``work`` in a thread, which is left behind when it takes too long."""
+
+    try:
+        with anyio.fail_after(_GIVE_UP_SECONDS):
+            return await anyio.to_thread.run_sync(work, *args, abandon_on_cancel=True)
+    except TimeoutError as exc:
+        raise TurnPermitUnavailable from exc
 
 
 async def _give_back(work: Callable[[], Awaitable[None]]) -> None:
