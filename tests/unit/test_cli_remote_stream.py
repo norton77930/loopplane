@@ -1126,6 +1126,110 @@ async def test_a_turn_that_waits_for_the_operator_is_not_called_silent(
     assert re.search(r"Waiting up to [123] s more for news;", out.getvalue())
 
 
+async def _after_a_slow_answer(server: _ResumingServer) -> tuple[int, str]:
+    """A resumed turn whose approval is answered long after the window."""
+
+    out = io.StringIO()
+
+    def operator() -> Iterator[str]:
+        yield "hello"
+        time.sleep(1.5)
+        yield "y"
+        yield "quit"
+
+    with anyio.fail_after(30):
+        code = await remote_loop(
+            _endpoint("s1"), operator(), out, transport=server, reconnect_delay=0.01
+        )
+    return code, out.getvalue()
+
+
+async def test_the_operator_may_take_longer_than_the_window_to_answer(
+    short_waits: None,
+) -> None:
+    server = _ResumingServer(_approval_frame(2), _frame(_terminated(3)))
+    code, text = await _after_a_slow_answer(server)
+    assert server.answered == ["/v1/sessions/s1/approvals/r1"]
+    assert "could not reach the server" not in text
+    assert code == 0
+
+
+class _AskingServer(_ResumingServer):
+    """Keeps its stream, asks on it, and loses the submit while the operator thinks."""
+
+    async def _first(self) -> AsyncIterator[bytes]:
+        await self.submitted.wait()
+        yield (_approval_frame(1) + _frame(_terminated(2))).encode()
+        await anyio.sleep_forever()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/submit"):
+            self.submitted.set()
+            await anyio.sleep(0.3)
+            raise httpx.ReadError("server closed the connection")
+        return await super().handle_async_request(request)
+
+
+async def test_a_submit_that_fails_while_the_operator_is_asked_waits_for_them(
+    short_waits: None,
+) -> None:
+    server = _AskingServer()
+    code, text = await _after_a_slow_answer(server)
+    assert server.answered == ["/v1/sessions/s1/approvals/r1"]
+    assert "could not reach the server" not in text
+    assert code == 0
+
+
+async def test_an_interrupt_ends_the_wait_for_the_operator(short_waits: None) -> None:
+    server = _AskingServer()
+    release = threading.Event()
+    codes: list[int] = []
+
+    def operator() -> Iterator[str]:
+        yield "hello"
+        release.wait(30)
+
+    async def press_ctrl_c() -> None:
+        await anyio.sleep(1.5)  # the submit has failed, and the window is over
+        if not codes:
+            signal.raise_signal(signal.SIGINT)
+
+    try:
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as group:
+                group.start_soon(press_ctrl_c)
+                codes.append(
+                    await remote_loop(
+                        _endpoint("s1"),
+                        operator(),
+                        io.StringIO(),
+                        transport=server,
+                        reconnect_delay=0.01,
+                    )
+                )
+    finally:
+        release.set()
+    assert codes == [0]
+    assert server.answered == ["/v1/sessions/s1/cancel"]
+
+
+async def test_an_answer_that_the_server_never_confirms_is_not_waited_for_without_end(
+    short_waits: None,
+) -> None:
+    class Stuck(_ResumingServer):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            response = await super().handle_async_request(request)
+            if "/approvals/" in request.url.path:
+                await anyio.sleep_forever()
+            return response
+
+    server = Stuck(_approval_frame(2))
+    code, text = await _after_a_slow_answer(server)
+    assert server.answered  # so it is not the operator who is waited for
+    assert "[giving up; the turn may still be running." in text
+    assert code == 1
+
+
 async def test_the_command_to_look_again_is_safe_to_show_and_to_paste(
     short_waits: None,
 ) -> None:
