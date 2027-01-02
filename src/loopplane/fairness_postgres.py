@@ -47,8 +47,9 @@ _SCHEMA_WAITERS = (
 
 
 # How long a permit waits for the turn it was granted to. A worker that was killed
-# leaves its waits behind and never takes what they are granted.
-_CLAIM_SECONDS = 5.0
+# leaves its waits behind and never takes what they are granted. A living turn took up
+# to 13 seconds when 40 turns waited.
+_CLAIM_SECONDS = 15.0
 # Marks a wait whose worker sets the whole time when it takes the permit. Versions up
 # to 0.10.3 do not, so a wait of theirs is granted the whole time at once.
 _CLAIMS = "claims-"

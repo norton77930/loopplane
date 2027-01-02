@@ -222,7 +222,9 @@ entry point below; live migration remains deferred.
 - `loopplane.fairness_postgres.PostgresTurnPermitStore` — the store that workers share through
   a Postgres database; needs the `postgres` extra. The database ends a worker's transaction that
   holds the shared lock and does nothing for 5 seconds. A turn may wait for its place
-  as long as it takes, but one call to the database fails after 35 seconds at most.
+  as long as it takes, but one call to the database fails after 35 seconds at most. A granted
+  place that its turn does not take within 15 seconds goes to another turn; keep the clocks of
+  the workers within a few seconds of each other.
 
 ### Weighted tenant turns (unit 087)
 
