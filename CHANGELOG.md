@@ -6,17 +6,28 @@ Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.10.4] - 2027-01-02
+
+This release corrects two more defects in how turns are shared between tenants when the workers use
+Postgres. Everything else is as in 0.10.3. There is no new unit.
+
+**Read this before you upgrade:** with `PostgresTurnPermitStore`, you can replace workers with 0.10.2
+or 0.10.3 one after the other. Stop workers with 0.10.1 or older first, or move all of them to 0.10.2
+before this version. Both fixes have their whole effect when all workers have this version. Keep the
+clocks of the workers less than 5 seconds apart; otherwise a waiting turn can lose its turn to another.
+
 ### Fixed
 
 - Tenant fairness with `PostgresTurnPermitStore` (**086**): each worker that is killed while its
-  turns wait now blocks an allowed place for about 5 seconds. Before, each of those waiting turns could
-  block one for a minute, for all tenants. A turn that was already running when its worker was
-  killed still blocks its place for up to a minute. The whole effect needs this version on all
+  turns wait now blocks an allowed place for about 5 seconds. Before, each of those waiting turns
+  could block one for a minute, for all tenants. With `max_active_model_calls` of 2 or more, it can
+  be several places, all free again within about 10 seconds. A turn that was already running when its
+  worker was killed still blocks its place for up to a minute. The whole effect needs this version on all
   workers. Workers with 0.10.2 or 0.10.3 can use the same database; a waiting turn of theirs can
   lose its place in the line when another turn of that worker could not be given back.
-- Tenant fairness with `PostgresTurnPermitStore` (**086**): a turn that runs for more than 20 seconds
-  is no longer stopped with "turn permit renewal lost" just because other turns wait at the same
-  time. Before, one renewal in about 20 failed in a test with waiting turns. Workers with 0.10.3
+- Tenant fairness with `PostgresTurnPermitStore` (**086**): a turn that runs for more than 20
+  seconds is no longer stopped with "turn permit renewal lost" just because other turns wait at the
+  same time. Before, one renewal in about 20 failed in a stress test with waiting turns. Workers with 0.10.3
   or older still have this until they are upgraded.
 
 ## [0.10.3] - 2027-01-02
